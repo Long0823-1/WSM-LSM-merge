@@ -571,6 +571,20 @@ jobs:
             $csrRestore = Invoke-RestMethod "http://127.0.0.1:17499/api/setup/csr/restore" -Method Post
             if (-not $csrRestore.ok) { throw "csr restore failed" }
             Write-Host "vm sip endpoints OK"
+            # Display scale (queue item 11): exact multiplier below 100%.
+            $scale = Invoke-RestMethod "http://127.0.0.1:17499/api/settings/display-scale" `
+              -Method Post -Body "0.75`n"
+            if (-not $scale.ok -or $scale.rootless_scale -ne "0.75") {
+              throw "display-scale set failed: $($scale | ConvertTo-Json -Compress)"
+            }
+            $scaleGet = Invoke-RestMethod "http://127.0.0.1:17499/api/settings/display-scale"
+            if ($scaleGet.rootless_scale -ne "0.75") { throw "display-scale not persisted" }
+            $badScale = Invoke-WebRequest "http://127.0.0.1:17499/api/settings/display-scale" `
+              -Method Post -Body "9`n" -SkipHttpErrorCheck -UseBasicParsing
+            if ($badScale.StatusCode -ne 400) { throw "out-of-range scale should 400" }
+            Invoke-RestMethod "http://127.0.0.1:17499/api/settings/display-scale" `
+              -Method Post -Body "auto`n" | Out-Null
+            Write-Host "display-scale OK"
           } finally {
             if (-not $daemon.HasExited) { Stop-Process -Id $daemon.Id -Force -ErrorAction SilentlyContinue }
             Remove-Item Env:WSM_ROOT, Env:WSM_MANAGER_PORT -ErrorAction SilentlyContinue
