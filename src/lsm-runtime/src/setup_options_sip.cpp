@@ -2,7 +2,7 @@
 // Windows: csr profile parsing, the per-VM state file under
 // runtime/config/sip/, and apply/queue/restore against
 // opencore.qcow2 (via smbios.cpp, compiled on both platforms; needs
-// qemu-img and mcopy from mtools on PATH). Extracted verbatim from
+// qemu-img; ESP FAT access is native). Extracted verbatim from
 // setup_options_linux.cpp so `lsm vm sip apply|restore` has identical
 // semantics and output on both platforms; the storage-root half of
 // setup_options stays Linux-only in setup_options_linux.cpp.

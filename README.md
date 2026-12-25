@@ -166,7 +166,7 @@ QEMU is x86_64 only.
 | Qt6 Widgets + Qt6 WebEngine + Qt6 Network (development files) | Manager app and install dialog |
 | OpenSSH client (`ssh`, `scp`, `ssh-keygen`) | guest provisioning, guest-agent install, apps-sync, session policy |
 | `qemu-img` | disk-image inspect/import/resize, OpenCore ESP (SMBIOS) editing |
-| `mtools` (`mcopy`) | reading/writing `config.plist` in the OpenCore ESP |
+| `mtools` (`mcopy`) | GoldenGate boot-install driver only (`goldengate-boot-install.py` strips `amfi_force_policy` from the assembled ESP); OpenCore ESP `config.plist` editing (SMBIOS/SIP) is native and needs no mtools |
 | `bsdtar` (libarchive) **or** `xorriso` | building the guest-agent ISO (`bsdtar` also extracts `.dmg`/app archives) |
 | QEMU host libraries: SPICE server, libslirp, libcacard | the custom LSM QEMU binary links them; on Arch LSM can also supply them user-locally under `<LSM root>/deps` automatically |
 | Vulkan loader + GPU ICD (e.g. Mesa RADV/ANV) | LSM GPU rendering |

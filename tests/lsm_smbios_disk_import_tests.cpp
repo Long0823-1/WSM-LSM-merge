@@ -155,7 +155,7 @@ int main() {
       f.write(zeros.data(), zeros.size());
     }
     SmbiosIdentity id;
-    // Not a qcow2 (or qemu-img/mtools absent): must fail cleanly.
+    // Not a qcow2 (or qemu-img absent): must fail cleanly.
     CHECK(!smbios_read_opencore_qcow2(oc.string(), id, e));
     CHECK(!e.empty());
     // A live qemu.pid beside the image blocks apply without the override.

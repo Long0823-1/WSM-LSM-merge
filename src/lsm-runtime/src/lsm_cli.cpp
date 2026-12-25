@@ -539,9 +539,9 @@ static int run_vm_cli(int argc, char** argv) {
         // Same semantics and output as the Linux CLI's offline path
         // (lsm_cli_linux.cpp): the temporary-CSR state layer
         // (setup_options_sip.cpp) and the opencore.qcow2 edit
-        // (smbios.cpp, bundled runtime qemu-img; mcopy/mtools on PATH) are
-        // shared code. The Windows daemon has no /api/vm/sip endpoint
-        // yet (parity queue item 9), so this always runs offline; a
+        // (smbios.cpp, bundled runtime qemu-img, native ESP FAT access)
+        // are shared code. The CLI runs the offline path (the daemon
+        // /api/vm/sip endpoint landed as parity queue item 9); a
         // queued change is applied by RuntimeHost before the next
         // start, exactly as the Linux daemon applies it.
         std::string action = argv[3], name = argv[4];
