@@ -163,7 +163,7 @@ Linux packaging scripts only.
 |---|---|---|
 | Fresh macOS install / setup assistant | ⚠️ setup_assistant+provisioner present, Linux fresh-install flow not ported | 13 |
 | Golden Gate / ARM64 guest (hao-embed, identity bridge) | ❌ host plumbing Linux-only; guest pieces OS-agnostic | 15 |
-| Shared folders | ⚠️ config + WebDAV present; daemon serving/guest mount sync missing | 10 |
+| Shared folders | ⚠️ daemon serving + guest mount sync wired (single VM, other VM 409) 🔬 | 10 ✅ |
 | Clipboard, audio | ✅ code present 🔬 | verify on hardware (item 12) |
 | USB passthrough | ⚠️ Apple/Bluetooth enumeration, remembered selection done | widen enumeration later |
 | Updater | ⚠️ present 🔬; installer is the delivery vehicle | verify with first release |
@@ -188,8 +188,8 @@ Linux packaging scripts only.
    `/api/vm/action`, `/api/vm/agent-iso`.
 9. SIP apply/restore state layer; `/api/vm/sip` (+restore),
    `/api/setup/csr/restore`.
-10. Shared-folder daemon serving + guest mount sync;
-    `/api/vm/shared-folders*`.
+10. ✅ Shared-folder daemon serving + guest mount sync;
+    `/api/vm/shared-folders*` (single VM; real-hardware 🔬).
 11. `display-scale` semantics on Windows (vs `ui-scale`): guest
     density, per-monitor DPI.
 12. WindowMode real-hardware verification pass: IME composition,

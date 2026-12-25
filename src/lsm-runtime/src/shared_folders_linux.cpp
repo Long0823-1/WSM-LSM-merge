@@ -292,4 +292,315 @@ std::string shared_folder_guest_script(const std::string& guest_url) {
   return script;
 }
 
+namespace {
+
+// JSON escaping exactly as the Linux daemon's esc() has always done
+// it, so the shared status/error JSON stays byte-identical there.
+std::string json_esc(const std::string& s) {
+  std::string o;
+  for (char c : s) {
+    if (c == '"' || c == '\\') o += '\\';
+    if (c == '\n') o += "\\n";
+    else if (c == '\r') o += "\\r";
+    else o += c;
+  }
+  return o;
+}
+
+std::string url_decode(const std::string& s) {
+  std::string o;
+  for (size_t i = 0; i < s.size(); ++i) {
+    if (s[i] == '%' && i + 2 < s.size() &&
+        std::isxdigit(static_cast<unsigned char>(s[i + 1])) &&
+        std::isxdigit(static_cast<unsigned char>(s[i + 2]))) {
+      o += static_cast<char>(std::stoi(s.substr(i + 1, 2), nullptr, 16));
+      i += 2;
+    } else if (s[i] == '+') o += ' ';
+    else o += s[i];
+  }
+  return o;
+}
+
+std::string query_get(const std::string& q, const std::string& key) {
+  for (size_t s = 0; s <= q.size();) {
+    auto e = q.find('&', s);
+    std::string part =
+        q.substr(s, e == std::string::npos ? std::string::npos : e - s);
+    auto eq = part.find('=');
+    if (eq != std::string::npos && part.substr(0, eq) == key)
+      return url_decode(part.substr(eq + 1));
+    if (e == std::string::npos) break;
+    s = e + 1;
+  }
+  return {};
+}
+
+// Minimal JSON field readers, same semantics as the Linux daemon's
+// json_string/json_bool (the Manager sends flat objects only).
+std::string json_string(const std::string& body, const std::string& key) {
+  std::string pat = "\"" + key + "\"";
+  size_t p = body.find(pat);
+  if (p == std::string::npos) return {};
+  p = body.find(':', p + pat.size());
+  if (p == std::string::npos) return {};
+  ++p;
+  while (p < body.size() &&
+         (body[p] == ' ' || body[p] == '\t' || body[p] == '\n' ||
+          body[p] == '\r'))
+    ++p;
+  if (p >= body.size() || body[p] != '"') return {};
+  std::string o;
+  for (++p; p < body.size(); ++p) {
+    char c = body[p];
+    if (c == '"') return o;
+    if (c == '\\' && p + 1 < body.size()) {
+      char n = body[++p];
+      if (n == 'n') o += '\n';
+      else if (n == 't') o += '\t';
+      else if (n == 'r') o += '\r';
+      else if (n == 'u' && p + 4 < body.size()) {
+        unsigned cp = 0;
+        bool ok = true;
+        for (int i = 1; i <= 4; ++i) {
+          char h = body[p + i];
+          cp <<= 4;
+          if (h >= '0' && h <= '9') cp += h - '0';
+          else if (h >= 'a' && h <= 'f') cp += h - 'a' + 10;
+          else if (h >= 'A' && h <= 'F') cp += h - 'A' + 10;
+          else ok = false;
+        }
+        p += 4;
+        if (ok) {
+          if (cp < 0x80) o += static_cast<char>(cp);
+          else if (cp < 0x800) {
+            o += static_cast<char>(0xC0 | (cp >> 6));
+            o += static_cast<char>(0x80 | (cp & 63));
+          } else {
+            o += static_cast<char>(0xE0 | (cp >> 12));
+            o += static_cast<char>(0x80 | ((cp >> 6) & 63));
+            o += static_cast<char>(0x80 | (cp & 63));
+          }
+        }
+      } else o += n;
+    } else o += c;
+  }
+  return o;
+}
+
+bool json_bool(const std::string& body, const std::string& key,
+               bool fallback) {
+  std::string pat = "\"" + key + "\"";
+  size_t p = body.find(pat);
+  if (p == std::string::npos) return fallback;
+  p = body.find(':', p + pat.size());
+  if (p == std::string::npos) return fallback;
+  std::string rest = body.substr(p + 1, 16);
+  if (rest.find("true") != std::string::npos && rest.find("true") < 4)
+    return true;
+  if (rest.find("false") != std::string::npos && rest.find("false") < 4)
+    return false;
+  return fallback;
+}
+
+bool valid_vm_name(const std::string& s) {
+  if (s.empty() || s.size() > 63 || s.front() == '-' || s.front() == '.' ||
+      s.find("..") != std::string::npos)
+    return false;
+  for (unsigned char c : s)
+    if (!(std::isalnum(c) || c == '-' || c == '_' || c == '.')) return false;
+  return true;
+}
+
+} // namespace
+
+std::string shared_folders_status_json(
+    const std::string& vm_name, const std::vector<SharedFolder>& folders,
+    bool running, bool mounted) {
+  std::ostringstream o;
+  o << "{\"ok\":true,\"vm_name\":\"" << json_esc(vm_name) << "\""
+    << ",\"running\":" << (running ? "true" : "false")
+    << ",\"mounted\":" << (mounted ? "true" : "false")
+    << ",\"guest_path\":\"~/Linux\",\"folders\":[";
+  bool first = true;
+  for (auto& f : folders) {
+    if (!first) o << ",";
+    first = false;
+    o << "{\"id\":\"" << json_esc(f.id) << "\",\"name\":\""
+      << json_esc(f.name) << "\",\"host_path\":\"" << json_esc(f.host_path)
+      << "\",\"guest_path\":\"~/Linux/" << json_esc(f.name)
+      << "\",\"read_only\":" << (f.read_only ? "true" : "false")
+      << ",\"exists\":" << (f.exists ? "true" : "false") << "}";
+  }
+  o << "]}";
+  return o.str();
+}
+
+std::string shared_folders_error_json(const std::string& error) {
+  return "{\"ok\":false,\"error\":\"" + json_esc(error) + "\"}";
+}
+
+std::string shared_folders_api_response(const SharedFoldersApiContext& ctx,
+                                        const std::string& method,
+                                        const std::string& path,
+                                        const std::string& query,
+                                        const std::string& body,
+                                        int& http_code) {
+  std::string name = query_get(query, "name");
+  if (name.empty()) name = query_get(query, "vm");
+  if (name.empty()) name = ctx.default_vm;
+  if (!valid_vm_name(name)) {
+    http_code = 400;
+    return shared_folders_error_json("invalid VM name");
+  }
+  if (ctx.single_vm && name != ctx.default_vm) {
+    http_code = 409;
+    return shared_folders_error_json(
+        "Shared folders are not wired into this daemon for other VMs "
+        "yet; it serves " +
+        ctx.default_vm + " only, not " + name + ".");
+  }
+  if (ctx.vm_exists && !ctx.vm_exists(name)) {
+    http_code = 404;
+    return shared_folders_error_json("VM not found: " + name);
+  }
+  auto status = [&] {
+    bool running = ctx.running && ctx.running(name);
+    return shared_folders_status_json(
+        name, load_shared_folders(ctx.root, name), running,
+        running && ctx.mounted && ctx.mounted(name));
+  };
+  if (method == "GET") {
+    http_code = 200;
+    return status();
+  }
+  if (method != "POST") {
+    http_code = 405;
+    return shared_folders_error_json("method not allowed");
+  }
+  auto folders = load_shared_folders(ctx.root, name);
+  if (path == "/api/vm/shared-folders/remove") {
+    std::string id = json_string(body, "id");
+    if (id.empty()) id = body;
+    if (!remove_shared_folder(folders, id)) {
+      http_code = 404;
+      return shared_folders_error_json("shared folder not found");
+    }
+  } else {
+    std::string folder_path = json_string(body, "path");
+    bool read_only = json_bool(body, "read_only", false);
+    if (path == "/api/vm/shared-folders/pick" && folder_path.empty()) {
+      folder_path = ctx.pick_folder ? ctx.pick_folder() : std::string{};
+      if (folder_path.empty()) {
+        http_code = 409;
+        return shared_folders_error_json("No folder was chosen.");
+      }
+    }
+    SharedFolder added;
+    std::string err;
+    if (!add_shared_folder(folders, ctx.root, folder_path, read_only, added,
+                           err)) {
+      http_code = 400;
+      return shared_folders_error_json(err);
+    }
+  }
+  std::string err;
+  if (!save_shared_folders(ctx.root, name, folders, err)) {
+    http_code = 500;
+    return shared_folders_error_json(err);
+  }
+  bool running = ctx.running && ctx.running(name);
+  if (ctx.on_change) ctx.on_change(name, running);
+  http_code = 200;
+  return std::string("{\"ok\":true,\"vm_name\":\"") + json_esc(name) +
+         "\",\"message\":\"" +
+         (running
+              ? "Shared folders updated; mounting in macOS at ~/Linux."
+              : "Shared folders saved; they mount at ~/Linux when this VM "
+                "starts.") +
+         "\",\"shared\":" + status() + "}";
+}
+
+bool shared_folder_webdav_map(const std::vector<SharedFolderMount>& mounts,
+                              const std::string& rel,
+                              SharedFolderWebDavTarget& target) {
+  target = SharedFolderWebDavTarget{};
+  std::vector<std::string> segs;
+  std::string cur;
+  for (char c : rel + "/") {
+    if (c == '/') {
+      if (!cur.empty()) segs.push_back(cur);
+      cur.clear();
+    } else cur.push_back(c);
+  }
+  // The mount name segment (guest_url_for appends /Linux/) is not a
+  // share name; the Linux server strips it the same way.
+  if (!segs.empty() && segs[0] == "Linux") segs.erase(segs.begin());
+  if (segs.empty()) {
+    target.root = true;
+    return true;
+  }
+  for (auto& s : segs) {
+    if (s == "." || s == "..") return false;
+    for (unsigned char c : s)
+      if (c < 0x20 || c == '\\' || c == ':' || c == '*' || c == '?' ||
+          c == '"' || c == '<' || c == '>' || c == '|')
+        return false;
+  }
+  const SharedFolderMount* mount = nullptr;
+  for (auto& m : mounts)
+    if (m.name == segs[0]) mount = &m;
+  if (!mount) return false;
+  target.share_name = mount->name;
+  target.read_only = mount->read_only;
+  target.segs = segs;
+  target.litter = segs.size() > 1 &&
+                  (segs.back().rfind("._", 0) == 0 ||
+                   segs.back() == ".DS_Store");
+  std::error_code ec;
+  fs::path base = fs::canonical(mount->host_path, ec);
+  if (ec) return false;
+  fs::path joined = base;
+  for (size_t i = 1; i < segs.size(); ++i) joined /= segs[i];
+  joined = fs::weakly_canonical(joined, ec);
+  if (ec) return false;
+  // Resolve symlinks in the existing part so a link inside the share
+  // cannot escape it; the non-existing tail is appended afterwards
+  // (same rule as the Linux server's safe_join).
+  fs::path existing = joined;
+  std::vector<fs::path> tail;
+  while (!existing.empty() && !fs::exists(existing, ec)) {
+    tail.push_back(existing.filename());
+    existing = existing.parent_path();
+  }
+  fs::path resolved = fs::canonical(existing, ec);
+  if (ec) return false;
+  for (auto it = tail.rbegin(); it != tail.rend(); ++it) resolved /= *it;
+  // Component-wise prefix check (case-insensitive on Windows, where
+  // the typed tail may differ in case from the canonical base).
+  auto component = [](const fs::path& p, size_t index) {
+    size_t i = 0;
+    for (auto& part : p) {
+      if (i++ == index) return part.generic_string();
+    }
+    return std::string{};
+  };
+  size_t base_parts = 0;
+  for (auto& part : base) { (void)part; ++base_parts; }
+  size_t resolved_parts = 0;
+  for (auto& part : resolved) { (void)part; ++resolved_parts; }
+  if (resolved_parts < base_parts) return false;
+  for (size_t i = 0; i < base_parts; ++i) {
+    std::string b = component(base, i), r = component(resolved, i);
+#ifdef _WIN32
+    for (auto& c : b) c = static_cast<char>(std::tolower(
+        static_cast<unsigned char>(c)));
+    for (auto& c : r) c = static_cast<char>(std::tolower(
+        static_cast<unsigned char>(c)));
+#endif
+    if (b != r) return false;
+  }
+  target.path = resolved;
+  return true;
+}
+
 } // namespace lsm::runtime

@@ -58,7 +58,7 @@ static void print_usage() {
               << "                          Guest-agent ISO, Windows native (docs/WINDOWS.md)\n"
               << "  lsm display-mode [window|desktop]  WindowMode rootless app windows or full macOS desktop\n"
               << "  lsm share list|add <folder> [--read-only]|remove <id> [--vm NAME]\n"
-              << "                          Shared-folder configuration (daemon sync pending)\n"
+              << "                          Shared folders (served by the daemon at ~/Linux in macOS)\n"
               << "  lsm usb list            List Apple/Bluetooth USB devices the daemon can pass through\n"
               << "  lsm usb attach <vvvv:pppp|bus:address>  Give that USB device to macOS (remembered; reconnects on VM start/replug)\n"
               << "  lsm usb detach <vvvv:pppp|bus:address>  Return that USB device to Windows\n"
@@ -554,9 +554,11 @@ static int run_agent_iso_cli(int argc, char** argv) {
     return rc;
 }
 // Shared-folder configuration (same per-VM config file and format as
-// Linux). The Windows daemon does not yet serve these folders or sync
-// the guest mount, so every mutation says so instead of implying the
-// guest can already see the folder.
+// Linux). The Windows daemon serves these folders over WebDAV at
+// ~/Linux in the guest (mount name retained for compatibility) and
+// its tick picks up config changes within a few seconds; it serves
+// one VM, so a change for another VM says so instead of implying
+// the guest can already see the folder.
 static int run_share_cli(int argc, char** argv) {
     using namespace lsm::runtime;
     std::string sub = argc >= 3 ? argv[2] : "list";
@@ -571,10 +573,17 @@ static int run_share_cli(int argc, char** argv) {
                       << (f.read_only ? "\tread-only" : "\tread-write")
                       << (f.exists ? "" : "\t(missing)") << "\n";
     };
-    const char* pending =
-        "Note: saved to the shared-folder configuration, but the Windows "
-        "daemon does not serve/sync shared folders yet, so macOS cannot "
-        "see this folder until that parity work lands.\n";
+    const std::string daemon_vm = lsm::core::resolve_vm_name();
+    const std::string pending =
+        vm == daemon_vm
+            ? "Note: the Windows daemon serves shared folders at ~/Linux "
+              "in macOS; if lsmd is running it picks this up within a "
+              "few seconds, otherwise it mounts when the VM next "
+              "starts.\n"
+            : "Note: saved for " + vm + ", but the Windows daemon serves "
+              "shared folders for " + daemon_vm + " only, so macOS "
+              "cannot see this folder until " + vm +
+              " is the daemon's VM.\n";
     std::string err;
     if (sub == "list") { print_all(); return 0; }
     if (sub == "add" && argc >= 4) {

@@ -34,6 +34,165 @@ int main() {
       root.string(), (root / "runtime" / "reims-ctl" / "vms").string(), canon, err));
   CHECK(remove_shared_folder(folders, added.id));
   CHECK(folders.empty());
+
+  // ---- Daemon API (shared Linux/Windows helper) ----
+  // The status/error/message JSON is byte-identical to what the
+  // Linux daemon returned before the helper was shared.
+  {
+    fs::create_directories(root / "runtime" / "reims-ctl" / "vms" / "Tahoe",
+                           ec);
+    // The config-layer checks above left a saved folder; reset it.
+    CHECK(save_shared_folders(root.string(), "Tahoe", {}, err));
+    CHECK(shared_folders_status_json("Tahoe", {}, false, false) ==
+          "{\"ok\":true,\"vm_name\":\"Tahoe\",\"running\":false,"
+          "\"mounted\":false,\"guest_path\":\"~/Linux\",\"folders\":[]}");
+    CHECK(shared_folders_error_json("invalid VM name") ==
+          "{\"ok\":false,\"error\":\"invalid VM name\"}");
+
+    SharedFoldersApiContext ctx;
+    ctx.root = root.string();
+    ctx.default_vm = "Tahoe";
+    ctx.single_vm = true;  // the Windows daemon
+    bool running = false, mounted = false;
+    int changes = 0;
+    std::string picked;
+    ctx.vm_exists = [&](const std::string& n) {
+      return fs::is_directory(root / "runtime" / "reims-ctl" / "vms" / n);
+    };
+    ctx.running = [&](const std::string&) { return running; };
+    ctx.mounted = [&](const std::string&) { return mounted; };
+    ctx.pick_folder = [&] { return picked; };
+    ctx.on_change = [&](const std::string&, bool) { ++changes; };
+    int code = 0;
+
+    std::string body = shared_folders_api_response(
+        ctx, "GET", "/api/vm/shared-folders", "name=Tahoe", "", code);
+    CHECK(code == 200);
+    CHECK(body ==
+          "{\"ok\":true,\"vm_name\":\"Tahoe\",\"running\":false,"
+          "\"mounted\":false,\"guest_path\":\"~/Linux\",\"folders\":[]}");
+
+    // Another VM is refused explicitly (single-VM daemon), an
+    // invalid name is a 400, a missing VM a 404, other methods 405.
+    body = shared_folders_api_response(ctx, "GET", "/api/vm/shared-folders",
+                                       "name=GoldenGate", "", code);
+    CHECK(code == 409);
+    CHECK(body.find("it serves Tahoe only, not GoldenGate.") !=
+          std::string::npos);
+    body = shared_folders_api_response(ctx, "GET", "/api/vm/shared-folders",
+                                       "name=..%2Fevil", "", code);
+    CHECK(code == 400);
+    CHECK(body == "{\"ok\":false,\"error\":\"invalid VM name\"}");
+    ctx.single_vm = false;  // the Linux daemon reaches the 404
+    body = shared_folders_api_response(ctx, "GET", "/api/vm/shared-folders",
+                                       "name=GoldenGate", "", code);
+    CHECK(code == 404);
+    CHECK(body == "{\"ok\":false,\"error\":\"VM not found: GoldenGate\"}");
+    ctx.single_vm = true;
+    body = shared_folders_api_response(ctx, "PUT", "/api/vm/shared-folders",
+                                       "name=Tahoe", "", code);
+    CHECK(code == 405);
+    CHECK(body == "{\"ok\":false,\"error\":\"method not allowed\"}");
+
+    // Add (read-only) while stopped: exact Linux message, on_change
+    // fired, folder persisted and listed with its guest path.
+    std::string add_body = "{\"path\":\"" + docs.string() +
+                           "\",\"read_only\":true}";
+    // JSON-escape backslashes for the Windows path form.
+    for (size_t i = 0; (i = add_body.find('\\', i)) != std::string::npos;
+         i += 2)
+      add_body.insert(i, "\\");
+    body = shared_folders_api_response(
+        ctx, "POST", "/api/vm/shared-folders/add", "name=Tahoe", add_body,
+        code);
+    CHECK(code == 200);
+    CHECK(changes == 1);
+    CHECK(body.find("\"message\":\"Shared folders saved; they mount at "
+                    "~/Linux when this VM starts.\"") != std::string::npos);
+    CHECK(body.find("\"guest_path\":\"~/Linux/My-Docs\"") !=
+          std::string::npos);
+    CHECK(body.find("\"read_only\":true") != std::string::npos);
+    auto after_add = load_shared_folders(root.string(), "Tahoe");
+    CHECK(after_add.size() == 1);
+
+    // Running + mounted status reflects the callbacks.
+    running = true;
+    mounted = true;
+    body = shared_folders_api_response(ctx, "GET", "/api/vm/shared-folders",
+                                       "", "", code);
+    CHECK(code == 200);
+    CHECK(body.find("\"running\":true,\"mounted\":true") !=
+          std::string::npos);
+
+    // Pick with no choice is the Linux 409; with a choice it adds.
+    picked.clear();
+    body = shared_folders_api_response(
+        ctx, "POST", "/api/vm/shared-folders/pick", "name=Tahoe",
+        "{\"path\":\"\",\"read_only\":false}", code);
+    CHECK(code == 409);
+    CHECK(body == "{\"ok\":false,\"error\":\"No folder was chosen.\"}");
+    fs::path pics = base / "Pics";
+    fs::create_directories(pics, ec);
+    picked = pics.string();
+    body = shared_folders_api_response(
+        ctx, "POST", "/api/vm/shared-folders/pick", "name=Tahoe",
+        "{\"path\":\"\",\"read_only\":false}", code);
+    CHECK(code == 200);
+    CHECK(body.find("\"message\":\"Shared folders updated; mounting in "
+                    "macOS at ~/Linux.\"") != std::string::npos);
+    CHECK(load_shared_folders(root.string(), "Tahoe").size() == 2);
+
+    // Remove by JSON id and by bare body id; unknown id is a 404.
+    body = shared_folders_api_response(
+        ctx, "POST", "/api/vm/shared-folders/remove", "name=Tahoe",
+        "{\"id\":\"Pics\"}", code);
+    CHECK(code == 200);
+    body = shared_folders_api_response(
+        ctx, "POST", "/api/vm/shared-folders/remove", "name=Tahoe",
+        "My-Docs", code);
+    CHECK(code == 200);
+    CHECK(load_shared_folders(root.string(), "Tahoe").empty());
+    body = shared_folders_api_response(
+        ctx, "POST", "/api/vm/shared-folders/remove", "name=Tahoe",
+        "{\"id\":\"nope\"}", code);
+    CHECK(code == 404);
+    CHECK(body ==
+          "{\"ok\":false,\"error\":\"shared folder not found\"}");
+  }
+
+  // ---- WebDAV share mapping (Windows server) ----
+  {
+    std::vector<SharedFolderMount> mounts = {
+        {"home", base.string(), false},
+        {"my-docs", docs.string(), true},
+    };
+    SharedFolderWebDavTarget t;
+    CHECK(shared_folder_webdav_map(mounts, "/Linux/", t) && t.root);
+    CHECK(shared_folder_webdav_map(mounts, "", t) && t.root);
+    CHECK(shared_folder_webdav_map(mounts, "/Linux/my-docs", t));
+    CHECK(!t.root && t.read_only && t.share_name == "my-docs");
+    CHECK(shared_folder_webdav_map(mounts, "/home/root-file.txt", t));
+    CHECK(!t.read_only && t.segs.size() == 2);
+    CHECK(shared_folder_webdav_map(mounts, "/Linux/my-docs/.DS_Store", t) &&
+          t.litter);
+    CHECK(!shared_folder_webdav_map(mounts, "/Linux/unknown", t));
+    CHECK(!shared_folder_webdav_map(mounts, "/Linux/my-docs/../home", t));
+    CHECK(!shared_folder_webdav_map(mounts, "/Linux/my-docs/a\\b", t));
+#ifndef _WIN32
+    // A symlink inside a share must not escape it.
+    fs::path outside = base / "outside";
+    fs::create_directories(outside, ec);
+    std::error_code link_ec;
+    fs::create_directory_symlink(outside, docs / "escape", link_ec);
+    if (!link_ec) {
+      CHECK(!shared_folder_webdav_map(mounts, "/Linux/my-docs/escape", t));
+      CHECK(!shared_folder_webdav_map(
+          mounts, "/Linux/my-docs/escape/secret.txt", t));
+      fs::remove(docs / "escape", ec);
+    }
+#endif
+  }
+
   fs::remove_all(base, ec);
   if (failures) { std::cerr << failures << " failure(s)\n"; return 1; }
   std::cout << "lsm_shared_folders_tests: all checks passed\n";
