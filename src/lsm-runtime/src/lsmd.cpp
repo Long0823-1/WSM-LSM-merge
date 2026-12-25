@@ -25,6 +25,7 @@
 #include "lsm/usb_selection.hpp"
 #include "lsm/shared_folders_linux.hpp"
 #include "lsm/guest_performance.hpp"
+#include "lsm/import_job_state.hpp"
 #include "lsm/runtime_storage.hpp"
 #include "lsm/runtime_idle.hpp"
 #include "lsm/updater.hpp"
@@ -1604,12 +1605,17 @@ int main() {
     // job and GET /api/setup/progress reports it with mode:"import".
     // The source is never modified. csr/boot-args application is queue
     // item 9; a non-default csr choice is refused explicitly instead of
-    // being silently dropped.
+    // being silently dropped. The job is persisted to
+    // runtime\config\install-job.state (the Linux daemon's file and
+    // format, queue item 17) so it survives a daemon restart: a job
+    // running when lsmd stopped comes back failed + interrupted, a
+    // ready/failed job stays visible until the next job starts.
     struct ImportJob {
         std::mutex mu;
         bool active = false, running = false, ready = false, failed = false;
+        bool resumable = false;
         std::string state = "idle", stage = "preflight", title, detail, error;
-        std::string vm_name, source_kind, resume_hint;
+        std::string vm_name, source_kind, resume_hint, dest_dir;
         int stage_index = 1;
         long long started = 0, stage_started = 0;
     };
@@ -1645,27 +1651,110 @@ int main() {
         std::lock_guard<std::mutex> lk(import_job.mu);
         return import_job.running;
     };
+    const std::string import_job_state_file =
+        lsm_root + "\\runtime\\config\\install-job.state";
+    auto persist_import_job = [&]() {
+        lsm::runtime::ImportJobState snap;
+        {
+            std::lock_guard<std::mutex> lk(import_job.mu);
+            if (!import_job.active) return;
+            snap.active = true;
+            snap.running = import_job.running;
+            snap.ready = import_job.ready;
+            snap.failed = import_job.failed;
+            snap.resumable = import_job.resumable;
+            snap.state = import_job.state;
+            snap.stage = import_job.stage;
+            snap.stage_index = import_job.stage_index;
+            snap.vm_name = import_job.vm_name;
+            snap.os_kind = "import";
+            snap.source_kind = import_job.source_kind;
+            snap.started = import_job.started;
+            snap.stage_started = import_job.stage_started;
+            snap.title = import_job.title;
+            snap.detail = import_job.detail;
+            snap.error = import_job.error;
+            snap.resume_hint = import_job.resume_hint;
+            snap.dest_dir = import_job.dest_dir;
+        }
+        std::error_code ec;
+        std::filesystem::create_directories(
+            std::filesystem::path(import_job_state_file).parent_path(), ec);
+        const std::string tmp = import_job_state_file + ".tmp";
+        {
+            std::ofstream f(tmp, std::ios::trunc);
+            if (!f) return;
+            f << lsm::runtime::serialize_import_job_state(snap);
+        }
+        std::filesystem::rename(tmp, import_job_state_file, ec);
+        if (ec) {  // rename-over-existing is not portable; retry once
+            ec.clear();
+            std::filesystem::remove(import_job_state_file, ec);
+            ec.clear();
+            std::filesystem::rename(tmp, import_job_state_file, ec);
+        }
+    };
+    {
+        // Restore the persisted job (queue item 17), like the Linux
+        // daemon's load_persisted_import_job at startup.
+        lsm::runtime::ImportJobState restored;
+        lsm::runtime::ImportJobInterruptedText interrupted;
+        interrupted.title = "Import interrupted";
+        interrupted.error =
+            "WSM stopped while the import was running; the source was "
+            "not modified and any partial VM folder was kept.";
+        interrupted.resume_hint =
+            "Fix the cause and retry the import; the source is never modified.";
+        if (lsm::runtime::parse_import_job_state(
+                read_file_text(import_job_state_file), restored, interrupted)) {
+            std::lock_guard<std::mutex> lk(import_job.mu);
+            import_job.active = true;
+            import_job.running = false;
+            import_job.ready = restored.ready;
+            import_job.failed = restored.failed;
+            import_job.resumable = restored.resumable;
+            import_job.state = restored.state;
+            import_job.stage = restored.stage;
+            import_job.stage_index = restored.stage_index;
+            import_job.title = restored.title;
+            import_job.detail = restored.detail;
+            import_job.error = restored.error;
+            import_job.resume_hint = restored.resume_hint;
+            import_job.vm_name = restored.vm_name;
+            import_job.source_kind = restored.source_kind;
+            import_job.dest_dir = restored.dest_dir;
+            import_job.started = restored.started;
+            import_job.stage_started = restored.stage_started;
+        }
+    }
     auto import_set = [&](int index, const std::string& stage,
                           const std::string& title, const std::string& detail) {
-        std::lock_guard<std::mutex> lk(import_job.mu);
-        if (import_job.stage != stage)
-            import_job.stage_started = static_cast<long long>(std::time(nullptr));
-        import_job.stage_index = index;
-        import_job.stage = stage;
-        import_job.title = title;
-        import_job.detail = detail;
-        if (import_job.running && index >= 2) import_job.state = "installing";
+        {
+            std::lock_guard<std::mutex> lk(import_job.mu);
+            if (import_job.stage != stage)
+                import_job.stage_started = static_cast<long long>(std::time(nullptr));
+            import_job.stage_index = index;
+            import_job.stage = stage;
+            import_job.title = title;
+            import_job.detail = detail;
+            if (import_job.running && index >= 2) import_job.state = "installing";
+        }
+        persist_import_job();
     };
     auto import_fail = [&](const std::string& why) {
-        std::lock_guard<std::mutex> lk(import_job.mu);
-        import_job.running = false;
-        import_job.failed = true;
-        import_job.state = "failed";
-        import_job.title = "Import failed";
-        import_job.detail = why;
-        import_job.error = why;
-        import_job.resume_hint =
-            "Fix the cause and retry the import; the source is never modified.";
+        {
+            std::lock_guard<std::mutex> lk(import_job.mu);
+            import_job.running = false;
+            import_job.failed = true;
+            import_job.resumable = true;
+            import_job.state = "failed";
+            import_job.title = "Import failed";
+            import_job.detail = why;
+            import_job.error = why;
+            import_job.resume_hint =
+                "Fix the cause and retry the import; the source is never modified.";
+        }
+        persist_import_job();
     };
     auto import_progress_json = [&]() {
         std::lock_guard<std::mutex> lk(import_job.mu);
@@ -1687,6 +1776,7 @@ int main() {
           << ",\"running\":" << (import_job.running ? "true" : "false")
           << ",\"ready\":" << (import_job.ready ? "true" : "false")
           << ",\"failed\":" << (import_job.failed ? "true" : "false")
+          << ",\"resumable\":" << (import_job.resumable ? "true" : "false")
           << ",\"vm_name\":\"" << json_escape_str(import_job.vm_name) << "\""
           << ",\"job_vm_name\":\"" << json_escape_str(import_job.vm_name) << "\""
           << ",\"os_kind\":\"import\",\"source_kind\":\""
@@ -1787,19 +1877,23 @@ int main() {
         const std::string iso_note = agent_iso ? mount_agent_iso(name) : "";
         import_set(8, "desktop-check", "Checking the VM",
                    "Imported VM registered as '" + name + "'");
-        std::lock_guard<std::mutex> lk(import_job.mu);
-        import_job.running = false;
-        import_job.ready = true;
-        import_job.state = "ready";
-        import_job.stage_index = 10;
-        import_job.stage = "done";
-        import_job.error.clear();
-        import_job.resume_hint.clear();
-        import_job.title = "Imported macOS is ready";
-        import_job.detail = detail_prefix +
-            " Restart WSM to switch to it, then boot it from Mac Apps or VM Settings. "
-            "macOS does not auto-run the agent ISO: after login, double-click "
-            "install.command on the LSM_AGENT volume, or use SSH. " + iso_note;
+        {
+            std::lock_guard<std::mutex> lk(import_job.mu);
+            import_job.running = false;
+            import_job.ready = true;
+            import_job.resumable = false;
+            import_job.state = "ready";
+            import_job.stage_index = 10;
+            import_job.stage = "done";
+            import_job.error.clear();
+            import_job.resume_hint.clear();
+            import_job.title = "Imported macOS is ready";
+            import_job.detail = detail_prefix +
+                " Restart WSM to switch to it, then boot it from Mac Apps or VM Settings. "
+                "macOS does not auto-run the agent ISO: after login, double-click "
+                "install.command on the LSM_AGENT volume, or use SSH. " + iso_note;
+        }
+        persist_import_job();
     };
     auto import_capacity_ok = [&](uint64_t required, std::string& error) {
         lsm::runtime::StorageInfo info; std::string e;
@@ -1850,22 +1944,27 @@ int main() {
         const bool agent_iso = json_bool_value(body, "agent_iso", true);
         if (import_thread.joinable()) import_thread.join();
         auto begin_job = [&](const std::string& kind, const std::string& title) {
-            std::lock_guard<std::mutex> lk(import_job.mu);
-            import_job.active = true;
-            import_job.running = true;
-            import_job.ready = false;
-            import_job.failed = false;
-            import_job.state = "preparing";
-            import_job.stage = "preflight";
-            import_job.stage_index = 1;
-            import_job.title = title;
-            import_job.detail.clear();
-            import_job.error.clear();
-            import_job.resume_hint.clear();
-            import_job.vm_name = name;
-            import_job.source_kind = kind;
-            import_job.started = import_job.stage_started =
-                static_cast<long long>(std::time(nullptr));
+            {
+                std::lock_guard<std::mutex> lk(import_job.mu);
+                import_job.active = true;
+                import_job.running = true;
+                import_job.ready = false;
+                import_job.failed = false;
+                import_job.resumable = false;
+                import_job.state = "preparing";
+                import_job.stage = "preflight";
+                import_job.stage_index = 1;
+                import_job.title = title;
+                import_job.detail.clear();
+                import_job.error.clear();
+                import_job.resume_hint.clear();
+                import_job.vm_name = name;
+                import_job.source_kind = kind;
+                import_job.dest_dir = vm_dir_for(name);
+                import_job.started = import_job.stage_started =
+                    static_cast<long long>(std::time(nullptr));
+            }
+            persist_import_job();
         };
         if (vm_source) {
             std::vector<lsm::runtime::VmImportCandidate> candidates;
@@ -3719,11 +3818,23 @@ int main() {
             }
             if (!error.empty()) resp = http_response(409, "Conflict", "{\"ok\":false,\"error\":\"" + json_escape_str(error) + "\"}");
         } else if (method == "GET" && path == "/api/setup/progress") {
+            // Same routing as Linux: a finished job stays visible
+            // until the next job starts, and the newer of the
+            // import record and the provisioner record wins, so a
+            // persisted import result never masks a newer setup
+            // result (or the reverse) after a daemon restart.
             bool import_active = false;
+            long long import_started = 0;
             { std::lock_guard<std::mutex> lk(import_job.mu);
-              import_active = import_job.active; }
+              import_active = import_job.active;
+              import_started = import_job.started; }
+            const auto snap = provisioner.snapshot();
+            const bool prov_job = snap.started_epoch > 0 &&
+                (snap.state == lsm::runtime::ProvState::Ready ||
+                 snap.state == lsm::runtime::ProvState::Failed);
             resp = http_response(200, "OK",
-                import_active && !provisioner.busy()
+                !provisioner.busy() && import_active &&
+                        (!prov_job || import_started >= snap.started_epoch)
                     ? import_progress_json() : provisioner.to_json());
         } else if (method == "POST" && (path == "/api/setup/begin" || path == "/api/provision/start")) {
             std::string body = extract_http_body(req);
