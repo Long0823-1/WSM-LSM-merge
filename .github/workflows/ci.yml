@@ -508,6 +508,12 @@ jobs:
               throw "install over existing VM gave $($dupInstall.StatusCode), expected 400"
             }
             Write-Host "vm install catalog OK"
+            # Guest permissions (queue item 7).
+            $perms = Invoke-RestMethod "http://127.0.0.1:17499/api/guest/permissions"
+            if ($perms.required -ne $false -or $perms.screen_recording -ne "unknown") {
+              throw "guest permissions wrong: $($perms | ConvertTo-Json -Compress)"
+            }
+            Write-Host "guest permissions OK"
           } finally {
             if (-not $daemon.HasExited) { Stop-Process -Id $daemon.Id -Force -ErrorAction SilentlyContinue }
             Remove-Item Env:WSM_ROOT, Env:WSM_MANAGER_PORT -ErrorAction SilentlyContinue

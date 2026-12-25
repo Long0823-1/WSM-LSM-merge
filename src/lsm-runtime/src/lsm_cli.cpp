@@ -963,16 +963,41 @@ static int run_guest_agent_cli(int argc, char** argv) {
                      "or install it automatically.\n";
         return 0;
     }
-    if (sub == "install" || sub == "offline-repair") {
-        std::cerr << "Error: 'lsm guest-agent " << sub << "' is not ported to "
-                     "Windows yet (it needs the guest-SSH / daemon repair "
-                     "path; see docs/WINDOWS.md). Mount the agent ISO "
-                     "('lsm agent-iso mount'), boot macOS, and double-click "
-                     "install.command on the LSM_AGENT volume instead; macOS "
-                     "does not auto-run it.\n";
-        return 1;
+    if (sub == "install") {
+        // Stage the agent ISO natively; macOS does not auto-run it, so
+        // the in-guest step stays explicit (same note as Linux).
+        char arg0[] = "lsm";
+        char arg1[] = "agent-iso";
+        char arg2[] = "mount";
+        char* fake_argv[] = {arg0, arg1, arg2, nullptr};
+        const int rc = run_agent_iso_cli(3, fake_argv);
+        if (rc != 0) return rc;
+        std::cout << "Guest-agent ISO mounted for the next VM start. Boot macOS "
+                     "and double-click install.command on the LSM_AGENT volume; "
+                     "macOS does not auto-run it.\n";
+        return 0;
     }
-    std::cerr << "usage: lsm guest-agent btm-profile [path]\n";
+    if (sub == "offline-repair") {
+        std::string user;
+        for (int i = 3; i < argc; ++i) {
+            std::string a = argv[i];
+            if (a == "--user" && i + 1 < argc) user = argv[++i];
+            else {
+                std::cerr << "usage: lsm guest-agent offline-repair [--user USER]\n";
+                return 2;
+            }
+        }
+        const std::string body = user.empty()
+            ? "{}" : "{\"user\":\"" + user + "\"}";
+        std::string resp;
+        if (!daemon_http("POST", "/api/guest/offline-repair", body, resp))
+            return 1;
+        std::cout << resp << "\n";
+        if (resp.find("\"ok\":true") == std::string::npos) return 1;
+        std::cout << "Repair started. Progress: GET /api/setup/progress\n";
+        return 0;
+    }
+    std::cerr << "usage: lsm guest-agent install|offline-repair [--user USER]|btm-profile [path]\n";
     return 2;
 }
 

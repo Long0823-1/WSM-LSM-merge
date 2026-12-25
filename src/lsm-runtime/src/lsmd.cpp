@@ -2823,6 +2823,43 @@ int main() {
                     }
                 }
             }
+        } else if (method == "GET" && path == "/api/guest/permissions") {
+            // Windows WindowMode pixels/input go over QMP, not the guest
+            // agent's TCC grants, so these permissions are not required
+            // for rootless windows here and the streamer cannot read
+            // them. Report unknown + required:false instead of faking
+            // granted/denied; the Manager banner stays hidden.
+            const bool connected = streamer.watching();
+            resp = http_response(200, "OK",
+                std::string("{\"agent_connected\":") + (connected ? "true" : "false") +
+                ",\"screen_recording\":\"unknown\""
+                ",\"accessibility\":\"unknown\""
+                ",\"post_event\":\"unknown\""
+                ",\"required\":false,\"platform\":\"windows\""
+                ",\"provisioning\":\"\""
+                ",\"agent_name\":\"lsm-guest-agent\",\"agent_version\":\"\""
+                ",\"guidance\":\"On Windows, WindowMode pixels and input use QMP, "
+                "so Screen Recording/Accessibility grants are not required for "
+                "rootless windows and their state is not read here. Guest-agent "
+                "features still need the agent installed (lsm guest-agent install, "
+                "then install.command on the LSM_AGENT volume).\"}");
+        } else if (method == "POST" && path == "/api/guest/offline-repair") {
+            if (provisioner.busy() || import_running()) {
+                resp = http_response(400, "Bad Request",
+                    err_json("macOS setup or an import is already running."));
+            } else {
+                long long ssh_port = 2222;
+                parse_ll(toml_value(current_vm, "ssh_port"), ssh_port);
+                std::string err;
+                if (!provisioner.repair_first_boot(current_vm,
+                                                   static_cast<int>(ssh_port), err)) {
+                    resp = http_response(400, "Bad Request", err_json(err));
+                } else {
+                    resp = http_response(200, "OK",
+                        "{\"ok\":true,\"repair\":\"started\","
+                        "\"progress\":\"/api/setup/progress\"}");
+                }
+            }
         } else if (method == "GET" && path == "/api/setup/plan") {
             auto p = provisioner.plan();
             const auto storage_utf8 = lsm::runtime::runtime_storage_path(lsm_root).u8string();

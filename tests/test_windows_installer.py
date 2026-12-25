@@ -198,6 +198,15 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn('sub == "install"', cli)
         self.assertIn("/api/vm/install/catalog", self.ci)
 
+    def test_guest_permissions_repair(self):
+        for needle in ('"/api/guest/permissions"',
+                       '"/api/guest/offline-repair"',
+                       "repair_first_boot", "required"):
+            self.assertIn(needle, self.daemon)
+        cli = read("src/lsm-runtime/src/lsm_cli.cpp")
+        self.assertIn('sub == "offline-repair"', cli)
+        self.assertIn("/api/guest/permissions", self.ci)
+
     def test_parity_inventory_and_policy(self):
         self.assertIn("WindowMode audit", self.parity)
         self.assertIn("one at a time", self.parity)

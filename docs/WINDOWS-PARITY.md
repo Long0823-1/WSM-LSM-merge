@@ -110,7 +110,7 @@ the LSM standard:
 | `setup`, `setup-progress` | ✅ | ❌ | fresh-install CLI; Manager setup exists partially — item 13 |
 | `vm install` | ✅ | ❌ | catalog exists; install flow not ported — item 6 |
 | `vm sip apply\|restore` | ✅ | ✅ 🔬 | state layer extracted verbatim to shared `setup_options_sip.cpp`; same options/output/exit codes as Linux, `--queue` applied by `RuntimeHost` before next start; daemon `/api/vm/sip` endpoint still item 9 |
-| `guest-agent install`, `guest-agent offline-repair` | ✅ | ❌ | SSH agent install + Recovery repair — item 7 |
+| `guest-agent install`, `guest-agent offline-repair` | ✅ | ⚠️ 🔬 | install stages agent ISO (in-guest double-click remains); offline-repair runs first-boot repair via daemon — item 7 |
 | `app-shortcut`, `desktop-shortcut` | ✅ | ⚠️ | shell integration + installer shortcuts exist; per-app shortcut endpoint ❌ — item 3 |
 | `manager`, `daemon` | ✅ | ⚠️ | Manager exe + daemon exist; CLI launchers not ported — item 14 |
 | `qmp`, `qmp-status`, `qmp-type` | ✅ | ❌ | raw QMP CLI — item 14 |
@@ -132,7 +132,6 @@ start+status+stop, windows, desktop/open.
 
 | Missing endpoint | Manager uses it | Queue |
 |---|---|---|
-| `/api/guest/permissions`, `/api/guest/offline-repair` | yes | 7 |
 | `/api/vm/export` (+info/progress), `/api/vm/import` (+inspect), `/api/vm/delete` (+info), `/api/vm/action`, `/api/vm/agent-iso`, `/api/vm/shared-folders` (+add/pick/remove), `/api/vm/sip` (+restore) | partly | 8–10 |
 | `/api/disk/inspect`, `/api/disk/import`, `/api/disk/resize` | no (CLI exists) | 8 |
 | `/api/settings/display-scale`, `/api/settings/display-backend` | no | 11 (backend 🐧) |
@@ -218,8 +217,13 @@ Linux packaging scripts only.
    `/api/setup/progress`. Limits: account/locale fields not applied
    (fixed LSM account, item 13); real additional-VM install 🔬.
    CI checks catalog + refusal paths (no real install).
-7. `/api/guest/permissions`, `/api/guest/offline-repair`;
-   `lsm guest-agent install|offline-repair`.
+7. ✅ `/api/guest/permissions` (honest `unknown` + `required:false`:
+   Windows WindowMode uses QMP, not guest TCC; Manager banner hidden),
+   `/api/guest/offline-repair` (first-boot repair via provisioner,
+   progress on `/api/setup/progress`); `lsm guest-agent install`
+   stages the agent ISO natively, `offline-repair` posts to the
+   daemon. Limits: TCC state not read on Windows; Recovery TCC grant
+   path not ported; real repair 🔬.
 8. `/api/vm/export|import|delete` (+info/progress), `/api/disk/*`,
    `/api/vm/action`, `/api/vm/agent-iso`.
 9. ✅ SIP apply/restore state layer + CLI (daemon endpoint remains); `/api/vm/sip` (+restore),

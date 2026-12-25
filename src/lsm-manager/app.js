@@ -2234,7 +2234,7 @@ async function pollPermissions() {
       const inputDenied = j.accessibility === "denied" || j.post_event === "denied";
       const inputUnknown = j.agent_connected &&
         (j.accessibility === "unknown" || j.post_event === "unknown");
-      banner.hidden = !(inputDenied || inputUnknown || j.screen_recording === "denied");
+      banner.hidden = j.required === false || !(inputDenied || inputUnknown || j.screen_recording === "denied");
       const title = $("perm-title");
       if (title) title.textContent = inputDenied
         ? "Mouse/keyboard permission needed."
