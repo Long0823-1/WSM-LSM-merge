@@ -27,6 +27,9 @@
 #include "lsm/runtime_idle.hpp"
 #include "lsm/updater.hpp"
 #include "lsm/version.hpp"
+#include "lsm/disk_import.hpp"
+#include "lsm/smbios.hpp"
+#include "lsm/vm_import.hpp"
 #include <shobjidl.h>
 
 #include <winsock2.h>
@@ -40,6 +43,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <chrono>
 #include <cctype>
@@ -695,8 +701,9 @@ int main() {
     lsm::core::compute_recommended_guest_resources(vm_cfg.vcpus, vm_cfg.ram_mb);
     vm_cfg.shared_dir = lsm_root + "\\fs";
     ProvisionState provision;
+    const std::string current_vm = lsm::core::resolve_vm_name();
     lsm::runtime::Provisioner provisioner(lsm_root);
-    lsm::runtime::RuntimeHost runtime(lsm_root);
+    lsm::runtime::RuntimeHost runtime(lsm_root, current_vm);
     lsm::compositor::RootlessCompositor compositor;
     lsm::services::ClipboardBridge clipboard;
     lsm::services::WasapiAudioBridge audio;
@@ -804,6 +811,625 @@ int main() {
         else hide_runtime_windows_once();
     };
     apply_display_mode(display_mode_setting(), false);
+
+    // ---- Per-VM settings / VM list / select (queue item 2) ----
+    // Same on-disk contract as Linux: <vm>/lsm-settings.conf key=value
+    // for display_mode/guest_performance, vm.toml for resources.
+    // The daemon still serves one VM at a time (provisioner/streamer/
+    // app library are single-VM), so selecting another VM persists
+    // runtime\config\selected-vm for the next daemon start and answers
+    // 409 restart_required instead of pretending to switch live.
+    auto trim_copy = [](std::string v) {
+        size_t b = v.find_first_not_of(" \t\r\n");
+        if (b == std::string::npos) return std::string();
+        size_t e = v.find_last_not_of(" \t\r\n");
+        return v.substr(b, e - b + 1);
+    };
+    auto valid_vm_name = [](const std::string& name) {
+        return lsm::core::valid_vm_name_windows(name);
+    };
+    auto vm_dir_for = [&](const std::string& name) {
+        return lsm_root + "\\runtime\\reims-ctl\\vms\\" + name;
+    };
+    auto query_get = [&](const std::string& query, const std::string& key) {
+        std::istringstream in(query);
+        for (std::string part; std::getline(in, part, '&');) {
+            auto eq = part.find('=');
+            if (eq == std::string::npos) continue;
+            if (url_decode(part.substr(0, eq)) == key) return url_decode(part.substr(eq + 1));
+        }
+        return std::string();
+    };
+    auto parse_kv = [&](const std::string& body) {
+        std::map<std::string, std::string> kv;
+        std::istringstream in(body);
+        for (std::string line; std::getline(in, line);) {
+            line = trim_copy(line);
+            auto eq = line.find('=');
+            if (eq == std::string::npos) continue;
+            kv[trim_copy(line.substr(0, eq))] = trim_copy(line.substr(eq + 1));
+        }
+        return kv;
+    };
+    auto parse_ll = [&](const std::string& text, long long& out) {
+        std::string v = trim_copy(text);
+        if (v.empty()) return false;
+        char* end = nullptr;
+        long long parsed = std::strtoll(v.c_str(), &end, 10);
+        if (!end || *end) return false;
+        out = parsed;
+        return true;
+    };
+    auto parse_double = [&](const std::string& text, double& out) {
+        std::string v = trim_copy(text);
+        if (v.empty()) return false;
+        char* end = nullptr;
+        double parsed = std::strtod(v.c_str(), &end);
+        if (!end || *end) return false;
+        out = parsed;
+        return true;
+    };
+    auto vm_setting = [&](const std::string& name, const std::string& key) {
+        std::ifstream f(vm_dir_for(name) + "\\lsm-settings.conf");
+        for (std::string line; std::getline(f, line);) {
+            auto eq = line.find('=');
+            if (eq == std::string::npos) continue;
+            if (trim_copy(line.substr(0, eq)) == key) return trim_copy(line.substr(eq + 1));
+        }
+        return std::string();
+    };
+    auto save_vm_setting = [&](const std::string& name, const std::string& key,
+                               const std::string& value) {
+        const std::string dir = vm_dir_for(name);
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        if (ec) return false;
+        std::vector<std::string> lines;
+        {
+            std::ifstream f(dir + "\\lsm-settings.conf");
+            for (std::string line; std::getline(f, line);) {
+                line = trim_copy(line);
+                if (line.empty()) continue;
+                auto eq = line.find('=');
+                if (eq != std::string::npos && trim_copy(line.substr(0, eq)) == key) continue;
+                lines.push_back(line);
+            }
+        }
+        lines.push_back(key + "=" + value);
+        std::ofstream out(dir + "\\lsm-settings.conf", std::ios::trunc);
+        if (!out) return false;
+        for (const auto& line : lines) out << line << "\n";
+        return static_cast<bool>(out);
+    };
+    auto toml_value_from_text = [&](const std::string& toml, const std::string& key) {
+        std::istringstream in(toml);
+        for (std::string line; std::getline(in, line);) {
+            std::string t = trim_copy(line);
+            auto eq = t.find('=');
+            if (eq == std::string::npos) continue;
+            if (trim_copy(t.substr(0, eq)) != key) continue;
+            std::string v = trim_copy(t.substr(eq + 1));
+            if (v.size() >= 2 && ((v.front() == '"' && v.back() == '"') ||
+                                  (v.front() == '\'' && v.back() == '\'')))
+                v = v.substr(1, v.size() - 2);
+            return v;
+        }
+        return std::string();
+    };
+    auto toml_value = [&](const std::string& name, const std::string& key) {
+        return toml_value_from_text(read_file_text(vm_dir_for(name) + "\\vm.toml"), key);
+    };
+    auto set_toml_value = [&](const std::string& name, const std::string& section,
+                              const std::string& key, const std::string& raw_value,
+                              std::string& err) {
+        const std::string path = vm_dir_for(name) + "\\vm.toml";
+        std::string toml = read_file_text(path);
+        if (toml.empty() && !std::filesystem::exists(path)) {
+            err = "vm.toml not found for " + name;
+            return false;
+        }
+        std::vector<std::string> lines;
+        {
+            std::istringstream in(toml);
+            for (std::string line; std::getline(in, line);) {
+                if (!line.empty() && line.back() == '\r') line.pop_back();
+                lines.push_back(line);
+            }
+        }
+        auto section_of = [&](const std::string& line, std::string& out) {
+            std::string t = trim_copy(line);
+            if (t.size() >= 2 && t.front() == '[' && t.back() == ']') {
+                out = trim_copy(t.substr(1, t.size() - 2));
+                return true;
+            }
+            return false;
+        };
+        std::string current_section;
+        long long section_start = -1, section_end = -1, replace_at = -1;
+        for (size_t i = 0; i < lines.size(); ++i) {
+            std::string sec;
+            if (section_of(lines[i], sec)) {
+                if (current_section == section && section_start >= 0 && section_end < 0)
+                    section_end = static_cast<long long>(i);
+                current_section = sec;
+                if (sec == section) section_start = static_cast<long long>(i);
+                continue;
+            }
+            if (current_section != section) continue;
+            auto eq = lines[i].find('=');
+            if (eq != std::string::npos && trim_copy(lines[i].substr(0, eq)) == key)
+                replace_at = static_cast<long long>(i);
+        }
+        if (section.empty()) {
+            // Top level is everything before the first [section].
+            section_start = -1;
+            section_end = static_cast<long long>(lines.size());
+            current_section.clear();
+            replace_at = -1;
+            for (size_t i = 0; i < lines.size(); ++i) {
+                std::string sec;
+                if (section_of(lines[i], sec)) { section_end = static_cast<long long>(i); break; }
+                auto eq = lines[i].find('=');
+                if (eq != std::string::npos && trim_copy(lines[i].substr(0, eq)) == key)
+                    replace_at = static_cast<long long>(i);
+            }
+        } else if (section_start >= 0 && section_end < 0) {
+            section_end = static_cast<long long>(lines.size());
+        }
+        const std::string new_line = key + " = " + raw_value;
+        if (replace_at >= 0) lines[static_cast<size_t>(replace_at)] = new_line;
+        else if (!section.empty() && section_start < 0) {
+            if (!lines.empty() && !trim_copy(lines.back()).empty()) lines.push_back("");
+            lines.push_back("[" + section + "]");
+            lines.push_back(new_line);
+        } else {
+            lines.insert(lines.begin() + static_cast<size_t>(section_end), new_line);
+        }
+        std::string out_text;
+        for (const auto& line : lines) out_text += line + "\n";
+        const std::string backup = path + ".bak-lsm-" + std::to_string(GetTickCount64());
+        { std::ofstream b(backup, std::ios::binary | std::ios::trunc); b << toml; }
+        const std::string tmp = path + ".tmp-lsm";
+        {
+            std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+            f << out_text;
+            if (!f) { err = "could not write vm.toml"; return false; }
+        }
+        if (!MoveFileExA(tmp.c_str(), path.c_str(),
+                         MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            err = "could not replace vm.toml";
+            std::error_code ec; std::filesystem::remove(tmp, ec);
+            return false;
+        }
+        return true;
+    };
+    auto vm_running = [&](const std::string& name) {
+        if (name == current_vm) return runtime.status().pid != 0;
+        std::ifstream f(vm_dir_for(name) + "\\qemu.pid");
+        DWORD pid = 0;
+        if (!(f >> pid) || !pid) return false;
+        return lsm::runtime::process_runs_executable(
+            pid, lsm_root + "\\runtime\\reims-ctl\\qemu\\current\\bin\\qemu-system-x86_64.exe");
+    };
+    auto vm_display_mode = [&](const std::string& name) {
+        if (name == current_vm) return display_mode_setting();
+        std::string saved = vm_setting(name, "display_mode");
+        return (saved == "window" || saved == "desktop") ? saved : std::string("window");
+    };
+    auto vm_guest_performance = [&](const std::string& name) {
+        std::string saved = vm_setting(name, "guest_performance");
+        return (saved == "off" || saved == "balanced" || saved == "performance")
+                   ? saved : std::string("balanced");
+    };
+    auto format_scale = [](double v) {
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "%.2f", v);
+        std::string s = buf;
+        while (!s.empty() && s.back() == '0') s.pop_back();
+        if (!s.empty() && s.back() == '.') s.pop_back();
+        return s.empty() ? std::string("1") : s;
+    };
+    auto rootless_scale_string = [&]() {
+        std::string v = ui_scale_setting();
+        if (v == "auto") return std::string("auto");
+        long long pct = 0;
+        if (!parse_ll(v, pct) || pct <= 0) return std::string("auto");
+        return format_scale(static_cast<double>(pct) / 100.0);
+    };
+    auto err_json = [](const std::string& message) {
+        return std::string("{\"ok\":false,\"error\":\"") + json_escape_str(message) + "\"}";
+    };
+    auto vm_settings_json = [&](const std::string& name, int& code) {
+        if (!valid_vm_name(name)) { code = 400; return err_json("invalid VM name"); }
+        const std::string dir = vm_dir_for(name);
+        std::error_code ec;
+        if (!std::filesystem::is_directory(dir, ec)) {
+            code = 404;
+            return err_json("VM not found: " + name);
+        }
+        code = 200;
+        const bool current = name == current_vm;
+        const bool running = vm_running(name);
+        const std::string toml = read_file_text(dir + "\\vm.toml");
+        auto toml_ll = [&](const std::string& key, long long fallback) {
+            long long v = fallback;
+            return parse_ll(toml_value_from_text(toml, key), v) ? v : fallback;
+        };
+        long long cpus = toml_ll("cpus", 4);
+        long long memory = toml_ll("memory_mib", 5120);
+        lsm::runtime::DiskImageInfo disk;
+        std::string disk_err;
+        const bool disk_ok = lsm::runtime::disk_inspect(dir + "\\disk.qcow2", disk, disk_err);
+        std::string smbios = "null";
+        lsm::runtime::SmbiosIdentity identity;
+        std::string smbios_err;
+        if (std::filesystem::exists(dir + "\\opencore.qcow2") &&
+            lsm::runtime::smbios_read_opencore_qcow2(dir + "\\opencore.qcow2", identity, smbios_err))
+            smbios = lsm::runtime::smbios_to_json(identity);
+        const std::string iso = lsm_root + "\\agent\\lsm-guest-agent.iso";
+        const std::string installer = toml_value_from_text(toml, "installer");
+        const bool iso_mounted = !installer.empty() &&
+            std::filesystem::path(installer).filename().string() == "lsm-guest-agent.iso";
+        std::vector<std::string> imported_files;
+        for (auto& e : std::filesystem::directory_iterator(dir + "\\imported", ec))
+            imported_files.push_back(e.path().filename().string());
+        std::sort(imported_files.begin(), imported_files.end());
+        std::string imported = "[";
+        for (size_t i = 0; i < imported_files.size(); ++i) {
+            if (i) imported += ",";
+            imported += "\"" + json_escape_str(imported_files[i]) + "\"";
+        }
+        imported += "]";
+        lsm::runtime::VmDeleteInfo del_info;
+        std::string del_err;
+        const bool del_ok = lsm::runtime::vm_delete_inspect(lsm_root, name, del_info, del_err);
+        std::string del_warnings = "[";
+        if (del_ok) {
+            for (size_t i = 0; i < del_info.warnings.size(); ++i) {
+                if (i) del_warnings += ",";
+                del_warnings += "\"" + json_escape_str(del_info.warnings[i]) + "\"";
+            }
+        }
+        del_warnings += "]";
+        const UINT dpi = GetDpiForSystem();
+        const double host_scale = dpi > 0 ? static_cast<double>(dpi) / 96.0 : 1.0;
+        const double effective_scale = compositor.ui_scale() > 0 ? compositor.ui_scale() : host_scale;
+        const int screen_w = GetSystemMetrics(SM_CXSCREEN);
+        const int screen_h = GetSystemMetrics(SM_CYSCREEN);
+        std::string monitors = "[]";
+        if (screen_w > 0 && screen_h > 0) {
+            monitors = "[{\"name\":\"primary\",\"width\":" + std::to_string(screen_w) +
+                       ",\"height\":" + std::to_string(screen_h) +
+                       ",\"scale\":" + format_scale(host_scale) +
+                       ",\"dpi\":" + std::to_string(dpi) + "}]";
+        }
+        const bool guest_connected = current && streamer.watching();
+        std::ostringstream o;
+        o << "{\"ok\":true,\"name\":\"" << json_escape_str(name) << "\""
+          << ",\"current\":" << (current ? "true" : "false")
+          << ",\"state\":\"" << (running ? "running" : "stopped") << "\""
+          << ",\"running\":" << (running ? "true" : "false") << ",\"headless\":false"
+          << ",\"display_mode\":\"" << vm_display_mode(name) << "\""
+          << ",\"rootless_backend\":\"auto\""
+          << ",\"rootless_backend_active\":\"directcomposition\""
+          << ",\"rootless_backend_note\":\"Windows WindowMode uses DirectComposition; x11/wayland backends are Linux-only.\""
+          << ",\"rootless_scale\":\"" << rootless_scale_string() << "\""
+          << ",\"guest_performance\":\"" << vm_guest_performance(name) << "\""
+          << ",\"cpu_pinning\":false"
+          << ",\"guest_resolution\":\"" << json_escape_str(toml_value_from_text(toml, "resolution")) << "\""
+          << ",\"guest_resolution_auto\":" << (toml_value_from_text(toml, "LSM_AUTO_RESOLUTION") == "0" ? "false" : "true")
+          << ",\"guest_refresh_rate\":\"" << json_escape_str(toml_value_from_text(toml, "refresh_rate")) << "\""
+          << ",\"host_scale\":" << format_scale(host_scale)
+          << ",\"effective_scale\":" << format_scale(effective_scale)
+          << ",\"guest_density\":" << format_scale(effective_scale)
+          << ",\"monitors\":" << monitors
+          << ",\"cpus\":" << cpus << ",\"memory_mib\":" << memory
+          << ",\"disk_path\":\"" << json_escape_str(dir + "\\disk.qcow2") << "\""
+          << ",\"disk_virtual_bytes\":" << (disk_ok ? disk.virtual_bytes : 0)
+          << ",\"disk_file_bytes\":" << (disk_ok ? disk.file_bytes : 0)
+          << ",\"disk_format\":\"" << json_escape_str(disk_ok ? disk.format : "") << "\""
+          << ",\"smbios\":" << smbios
+          << ",\"sip\":{\"ok\":false,\"error\":\"SIP state layer is not ported to Windows yet (parity queue item 9).\""
+          << ",\"pending_apply\":false,\"pending_csr_hex\":\"\",\"pending_restore\":false"
+          << ",\"temporary_active\":false,\"original_csr_hex\":\"\",\"csr_value_hex\":\"\""
+          << ",\"profile\":\"sip\",\"boot_args\":\"\",\"backup_path\":\"\",\"can_restore\":false}"
+          << ",\"agent_iso\":{\"path\":\"" << json_escape_str(iso) << "\""
+          << ",\"built\":" << (std::filesystem::exists(iso) ? "true" : "false")
+          << ",\"mounted\":" << (iso_mounted ? "true" : "false")
+          << ",\"applies\":\"next-start\",\"auto_run_in_macos\":false"
+          << ",\"install_routes\":[\"iso: LSM_AGENT volume (install.command double-click unverified on Windows)\",\"ssh: guest-agent install is not ported yet (parity queue item 7)\"]}"
+          << ",\"guest\":{\"agent_connected\":" << (guest_connected ? "true" : "false")
+          << ",\"screen_recording\":\"unknown\""
+          << ",\"session_status\":\"" << (guest_connected ? "logged-in session connected" : "unknown") << "\"}"
+          << ",\"import\":{\"origin\":\"unknown\",\"phase\":\"\",\"files\":" << imported << "}"
+          << ",\"delete\":{\"bytes\":" << (del_ok ? del_info.total_bytes : 0)
+          << ",\"running\":" << ((del_ok ? del_info.running : running) ? "true" : "false")
+          << ",\"warnings\":" << del_warnings
+          << ",\"error\":\"" << json_escape_str(del_ok ? "" : del_err) << "\"}"
+          << ",\"applies\":{\"display_mode\":\"immediately-current-or-next-select\""
+          << ",\"rootless_backend\":\"directcomposition-only\""
+          << ",\"rootless_scale\":\"immediately-ui-scale\""
+          << ",\"cpus\":\"next-start\",\"memory_mib\":\"next-start\""
+          << ",\"hdd\":\"stopped-only\",\"smbios\":\"next-start\",\"sip\":\"not-ported\""
+          << ",\"agent_iso\":\"next-start\",\"guest_resolution\":\"next-start\""
+          << ",\"guest_refresh_rate\":\"next-start\""
+          << ",\"guest_performance\":\"saved-per-vm\""
+          << ",\"cpu_pinning\":\"not-implemented\"}}";
+        return o.str();
+    };
+    auto vm_list_json = [&]() {
+        std::vector<std::string> names;
+        std::error_code ec;
+        const std::string vms = lsm_root + "\\runtime\\reims-ctl\\vms";
+        for (auto& e : std::filesystem::directory_iterator(vms, ec)) {
+            std::error_code entry_ec;
+            if (!e.is_directory(entry_ec)) continue;
+            std::string name = e.path().filename().string();
+            if (valid_vm_name(name)) names.push_back(name);
+        }
+        std::sort(names.begin(), names.end());
+        std::ostringstream o;
+        o << "{\"ok\":true,\"current\":\"" << json_escape_str(current_vm) << "\",\"vms\":[";
+        for (size_t i = 0; i < names.size(); ++i) {
+            if (i) o << ",";
+            o << "{\"name\":\"" << json_escape_str(names[i]) << "\""
+              << ",\"current\":" << (names[i] == current_vm ? "true" : "false")
+              << ",\"state\":\"" << (vm_running(names[i]) ? "running" : "stopped") << "\"}";
+        }
+        o << "]}";
+        return o.str();
+    };
+    auto save_selected_vm = [&](const std::string& name) {
+        std::error_code ec;
+        std::filesystem::create_directories(lsm_root + "\\runtime\\config", ec);
+        if (ec) return false;
+        std::ofstream out(lsm_root + "\\runtime\\config\\selected-vm", std::ios::trunc);
+        out << name << "\n";
+        return static_cast<bool>(out);
+    };
+    auto json_string_value = [&](const std::string& body, const std::string& key) {
+        const std::string needle = "\"" + key + "\"";
+        auto pos = body.find(needle);
+        if (pos == std::string::npos) return std::string();
+        pos = body.find(':', pos + needle.size());
+        if (pos == std::string::npos) return std::string();
+        pos = body.find('"', pos + 1);
+        if (pos == std::string::npos) return std::string();
+        std::string out;
+        for (size_t i = pos + 1; i < body.size(); ++i) {
+            if (body[i] == '\\' && i + 1 < body.size()) { out.push_back(body[++i]); continue; }
+            if (body[i] == '"') break;
+            out.push_back(body[i]);
+        }
+        return out;
+    };
+    auto vm_select_json = [&](const std::string& name, int& code) {
+        if (!valid_vm_name(name)) { code = 400; return err_json("invalid VM name"); }
+        std::error_code ec;
+        if (!std::filesystem::is_directory(vm_dir_for(name), ec)) {
+            code = 404;
+            return err_json("VM not found: " + name);
+        }
+        if (!save_selected_vm(name)) {
+            code = 500;
+            return err_json("could not save selected VM");
+        }
+        if (name == current_vm) {
+            code = 200;
+            return std::string("{\"ok\":true,\"current\":\"") + json_escape_str(current_vm) + "\"}";
+        }
+        code = 409;
+        return std::string("{\"ok\":false,\"error\":\"") +
+               json_escape_str("Selected VM '" + name + "' for the next WSM start. Restart WSM to switch; "
+                               "the Windows daemon still serves one VM at a time.") +
+               "\",\"current\":\"" + json_escape_str(current_vm) +
+               "\",\"selected\":\"" + json_escape_str(name) +
+               "\",\"restart_required\":true}";
+    };
+    auto vm_settings_post = [&](const std::string& name, const std::string& body, int& code) {
+        if (!valid_vm_name(name)) { code = 400; return err_json("invalid VM name"); }
+        const std::string dir = vm_dir_for(name);
+        std::error_code ec;
+        if (!std::filesystem::is_directory(dir, ec)) {
+            code = 404;
+            return err_json("VM not found: " + name);
+        }
+        const auto kv = parse_kv(body);
+        const bool running = vm_running(name);
+        auto has = [&](const char* key) { return kv.find(key) != kv.end(); };
+        auto get = [&](const char* key) {
+            auto it = kv.find(key);
+            return it == kv.end() ? std::string() : it->second;
+        };
+        // Validate everything before mutating anything.
+        if (has("display_mode") && get("display_mode") != "window" && get("display_mode") != "desktop") {
+            code = 400; return err_json("display mode must be window or desktop");
+        }
+        if (has("rootless_backend")) {
+            const std::string backend = get("rootless_backend");
+            if (backend != "auto" && backend != "x11" && backend != "wayland") {
+                code = 400; return err_json("rootless backend must be auto, x11 or wayland");
+            }
+            if (backend != "auto") {
+                code = 409;
+                return err_json("Windows WindowMode uses DirectComposition; the " + backend +
+                                " backend is Linux-only.");
+            }
+        }
+        long long scale_pct = 0;
+        if (has("rootless_scale") && get("rootless_scale") != "auto") {
+            double v = 0;
+            if (!parse_double(get("rootless_scale"), v) || v < 0.5 || v > 3) {
+                code = 400; return err_json("rootless scale must be auto or 0.5-3");
+            }
+            scale_pct = std::llround(v * 100.0 / 25.0) * 25;
+            if (scale_pct < 100 || scale_pct > 300) {
+                code = 409;
+                return err_json("Windows ui-scale supports 100%-300% in 25% steps; "
+                                "LSM display-scale semantics are parity queue item 11.");
+            }
+        }
+        if (has("guest_performance")) {
+            const std::string mode = get("guest_performance");
+            if (mode != "off" && mode != "balanced" && mode != "performance") {
+                code = 400; return err_json("guest performance must be off, balanced or performance");
+            }
+        }
+        if (has("cpu_pinning")) {
+            const std::string v = get("cpu_pinning");
+            if (v != "on" && v != "off") {
+                code = 400; return err_json("cpu pinning must be on or off");
+            }
+            if (v == "on") {
+                code = 409;
+                return err_json("CPU pinning is not implemented on Windows yet.");
+            }
+        }
+        if (has("guest_resolution")) {
+            static const char* allowed[] = {"auto", "1280x720", "1600x900", "1920x1080",
+                                            "2560x1440", "3200x1800", "3840x2160"};
+            bool ok = false;
+            for (auto a : allowed) if (get("guest_resolution") == a) ok = true;
+            if (!ok) {
+                code = 400;
+                return err_json("guest resolution must be auto or one of 1280x720, 1600x900, "
+                                "1920x1080, 2560x1440, 3200x1800, 3840x2160");
+            }
+        }
+        if (has("guest_refresh_rate")) {
+            static const char* allowed[] = {"auto", "60", "90", "120", "144", "240"};
+            bool ok = false;
+            for (auto a : allowed) if (get("guest_refresh_rate") == a) ok = true;
+            if (!ok) {
+                code = 400;
+                return err_json("guest refresh rate must be one of auto, 60, 90, 120, 144, 240");
+            }
+        }
+        long long cpus = 0, memory = 0;
+        const bool has_resources = has("cpus") || has("memory_mib");
+        if (has_resources) {
+            long long parsed = 0;
+            cpus = parse_ll(toml_value(name, "cpus"), parsed) ? parsed : 4;
+            memory = parse_ll(toml_value(name, "memory_mib"), parsed) ? parsed : 5120;
+            if ((has("cpus") && !parse_ll(get("cpus"), cpus)) ||
+                (has("memory_mib") && !parse_ll(get("memory_mib"), memory))) {
+                code = 400; return err_json("CPU and memory values must be integers");
+            }
+            if (cpus < 1 || cpus > 64 || memory < 1024 || memory > 262144) {
+                code = 400; return err_json("CPU or memory value is out of range");
+            }
+        }
+        long long hdd_gib = 0;
+        lsm::runtime::DiskImageInfo disk;
+        bool hdd_shrink = false;
+        if (has("hdd_gib")) {
+            if (running) {
+                code = 409; return err_json("Stop the VM before changing virtual HDD capacity.");
+            }
+            if (!parse_ll(get("hdd_gib"), hdd_gib) || hdd_gib < 8 || hdd_gib > 16384) {
+                code = 400; return err_json("virtual HDD capacity must be between 8 and 16384 GiB");
+            }
+            std::string disk_err;
+            if (!lsm::runtime::disk_inspect(dir + "\\disk.qcow2", disk, disk_err)) {
+                code = 409; return err_json(disk_err);
+            }
+            hdd_shrink = static_cast<uint64_t>(hdd_gib) * (1ull << 30) < disk.virtual_bytes;
+            if (hdd_shrink && get("confirm_shrink") != "shrink") {
+                code = 409; return err_json("HDD shrink requires confirm_shrink=shrink");
+            }
+        }
+        // Apply.
+        if (has("display_mode")) {
+            if (!save_vm_setting(name, "display_mode", get("display_mode"))) {
+                code = 500; return err_json("could not save VM display mode");
+            }
+            if (name == current_vm) apply_display_mode(get("display_mode"), true);
+        }
+        if (has("rootless_scale")) {
+            std::error_code uec;
+            std::filesystem::create_directories(lsm_root + "\\runtime\\config", uec);
+            std::ofstream(lsm_root + "\\runtime\\config\\ui-scale")
+                << (get("rootless_scale") == "auto" ? "auto" : std::to_string(scale_pct)) << "\n";
+            apply_ui_scale();
+        }
+        if (has("guest_performance")) {
+            // Per-VM only, never mirrored globally. Sending it into the
+            // guest is not wired on Windows yet, so applies says saved.
+            if (!save_vm_setting(name, "guest_performance", get("guest_performance"))) {
+                code = 500; return err_json("could not save guest performance");
+            }
+        }
+        if (has("guest_resolution")) {
+            const std::string res = get("guest_resolution");
+            std::string out;
+            const int rc = provisioner.reims(
+                "set " + name + " --env LSM_AUTO_RESOLUTION=" + (res == "auto" ? "1" : "0"), &out);
+            std::string toml_err;
+            if (rc != 0 && !set_toml_value(name, "extra_env", "LSM_AUTO_RESOLUTION",
+                                           std::string("\"") + (res == "auto" ? "1" : "0") + "\"",
+                                           toml_err)) {
+                code = 409; return err_json("Could not save guest resolution mode: " + toml_err);
+            }
+            if (res != "auto" &&
+                !set_toml_value(name, "display", "resolution", "\"" + res + "\"", toml_err)) {
+                code = 409; return err_json("Could not save guest resolution: " + toml_err);
+            }
+        }
+        if (has("guest_refresh_rate")) {
+            const std::string rate = get("guest_refresh_rate");
+            std::string out;
+            const int rc = provisioner.reims("set " + name + " --refresh-rate " + rate, &out);
+            if (rc != 0) {
+                std::string toml_err;
+                if (!set_toml_value(name, "display", "refresh_rate", "\"" + rate + "\"", toml_err)) {
+                    code = 409; return err_json("Could not save guest refresh rate: " + toml_err);
+                }
+            }
+        }
+        if (has_resources) {
+            bool saved = false;
+            std::string res_err;
+            if (name == current_vm)
+                saved = runtime.set_resources(static_cast<int>(cpus),
+                                              static_cast<uint64_t>(memory), res_err);
+            if (!saved) {
+                std::string out;
+                saved = provisioner.reims("set " + name + " --cpus " + std::to_string(cpus) +
+                                          " --memory " + std::to_string(memory) + "M", &out) == 0;
+            }
+            if (!saved) {
+                std::string toml_err;
+                saved = set_toml_value(name, "", "cpus", std::to_string(cpus), toml_err) &&
+                        set_toml_value(name, "", "memory_mib", std::to_string(memory), toml_err);
+                if (!saved) {
+                    code = 409;
+                    return err_json("Could not save CPU/memory: " +
+                                    (toml_err.empty() ? res_err : toml_err));
+                }
+            }
+        }
+        if (has("hdd_gib")) {
+            std::string note, disk_err;
+            if (!lsm::runtime::disk_resize(dir + "\\disk.qcow2",
+                                           static_cast<uint64_t>(hdd_gib) * (1ull << 30),
+                                           hdd_shrink, note, disk_err)) {
+                code = 409; return err_json(disk_err);
+            }
+            code = 200;
+            return std::string("{\"ok\":true,\"note\":\"") + json_escape_str(note) +
+                   "\",\"applies\":\"stopped-only\"}";
+        }
+        return vm_settings_json(name, code);
+    };
+    {
+        // A selected VM's saved display mode becomes the global mode at
+        // daemon start, mirroring Linux select_vm.
+        const std::string saved_mode = vm_setting(current_vm, "display_mode");
+        if ((saved_mode == "window" || saved_mode == "desktop") &&
+            saved_mode != display_mode_setting())
+            apply_display_mode(saved_mode, true);
+    }
+
 
     // Shared clipboard: Windows <-> the Mac apps (text).
     clipboard.start([&](const std::string& text) { streamer.set_guest_clipboard(text); });
@@ -1884,6 +2510,8 @@ int main() {
                     "{\"ok\":false,\"error\":\"display mode must be window or desktop\"}");
             } else {
                 apply_display_mode(mode, true);
+                if (std::filesystem::is_directory(vm_dir_for(current_vm)))
+                    save_vm_setting(current_vm, "display_mode", mode);
                 const bool running = runtime.status().pid != 0;
                 resp = http_response(200, "OK", "{\"ok\":true,\"display_mode\":\"" + mode +
                                      "\",\"rootless_visible\":" + (mode == "window" ? "true" : "false") +
@@ -1899,12 +2527,16 @@ int main() {
                     "{\"ok\":false,\"error\":\"macOS is not installed yet. Finish setup before opening the desktop.\"}");
             } else if (rt.pid) {
                 apply_display_mode("desktop", true);
+                if (std::filesystem::is_directory(vm_dir_for(current_vm)))
+                    save_vm_setting(current_vm, "display_mode", "desktop");
                 const bool raised = show_runtime_windows_once();
                 resp = http_response(200, "OK", std::string("{\"ok\":true,\"display_mode\":\"desktop\",\"action\":\"already_open\",\"raised\":") +
                                      (raised ? "true" : "false") + "}");
             } else {
                 ++foreground_requests;
                 apply_display_mode("desktop", true);
+                if (std::filesystem::is_directory(vm_dir_for(current_vm)))
+                    save_vm_setting(current_vm, "display_mode", "desktop");
                 std::string start_err;
                 uint64_t ms = 0;
                 if (runtime.ensure_running(start_err, &ms)) {
@@ -1916,6 +2548,42 @@ int main() {
                                          json_escape_str(start_err) + "\"}");
                 }
             }
+        } else if (method == "GET" && path == "/api/vms") {
+            resp = http_response(200, "OK", vm_list_json());
+        } else if (method == "POST" && path == "/api/vm/select") {
+            std::string name = query_get(query, "name");
+            const std::string body = extract_http_body(req);
+            if (name.empty()) name = json_string_value(body, "name");
+            if (name.empty()) {
+                auto kv = parse_kv(body);
+                auto it = kv.find("name");
+                if (it != kv.end()) name = it->second;
+            }
+            int code = 200;
+            const std::string out = vm_select_json(name, code);
+            resp = http_response(code,
+                                 code == 200 ? "OK" : code == 400 ? "Bad Request" :
+                                 code == 404 ? "Not Found" : code == 409 ? "Conflict" :
+                                               "Internal Server Error",
+                                 out);
+        } else if (method == "GET" && path == "/api/vm/settings") {
+            std::string name = query_get(query, "name");
+            if (name.empty()) name = query_get(query, "vm");
+            if (name.empty()) name = current_vm;
+            int code = 200;
+            const std::string out = vm_settings_json(name, code);
+            resp = http_response(code, code == 200 ? "OK" : code == 400 ? "Bad Request" : "Not Found", out);
+        } else if (method == "POST" && path == "/api/vm/settings") {
+            std::string name = query_get(query, "name");
+            if (name.empty()) name = query_get(query, "vm");
+            if (name.empty()) name = current_vm;
+            int code = 200;
+            const std::string out = vm_settings_post(name, extract_http_body(req), code);
+            resp = http_response(code,
+                                 code == 200 ? "OK" : code == 400 ? "Bad Request" :
+                                 code == 404 ? "Not Found" : code == 409 ? "Conflict" :
+                                               "Internal Server Error",
+                                 out);
         } else if (method == "GET" && path == "/api/settings/idle-shutdown") {
             MEMORYSTATUSEX ms{}; ms.dwLength = sizeof(ms);
             GlobalMemoryStatusEx(&ms);
@@ -2120,7 +2788,7 @@ int main() {
             // the Windows daemon yet).
             int code = 200;
             std::string body = lsm::runtime::apps_library_status_response(
-                apps, query, lsm::core::resolve_vm_name(),
+                apps, query, current_vm,
                 streamer.watching(), code);
             resp = http_response(code, code == 200 ? "OK" : code == 400 ? "Bad Request" : "Conflict", body);
         } else if (method == "POST" && path == "/api/apps/sync-guest") {
@@ -2136,7 +2804,7 @@ int main() {
             // the sync.
             int code = 200;
             std::string body = lsm::runtime::apps_sync_guest_response(
-                apps, lsm_root, query, lsm::core::resolve_vm_name(),
+                apps, lsm_root, query, current_vm,
                 streamer.watching(),
                 [](lsm::runtime::AppRegistry& reg, int port,
                    const std::string& target, const std::string& key,

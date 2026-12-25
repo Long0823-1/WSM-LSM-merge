@@ -71,12 +71,18 @@ the LSM standard:
   to the mode, and `lsm display-mode [window|desktop]` CLI. CI
   toggles the endpoint + CLI against the installed daemon. 🔬 the
   actual desktop window raise / rootless hide on a booted VM.
-- **Settings stubs / gaps around WindowMode:** per-VM settings
+- **Settings around WindowMode:** per-VM settings
   (`/api/vm/settings`, incl. per-VM `display_mode` and
-  `guest_performance`) and VM list/select (`/api/vms`,
-  `/api/vm/select`) are missing, so the Manager's VM settings form
-  (which posts `display_mode=...` per VM) cannot work yet — queue
-  item 2. `display-backend` (x11/wayland) is 🐧 Linux-only;
+  `guest_performance` in the Linux `lsm-settings.conf` format) and
+  VM list/select (`/api/vms`, `/api/vm/select`) are implemented
+  (queue item 2). Selecting another VM persists
+  `runtime\config\selected-vm` and answers 409 `restart_required`:
+  the Windows daemon still serves one VM at a time
+  (provisioner/streamer/app library), so the switch takes effect on
+  the next daemon start instead of pretending to switch live.
+  `guest_performance` is saved per-VM but not yet sent into the
+  guest; `cpu_pinning=on` and x11/wayland `rootless_backend` answer
+  explicit 409s. `display-backend` (x11/wayland) is 🐧 Linux-only;
   `display-scale` has a Windows cousin (`ui-scale`, DPI-based) whose
   semantics differ from LSM `display-scale` — queue item 11.
 - **Diagnostics:** `/api/diagnostics/export`, `/api/stream/status`,
@@ -117,6 +123,7 @@ Present on Windows: apps (+add-builtin/import/install/status/
 sync-guest/icon/launch/remove), compositor test, diagnostics/export,
 dialog/pick-app, fs/open, guest-session, health, provision,
 settings/auto-start, settings/display-mode, settings/idle-shutdown,
+vms, vm/select, vm/settings,
 settings/resources, settings/ui-scale, setup/begin+plan+progress+
 repair+storage (+click/frame/key/telemetry Windows setup driving),
 share, stream/dump+key+latency+status+windows, system(+storage),
@@ -125,7 +132,6 @@ start+status+stop, windows, desktop/open.
 
 | Missing endpoint | Manager uses it | Queue |
 |---|---|---|
-| `/api/vms`, `/api/vm/select`, `/api/vm/settings` (per-VM display_mode, guest_performance, resources) | yes | 2 |
 | `/api/apps/shortcut` | yes | 3 |
 | `/api/setup/import`, `/api/setup/import/inspect`, `/api/setup/storage/validate` | yes | 4 |
 | `/api/smbios/models`, `/api/smbios/esp-apply` (+show/generate/apply/esp-show) | yes (models, esp-apply) | 5 |
@@ -138,8 +144,10 @@ start+status+stop, windows, desktop/open.
 | `/api/usb/grant-permission` | yes | 🐧 (Manager must hide/disable on Windows — item 3 note) |
 
 Per-VM app libraries: the Windows daemon serves one VM's apps;
-`?vm=` naming another VM is refused where wired. Multi-VM daemon
-behavior is part of item 2.
+`?vm=` naming another VM is refused where wired. VM list/settings
+cover every VM folder, and select persists the next-start VM
+(`selected-vm`, env `WSM_VM_NAME`/`LSM_VM_NAME` still wins), but
+immediate live switching and per-VM app libraries remain unwired.
 
 ### Host scripts: `sh` → PowerShell inventory
 
@@ -174,9 +182,15 @@ Linux packaging scripts only.
 
 1. ✅ Windows-native agent-iso (`agent-iso.ps1`) + display-mode
    endpoint/CLI + WSL2 optional in installer + this inventory.
-2. `/api/vms`, `/api/vm/select`, `/api/vm/settings` (per-VM
-   display_mode/guest_performance/resources) + multi-VM daemon
-   behavior the Manager expects.
+2. ✅ `/api/vms`, `/api/vm/select`, `/api/vm/settings` (per-VM
+   display_mode/guest_performance/resources, Linux
+   `lsm-settings.conf` format). Limits kept explicit: select of
+   another VM persists `selected-vm` + 409 `restart_required`
+   (one-VM daemon; live switching/per-VM app libraries unwired),
+   guest_performance saved but not sent into the guest,
+   cpu_pinning/x11/wayland backend explicit 409, SIP object reports
+   queue item 9. CI exercises list/settings/select + daemon restart
+   against fake VM folders; real-VM behavior 🔬.
 3. `/api/apps/shortcut`; hide/disable Linux-only Manager actions on
    Windows (usb grant-permission).
 4. `/api/setup/import` (+inspect), `/api/setup/storage/validate`.

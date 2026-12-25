@@ -234,16 +234,28 @@ jobs:
           $env:WSM_ROOT = Join-Path $env:RUNNER_TEMP "WSM-daemon-test"
           $env:WSM_MANAGER_PORT = "17499"
           New-Item -ItemType Directory -Force -Path $env:WSM_ROOT | Out-Null
+          # Fake VM folders for /api/vms + /api/vm/settings + select.
+          foreach ($vmName in @("lsm-default", "testvm")) {
+            $vmDir = Join-Path $env:WSM_ROOT "runtime\reims-ctl\vms\$vmName"
+            New-Item -ItemType Directory -Force -Path $vmDir | Out-Null
+            Set-Content -Path (Join-Path $vmDir "vm.toml") -Value @(
+              "cpus = 4", "memory_mib = 5120", "", "[display]",
+              'resolution = "1920x1080"', 'refresh_rate = "120"')
+          }
+          function Wait-DaemonHealth($proc) {
+            $deadline = (Get-Date).AddSeconds(60)
+            while ((Get-Date) -lt $deadline) {
+              if ($proc.HasExited) { break }
+              try { return Invoke-RestMethod "http://127.0.0.1:17499/api/health" -TimeoutSec 2 }
+              catch { Start-Sleep -Seconds 1 }
+            }
+            return $null
+          }
           $daemon = Start-Process (Join-Path $app "bin\lsmd.exe") -PassThru -NoNewWindow `
             -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP "lsmd-out.log") `
             -RedirectStandardError (Join-Path $env:RUNNER_TEMP "lsmd-err.log")
           try {
-            $deadline = (Get-Date).AddSeconds(60)
-            $health = $null
-            while ((Get-Date) -lt $deadline -and -not $health) {
-              if ($daemon.HasExited) { break }
-              try { $health = Invoke-RestMethod "http://127.0.0.1:17499/api/health" -TimeoutSec 2 } catch { Start-Sleep -Seconds 1 }
-            }
+            $health = Wait-DaemonHealth $daemon
             if (-not $health) {
               Get-Content (Join-Path $env:RUNNER_TEMP "lsmd-err.log") -Tail 30 -ErrorAction SilentlyContinue
               throw "installed lsmd did not answer /api/health"
@@ -258,6 +270,72 @@ jobs:
             Write-Host $cliMode
             if ($LASTEXITCODE -ne 0 -or $cliMode -notmatch '"display_mode":"window"') { throw "lsm display-mode window failed" }
             Write-Host "display-mode endpoint + CLI OK"
+            # VM list/settings/select (queue item 2) against fake VMs.
+            $list = Invoke-RestMethod "http://127.0.0.1:17499/api/vms"
+            if (-not $list.ok -or $list.current -ne "lsm-default" -or $list.vms.Count -ne 2) {
+              throw "api/vms wrong: $($list | ConvertTo-Json -Compress)"
+            }
+            if (($list.vms | Where-Object { $_.state -ne "stopped" }).Count -ne 0) {
+              throw "fake VMs should be stopped"
+            }
+            $settings = Invoke-RestMethod "http://127.0.0.1:17499/api/vm/settings?name=testvm"
+            if (-not $settings.ok -or $settings.current -or $settings.display_mode -ne "window" -or
+                $settings.guest_performance -ne "balanced" -or $settings.cpus -ne 4 -or
+                $settings.memory_mib -ne 5120) {
+              throw "testvm default settings wrong: $($settings | ConvertTo-Json -Compress)"
+            }
+            $body = "display_mode=desktop`nguest_performance=performance`ncpus=6`nmemory_mib=8192`n"
+            $settings = Invoke-RestMethod "http://127.0.0.1:17499/api/vm/settings?name=testvm" -Method Post -Body $body
+            if ($settings.display_mode -ne "desktop" -or $settings.guest_performance -ne "performance" -or
+                $settings.cpus -ne 6 -or $settings.memory_mib -ne 8192) {
+              throw "testvm settings POST did not stick: $($settings | ConvertTo-Json -Compress)"
+            }
+            $settings = Invoke-RestMethod "http://127.0.0.1:17499/api/vm/settings?name=testvm"
+            if ($settings.display_mode -ne "desktop" -or $settings.guest_performance -ne "performance") {
+              throw "testvm settings did not persist"
+            }
+            $bad = Invoke-WebRequest "http://127.0.0.1:17499/api/vm/settings?name=..%2Fevil" -SkipHttpErrorCheck -UseBasicParsing
+            if ($bad.StatusCode -ne 400) { throw "invalid VM name gave $($bad.StatusCode), expected 400" }
+            $missing = Invoke-WebRequest "http://127.0.0.1:17499/api/vm/settings?name=nosuchvm" -SkipHttpErrorCheck -UseBasicParsing
+            if ($missing.StatusCode -ne 404) { throw "missing VM gave $($missing.StatusCode), expected 404" }
+            $select = Invoke-WebRequest "http://127.0.0.1:17499/api/vm/select?name=testvm" -Method Post -Body "{}" -SkipHttpErrorCheck -UseBasicParsing
+            $selectBody = $select.Content | ConvertFrom-Json
+            if ($select.StatusCode -ne 409 -or -not $selectBody.restart_required -or
+                $selectBody.current -ne "lsm-default" -or $selectBody.selected -ne "testvm") {
+              throw "select other VM should persist + 409 restart_required: $($select.Content)"
+            }
+            $selectedFile = Join-Path $env:WSM_ROOT "runtime\config\selected-vm"
+            if ((Get-Content $selectedFile -Raw).Trim() -ne "testvm") { throw "selected-vm not persisted" }
+            $list = Invoke-RestMethod "http://127.0.0.1:17499/api/vms"
+            if ($list.current -ne "lsm-default") { throw "current changed before daemon restart" }
+            # Restart: persisted selection becomes current, with its
+            # per-VM display mode mirrored to the global mode.
+            Stop-Process -Id $daemon.Id -Force
+            $daemon.WaitForExit()
+            $daemon = Start-Process (Join-Path $app "bin\lsmd.exe") -PassThru -NoNewWindow `
+              -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP "lsmd-out2.log") `
+              -RedirectStandardError (Join-Path $env:RUNNER_TEMP "lsmd-err2.log")
+            if (-not (Wait-DaemonHealth $daemon)) {
+              Get-Content (Join-Path $env:RUNNER_TEMP "lsmd-err2.log") -Tail 30 -ErrorAction SilentlyContinue
+              throw "restarted lsmd did not answer /api/health"
+            }
+            $list = Invoke-RestMethod "http://127.0.0.1:17499/api/vms"
+            if ($list.current -ne "testvm") { throw "selected VM did not become current after restart" }
+            $mode = Invoke-RestMethod "http://127.0.0.1:17499/api/settings/display-mode"
+            if ($mode.display_mode -ne "desktop") { throw "per-VM display mode not mirrored at startup" }
+            $cliMode = & (Join-Path $app "bin\lsm.exe") display-mode window | Out-String
+            if ($LASTEXITCODE -ne 0 -or $cliMode -notmatch '"display_mode":"window"') {
+              throw "lsm display-mode window after select failed"
+            }
+            $settings = Invoke-RestMethod "http://127.0.0.1:17499/api/vm/settings?name=testvm"
+            if (-not $settings.current -or $settings.display_mode -ne "window") {
+              throw "global display-mode toggle did not sync per-VM setting"
+            }
+            $select = Invoke-WebRequest "http://127.0.0.1:17499/api/vm/select?name=lsm-default" -Method Post -Body "{}" -SkipHttpErrorCheck -UseBasicParsing
+            if ($select.StatusCode -ne 409 -or (Get-Content $selectedFile -Raw).Trim() -ne "lsm-default") {
+              throw "select back to lsm-default did not persist + 409"
+            }
+            Write-Host "vm list/settings/select endpoints OK"
           } finally {
             if (-not $daemon.HasExited) { Stop-Process -Id $daemon.Id -Force -ErrorAction SilentlyContinue }
             Remove-Item Env:WSM_ROOT, Env:WSM_MANAGER_PORT -ErrorAction SilentlyContinue

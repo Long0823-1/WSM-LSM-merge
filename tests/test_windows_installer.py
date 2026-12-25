@@ -117,6 +117,7 @@ class WindowsNativeParityContract(unittest.TestCase):
         cls.agent_iso = read("scripts/agent-iso.ps1")
         cls.cli = read("src/lsm-runtime/src/lsm_cli.cpp")
         cls.daemon = read("src/lsm-runtime/src/lsmd.cpp")
+        cls.paths = read("src/lsm-core/include/lsm/paths.hpp")
         cls.ci = read(".github/workflows/ci.yml")
 
     def test_wsl2_is_optional_in_installer(self):
@@ -143,6 +144,19 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn("g_desktop_mode", self.daemon)
         self.assertIn('"display-mode"', self.cli)
         self.assertIn("display-mode", self.ci)
+
+    def test_vm_settings_endpoints(self):
+        for endpoint in ('"/api/vms"', '"/api/vm/select"', '"/api/vm/settings"'):
+            self.assertIn(endpoint, self.daemon)
+        self.assertIn("lsm-settings.conf", self.daemon)
+        self.assertIn("selected-vm", self.daemon)
+        self.assertIn("restart_required", self.daemon)
+        self.assertIn("selected-vm", self.paths)
+        self.assertIn("/api/vms", self.ci)
+        self.assertIn("/api/vm/settings", self.ci)
+        self.assertIn("/api/vm/select", self.ci)
+        self.assertIn("selected-vm", self.parity)
+        self.assertIn("selected-vm", self.docs)
 
     def test_parity_inventory_and_policy(self):
         self.assertIn("WindowMode audit", self.parity)
