@@ -127,13 +127,13 @@ vms, vm/select, vm/settings,
 settings/resources, settings/ui-scale, setup/begin+plan+progress+
 repair+storage (+click/frame/key/telemetry Windows setup driving),
 share, stream/dump+key+latency+status+windows, system(+storage),
-update, usb attach/detach/devices, vm/cmdline+compact+log+sleep+
-start+status+stop, windows, desktop/open.
+update, usb attach/detach/devices, vm/action+agent-iso+cmdline+compact+
+delete(+info)+export(+info/progress)+import(+inspect)+log+sleep+
+start+status+stop, disk/inspect+import+resize, windows, desktop/open.
 
 | Missing endpoint | Manager uses it | Queue |
 |---|---|---|
-| `/api/vm/export` (+info/progress), `/api/vm/import` (+inspect), `/api/vm/delete` (+info), `/api/vm/action`, `/api/vm/agent-iso`, `/api/vm/shared-folders` (+add/pick/remove), `/api/vm/sip` (+restore) | partly | 8–10 |
-| `/api/disk/inspect`, `/api/disk/import`, `/api/disk/resize` | no (CLI exists) | 8 |
+| `/api/vm/sip` (+restore) | partly | 9 |
 | `/api/settings/display-scale`, `/api/settings/display-backend` | no | 11 (backend 🐧) |
 | `/api/stream/input-test`, `/api/reims/*`, `/api/runtime/*`, `/api/setup/csr/restore` | no | 14 |
 | `/api/usb/grant-permission` | yes | 🐧 (Manager button hidden on Windows: `permission_needed:false`; endpoint answers explicit 409) |
@@ -224,8 +224,21 @@ Linux packaging scripts only.
    stages the agent ISO natively, `offline-repair` posts to the
    daemon. Limits: TCC state not read on Windows; Recovery TCC grant
    path not ported; real repair 🔬.
-8. `/api/vm/export|import|delete` (+info/progress), `/api/disk/*`,
-   `/api/vm/action`, `/api/vm/agent-iso`.
+8. ✅ `/api/vm/export` (+export-info/progress, background job),
+   `/api/vm/delete` (+delete-info, confirm_name + stop_if_running,
+   per-VM app library/shortcuts/config cleanup; deleting the current
+   VM persists the next VM and answers `restart_required` because the
+   daemon serves one VM per process), `/api/vm/action`
+   (start/stop/restart/desktop; current VM via RuntimeHost + display
+   mode, other VMs via reims-ctl; other-VM desktop/window show-hide
+   uses the global QEMU-window helper, no per-VM window matching yet), `/api/vm/agent-iso`
+   (build/mount/unmount/status via native `agent-iso.ps1`),
+   `/api/disk/inspect|import|resize` (import mounts the agent ISO
+   natively; fresh-install state marking stays item 13, so
+   `imported_state_recorded:false`). `/api/vm/import` (+inspect)
+   already landed in item 4. JSON shapes shared with Linux via
+   `lsm/vm_endpoints.hpp`, byte-pinned by tests; CI exports and
+   deletes a fake VM end to end. Real-VM action/export/delete 🔬.
 9. ✅ SIP apply/restore state layer + CLI (daemon endpoint remains); `/api/vm/sip` (+restore),
    `/api/setup/csr/restore`.
 10. ✅ Shared-folder daemon serving + guest mount sync;

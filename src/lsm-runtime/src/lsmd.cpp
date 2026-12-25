@@ -30,6 +30,7 @@
 #include "lsm/disk_import.hpp"
 #include "lsm/smbios.hpp"
 #include "lsm/vm_import.hpp"
+#include "lsm/vm_endpoints.hpp"
 #include "lsm/setup_options.hpp"
 #include "lsm/vm_install.hpp"
 #include <shobjidl.h>
@@ -2385,6 +2386,97 @@ int main() {
         }
     }).detach();
 
+    // ---- VM export/delete/action, agent-ISO, disk (queue item 8) ----
+    // Same endpoint contracts and JSON shapes as the Linux daemon
+    // (shared builders in lsm/vm_endpoints.hpp). Host-side work is
+    // Windows-native: agent-iso.ps1 via powershell.exe, no sh/WSL2.
+    // The daemon still serves one VM at a time: start/stop/restart/
+    // desktop for the current VM go through RuntimeHost/display mode
+    // (WindowMode standard), other VMs through reims-ctl, and their
+    // rootless windows are not driven from here.
+    struct ExportJob {
+        std::mutex mu;
+        lsm::runtime::VmExportJobState state;
+    };
+    ExportJob export_job;
+    std::thread export_thread;
+    auto http_status_text = [](int code) {
+        return code == 200 ? "OK" : code == 400 ? "Bad Request"
+               : code == 404 ? "Not Found" : code == 409 ? "Conflict"
+                             : "Internal Server Error";
+    };
+    auto wait_vm_stopped = [&](const std::string& name, int seconds) {
+        for (int i = 0; i < seconds * 2; ++i) {
+            if (!vm_running(name)) return true;
+            Sleep(500);
+        }
+        return !vm_running(name);
+    };
+    auto stop_vm_for_action = [&](const std::string& name,
+                                  std::string& error) {
+        // Current VM: graceful guest shutdown like /api/vm/stop.
+        // Other VM: reims-ctl stop, then force, like Linux delete.
+        if (name == current_vm) {
+            if (streamer.watching())
+                streamer.quick("sudo shutdown -h now", nullptr, 5000);
+            if (!runtime.shutdown(error)) {
+                if (error.empty()) error = "could not stop macOS";
+                return false;
+            }
+            return wait_vm_stopped(name, 100);
+        }
+        std::string out;
+        int rc = provisioner.reims("stop " + name, &out);
+        if (rc == 0 && wait_vm_stopped(name, 100)) return true;
+        provisioner.reims("stop " + name + " --force", &out);
+        if (wait_vm_stopped(name, 30)) return true;
+        error = rc != 0 ? out : "VM did not stop in time";
+        return false;
+    };
+    auto run_agent_iso_action = [&](const std::string& name,
+                                    const std::string& action,
+                                    std::string& output) {
+        char exe_buf[MAX_PATH]{};
+        GetModuleFileNameA(nullptr, exe_buf, MAX_PATH);
+        const std::filesystem::path exe_dir =
+            std::filesystem::path(exe_buf).parent_path();
+        const std::filesystem::path candidates[] = {
+            exe_dir / ".." / "scripts" / "agent-iso.ps1",
+            exe_dir / ".." / "share" / "lsm" / "agent-iso.ps1",
+            std::filesystem::path(lsm_root) / "share" / "lsm" / "agent-iso.ps1",
+            exe_dir / "agent-iso.ps1",
+        };
+        std::string script;
+        for (const auto& c : candidates) {
+            std::error_code ec;
+            if (std::filesystem::is_regular_file(c, ec)) {
+                script = std::filesystem::weakly_canonical(c, ec).string();
+                break;
+            }
+        }
+        if (script.empty()) {
+            output = "agent-iso.ps1 is not installed";
+            return 127;
+        }
+        return lsm::runtime::guest_session_run_capture(
+            {"powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+             "-File", script, action, "-Root", lsm_root, "-Vm", name},
+            output);
+    };
+    auto vm_names_sorted = [&]() {
+        std::vector<std::string> names;
+        std::error_code ec;
+        for (const auto& e : std::filesystem::directory_iterator(
+                 lsm_root + "\\runtime\\reims-ctl\\vms", ec)) {
+            std::error_code entry_ec;
+            if (!e.is_directory(entry_ec)) continue;
+            const std::string name = e.path().filename().string();
+            if (valid_vm_name(name)) names.push_back(name);
+        }
+        std::sort(names.begin(), names.end());
+        return names;
+    };
+
     std::mutex api_mutex;
     while (g_running.load()) {
         const auto tray_action = tray_request.exchange(-1);
@@ -3301,6 +3393,501 @@ int main() {
                     resp = http_response(409, "Conflict", "{\"ok\":false,\"error\":\"Could not start the macOS desktop: " +
                                          json_escape_str(start_err) + "\"}");
                 }
+            }
+        } else if (method == "POST" && path == "/api/vm/action") {
+            // Linux contract: action=start|stop|restart|desktop.
+            // Current VM goes through RuntimeHost + display mode so
+            // WindowMode (LSM standard) hiding/parking stays in
+            // charge; other VMs go through reims-ctl and only their
+            // QEMU window is shown/hidden, never rootless windows.
+            std::string name = query_get(query, "name");
+            if (name.empty()) name = current_vm;
+            const auto kv = parse_kv(extract_http_body(req));
+            const std::string action =
+                kv.count("action") ? kv.at("action") : "";
+            const bool restart_if_headless =
+                kv.count("restart_if_headless") &&
+                kv.at("restart_if_headless") == "true";
+            if (!valid_vm_name(name)) {
+                resp = http_response(400, "Bad Request",
+                                     err_json("invalid VM name"));
+            } else if (action != "start" && action != "stop" &&
+                       action != "restart" && action != "desktop") {
+                resp = http_response(400, "Bad Request", err_json(
+                    "action must be start, stop, restart, or desktop"));
+            } else if (!std::filesystem::is_directory(vm_dir_for(name))) {
+                resp = http_response(404, "Not Found",
+                                     err_json("VM not found: " + name));
+            } else {
+                const bool running = vm_running(name);
+                const bool current = name == current_vm;
+                std::string error;
+                auto ok_action = [&](const std::string& value) {
+                    return http_response(200, "OK",
+                        "{\"ok\":true,\"action\":\"" +
+                        json_escape_str(value) + "\"}");
+                };
+                auto fail_action = [&](int code, const std::string& why) {
+                    return http_response(code, http_status_text(code),
+                                         err_json(why));
+                };
+                if (action == "start" && running) {
+                    if (current && display_mode_setting() == "window")
+                        hide_runtime_windows_once();
+                    resp = ok_action("already_running");
+                } else if (action == "stop" && !running) {
+                    resp = ok_action("already_stopped");
+                } else if (action == "desktop" && current) {
+                    // Same semantics as POST /api/desktop/open.
+                    if (runtime.status().state ==
+                        lsm::runtime::RtState::NotInstalled) {
+                        resp = fail_action(409,
+                            "macOS is not installed yet. Finish setup "
+                            "before opening the desktop.");
+                    } else if (running) {
+                        apply_display_mode("desktop", true);
+                        save_vm_setting(name, "display_mode", "desktop");
+                        const bool raised = show_runtime_windows_once();
+                        resp = http_response(200, "OK",
+                            std::string("{\"ok\":true,\"display_mode\":"
+                                        "\"desktop\",\"action\":"
+                                        "\"already_open\",\"raised\":") +
+                            (raised ? "true" : "false") + "}");
+                    } else {
+                        ++foreground_requests;
+                        apply_display_mode("desktop", true);
+                        save_vm_setting(name, "display_mode", "desktop");
+                        uint64_t ms = 0;
+                        if (runtime.ensure_running(error, &ms)) {
+                            show_runtime_windows_once();
+                            resp = http_response(200, "OK",
+                                "{\"ok\":true,\"display_mode\":\"desktop\","
+                                "\"action\":\"started\"}");
+                        } else {
+                            resp = fail_action(409,
+                                "Could not start the macOS desktop: " +
+                                error);
+                        }
+                    }
+                } else if (action == "desktop" && running) {
+                    // Explicit desktop press for another VM: raise
+                    // only that VM's QEMU window.
+                    const bool raised = show_runtime_windows_once();
+                    resp = http_response(200, "OK",
+                        std::string("{\"ok\":true,\"action\":"
+                                    "\"already_open\",\"raised\":") +
+                        (raised ? "true" : "false") + "}");
+                } else if (action == "stop") {
+                    if (!stop_vm_for_action(name, error)) {
+                        resp = fail_action(409, error.empty()
+                            ? "could not stop macOS" : error);
+                    } else {
+                        if (current) compositor.clear_windows();
+                        resp = ok_action("stop");
+                    }
+                } else {
+                    // start / restart / desktop (stopped, other VM).
+                    bool stopped = true;
+                    if (action == "restart" && running) {
+                        stopped = stop_vm_for_action(name, error);
+                        if (!stopped)
+                            resp = fail_action(409,
+                                "VM did not stop in time; restart was "
+                                "not completed.");
+                    }
+                    if (stopped) {
+                        ++foreground_requests;
+                        bool started = false;
+                        if (current) {
+                            uint64_t ms = 0;
+                            started = runtime.ensure_running(error, &ms);
+                        } else {
+                            std::string out;
+                            const int rc = provisioner.reims(
+                                "start " + name, &out);
+                            started = rc == 0;
+                            if (!started)
+                                error = "VM " + action + " failed for " +
+                                        name + ": " + out;
+                        }
+                        if (!started) {
+                            resp = fail_action(409, error.empty()
+                                ? "VM " + action + " failed for " + name
+                                : error);
+                        } else {
+                            if (current) {
+                                compositor.clear_windows();
+                                if (display_mode_setting() == "window")
+                                    hide_runtime_windows_once();
+                                else
+                                    show_runtime_windows_once();
+                            } else if (action == "desktop") {
+                                show_runtime_windows_once();
+                            } else if (vm_display_mode(name) == "window") {
+                                hide_runtime_windows_once();
+                            }
+                            resp = ok_action(action);
+                        }
+                    }
+                }
+                (void)restart_if_headless;  // no headless state on Windows
+            }
+        } else if (method == "GET" && path == "/api/vm/export-info") {
+            std::string name = query_get(query, "name");
+            if (name.empty()) name = current_vm;
+            const std::string dest = query_get(query, "dest");
+            const bool include_runtime =
+                query_get(query, "include_runtime") != "0";
+            lsm::runtime::VmExportInfo info; std::string err;
+            if (!lsm::runtime::vm_export_inspect(lsm_root, name, dest,
+                                                 include_runtime, info,
+                                                 err)) {
+                resp = http_response(409, "Conflict", err_json(err));
+            } else {
+                resp = http_response(200, "OK",
+                    lsm::runtime::vm_export_info_json(
+                        info, info.running || vm_running(name)));
+            }
+        } else if (method == "POST" && path == "/api/vm/export") {
+            std::string name = query_get(query, "name");
+            if (name.empty()) name = current_vm;
+            const std::string body = extract_http_body(req);
+            const std::string dest = json_string_value(body, "dest");
+            const bool include_runtime =
+                json_bool_value(body, "include_runtime", true);
+            bool already = false;
+            { std::lock_guard<std::mutex> lk(export_job.mu);
+              already = export_job.state.running; }
+            lsm::runtime::VmExportInfo info; std::string err;
+            if (already) {
+                resp = http_response(409, "Conflict",
+                                     err_json("An export is already running."));
+            } else if (!lsm::runtime::vm_export_inspect(
+                           lsm_root, name, dest, include_runtime, info,
+                           err)) {
+                resp = http_response(409, "Conflict", err_json(err));
+            } else if (info.running || vm_running(name)) {
+                resp = http_response(409, "Conflict", err_json(
+                    "VM '" + name + "' is running; stop it before "
+                    "exporting so the disk copy is consistent."));
+            } else {
+                if (export_thread.joinable()) export_thread.join();
+                {
+                    std::lock_guard<std::mutex> lk(export_job.mu);
+                    auto& job = export_job.state;
+                    job.active = true; job.running = true;
+                    job.failed = false; job.ready = false;
+                    job.error.clear(); job.vm_name = name;
+                    job.dest_dir = info.dest_dir;
+                    job.title = "Exporting VM";
+                    job.detail = "Copying '" + name + "' to " +
+                                 info.dest_dir;
+                    job.started =
+                        static_cast<int64_t>(std::time(nullptr));
+                }
+                export_thread = std::thread(
+                    [&, name, dest, include_runtime] {
+                        lsm::runtime::VmExportOptions opt;
+                        opt.include_runtime = include_runtime;
+                        lsm::runtime::VmExportResult res;
+                        std::string copy_err;
+                        const bool ok = lsm::runtime::vm_export_copy(
+                            lsm_root, name, dest, opt,
+                            [&](const std::string& line) {
+                                std::lock_guard<std::mutex> lk(
+                                    export_job.mu);
+                                export_job.state.detail = line;
+                            }, res, copy_err);
+                        std::lock_guard<std::mutex> lk(export_job.mu);
+                        auto& job = export_job.state;
+                        job.running = false; job.ready = ok;
+                        job.failed = !ok;
+                        job.title = ok ? "Export complete"
+                                       : "Export failed";
+                        job.detail = ok
+                            ? "Exported to " + res.dest_dir +
+                              ". Import it later with WSM VM folder import."
+                            : copy_err;
+                        job.error = ok ? "" : copy_err;
+                        if (ok) job.dest_dir = res.dest_dir;
+                    });
+                resp = http_response(200, "OK",
+                    lsm::runtime::vm_export_started_json(info));
+            }
+        } else if (method == "GET" && path == "/api/vm/export/progress") {
+            lsm::runtime::VmExportJobState job;
+            { std::lock_guard<std::mutex> lk(export_job.mu);
+              job = export_job.state; }
+            resp = http_response(200, "OK",
+                lsm::runtime::vm_export_progress_json(
+                    job, static_cast<int64_t>(std::time(nullptr))));
+        } else if (method == "GET" && path == "/api/vm/delete-info") {
+            std::string name = query_get(query, "name");
+            if (name.empty()) name = current_vm;
+            lsm::runtime::VmDeleteInfo info; std::string err;
+            if (!lsm::runtime::vm_delete_inspect(lsm_root, name, info,
+                                                 err)) {
+                const int code =
+                    err.rfind("VM not found", 0) == 0 ? 404 : 409;
+                resp = http_response(code, http_status_text(code),
+                                     err_json(err));
+            } else {
+                resp = http_response(200, "OK",
+                    lsm::runtime::vm_delete_info_json(
+                        info, info.running || vm_running(name),
+                        name == current_vm));
+            }
+        } else if (method == "POST" && path == "/api/vm/delete") {
+            std::string name = query_get(query, "name");
+            if (name.empty()) name = current_vm;
+            const auto kv = parse_kv(extract_http_body(req));
+            const std::string confirm_name =
+                kv.count("confirm_name") ? kv.at("confirm_name") : "";
+            const bool stop_if_running =
+                kv.count("stop_if_running") &&
+                kv.at("stop_if_running") == "true";
+            if (!valid_vm_name(name)) {
+                resp = http_response(400, "Bad Request",
+                                     err_json("invalid VM name"));
+            } else if (confirm_name != name) {
+                resp = http_response(400, "Bad Request", err_json(
+                    "Deletion was not confirmed: type the VM name "
+                    "exactly ('" + name + "') to delete it."));
+            } else if (provisioner.busy()) {
+                resp = http_response(409, "Conflict", err_json(
+                    "Setup is in progress; wait for it to finish before "
+                    "deleting a VM."));
+            } else if ([&] {
+                           std::lock_guard<std::mutex> lk(import_job.mu);
+                           return import_job.running &&
+                                  import_job.vm_name == name;
+                       }()) {
+                resp = http_response(409, "Conflict", err_json(
+                    "VM '" + name + "' is being imported; wait for the "
+                    "import to finish before deleting it."));
+            } else {
+                lsm::runtime::VmDeleteInfo info; std::string err;
+                if (!lsm::runtime::vm_delete_inspect(lsm_root, name,
+                                                     info, err)) {
+                    const int code =
+                        err.rfind("VM not found", 0) == 0 ? 404 : 409;
+                    resp = http_response(code, http_status_text(code),
+                                         err_json(err));
+                } else if ((info.running || vm_running(name)) &&
+                           !stop_if_running) {
+                    resp = http_response(409, "Conflict",
+                        lsm::runtime::vm_delete_needs_stop_json(name));
+                } else {
+                    std::string stop_error;
+                    const bool stopped =
+                        !(info.running || vm_running(name)) ||
+                        stop_vm_for_action(name, stop_error);
+                    if (!stopped) {
+                        resp = http_response(409, "Conflict", err_json(
+                            stop_error.empty()
+                                ? "VM '" + name + "' did not stop in "
+                                  "time; it was not deleted."
+                                : "Could not stop VM '" + name +
+                                  "' before deletion: " + stop_error));
+                    } else if (!lsm::runtime::vm_delete(
+                                   lsm_root, name, confirm_name, info,
+                                   err)) {
+                        resp = http_response(409, "Conflict",
+                                             err_json(err));
+                    } else {
+                        const bool was_current = name == current_vm;
+                        // The deleted VM's app library, icons,
+                        // shortcuts and per-VM configs go with it;
+                        // other VMs are untouched (Linux parity).
+                        {
+                            std::error_code ec;
+                            lsm::runtime::AppRegistry reg(
+                                lsm::runtime::app_registry_path(lsm_root,
+                                                                name));
+                            reg.load();
+                            for (const auto& app : reg.list())
+                                lsm::runtime::remove_app_shortcuts(
+                                    app.name, app.id, name);
+                            if (was_current) {
+                                for (const auto& app : apps.list())
+                                    lsm::runtime::remove_app_shortcuts(
+                                        app.name, app.id, name);
+                            }
+                            std::filesystem::remove(
+                                lsm::runtime::app_registry_path(lsm_root,
+                                                                name), ec);
+                            std::filesystem::remove_all(
+                                lsm_root + "\\runtime\\config\\apps\\" +
+                                    name, ec);
+                            lsm::runtime::remove_guest_ssh_config(
+                                lsm_root, name);
+                            std::filesystem::remove(
+                                lsm::runtime::shared_folders_config_path(
+                                    lsm_root, name), ec);
+                            std::filesystem::remove(
+                                lsm_root +
+                                    "\\runtime\\config\\webdav-token-" +
+                                    name + ".txt", ec);
+                            if (name == shared_vm) {
+                                std::lock_guard<std::mutex> lock(
+                                    shared_mu);
+                                shared_applied_hash.clear();
+                            }
+                            if (lsm::runtime::legacy_app_registry_owner(
+                                    lsm_root) == name) {
+                                std::filesystem::remove(
+                                    lsm_root +
+                                        "\\runtime\\config\\apps.json",
+                                    ec);
+                                std::filesystem::remove(
+                                    lsm_root + "\\runtime\\config\\apps\\"
+                                               ".legacy-owner", ec);
+                            }
+                            if (was_current) apps.load();
+                        }
+                        shared_refresh();
+                        const std::vector<std::string> remaining =
+                            vm_names_sorted();
+                        std::string current = current_vm;
+                        bool restart_required = false;
+                        if (was_current) {
+                            compositor.clear_windows();
+                            current = remaining.empty()
+                                          ? "" : remaining.front();
+                            // The Windows daemon serves one VM per
+                            // process; the next VM becomes current
+                            // at the next daemon start (item 2).
+                            if (!current.empty())
+                                save_selected_vm(current);
+                            restart_required = true;
+                            if (remaining.empty()) {
+                                lsm::runtime::remove_generated_app_shortcuts();
+                                std::error_code ec;
+                                std::filesystem::remove(
+                                    lsm_root +
+                                        "\\runtime\\config\\apps.json",
+                                    ec);
+                                apps.load();
+                            }
+                        }
+                        std::string body =
+                            lsm::runtime::vm_delete_result_json(
+                                name, info.total_bytes, was_current,
+                                current, remaining, info.warnings);
+                        if (restart_required) {
+                            body.pop_back();
+                            body += ",\"restart_required\":true}";
+                        }
+                        resp = http_response(200, "OK", body);
+                    }
+                }
+            }
+        } else if (method == "POST" && path == "/api/vm/agent-iso") {
+            std::string name = query_get(query, "name");
+            if (name.empty()) name = current_vm;
+            const auto kv = parse_kv(extract_http_body(req));
+            const std::string action =
+                kv.count("action") ? kv.at("action") : "";
+            if (!valid_vm_name(name)) {
+                resp = http_response(400, "Bad Request",
+                                     err_json("invalid VM name"));
+            } else if (action != "build" && action != "mount" &&
+                       action != "unmount" && action != "status") {
+                resp = http_response(400, "Bad Request", err_json(
+                    "action must be build, mount, unmount, or status"));
+            } else {
+                std::string output;
+                const int rc =
+                    run_agent_iso_action(name, action, output);
+                if (rc != 0) {
+                    resp = http_response(409, "Conflict", err_json(
+                        "Agent ISO " + action + " failed for " + name +
+                        ": " + (output.empty()
+                                    ? "agent-iso.ps1 " + action +
+                                          " exited with code " +
+                                          std::to_string(rc)
+                                    : output)));
+                } else {
+                    resp = http_response(200, "OK",
+                        lsm::runtime::vm_agent_iso_result_json(
+                            action, output,
+                            {"ssh: lsm guest-agent install (Remote Login "
+                             "+ WSM_GUEST_SSH_TARGET)",
+                             "iso: double-click install.command on the "
+                             "LSM_AGENT volume (unverified on Windows)"}));
+                }
+            }
+        } else if (path == "/api/disk/inspect") {
+            lsm::runtime::DiskImageInfo info; std::string err;
+            if (!lsm::runtime::disk_inspect(query_get(query, "path"),
+                                            info, err)) {
+                resp = http_response(404, "Not Found", err_json(err));
+            } else {
+                resp = http_response(200, "OK",
+                                     lsm::runtime::disk_info_json(info));
+            }
+        } else if (method == "POST" && path == "/api/disk/import") {
+            const auto kv = parse_kv(extract_http_body(req));
+            auto get = [&](const char* key) {
+                auto it = kv.find(key);
+                return it == kv.end() ? std::string() : it->second;
+            };
+            const std::string dest = kv.count("dest")
+                ? get("dest")
+                : vm_dir_for(current_vm) + "\\imported";
+            const std::string name =
+                kv.count("name") ? get("name") : "imported";
+            auto mode = lsm::runtime::DiskImportMode::Auto;
+            if (get("mode") == "system")
+                mode = lsm::runtime::DiskImportMode::System;
+            else if (get("mode") == "data")
+                mode = lsm::runtime::DiskImportMode::Data;
+            else if (get("mode") == "wrap-gpt")
+                mode = lsm::runtime::DiskImportMode::WrapGpt;
+            lsm::runtime::DiskImportResult res; std::string err;
+            if (!lsm::runtime::disk_import(get("path"), dest, name, mode,
+                                           res, err)) {
+                resp = http_response(409, "Conflict", err_json(err));
+            } else {
+                // Automatic part: build (if stale) + mount the
+                // guest-agent ISO for the next VM start, natively.
+                // Installing inside macOS is not automatic. An ISO
+                // failure does not undo the import. The fresh-install
+                // state marking is Linux-only (item 13), so
+                // imported_state_recorded stays false here.
+                bool iso_attempted = false, iso_ok = false;
+                std::string iso_out;
+                if (res.mode_used != "data" && get("no_agent_iso") != "1") {
+                    iso_attempted = true;
+                    iso_ok = run_agent_iso_action(current_vm, "mount",
+                                                  iso_out) == 0;
+                }
+                resp = http_response(200, "OK",
+                    lsm::runtime::disk_import_result_json(
+                        res, false, iso_attempted, iso_ok, iso_out,
+                        "After booting the imported macOS: run 'lsm "
+                        "guest-agent install' over SSH (Remote Login + "
+                        "WSM_GUEST_SSH_TARGET), or double-click "
+                        "install.command on the LSM_AGENT volume. macOS "
+                        "does not auto-run the ISO."));
+            }
+        } else if (method == "POST" && path == "/api/disk/resize") {
+            const auto kv = parse_kv(extract_http_body(req));
+            auto get = [&](const char* key) {
+                auto it = kv.find(key);
+                return it == kv.end() ? std::string() : it->second;
+            };
+            const uint64_t gib =
+                std::strtoull(get("size_gib").c_str(), nullptr, 10);
+            std::string note, err;
+            if (!lsm::runtime::disk_resize(get("path"), gib * (1ull << 30),
+                                           get("allow_shrink") == "1",
+                                           note, err)) {
+                resp = http_response(409, "Conflict", err_json(err));
+            } else {
+                resp = http_response(200, "OK",
+                    "{\"ok\":true,\"note\":\"" +
+                    json_escape_str(note) + "\"}");
             }
         } else if (method == "GET" && path == "/api/vms") {
             resp = http_response(200, "OK", vm_list_json());

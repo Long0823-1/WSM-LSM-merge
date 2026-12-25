@@ -514,6 +514,68 @@ jobs:
               throw "guest permissions wrong: $($perms | ConvertTo-Json -Compress)"
             }
             Write-Host "guest permissions OK"
+            # VM export/delete/action, agent-iso, disk (queue item 8)
+            # against the imported fake VM; no VM is booted.
+            $diskInfo = Invoke-RestMethod ("http://127.0.0.1:17499/api/disk/inspect?path=" +
+              [uri]::EscapeDataString((Join-Path $destVm "disk.qcow2")))
+            if ($diskInfo.format -ne "qcow2") {
+              throw "disk/inspect wrong: $($diskInfo | ConvertTo-Json -Compress)"
+            }
+            $badAction = Invoke-WebRequest "http://127.0.0.1:17499/api/vm/action?name=importedvm" `
+              -Method Post -Body "action=bogus`n" -SkipHttpErrorCheck -UseBasicParsing
+            if ($badAction.StatusCode -ne 400) {
+              throw "vm/action bogus gave $($badAction.StatusCode), expected 400"
+            }
+            $stopAction = Invoke-RestMethod "http://127.0.0.1:17499/api/vm/action?name=importedvm" `
+              -Method Post -Body "action=stop`n"
+            if (-not $stopAction.ok -or $stopAction.action -ne "already_stopped") {
+              throw "vm/action stop wrong: $($stopAction | ConvertTo-Json -Compress)"
+            }
+            $isoStatus = Invoke-RestMethod "http://127.0.0.1:17499/api/vm/agent-iso?name=testvm" `
+              -Method Post -Body "action=status`n"
+            if (-not $isoStatus.ok -or $isoStatus.action -ne "status" -or
+                $isoStatus.output -notmatch "state:") {
+              throw "vm/agent-iso status wrong: $($isoStatus | ConvertTo-Json -Compress)"
+            }
+            $exportDest = Join-Path $env:RUNNER_TEMP "wsm-export-dest"
+            New-Item -ItemType Directory -Force -Path $exportDest | Out-Null
+            $exportInfo = Invoke-RestMethod ("http://127.0.0.1:17499/api/vm/export-info?name=importedvm&dest=" +
+              [uri]::EscapeDataString($exportDest) + "&include_runtime=0")
+            if (-not $exportInfo.ok -or $exportInfo.running -or
+                $exportInfo.dest_dir -notmatch "importedvm\.lsm-vm$") {
+              throw "vm/export-info wrong: $($exportInfo | ConvertTo-Json -Compress)"
+            }
+            $export = Invoke-RestMethod "http://127.0.0.1:17499/api/vm/export?name=importedvm" `
+              -Method Post -ContentType "application/json" `
+              -Body (@{ dest = $exportDest; include_runtime = $false } | ConvertTo-Json)
+            if (-not $export.ok) { throw "vm/export not accepted" }
+            $exportProgress = $null
+            for ($i = 0; $i -lt 60; $i++) {
+              $exportProgress = Invoke-RestMethod "http://127.0.0.1:17499/api/vm/export/progress"
+              if (-not $exportProgress.running) { break }
+              Start-Sleep -Seconds 1
+            }
+            if (-not $exportProgress.ready -or
+                -not (Test-Path (Join-Path $exportProgress.dest_dir "runtime\reims-ctl\vms\importedvm\disk.qcow2"))) {
+              throw "vm/export did not finish ready: $($exportProgress | ConvertTo-Json -Compress)"
+            }
+            $deleteInfo = Invoke-RestMethod "http://127.0.0.1:17499/api/vm/delete-info?name=importedvm"
+            if (-not $deleteInfo.ok -or $deleteInfo.running -or $deleteInfo.current) {
+              throw "vm/delete-info wrong: $($deleteInfo | ConvertTo-Json -Compress)"
+            }
+            $badDelete = Invoke-WebRequest "http://127.0.0.1:17499/api/vm/delete?name=importedvm" `
+              -Method Post -Body "confirm_name=wrong`nstop_if_running=false`n" `
+              -SkipHttpErrorCheck -UseBasicParsing
+            if ($badDelete.StatusCode -ne 400 -or -not (Test-Path $destVm)) {
+              throw "vm/delete with wrong confirm should 400 and keep the VM"
+            }
+            $deleted = Invoke-RestMethod "http://127.0.0.1:17499/api/vm/delete?name=importedvm" `
+              -Method Post -Body "confirm_name=importedvm`nstop_if_running=false`n"
+            if (-not $deleted.ok -or $deleted.deleted -ne "importedvm" -or
+                (Test-Path $destVm) -or $deleted.remaining -notcontains "testvm") {
+              throw "vm/delete wrong: $($deleted | ConvertTo-Json -Compress)"
+            }
+            Write-Host "vm export/delete/action/agent-iso/disk endpoints OK"
           } finally {
             if (-not $daemon.HasExited) { Stop-Process -Id $daemon.Id -Force -ErrorAction SilentlyContinue }
             Remove-Item Env:WSM_ROOT, Env:WSM_MANAGER_PORT -ErrorAction SilentlyContinue
