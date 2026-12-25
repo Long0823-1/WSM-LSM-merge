@@ -6,6 +6,7 @@
 #include "lsm/vm_health.hpp"
 #include "lsm/ssh_port.hpp"
 #include "lsm/setup_options.hpp"
+#include "lsm/runtime_ready.hpp"
 
 #include <windows.h>
 #include <psapi.h>
@@ -236,7 +237,7 @@ void RuntimeHost::apply_profile() {
     }
     // Always, once installed: no window for macOS's screen (setup leaves it on; it showed the
     // Apple logo and progress bar at every boot).
-    if (std::filesystem::exists(root_ + "\\runtime\\config\\runtime-ready.json") &&
+    if (lsm::core::runtime_ready(root_) &&
         all.find("REIMS_VGPU_WINDOW = \"0\"") == std::string::npos)
         reims("set " + vm_ + " --env REIMS_VGPU_WINDOW=0");
     // LSM's QEMU options, checked against vm.toml itself (setup replaces the extra args, so a
@@ -257,7 +258,7 @@ void RuntimeHost::apply_profile() {
         std::ofstream(mark, std::ios::trunc) << v << "\n";
     }
     // Only once macOS is installed (setup ejects the installer first, as reims-ctl requires).
-    if (v == "1" && std::filesystem::exists(root_ + "\\runtime\\config\\runtime-ready.json") &&
+    if (v == "1" && lsm::core::runtime_ready(root_) &&
         reims("set " + vm_ + " --disk-controller virtio") == 0)
         std::ofstream(mark, std::ios::trunc) << "2-trial\n";
 }

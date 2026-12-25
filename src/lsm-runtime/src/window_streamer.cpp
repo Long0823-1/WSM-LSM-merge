@@ -9,6 +9,7 @@
 #include "lsm/input_batches.hpp"
 #include "lsm/window_focus.hpp"
 #include "lsm/ssh_port.hpp"
+#include "lsm/runtime_ready.hpp"
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -659,7 +660,7 @@ void WindowStreamer::watch_loop() {
         // and used to trigger lsmd's idle auto-pause right in the middle of 96% setup.
         std::error_code ec;
         if (std::filesystem::exists(root_ + "\\runtime\\config\\setup-running", ec) ||
-            !std::filesystem::exists(root_ + "\\runtime\\config\\runtime-ready.json", ec)) {
+            !lsm::core::runtime_ready(root_)) {
             Sleep(2000);
             continue;
         }
