@@ -12,11 +12,15 @@ Linux machine.
 - The Windows native targets build in CI on `windows-latest`
   (MSVC x64): `lsm.exe`, `lsmd.exe`, `LsmManager.exe` (WebView2),
   `lsmlaunch.exe`, plus the Windows unit tests via `ctest`.
-- **Not yet verified on real Windows hardware.** No Windows machine
-  was reachable when this port was revived, so WHPX boot, the
-  WebView2 Manager GUI, rootless window streaming, and end-to-end
+- **Not yet verified end-to-end on real Windows hardware.** WHPX boot,
+  the WebView2 Manager GUI, rootless window streaming, and end-to-end
   macOS install on Windows are all **unverified**. CI success means
-  "compiles and unit tests pass", nothing more.
+  "compiles and unit tests pass", nothing more. One measured exception
+  (2026-12-25, dynabook G83/FP, Windows 11): the WSL2 agent-iso path —
+  `wslpath` conversion plus `WSLENV` forwarding of the root/VM name —
+  ran `agent-iso.sh status` successfully inside WSL2 Ubuntu. That
+  machine has no Visual Studio, so no local native build was done
+  there; `build`/`mount` of the ISO remain unverified.
 - No Windows installer, winget package, or release exists yet, and
   none is produced by CI.
 
