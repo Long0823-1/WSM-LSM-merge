@@ -248,14 +248,23 @@ jobs:
               "cpus = 4", "memory_mib = 5120", "", "[display]",
               'resolution = "1920x1080"', 'refresh_rate = "120"')
           }
-          # Fake registered app for /api/apps/shortcut.
+          # Fake registered apps for per-VM app libraries (item 19):
+          # the legacy single apps.json belongs to the initially
+          # current lsm-default; testvm has its own library file.
           $appsConfig = Join-Path $env:WSM_ROOT "runtime\config"
-          New-Item -ItemType Directory -Force -Path $appsConfig | Out-Null
+          New-Item -ItemType Directory -Force -Path (Join-Path $appsConfig "apps") | Out-Null
           Set-Content -Path (Join-Path $appsConfig "apps.json") -Value @(
             '[', '  {',
             '    "id": "com.example.WsmFakeApp",',
             '    "name": "WSM Fake App",',
             '    "bundle_path": "/Applications/WSM Fake App.app",',
+            '    "source": "guest"',
+            '  }', ']')
+          Set-Content -Path (Join-Path $appsConfig "apps\testvm.json") -Value @(
+            '[', '  {',
+            '    "id": "com.example.WsmTestVmApp",',
+            '    "name": "WSM TestVM App",',
+            '    "bundle_path": "/Applications/WSM TestVM App.app",',
             '    "source": "guest"',
             '  }', ']')
           function Wait-DaemonHealth($proc) {
@@ -376,19 +385,56 @@ jobs:
             if ($select.StatusCode -ne 409 -or (Get-Content $selectedFile -Raw).Trim() -ne "lsm-default") {
               throw "select back to lsm-default did not persist + 409"
             }
+            # Per-VM app libraries (queue item 19): current VM is
+            # testvm here; the legacy apps.json migrated to
+            # lsm-default (the initially current VM) and is not
+            # inherited by testvm.
+            $legacyOwner = Get-Content (Join-Path $appsConfig "apps\.legacy-owner") -Raw
+            if ($legacyOwner.Trim() -ne "lsm-default") { throw "legacy owner is $legacyOwner" }
+            $defaultApps = Invoke-RestMethod "http://127.0.0.1:17499/api/apps?vm=lsm-default"
+            if ($defaultApps.Count -ne 1 -or $defaultApps[0].id -ne "com.example.WsmFakeApp") {
+              throw "lsm-default library wrong: $($defaultApps | ConvertTo-Json -Compress)"
+            }
+            $testApps = Invoke-RestMethod "http://127.0.0.1:17499/api/apps?vm=testvm"
+            if ($testApps.Count -ne 1 -or $testApps[0].id -ne "com.example.WsmTestVmApp") {
+              throw "testvm library wrong: $($testApps | ConvertTo-Json -Compress)"
+            }
+            $defaultStatus = Invoke-RestMethod "http://127.0.0.1:17499/api/apps/status?vm=lsm-default"
+            if (-not $defaultStatus.ok -or $defaultStatus.current -or $defaultStatus.count -ne 1) {
+              throw "lsm-default apps status wrong: $($defaultStatus | ConvertTo-Json -Compress)"
+            }
             # App shortcut (queue item 3): current VM is testvm here.
             $shortcut = Invoke-RestMethod "http://127.0.0.1:17499/api/apps/shortcut?vm=testvm" `
-              -Method Post -Body "com.example.WsmFakeApp"
+              -Method Post -Body "com.example.WsmTestVmApp"
             if (-not $shortcut.ok -or $shortcut.vm_name -ne "testvm" -or
                 -not (Test-Path $shortcut.path)) {
               throw "apps/shortcut failed: $($shortcut | ConvertTo-Json -Compress)"
             }
-            $desktopLnk = Join-Path ([Environment]::GetFolderPath("Desktop")) "WSM Fake App.lnk"
+            $desktopLnk = Join-Path ([Environment]::GetFolderPath("Desktop")) "WSM TestVM App.lnk"
             if (-not (Test-Path $desktopLnk)) { throw "desktop shortcut not created: $desktopLnk" }
             Remove-Item $shortcut.path, $desktopLnk -Force -ErrorAction SilentlyContinue
+            # Shortcut/launch for another VM stay refused (launcher
+            # and streamer serve the current VM), never silently
+            # acting on the current VM's library.
             $otherVm = Invoke-WebRequest "http://127.0.0.1:17499/api/apps/shortcut?vm=lsm-default" `
               -Method Post -Body "com.example.WsmFakeApp" -SkipHttpErrorCheck -UseBasicParsing
             if ($otherVm.StatusCode -ne 409) { throw "shortcut for other VM gave $($otherVm.StatusCode), expected 409" }
+            $otherLaunch = Invoke-WebRequest "http://127.0.0.1:17499/api/apps/launch?vm=lsm-default" `
+              -Method Post -Body "com.example.WsmFakeApp" -SkipHttpErrorCheck -UseBasicParsing
+            if ($otherLaunch.StatusCode -ne 409 -or $otherLaunch.Content -notmatch "restart_required") {
+              throw "launch for other VM should 409 restart_required: $($otherLaunch.Content)"
+            }
+            # Removing from another VM touches only its library.
+            $removed = Invoke-RestMethod "http://127.0.0.1:17499/api/apps/remove?vm=lsm-default" `
+              -Method Post -Body "com.example.WsmFakeApp"
+            if (-not $removed.ok -or $removed.vm_name -ne "lsm-default") {
+              throw "remove from lsm-default failed: $($removed | ConvertTo-Json -Compress)"
+            }
+            $defaultApps = Invoke-RestMethod "http://127.0.0.1:17499/api/apps?vm=lsm-default"
+            if (@($defaultApps).Count -ne 0) { throw "lsm-default library not emptied by remove" }
+            $testApps = Invoke-RestMethod "http://127.0.0.1:17499/api/apps?vm=testvm"
+            if ($testApps.Count -ne 1) { throw "testvm library changed by lsm-default remove" }
+            Write-Host "per-VM app libraries OK"
             $noApp = Invoke-WebRequest "http://127.0.0.1:17499/api/apps/shortcut?vm=testvm" `
               -Method Post -Body "com.example.NoSuchApp" -SkipHttpErrorCheck -UseBasicParsing
             if ($noApp.StatusCode -ne 404) { throw "shortcut for unknown app gave $($noApp.StatusCode), expected 404" }
