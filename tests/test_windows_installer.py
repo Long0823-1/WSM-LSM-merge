@@ -190,6 +190,20 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn("/api/apps/shortcut", self.ci)
         self.assertIn("grant-permission", self.ci)
 
+    def test_usb_device_names_from_pnp(self):
+        # Parity item 29: Windows reports the PnP friendly name /
+        # manufacturer like Linux reports the sysfs strings, read
+        # through SetupAPI without opening the device.
+        passthrough = read("src/lsm-runtime/include/lsm/usb_passthrough.hpp")
+        self.assertIn("SetupDiGetClassDevsW", passthrough)
+        self.assertIn("SPDRP_FRIENDLYNAME", passthrough)
+        self.assertIn("SPDRP_MFG", passthrough)
+        self.assertIn("usb_choose_device_name", passthrough)
+        self.assertIn("setupapi", read("src/lsm-runtime/CMakeLists.txt"))
+        self.assertIn("json_escape_str(d.name)", self.daemon)
+        self.assertIn("usb_selection_label", self.daemon)
+        self.assertIn("usb_device_name.hpp", self.parity)
+
     def test_setup_import_and_storage_validate(self):
         for needle in ('"/api/setup/storage/validate"',
                        '"/api/setup/import/inspect"',

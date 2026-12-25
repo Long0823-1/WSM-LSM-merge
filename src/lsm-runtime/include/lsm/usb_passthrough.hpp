@@ -1,9 +1,13 @@
 #pragma once
 #include <windows.h>
+#include <setupapi.h>
 #include <cstdint>
+#include <cwchar>
+#include <utility>
 #include <string>
 #include <vector>
 #include "lsm/usb_device_class.hpp"
+#include "lsm/usb_device_name.hpp"
 
 namespace lsm::runtime {
 // One host USB device offered for passthrough. Like the Linux
@@ -16,7 +20,87 @@ namespace lsm::runtime {
 struct UsbWindowsDevice {
     unsigned bus, address, product, vendor;
     std::string kind;  // same strings as the Linux daemon
+    // PnP friendly name / manufacturer (parity item 29), empty when
+    // Windows only has a generic class description for the device.
+    std::string name, manufacturer;
 };
+
+namespace usb_windows_detail {
+
+inline std::string wide_to_utf8(const std::wstring& wide) {
+    if (wide.empty()) return {};
+    const int size = WideCharToMultiByte(CP_UTF8, 0, wide.data(),
+                                         static_cast<int>(wide.size()),
+                                         nullptr, 0, nullptr, nullptr);
+    if (size <= 0) return {};
+    std::string out(static_cast<size_t>(size), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, wide.data(),
+                        static_cast<int>(wide.size()), out.data(), size,
+                        nullptr, nullptr);
+    return out;
+}
+
+inline std::wstring device_property(HDEVINFO set, SP_DEVINFO_DATA& data,
+                                    DWORD property) {
+    DWORD type = 0, bytes = 0;
+    SetupDiGetDeviceRegistryPropertyW(set, &data, property, &type, nullptr, 0,
+                                      &bytes);
+    if (!bytes) return {};
+    std::vector<wchar_t> buffer(bytes / sizeof(wchar_t) + 1, L'\0');
+    if (!SetupDiGetDeviceRegistryPropertyW(
+            set, &data, property, &type,
+            reinterpret_cast<PBYTE>(buffer.data()), bytes, nullptr))
+        return {};
+    return std::wstring(buffer.data());
+}
+
+// Present USB device nodes with their PnP names. This only reads PnP
+// properties: no device is opened, rebound, or given a driver, so
+// listing stays side-effect free like the libusb enumeration below.
+inline std::vector<UsbNameCandidate> pnp_name_candidates() {
+    std::vector<UsbNameCandidate> out;
+    HDEVINFO set = SetupDiGetClassDevsW(nullptr, L"USB", nullptr,
+                                        DIGCF_PRESENT | DIGCF_ALLCLASSES);
+    if (set == INVALID_HANDLE_VALUE) return out;
+    for (DWORD index = 0;; ++index) {
+        SP_DEVINFO_DATA data{};
+        data.cbSize = sizeof(data);
+        if (!SetupDiEnumDeviceInfo(set, index, &data)) break;
+        // SPDRP_HARDWAREID is a REG_MULTI_SZ; the first id that carries
+        // a VID/PID pair identifies the node.
+        DWORD type = 0, bytes = 0;
+        SetupDiGetDeviceRegistryPropertyW(set, &data, SPDRP_HARDWAREID,
+                                          &type, nullptr, 0, &bytes);
+        if (!bytes) continue;
+        std::vector<wchar_t> ids(bytes / sizeof(wchar_t) + 1, L'\0');
+        if (!SetupDiGetDeviceRegistryPropertyW(
+                set, &data, SPDRP_HARDWAREID, &type,
+                reinterpret_cast<PBYTE>(ids.data()), bytes, nullptr))
+            continue;
+        UsbNameCandidate candidate;
+        bool identified = false;
+        for (const wchar_t* id = ids.data(); *id; id += wcslen(id) + 1) {
+            if (usb_parse_hardware_id(wide_to_utf8(id), candidate.vendor,
+                                      candidate.product,
+                                      candidate.interface_number)) {
+                identified = true;
+                break;
+            }
+        }
+        if (!identified) continue;
+        candidate.friendly_name =
+            wide_to_utf8(device_property(set, data, SPDRP_FRIENDLYNAME));
+        candidate.description =
+            wide_to_utf8(device_property(set, data, SPDRP_DEVICEDESC));
+        candidate.manufacturer =
+            wide_to_utf8(device_property(set, data, SPDRP_MFG));
+        out.push_back(std::move(candidate));
+    }
+    SetupDiDestroyDeviceInfoList(set);
+    return out;
+}
+
+} // namespace usb_windows_detail
 
 // Enumerate host USB devices using the same libusb shipped with QEMU.
 // Listing does not open or rebind a device: the device descriptor and
@@ -90,14 +174,32 @@ inline bool enumerate_usb_windows(const std::string& root,
                 free_config(cfg);
             }
             if (!usb_device_offered(d.vendor, d.cls, interfaces)) continue;
-            result.push_back({bus(devices[i]), address(devices[i]), d.product, d.vendor,
-                              usb_kind_from_classes(d.vendor, d.cls, d.sub, d.protocol,
-                                                    interfaces)});
+            UsbWindowsDevice device;
+            device.bus = bus(devices[i]);
+            device.address = address(devices[i]);
+            device.product = d.product;
+            device.vendor = d.vendor;
+            device.kind = usb_kind_from_classes(d.vendor, d.cls, d.sub,
+                                                d.protocol, interfaces);
+            result.push_back(std::move(device));
         }
         if (devices) free_list(devices, 1);
         exit(context);
     }
     FreeLibrary(lib);
+    if (ok && !result.empty()) {
+        // Attach the PnP name/manufacturer each device is known by on
+        // Windows (the Linux daemon reports the sysfs strings). A
+        // device Windows only describes generically keeps empty
+        // fields and the Manager/CLI fall back to the kind label.
+        const auto candidates = usb_windows_detail::pnp_name_candidates();
+        for (auto& device : result) {
+            const UsbDeviceName name = usb_choose_device_name(
+                candidates, device.vendor, device.product);
+            device.name = name.name;
+            device.manufacturer = name.manufacturer;
+        }
+    }
     return ok;
 }
 }
