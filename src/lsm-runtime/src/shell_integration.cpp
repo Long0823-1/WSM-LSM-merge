@@ -1,4 +1,5 @@
 #include "lsm/shell_integration.hpp"
+#include "lsm/shortcut_naming.hpp"
 
 #include <windows.h>
 #include <shlobj.h>
@@ -128,14 +129,6 @@ std::wstring launcher_exe_path() {
     return (std::filesystem::path(buf).parent_path() / L"lsmlaunch.exe").wstring();
 }
 
-// Windows forbids these in file names; a Mac app name can contain them (e.g. "Foo: Bar").
-std::wstring safe_file_name(const std::string& name) {
-    std::wstring w = utf8_to_wide(name);
-    for (auto& c : w) if (wcschr(L"<>:\"/\\|?*", c) || c < 32) c = L' ';
-    while (!w.empty() && (w.back() == L' ' || w.back() == L'.')) w.pop_back();
-    return w.empty() ? L"Mac app" : w;
-}
-
 std::filesystem::path known_folder(REFKNOWNFOLDERID id) {
     PWSTR p = nullptr;
     std::filesystem::path out;
@@ -145,20 +138,20 @@ std::filesystem::path known_folder(REFKNOWNFOLDERID id) {
 }
 
 bool write_link(const std::filesystem::path& lnk, const std::string& app_name, const std::string& bundle_id,
-                const std::string& ico_path) {
+                const std::string& ico_path, const std::string& vm_name = "") {
     Microsoft::WRL::ComPtr<IShellLinkW> link;
     if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link)))) return false;
     std::wstring exe = launcher_exe_path();
     link->SetPath(exe.c_str());
     link->SetWorkingDirectory(std::filesystem::path(exe).parent_path().wstring().c_str());
-    link->SetArguments(utf8_to_wide("\"" + bundle_id + "\"").c_str());
+    link->SetArguments(utf8_to_wide(shortcut_launcher_args(bundle_id, vm_name)).c_str());
     link->SetDescription(utf8_to_wide(app_name).c_str());
     if (!ico_path.empty() && std::filesystem::exists(ico_path)) link->SetIconLocation(utf8_to_wide(ico_path).c_str(), 0);
     // Each Mac app gets its own taskbar identity, so it groups and pins as itself, not as LSM.
     Microsoft::WRL::ComPtr<IPropertyStore> props;
     if (SUCCEEDED(link.As(&props))) {
         PROPVARIANT pv;
-        std::wstring aumid = utf8_to_wide("LSM.App." + bundle_id);
+        std::wstring aumid = utf8_to_wide(shortcut_aumid(bundle_id, vm_name));
         if (SUCCEEDED(InitPropVariantFromString(aumid.c_str(), &pv))) {
             props->SetValue(PKEY_AppUserModel_ID, pv);
             PropVariantClear(&pv);
@@ -170,7 +163,8 @@ bool write_link(const std::filesystem::path& lnk, const std::string& app_name, c
 }
 
 // Never overwrite or remove a Windows shortcut belonging to another application.
-bool is_our_link(const std::filesystem::path& lnk, const std::string& bundle_id) {
+bool is_our_link(const std::filesystem::path& lnk, const std::string& bundle_id,
+                 const std::string& vm_name = "") {
     Microsoft::WRL::ComPtr<IShellLinkW> link;
     if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link)))) return false;
     Microsoft::WRL::ComPtr<IPersistFile> persist;
@@ -178,21 +172,20 @@ bool is_our_link(const std::filesystem::path& lnk, const std::string& bundle_id)
     wchar_t target[32768]{}, args[4096]{};
     if (FAILED(link->GetPath(target, static_cast<int>(std::size(target)), nullptr, SLGP_RAWPATH)) ||
         FAILED(link->GetArguments(args, static_cast<int>(std::size(args))))) return false;
-    const std::wstring expected_args = L"\"" + utf8_to_wide(bundle_id) + L"\"";
+    const std::wstring expected_args = utf8_to_wide(shortcut_launcher_args(bundle_id, vm_name));
     return _wcsicmp(target, launcher_exe_path().c_str()) == 0 && args == expected_args;
 }
 
-bool link_available(const std::filesystem::path& lnk, const std::string& bundle_id) {
+bool link_available(const std::filesystem::path& lnk, const std::string& bundle_id,
+                    const std::string& vm_name = "") {
     std::error_code ec;
     const bool exists = std::filesystem::exists(lnk, ec);
-    return !ec && (!exists || is_our_link(lnk, bundle_id));
+    return !ec && (!exists || is_our_link(lnk, bundle_id, vm_name));
 }
 
-std::wstring shortcut_name(const std::string& app_name, unsigned int variant) {
-    std::wstring name = safe_file_name(app_name);
-    if (variant == 1) name += L" (macOS)";
-    else if (variant > 1) name += L" (macOS " + std::to_wstring(variant) + L")";
-    return name + L".lnk";
+std::wstring shortcut_name(const std::string& app_name, unsigned int variant,
+                           const std::string& vm_name = "") {
+    return utf8_to_wide(shortcut_file_name(app_name, vm_name, variant));
 }
 
 template <typename F> void on_sta(F&& f) {
@@ -211,16 +204,17 @@ template <typename F> void on_sta(F&& f) {
 // person's actual Desktop or Start menu.
 bool create_app_shortcuts_in(const std::string& app_name, const std::string& bundle_id,
                              const std::string& ico_path, const std::filesystem::path& programs,
-                             const std::filesystem::path& desktop, std::string& out_lnk_path) {
+                             const std::filesystem::path& desktop, std::string& out_lnk_path,
+                             const std::string& vm_name = "") {
     bool ok = false;
     on_sta([&] {
         if (programs.empty() || desktop.empty()) return;
         for (unsigned int variant = 0; variant < 100; ++variant) {
-            const auto file = shortcut_name(app_name, variant);
+            const auto file = shortcut_name(app_name, variant, vm_name);
             const auto start = programs / file, desk = desktop / file;
-            if (!link_available(start, bundle_id) || !link_available(desk, bundle_id)) continue;
-            const bool start_ok = write_link(start, app_name, bundle_id, ico_path);
-            const bool desk_ok = write_link(desk, app_name, bundle_id, ico_path);
+            if (!link_available(start, bundle_id, vm_name) || !link_available(desk, bundle_id, vm_name)) continue;
+            const bool start_ok = write_link(start, app_name, bundle_id, ico_path, vm_name);
+            const bool desk_ok = write_link(desk, app_name, bundle_id, ico_path, vm_name);
             ok = start_ok && desk_ok;
             if (start_ok) out_lnk_path = wide_to_utf8(start.wstring());
             break;
@@ -232,11 +226,12 @@ bool create_app_shortcuts_in(const std::string& app_name, const std::string& bun
 bool create_app_start_menu_shortcut(const std::string& app_name,
                                     const std::string& bundle_id,
                                     const std::string& ico_path,
-                                    std::string& out_lnk_path) {
+                                    std::string& out_lnk_path,
+                                    const std::string& vm_name) {
     // Installed Mac apps appear exactly like Windows apps: their own entry at the top level of the
     // Start menu and an icon on the Desktop, both with the app's real icon.
     const auto programs = known_folder(FOLDERID_Programs), desktop = known_folder(FOLDERID_Desktop);
-    bool ok = create_app_shortcuts_in(app_name, bundle_id, ico_path, programs, desktop, out_lnk_path);
+    bool ok = create_app_shortcuts_in(app_name, bundle_id, ico_path, programs, desktop, out_lnk_path, vm_name);
     SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
     return ok;
 }
@@ -245,21 +240,32 @@ bool create_app_desktop_shortcut(const std::string& app_name,
                                  const std::string& bundle_id,
                                  const std::string& icon_path,
                                  std::string& out_path,
-                                 const std::string& /*vm_name*/) {
-    // Per-VM shortcut naming (Linux) is not ported yet; Windows
-    // shortcuts are per-app regardless of VM.
-    return create_app_start_menu_shortcut(app_name, bundle_id, icon_path, out_path);
+                                 const std::string& vm_name) {
+    // Per-VM naming like Linux: "App (VM).lnk" launching through
+    // lsmlaunch --vm, so the same app in two VMs keeps two
+    // shortcuts and neither silently launches the other VM's app.
+    // Empty VM name keeps the legacy per-app shortcut.
+    const auto programs = known_folder(FOLDERID_Programs), desktop = known_folder(FOLDERID_Desktop);
+    bool ok = create_app_shortcuts_in(app_name, bundle_id, icon_path, programs, desktop, out_path, vm_name);
+    SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+    return ok;
 }
 void remove_app_shortcuts(const std::string& app_name, const std::string& bundle_id,
-                          const std::string& /*vm_name*/) {
+                          const std::string& vm_name, bool remove_legacy) {
     on_sta([&] {
         const auto programs = known_folder(FOLDERID_Programs), desktop = known_folder(FOLDERID_Desktop);
         if (programs.empty() || desktop.empty()) return;
+        // This VM's files, plus the pre-per-VM legacy files when the
+        // caller says no other VM still lists the app.
+        std::vector<std::string> scopes;
+        if (!vm_name.empty()) scopes.push_back(vm_name);
+        if (vm_name.empty() || remove_legacy) scopes.push_back("");
+        for (const auto& scope : scopes)
         for (unsigned int variant = 0; variant < 100; ++variant) {
-            const auto file = shortcut_name(app_name, variant);
+            const auto file = shortcut_name(app_name, variant, scope);
             for (const auto& p : {programs / file, desktop / file, programs / L"LSM Apps" / file}) {
                 std::error_code ec;
-                if (std::filesystem::exists(p, ec) && !ec && is_our_link(p, bundle_id)) std::filesystem::remove(p, ec);
+                if (std::filesystem::exists(p, ec) && !ec && is_our_link(p, bundle_id, scope)) std::filesystem::remove(p, ec);
             }
         }
     });

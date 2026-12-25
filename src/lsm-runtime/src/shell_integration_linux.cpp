@@ -142,12 +142,12 @@ bool convert_icns_to_ico(const std::string& icns_path,const std::string& out_pat
  }
  out.write(reinterpret_cast<const char*>(best.data()),best.size());return out.good();
 }
-bool create_app_start_menu_shortcut(const std::string& app_name,const std::string& bundle_id,const std::string& icon_path,std::string& out_path){
- std::string file=shortcut_file(bundle_id);
+bool create_app_start_menu_shortcut(const std::string& app_name,const std::string& bundle_id,const std::string& icon_path,std::string& out_path,const std::string& vm_name){
+ std::string file=shortcut_file(bundle_id,vm_name);
  fs::path app_file=applications_dir()/file;
- bool ok=write_desktop(app_file,app_name,bundle_id,icon_path);
+ bool ok=write_desktop(app_file,app_name,bundle_id,icon_path,vm_name);
  // Also place on Desktop when that directory exists (do not create a Desktop folder unasked).
- std::error_code ec;if(fs::is_directory(desktop_dir(),ec))write_desktop(desktop_dir()/file,app_name,bundle_id,icon_path);
+ std::error_code ec;if(fs::is_directory(desktop_dir(),ec))write_desktop(desktop_dir()/file,app_name,bundle_id,icon_path,vm_name);
  out_path=app_file.string();return ok;
 }
 bool create_app_desktop_shortcut(const std::string& app_name,const std::string& bundle_id,const std::string& icon_path,std::string& out_path,const std::string& vm_name){
@@ -159,11 +159,11 @@ bool create_app_desktop_shortcut(const std::string& app_name,const std::string& 
  if(ok)::chmod(file.c_str(),0755);
  out_path=file.string();return ok;
 }
-void remove_app_shortcuts(const std::string&,const std::string& bundle_id,const std::string& vm_name){
+void remove_app_shortcuts(const std::string&,const std::string& bundle_id,const std::string& vm_name,bool remove_legacy){
  std::error_code ec;
  std::string file=shortcut_file(bundle_id,vm_name);
  fs::remove(applications_dir()/file,ec);fs::remove(desktop_dir()/file,ec);
- if(!vm_name.empty()){
+ if(!vm_name.empty()&&remove_legacy){
   // Pre-per-VM shortcut for the same app: it pointed at the old
   // single library, so it goes with this VM's entry.
   std::string legacy="lsm-"+slug(bundle_id)+".desktop";

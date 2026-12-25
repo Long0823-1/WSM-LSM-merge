@@ -108,7 +108,7 @@ target_link_libraries(LsmManager PRIVATE
 
 # Target of every Mac app's Start menu / Desktop shortcut (GUI subsystem: no console flash).
 add_executable(lsmlaunch WIN32 src/lsm_app_launcher.cpp)
-target_include_directories(lsmlaunch PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../lsm-core/include")
+target_include_directories(lsmlaunch PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../lsm-core/include" "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(lsmlaunch PRIVATE ws2_32 shell32)
 
 # App icon: compiled with rc.exe directly (the Ninja RC rule passes "-I dir", which this rc rejects).

@@ -1442,12 +1442,15 @@ int main(int argc, char** argv) {
         // Re-creates every installed app's Start menu and Desktop shortcuts (used after upgrades).
         lsm::runtime::AppRegistry reg = cli_apps_registry();
         reg.load();
+        const std::string vm = lsm::core::resolve_vm_name();
         for (const auto& a : reg.list()) {
-            lsm::runtime::remove_app_shortcuts(a.name, a.id);
+            // Scoped file plus the pre-per-VM legacy file, then
+            // recreate only the VM-scoped shortcut.
+            lsm::runtime::remove_app_shortcuts(a.name, a.id, vm);
             std::string ico = lsm::core::resolve_lsm_root() + "\\runtime\\apps\\icons\\" + a.id + ".ico";
             if (!std::filesystem::exists(ico) && !a.icon_path.empty()) lsm::runtime::convert_icns_to_ico(a.icon_path, ico);
             std::string lnk;
-            bool ok = lsm::runtime::create_app_start_menu_shortcut(a.name, a.id, ico, lnk);
+            bool ok = lsm::runtime::create_app_start_menu_shortcut(a.name, a.id, ico, lnk, vm);
             std::cout << (ok ? "linked  " : "FAILED  ") << a.name << "  " << lnk << "\n";
         }
         std::error_code ec;
@@ -1581,7 +1584,7 @@ int main(int argc, char** argv) {
             lsm::runtime::convert_icns_to_ico(info.icon_path, ico_out);
         }
         std::string lnk_path;
-        lsm::runtime::create_app_start_menu_shortcut(info.name, info.id, ico_out, lnk_path);
+        lsm::runtime::create_app_start_menu_shortcut(info.name, info.id, ico_out, lnk_path, lsm::core::resolve_vm_name());
         std::cout << "Imported: " << info.name << " (" << info.id << ") ["
                   << lsm::runtime::arch_to_string(info.arch) << "]\n"
                   << "Start Menu: " << lnk_path << "\n";
@@ -1601,7 +1604,7 @@ int main(int argc, char** argv) {
         std::string ico_out = lsm::core::resolve_lsm_root() + "\\runtime\\apps\\icons\\" + info.id + ".ico";
         if (!info.icon_path.empty()) lsm::runtime::convert_icns_to_ico(info.icon_path, ico_out);
         std::string lnk;
-        lsm::runtime::create_app_start_menu_shortcut(info.name, info.id, ico_out, lnk);
+        lsm::runtime::create_app_start_menu_shortcut(info.name, info.id, ico_out, lnk, lsm::core::resolve_vm_name());
         std::cout << "Registered & ready to launch: " << info.name << " (" << info.id << ")\n";
         return 0;
     }

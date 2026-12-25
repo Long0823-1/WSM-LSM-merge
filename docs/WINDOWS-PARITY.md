@@ -145,6 +145,10 @@ next-start VM (`selected-vm`, env `WSM_VM_NAME`/`LSM_VM_NAME`
 still wins); immediate live switching of the served VM
 (provisioner/streamer/launcher) remains unwired, so
 launch/install/shortcut for another VM answer an explicit 409.
+Shortcuts are VM-scoped (item 20): `App (VM).lnk` via
+`lsmlaunch --vm`, so the same app in two VMs never collides and
+clicking one while another VM is served 409s explicitly instead
+of opening the wrong VM's app.
 
 ### Host scripts: `sh` → PowerShell inventory
 
@@ -344,11 +348,35 @@ Linux packaging scripts only.
     that VM's library/icons/hidden list (shortcuts only for apps
     no remaining library lists). Limits: launch/install/shortcut
     for another VM still 409 (streamer/launcher serve the current
-    VM; live switching unwired), and Windows shortcut naming is
-    not VM-scoped. CI seeds a legacy library + a second VM's
+    VM; live switching unwired); VM-scoped shortcut naming landed
+    as item 20. CI seeds a legacy library + a second VM's
     library and checks migration, isolation, status, remove and
     the 409s; both-OS tests cover the shared status/sync routing.
     Real multi-VM Manager use 🔬.
+
+20. ✅ VM-scoped Windows shortcut naming (item 19's remaining
+    limit). Every Windows per-app shortcut — Manager
+    `POST /api/apps/shortcut`, app install/import, CLI
+    `import`/`open`/`relink-shortcuts` — is now `App (VM).lnk`
+    on the Start menu + Desktop, launching through
+    `lsmlaunch.exe --vm <vm> <bundle>` with a per-VM taskbar
+    identity (`LSM.App.<vm>.<bundle>`), mirroring Linux's per-VM
+    `lsm-<vm>-<bundle>.desktop`; the same app in two VMs keeps
+    two shortcuts. The legacy no-VM shortcut form is
+    byte-identical, so existing shortcuts keep working; clicking
+    a per-VM shortcut while another VM is served answers the
+    explicit `restart_required` 409 instead of opening the wrong
+    VM's app (launch/install/shortcut creation for another VM
+    still 409 — live switching is a separate item). Removing an
+    app (or deleting its VM) removes that VM's scoped shortcut,
+    and the legacy file only when no other VM's library still
+    lists the app; `relink-shortcuts` recreates scoped files and
+    drops the legacy ones. Shared `lsm/shortcut_naming.hpp` pins
+    file name / launcher args / AUMID / arg parsing in both-OS
+    tests; CI creates a scoped shortcut against a fake app,
+    forges a legacy `.lnk`, and checks both are removed with the
+    app while other-VM shortcut creation still 409s. Real
+    Desktop/Start-menu appearance 🔬.
 
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
