@@ -82,13 +82,24 @@ $env:CHERE_INVOKING = "1"
 $env:WSM_ROOT_WIN = $WsmRoot
 $env:REIMS_CHECKOUT_WIN = $ReimsCheckout
 # Paths cross into MSYS2 through cygpath; no drive letter is assumed.
-$inner = 'export XDG_DATA_HOME="$(cygpath -u "$WSM_ROOT_WIN")/runtime" ' +
-         'XDG_CACHE_HOME="$(cygpath -u "$WSM_ROOT_WIN")/cache" ' +
-         'CARGO_INSTALL_ROOT="$(cygpath -u "$WSM_ROOT_WIN")/cache/cargo" ' +
-         'TMPDIR="$(cygpath -u "$WSM_ROOT_WIN")/cache/tmp" && ' +
-         'cd "$(cygpath -u "$REIMS_CHECKOUT_WIN")" && scripts/install-ctl.sh --yes'
+# The inner script goes through a file, not bash -lc "$inner": Windows
+# PowerShell 5.1 mangles the embedded double quotes when passing a native
+# argument, and bash then dies with an EOF syntax error (measured on the
+# G83, 2026-12-25).
+$inner = @'
+set -e
+export XDG_DATA_HOME="$(cygpath -u "$WSM_ROOT_WIN")/runtime"
+export XDG_CACHE_HOME="$(cygpath -u "$WSM_ROOT_WIN")/cache"
+export CARGO_INSTALL_ROOT="$(cygpath -u "$WSM_ROOT_WIN")/cache/cargo"
+export TMPDIR="$(cygpath -u "$WSM_ROOT_WIN")/cache/tmp"
+cd "$(cygpath -u "$REIMS_CHECKOUT_WIN")"
+scripts/install-ctl.sh --yes
+'@
+$innerPath = Join-Path $WsmRoot "cache\tmp\build-wsm-runtime-inner.sh"
+New-Item -ItemType Directory -Force -Path (Split-Path $innerPath) | Out-Null
+[IO.File]::WriteAllText($innerPath, $inner.Replace("`r`n", "`n"))
 Say "building the WSM runtime (reims-vgpu + custom QEMU + reims-ctl) in MSYS2 CLANG64"
-& $bash -lc $inner
+& $bash -l $innerPath
 if ($LASTEXITCODE -ne 0) { throw "WSM runtime build failed (exit $LASTEXITCODE)" }
 
 # Verify placement: a stock QEMU in this path is a failure, not a pass.
