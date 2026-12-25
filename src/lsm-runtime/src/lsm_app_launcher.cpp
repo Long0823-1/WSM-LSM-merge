@@ -16,6 +16,8 @@
 #include <filesystem>
 #include <string>
 
+#include "lsm/paths.hpp"
+
 #pragma comment(lib, "ws2_32.lib")
 #pragma comment(linker, "/manifestdependency:\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
 
@@ -30,7 +32,7 @@ std::wstring exe_dir() {
 SOCKET connect_lsmd() {
     SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (s == INVALID_SOCKET) return s;
-    sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons(17421);
+    sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons(lsm::core::resolve_manager_port());
     inet_pton(AF_INET, "127.0.0.1", &a.sin_addr);
     if (connect(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0) { closesocket(s); return INVALID_SOCKET; }
     return s;

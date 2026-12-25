@@ -1101,17 +1101,21 @@ int main() {
 
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
-    addr.sin_port = htons(17421);
+    // Same port resolution as the CLI/Manager (WSM_MANAGER_PORT,
+    // LSM_MANAGER_PORT compatibility alias, default 17421); the
+    // daemon used to hardcode 17421 and ignore the setting.
+    const uint16_t manager_port = lsm::core::resolve_manager_port();
+    addr.sin_port = htons(manager_port);
     inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
 
     if (bind(listen_sock, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0 ||
         listen(listen_sock, 16) != 0) {
-        std::cerr << "[lsmd] Failed to bind 127.0.0.1:17421\n";
+        std::cerr << "[lsmd] Failed to bind 127.0.0.1:" << manager_port << "\n";
         closesocket(listen_sock);
         return 1;
     }
 
-    std::cout << "[lsmd] LSM Runtime Daemon listening on http://127.0.0.1:17421\n";
+    std::cout << "[lsmd] LSM Runtime Daemon listening on http://127.0.0.1:" << manager_port << "\n";
 
     std::atomic<int> tray_request{-1};
     lsm::runtime::TrayIcon tray;
