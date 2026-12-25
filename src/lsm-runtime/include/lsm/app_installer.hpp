@@ -37,7 +37,7 @@ struct InstallStatus {
 
 class AppInstaller {
 public:
-    AppInstaller(std::string lsm_root, RuntimeHost& runtime, WindowStreamer& streamer,
+    AppInstaller(std::string lsm_root, std::string vm_name, RuntimeHost& runtime, WindowStreamer& streamer,
                  AppRegistry& registry, std::mutex& registry_mu);
     ~AppInstaller();
 
@@ -56,6 +56,7 @@ private:
     void fail(const std::string& error);
 
     std::string root_;
+    std::string vm_name_;  // shortcuts created are scoped to this VM
     RuntimeHost& runtime_;
     WindowStreamer& streamer_;
     AppRegistry& registry_;

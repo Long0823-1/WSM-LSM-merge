@@ -140,9 +140,9 @@ bool png_to_ico(const std::string& png_path, const std::string& ico_path) {
     return static_cast<bool>(out);
 }
 
-AppInstaller::AppInstaller(std::string lsm_root, RuntimeHost& runtime, WindowStreamer& streamer,
+AppInstaller::AppInstaller(std::string lsm_root, std::string vm_name, RuntimeHost& runtime, WindowStreamer& streamer,
                            AppRegistry& registry, std::mutex& registry_mu)
-    : root_(std::move(lsm_root)), runtime_(runtime), streamer_(streamer), registry_(registry), registry_mu_(registry_mu) {}
+    : root_(std::move(lsm_root)), vm_name_(std::move(vm_name)), runtime_(runtime), streamer_(streamer), registry_(registry), registry_mu_(registry_mu) {}
 
 AppInstaller::~AppInstaller() {
     if (worker_.joinable()) worker_.join();
@@ -340,7 +340,7 @@ void AppInstaller::run(uint64_t, std::string path, bool open_after, bool builtin
             registry_.save();
         }
         std::string lnk;
-        create_app_start_menu_shortcut(a.name, a.id, fs::exists(ico, ec) ? ico : std::string(), lnk);
+        create_app_start_menu_shortcut(a.name, a.id, fs::exists(ico, ec) ? ico : std::string(), lnk, vm_name_);
         ids.push_back(a.id);
         names.push_back(a.name);
     }

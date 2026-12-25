@@ -410,12 +410,19 @@ jobs:
                 -not (Test-Path $shortcut.path)) {
               throw "apps/shortcut failed: $($shortcut | ConvertTo-Json -Compress)"
             }
-            $desktopLnk = Join-Path ([Environment]::GetFolderPath("Desktop")) "WSM TestVM App.lnk"
+            $desktopLnk = Join-Path ([Environment]::GetFolderPath("Desktop")) "WSM TestVM App (testvm).lnk"
             if (-not (Test-Path $desktopLnk)) { throw "desktop shortcut not created: $desktopLnk" }
-            Remove-Item $shortcut.path, $desktopLnk -Force -ErrorAction SilentlyContinue
-            # Shortcut/launch for another VM stay refused (launcher
-            # and streamer serve the current VM), never silently
-            # acting on the current VM's library.
+            # A pre-per-VM legacy shortcut for the same app: removal
+            # below must clean it up together with the scoped files.
+            $legacyLnk = Join-Path ([Environment]::GetFolderPath("Desktop")) "WSM TestVM App.lnk"
+            $wsh = New-Object -ComObject WScript.Shell
+            $legacy = $wsh.CreateShortcut($legacyLnk)
+            $legacy.TargetPath = Join-Path $app "bin\lsmlaunch.exe"
+            $legacy.Arguments = '"com.example.WsmTestVmApp"'
+            $legacy.Save()
+            # Shortcut creation for another VM stays refused (409,
+            # unchanged by item 20's naming): never silently acting
+            # on the current VM's library.
             $otherVm = Invoke-WebRequest "http://127.0.0.1:17499/api/apps/shortcut?vm=lsm-default" `
               -Method Post -Body "com.example.WsmFakeApp" -SkipHttpErrorCheck -UseBasicParsing
             if ($otherVm.StatusCode -ne 409) { throw "shortcut for other VM gave $($otherVm.StatusCode), expected 409" }
@@ -435,6 +442,15 @@ jobs:
             $testApps = Invoke-RestMethod "http://127.0.0.1:17499/api/apps?vm=testvm"
             if ($testApps.Count -ne 1) { throw "testvm library changed by lsm-default remove" }
             Write-Host "per-VM app libraries OK"
+            # Removing the current VM's app removes its VM-scoped
+            # shortcut and the legacy file (no other VM lists it).
+            $removedTest = Invoke-RestMethod "http://127.0.0.1:17499/api/apps/remove?vm=testvm" `
+              -Method Post -Body "com.example.WsmTestVmApp"
+            if (-not $removedTest.ok) { throw "remove from testvm failed" }
+            if ((Test-Path $shortcut.path) -or (Test-Path $desktopLnk) -or (Test-Path $legacyLnk)) {
+              throw "scoped/legacy shortcut survived its app removal"
+            }
+            Write-Host "VM-scoped shortcut naming + removal OK"
             $noApp = Invoke-WebRequest "http://127.0.0.1:17499/api/apps/shortcut?vm=testvm" `
               -Method Post -Body "com.example.NoSuchApp" -SkipHttpErrorCheck -UseBasicParsing
             if ($noApp.StatusCode -ne 404) { throw "shortcut for unknown app gave $($noApp.StatusCode), expected 404" }

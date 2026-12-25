@@ -278,6 +278,26 @@ std::string url_decode(const std::string& s) {
     return out;
 }
 
+// True when another VM's app library still lists this app, so its
+// legacy (pre-per-VM) shortcut must survive this VM's removal.
+bool app_listed_in_other_vm(const std::string& root,
+                            const std::string& exclude_vm,
+                            const std::string& app_id) {
+    std::error_code ec;
+    const auto dir = std::filesystem::path(root) / "runtime" / "config" / "apps";
+    for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
+        if (e.path().extension() != ".json") continue;
+        const std::string vm = e.path().stem().string();
+        if (vm == exclude_vm) continue;
+        lsm::runtime::AppRegistry reg(
+            lsm::runtime::app_registry_path(root, vm));
+        reg.load();
+        lsm::runtime::AppBundleInfo info;
+        if (reg.find(app_id, info)) return true;
+    }
+    return false;
+}
+
 // The app's icon as PNG: the PNG payload stored inside the .ico written at import time.
 std::string icon_png_cached(const std::string& root, const lsm::runtime::AppBundleInfo& info) {
     std::string ico = root + "\\runtime\\apps\\icons\\" + info.id + ".ico";
@@ -757,7 +777,7 @@ int main() {
     // Mac app windows on the Windows desktop (window list over SSH, pixels and input over QMP).
     lsm::runtime::WindowStreamer streamer(compositor, lsm_root);
     std::mutex apps_mu;  // the registry is shared by HTTP requests and the installer thread
-    lsm::runtime::AppInstaller installer(lsm_root, runtime, streamer, apps, apps_mu);
+    lsm::runtime::AppInstaller installer(lsm_root, current_vm, runtime, streamer, apps, apps_mu);
     lsm::runtime::Updater updater(lsm_root);
     // Update checks: first a few minutes after start (never competing with a cold boot), then
     // the updater's own once-a-day rule; automatic installs only while macOS is stopped.
@@ -3701,8 +3721,9 @@ int main() {
                                     kept_ids.insert(a.id);
                             }
                             for (const auto& a : gone_reg.list())
-                                if (!kept_ids.count(a.id))
-                                    lsm::runtime::remove_app_shortcuts(a.name, a.id);
+                                lsm::runtime::remove_app_shortcuts(
+                                    a.name, a.id, name,
+                                    !kept_ids.count(a.id));
                             std::error_code dec;
                             std::filesystem::remove(
                                 lsm::runtime::app_registry_path(lsm_root, name), dec);
@@ -4799,9 +4820,14 @@ int main() {
             } else if (vm_name != current_vm) {
                 resp = http_response(409, "Conflict",
                     "{\"ok\":false,\"error\":\"Windows app shortcuts launch through the "
-                    "current VM (the launcher is not VM-scoped yet); select this VM, "
-                    "restart WSM, then create the shortcut.\"}");
+                    "current VM; select this VM, restart WSM, then create the "
+                    "shortcut.\"}");
             } else {
+                // VM-scoped naming (item 20): "App (VM).lnk" launching
+                // via lsmlaunch --vm, like Linux's per-VM .desktop
+                // file, so the same app in two VMs never collides.
+                // Clicking it while another VM is served answers the
+                // explicit restart_required 409 (launch endpoint).
                 apps.load();
                 lsm::runtime::AppBundleInfo info;
                 if (!apps.find(app_id, info)) {
@@ -4846,7 +4872,7 @@ int main() {
                 std::string ico_out = lsm::core::resolve_lsm_root() + "\\runtime\\apps\\icons\\" + info.id + ".ico";
                 if (!info.icon_path.empty()) lsm::runtime::convert_icns_to_ico(info.icon_path, ico_out);
                 std::string lnk;
-                lsm::runtime::create_app_start_menu_shortcut(info.name, info.id, ico_out, lnk);
+                lsm::runtime::create_app_start_menu_shortcut(info.name, info.id, ico_out, lnk, current_vm);
                 resp = http_response(200, "OK", "{\"ok\":true,\"id\":\"" + json_escape_str(info.id) + "\",\"name\":\"" + json_escape_str(info.name) + "\"}");
             } else {
                 resp = http_response(400, "Bad Request", "{\"ok\":false,\"error\":\"" + json_escape_str(imp_err) + "\"}");
@@ -4918,8 +4944,12 @@ int main() {
                 lsm::runtime::AppRegistry& reg = is_current ? apps : other_reg;
                 if (is_current) apps.load(); else other_reg.load();
                 lsm::runtime::AppBundleInfo gone;
+                if (reg.find(app_id, gone)) {
+                    lsm::runtime::remove_app_shortcuts(
+                        gone.name, gone.id, vm_name,
+                        !app_listed_in_other_vm(lsm_root, vm_name, gone.id));
+                }
                 if (is_current && reg.find(app_id, gone)) {
-                    lsm::runtime::remove_app_shortcuts(gone.name, gone.id);
                     // Remove the app from the runtime too (only bundles LSM installed in /Applications).
                     // Apps that ship with macOS (Safari, …) are only taken off the library.
                     if (gone.id.rfind("com.apple.", 0) != 0 &&

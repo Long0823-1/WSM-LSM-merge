@@ -9,10 +9,14 @@ bool convert_icns_to_ico(const std::string& icns_path, const std::string& ico_ou
 
 // Adds an installed Mac app to the Start menu (top level) and the Desktop with its own icon and
 // taskbar identity. The shortcuts run lsmlaunch.exe <bundle_id>, which wakes the runtime if needed.
+// With a VM name the shortcut is VM-scoped ("App (VM).lnk" via
+// lsmlaunch --vm on Windows, lsm-<vm>-<bundle>.desktop on Linux);
+// empty keeps the legacy per-app form.
 bool create_app_start_menu_shortcut(const std::string& app_name,
                                     const std::string& bundle_id,
                                     const std::string& ico_path,
-                                    std::string& out_lnk_path);
+                                    std::string& out_lnk_path,
+                                    const std::string& vm_name = "");
 
 // Registers HKCU\Software\Classes file associations for .dmg, .pkg, and .app
 // so double-clicking them in Windows Explorer invokes `lsm.exe open "%1"` (no admin required).
@@ -26,9 +30,12 @@ bool create_app_desktop_shortcut(const std::string& app_name,
                                  const std::string& vm_name = "");
 
 // Removes the Start menu and Desktop shortcuts of an app. With a VM
-// name, only that VM's shortcut (plus the pre-per-VM legacy file).
+// name, that VM's shortcut plus (unless remove_legacy is false,
+// because another VM's library still lists the app) the pre-per-VM
+// legacy file.
 void remove_app_shortcuts(const std::string& app_name, const std::string& bundle_id,
-                          const std::string& vm_name = "");
+                          const std::string& vm_name = "",
+                          bool remove_legacy = true);
 
 // Removes generated Mac-app .desktop shortcuts (identified by
 // X-LSM-Bundle-ID) from the applications and Desktop folders. The LSM

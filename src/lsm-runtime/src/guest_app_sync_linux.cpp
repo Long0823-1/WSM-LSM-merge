@@ -497,7 +497,22 @@ bool sync_guest_apps(AppRegistry& registry, int ssh_port,
       std::string vm_name = fs::path(registry.storage_file()).stem().string();
       if (fs::path(registry.storage_file()).parent_path().filename() != "apps")
         vm_name.clear();
-      remove_app_shortcuts(old.name, old.id, vm_name);
+      // The legacy (pre-per-VM) shortcut survives while another
+      // VM's library still lists this app.
+      bool listed_elsewhere = false;
+      if (!vm_name.empty()) {
+        std::error_code dec;
+        for (const auto& e : fs::directory_iterator(
+                 fs::path(registry.storage_file()).parent_path(), dec)) {
+          if (e.path().extension() != ".json" ||
+              e.path().stem().string() == vm_name) continue;
+          AppRegistry other(e.path().string());
+          other.load();
+          AppBundleInfo info;
+          if (other.find(old.id, info)) { listed_elsewhere = true; break; }
+        }
+      }
+      remove_app_shortcuts(old.name, old.id, vm_name, !listed_elsewhere);
     }
   }
   if (!registry.save()) {

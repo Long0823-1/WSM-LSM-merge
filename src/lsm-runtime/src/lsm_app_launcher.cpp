@@ -4,7 +4,8 @@
 // LSM service is running, asks it to open the app (the service wakes the macOS runtime when it
 // is asleep), and returns. If something goes wrong it says so in a normal Windows dialog.
 //
-//   lsmlaunch.exe <bundle-id>          open an installed Mac app
+//   lsmlaunch.exe <bundle-id>          open an installed Mac app (legacy shortcut)
+//   lsmlaunch.exe --vm <vm> <bundle>   open that VM's app (per-VM shortcut)
 //   lsmlaunch.exe --install <file>     install a .dmg/.pkg/.zip/.app (Explorer double-click)
 //   lsmlaunch.exe --background         start LSM's service at sign-in (warms the runtime)
 #include <winsock2.h>
@@ -17,6 +18,8 @@
 #include <string>
 
 #include "lsm/paths.hpp"
+#include "lsm/shortcut_naming.hpp"
+#include <vector>
 
 #pragma comment(lib, "ws2_32.lib")
 #pragma comment(linker, "/manifestdependency:\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
@@ -192,8 +195,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         AllowSetForegroundWindow(ASFW_ANY);
         return install(argv[2]);
     }
-    std::wstring wid = argv[1];
-    std::string id(wid.begin(), wid.end());
+    std::vector<std::string> args;
+    for (int i = 1; i < argc; ++i) args.push_back(utf8(argv[i]));
+    const auto target = lsm::runtime::shortcut_parse_launch_args(args);
+    if (!target.valid) { error_box(L"This shortcut doesn't name an app. Remove it and add the app again in LSM."); return 2; }
+    const std::string id = target.bundle_id;
 
     WSADATA wsa{};
     WSAStartup(MAKEWORD(2, 2), &wsa);
@@ -201,7 +207,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
 
     // Let the service bring the app's window to the front (the user just clicked its shortcut).
     AllowSetForegroundWindow(ASFW_ANY);
-    std::string r = post("/api/apps/launch", id);
+    std::string launch_path = "/api/apps/launch";
+    if (!target.vm_name.empty()) launch_path += "?vm=" + target.vm_name;
+    std::string r = post(launch_path, id);
     WSACleanup();
     if (r.empty()) { error_box(L"The macOS runtime didn't respond. Open LSM to see what's wrong."); return 1; }
     if (r.find("\"ok\":false") != std::string::npos) {
