@@ -27,6 +27,7 @@
 #include "lsm/shared_folders_linux.hpp"
 #include "lsm/guest_performance.hpp"
 #include "lsm/cpu_pinning.hpp"
+#include "lsm/guest_script_windows.hpp"
 #include "lsm/import_job_state.hpp"
 #include "lsm/runtime_storage.hpp"
 #include "lsm/runtime_idle.hpp"
@@ -3102,8 +3103,11 @@ int main() {
                     bool zeroes = runtime.qmp("{\"execute\":\"query-block\"}", qb, 5000) &&
                                   (qb.find("\"detect_zeroes\": \"on\"") != std::string::npos ||
                                    qb.find("\"detect_zeroes\":\"on\"") != std::string::npos);
-                    if (zeroes && streamer.copy_to_guest(lsm_root + "\\src\\lsm-guest\\agent\\lsm-shrink.sh",
-                                                         "Library/Caches/LSM/lsm-shrink.sh"))
+                    const std::string shrink_script =
+                        lsm::runtime::find_guest_agent_script_windows(lsm_root, "lsm-shrink.sh");
+                    if (zeroes && !shrink_script.empty() &&
+                        streamer.copy_to_guest(shrink_script,
+                                               "Library/Caches/LSM/lsm-shrink.sh"))
                         streamer.guest_exec("zsh ~/Library/Caches/LSM/lsm-shrink.sh", nullptr, 40 * 60 * 1000);
                     if (lsm::runtime::maintenance_can_shutdown(activity, foreground_requests.load(),
                             streamer.desktop_ready(), streamer.window_count(), installer.busy() || provisioner.busy() || streamer.launching())) {

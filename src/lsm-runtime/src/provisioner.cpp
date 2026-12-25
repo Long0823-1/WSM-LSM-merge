@@ -20,7 +20,7 @@
 #include "lsm/app_registry.hpp"
 #include "lsm/guest_app_sync.hpp"
 #include "lsm/guest_user.hpp"
-#include "lsm/guest_script_lookup.hpp"
+#include "lsm/guest_script_windows.hpp"
 #include "lsm/recovery_screen_wake.hpp"
 #include "lsm/setup_options.hpp"
 
@@ -67,28 +67,10 @@ std::string read_all(const std::string& path);
 // Guest provisioning scripts live in the installed payload under
 // share\lsm\guest, not only in a source checkout's
 // src\lsm-guest\provision; search the same candidates in the same
-// order as Linux (lsm/guest_script_lookup.hpp).
-fs::path exe_dir() {
-    wchar_t buf[4096]{};
-    DWORD n = GetModuleFileNameW(nullptr, buf, 4096);
-    if (n == 0) return fs::current_path();
-    return fs::path(std::wstring(buf, n)).parent_path();
-}
-std::string env_or_empty(const char* name) {
-    const char* v = std::getenv(name);
-    return v && *v ? v : "";
-}
+// order as Linux (lsm/guest_script_windows.hpp, shared with the
+// daemon/streamer/app installer since parity item 55).
 fs::path find_guest_script_path(const std::string& root, const char* script_name) {
-    GuestScriptSearch search;
-    search.asset_dir = guest_script_asset_dir(
-        env_or_empty("LSM_FRESH_INSTALL_ASSET_DIR"),
-        env_or_empty("WSM_FRESH_INSTALL_ASSET_DIR"));
-    search.exe_dir = exe_dir();
-    search.root = root;
-    search.home = env_or_empty("USERPROFILE");
-    std::error_code ec;
-    search.current_path = fs::current_path(ec);
-    return find_guest_script(search, script_name);
+    return find_guest_script_windows(root, script_name);
 }
 
 // Wake a slept Recovery display: pointer move (no click), then

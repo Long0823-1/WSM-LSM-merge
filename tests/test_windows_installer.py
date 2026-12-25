@@ -910,3 +910,48 @@ class WindowsNativeParityContract(unittest.TestCase):
             "54. \u2705 Windows first-run setup keeps the recorded "
             "data-root pin", self.parity)
         self.assertIn("parity item 54", self.docs)
+
+    def test_guest_agent_scripts_resolve_from_installed_payload(self):
+        # Parity item 55: the app installer, WindowMode streamer
+        # and daemon idle-compact path read the guest agent scripts
+        # only from <root>\src\lsm-guest\agent (source-checkout
+        # layout), which an installed payload does not have, so app
+        # installs could not copy lsm-install.sh into the guest and
+        # trim/shrink cleanup silently never ran. They resolve via
+        # the shared installed share\lsm\guest lookup now.
+        for rel in ("src/lsm-runtime/src/app_installer.cpp",
+                    "src/lsm-runtime/src/window_streamer.cpp",
+                    "src/lsm-runtime/src/lsmd.cpp",
+                    "src/lsm-runtime/src/provisioner.cpp"):
+            src = read(rel)
+            self.assertNotIn('"\\\\src\\\\lsm-guest', src, rel)
+            self.assertIn("lsm/guest_script_windows.hpp", src, rel)
+        installer = read("src/lsm-runtime/src/app_installer.cpp")
+        self.assertIn(
+            'find_guest_agent_script_windows(root_, "lsm-install.sh")',
+            installer)
+        streamer = read("src/lsm-runtime/src/window_streamer.cpp")
+        self.assertIn(
+            'find_guest_agent_script_windows(root_, "lsm-trim.sh")',
+            streamer)
+        self.assertIn(
+            'find_guest_agent_script_windows(root_, "lsm-shrink.sh")',
+            streamer)
+        self.assertIn(
+            'find_guest_agent_script_windows(lsm_root, "lsm-shrink.sh")',
+            self.daemon)
+        lookup = read(
+            "src/lsm-runtime/include/lsm/guest_script_lookup.hpp")
+        self.assertIn("guest_agent_script_candidates", lookup)
+        self.assertIn("find_guest_agent_script", lookup)
+        # The payload really ships the three scripts, staging
+        # anchors require them, and Windows CI asserts them in the
+        # installed payload.
+        for name in ("lsm-install.sh", "lsm-trim.sh", "lsm-shrink.sh"):
+            self.assertIn("share\\lsm\\guest\\" + name, self.build)
+            self.assertIn("share\\lsm\\guest\\" + name, self.ci)
+        self.assertIn("guest agent scripts OK", self.ci)
+        self.assertIn(
+            "55. \u2705 Windows guest agent scripts resolve from the "
+            "installed", self.parity)
+        self.assertIn("parity item 55", self.docs)

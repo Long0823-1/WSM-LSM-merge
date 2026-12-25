@@ -264,6 +264,9 @@ jobs:
                            "scripts\wsm-first-run-setup.ps1",
                            "share\lsm\agent-iso.ps1",
                            "share\lsm\agent-iso.sh",
+                           "share\lsm\guest\lsm-install.sh",
+                           "share\lsm\guest\lsm-trim.sh",
+                           "share\lsm\guest\lsm-shrink.sh",
                            "share\lsm\guest-agent\lsm-guest-agent",
                            "share\lsm\guest-agent\lsm-guest-agent-legacy",
                            "assets\brand\lsm.ico", "payload-manifest.txt",
@@ -271,6 +274,10 @@ jobs:
             if (-not (Test-Path (Join-Path $app $rel))) { throw "installed payload missing $rel" }
             Write-Host "OK $rel"
           }
+          # Parity item 55: the daemon/streamer/app installer resolve
+          # the guest agent scripts from this installed share tree
+          # (asserted above), not a source-checkout src tree.
+          Write-Host "guest agent scripts OK"
           $desktop = [Environment]::GetFolderPath("CommonDesktopDirectory")
           $programs = [Environment]::GetFolderPath("CommonPrograms")
           foreach ($lnk in (Join-Path $desktop "WSM.lnk"),
