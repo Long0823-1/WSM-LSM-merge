@@ -191,6 +191,9 @@ with tempfile.TemporaryDirectory() as td:
                 os.environ.pop(k, None)
 # amfi_force_policy must be stripped from the installed ESP config:
 # it breaks dyld @executable_path (Chrome renderer libaperitif).
+# The strip itself is native FAT access (parity item 31, no mcopy);
+# mkfs.vfat/mcopy here only build a real FAT32 fixture to prove
+# interop, and the read-back goes through the native reader.
 import plistlib, shutil
 if shutil.which("mkfs.vfat") and shutil.which("mcopy"):
     with tempfile.TemporaryDirectory() as td:
@@ -212,11 +215,8 @@ if shutil.which("mkfs.vfat") and shutil.which("mcopy"):
                         "::/EFI/OC/config.plist"],
                        check=True, capture_output=True)
         assert gg.strip_amfi_force_policy(esp, td) is True
-        out = td / "out.plist"
-        subprocess.run(["mcopy", "-n", "-i", str(esp),
-                        "::/EFI/OC/config.plist", str(out)],
-                       check=True, capture_output=True)
-        got = plistlib.load(open(out, "rb"))["NVRAM"]["Add"][
+        got = plistlib.loads(gg.fat_esp_read_file(
+            esp, "EFI/OC/config.plist"))["NVRAM"]["Add"][
             "7C436110-AB2A-4BBB-A880-FE41995C9F82"]["boot-args"]
         assert "amfi_force_policy" not in got, got
         assert "amfi_get_out_of_my_way=1" in got, got

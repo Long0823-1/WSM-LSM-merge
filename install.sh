@@ -233,7 +233,7 @@ dialog_message() { # $1 = text, $2 = primary label; rc 0 = primary
 # ---------------------------------------------------------------- deps
 missing_deps() {
   local missing=""
-  for c in git curl g++ cmake tar ssh scp ssh-keygen qemu-img mcopy; do command -v "$c" >/dev/null 2>&1 || missing="$missing $c"; done
+  for c in git curl g++ cmake tar ssh scp ssh-keygen qemu-img; do command -v "$c" >/dev/null 2>&1 || missing="$missing $c"; done
   if [ ! -d /usr/include/qt6/QtWidgets ] && ! { command -v pkg-config >/dev/null 2>&1 && pkg-config --exists Qt6Widgets Qt6WebEngineWidgets 2>/dev/null; }; then
     missing="$missing qt6"
   fi
@@ -248,11 +248,11 @@ dep_install_command() {
   local sudo="sudo"
   if [ "$USE_GUI" = 1 ] && command -v pkexec >/dev/null 2>&1; then sudo="pkexec"; fi
   if command -v pacman >/dev/null 2>&1; then
-    echo "$sudo pacman -S --needed git curl gcc cmake ninja qt6-base qt6-webengine tar openssh qemu-img mtools libarchive spice libslirp libcacard vulkan-icd-loader libx11 libxrandr wayland"
+    echo "$sudo pacman -S --needed git curl gcc cmake ninja qt6-base qt6-webengine tar openssh qemu-img libarchive spice libslirp libcacard vulkan-icd-loader libx11 libxrandr wayland"
   elif command -v apt-get >/dev/null 2>&1; then
-    echo "$sudo sh -c 'apt-get update && apt-get install -y git curl g++ cmake ninja-build qt6-base-dev qt6-webengine-dev tar openssh-client qemu-utils mtools libarchive-tools libspice-server1 libslirp0 libcacard0 libvulkan1 libx11-6 libxrandr2 libwayland-client0'"
+    echo "$sudo sh -c 'apt-get update && apt-get install -y git curl g++ cmake ninja-build qt6-base-dev qt6-webengine-dev tar openssh-client qemu-utils libarchive-tools libspice-server1 libslirp0 libcacard0 libvulkan1 libx11-6 libxrandr2 libwayland-client0'"
   elif command -v dnf >/dev/null 2>&1; then
-    echo "$sudo dnf install -y git curl gcc-c++ cmake ninja-build qt6-qtbase-devel qt6-qtwebengine-devel tar openssh-clients qemu-img mtools bsdtar spice-server libslirp libcacard vulkan-loader libX11 libXrandr libwayland-client"
+    echo "$sudo dnf install -y git curl gcc-c++ cmake ninja-build qt6-qtbase-devel qt6-qtwebengine-devel tar openssh-clients qemu-img bsdtar spice-server libslirp libcacard vulkan-loader libX11 libXrandr libwayland-client"
   else
     echo ""
   fi

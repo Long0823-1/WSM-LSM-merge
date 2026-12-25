@@ -1028,6 +1028,506 @@ def _write_gpt(f, total_sectors, first, last):
     f.write(mbr)
 
 
+class FatEspError(ValueError):
+    """The ESP FAT volume is structurally unexpected; refuse to touch it."""
+
+
+def _le16(b, off):
+    return b[off] | (b[off + 1] << 8)
+
+
+def _le32(b, off):
+    return int.from_bytes(b[off:off + 4], "little")
+
+
+class _FatEsp:
+    """Native FAT12/16/32 access to one existing file in a raw ESP image.
+
+    Python port of src/lsm-runtime/include/lsm/fat_esp.hpp (parity
+    item 28) with the same safety contract, so this driver needs no
+    mcopy/mtools on either OS (parity item 31): Windows has no system
+    mtools, and Linux no longer needs the package for the GoldenGate
+    finalize step either. Anything structurally unexpected -- a bad
+    BPB, mirrored FATs that disagree, a chain that loops / leaves the
+    data region / runs through a free or bad cluster, a file size
+    larger than its chain -- is an explicit FatEspError, never a
+    guess. A write validates the whole edit (including free space)
+    before touching a byte, so a refused write leaves the image
+    unchanged. Only existing files are replaced; creating
+    files/directories is out of scope.
+    """
+
+    def __init__(self, image, writable):
+        self.io = open(image, "r+b" if writable else "rb")
+        try:
+            self._open_volume(image)
+        except BaseException:
+            self.io.close()
+            raise
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.io.close()
+        return False
+
+    # -- volume open / validation (mirrors fat_esp.hpp open_volume) --
+    def _open_volume(self, image):
+        self.io.seek(0, os.SEEK_END)
+        self.image_size = self.io.tell()
+        boot = self._read_at(0, 512, missing_ok=True)
+        if boot is None:
+            raise FatEspError("no EFI System Partition boot sector")
+        if boot[510] != 0x55 or boot[511] != 0xAA:
+            raise FatEspError(
+                "ESP boot sector signature is missing (not a FAT volume)")
+        self.bytes_per_sector = _le16(boot, 11)
+        self.sectors_per_cluster = boot[13]
+        reserved = _le16(boot, 14)
+        self.num_fats = boot[16]
+        root_entries = _le16(boot, 17)
+        total16, fat_size16 = _le16(boot, 19), _le16(boot, 22)
+        total32, fat_size32 = _le32(boot, 32), _le32(boot, 36)
+        total_sectors = total16 or total32
+        fat_sectors = fat_size16 or fat_size32
+        spc = self.sectors_per_cluster
+        if (self.bytes_per_sector not in (512, 1024, 2048, 4096)
+                or spc == 0 or spc & (spc - 1) or spc > 128
+                or reserved == 0 or not 1 <= self.num_fats <= 4
+                or total_sectors == 0 or fat_sectors == 0):
+            raise FatEspError(
+                "ESP FAT boot sector (BPB) is not plausible; "
+                "refusing to touch it")
+        self.cluster_bytes = self.bytes_per_sector * spc
+        root_dir_sectors = ((root_entries * 32)
+                            + self.bytes_per_sector - 1) \
+            // self.bytes_per_sector
+        first_data_sector = reserved + self.num_fats * fat_sectors \
+            + root_dir_sectors
+        if first_data_sector >= total_sectors:
+            raise FatEspError(
+                "ESP FAT layout has no data region; refusing to touch it")
+        clusters = (total_sectors - first_data_sector) // spc
+        if clusters == 0 or clusters > 0x0FFFFFEF:
+            raise FatEspError(
+                "ESP FAT cluster count is not plausible; "
+                "refusing to touch it")
+        self.cluster_count = clusters
+        self.fat_type = 12 if clusters < 4085 else \
+            16 if clusters < 65525 else 32
+        self.active_fat = 0
+        self.fat_mirrored = True
+        self.root_cluster = 0
+        self.fsinfo_sector = 0
+        if self.fat_type == 32:
+            if root_entries != 0 or fat_size16 != 0:
+                raise FatEspError(
+                    "ESP claims FAT32 cluster count but a FAT12/16 "
+                    "layout; refusing to touch it")
+            self.root_cluster = _le32(boot, 44)
+            if not self._valid_cluster(self.root_cluster):
+                raise FatEspError(
+                    "ESP FAT32 root cluster is invalid; "
+                    "refusing to touch it")
+            ext_flags = _le16(boot, 40)
+            if ext_flags & 0x0080:  # mirroring disabled: one active FAT
+                self.fat_mirrored = False
+                self.active_fat = ext_flags & 0x000F
+                if self.active_fat >= self.num_fats:
+                    raise FatEspError(
+                        "ESP FAT32 active-FAT index is invalid; "
+                        "refusing to touch it")
+            fsinfo = _le16(boot, 48)
+            if 0 < fsinfo < reserved:
+                self.fsinfo_sector = fsinfo
+        elif root_entries == 0 or fat_size32 != 0:
+            raise FatEspError(
+                "ESP claims FAT12/16 cluster count but a FAT32 "
+                "layout; refusing to touch it")
+        if total_sectors * self.bytes_per_sector > self.image_size:
+            raise FatEspError(
+                "ESP FAT volume extends past the end of the disk image")
+        self.fat_offset = reserved * self.bytes_per_sector
+        self.fat_bytes = fat_sectors * self.bytes_per_sector
+        self.root_dir_offset = self.fat_offset \
+            + self.num_fats * self.fat_bytes
+        self.root_dir_bytes = root_dir_sectors * self.bytes_per_sector
+        self.data_offset = first_data_sector * self.bytes_per_sector
+        if (clusters + 2) * self.fat_type > self.fat_bytes * 8:
+            raise FatEspError(
+                "ESP FAT is too small for its cluster count; "
+                "refusing to touch it")
+        self.fat = bytearray(self._read_at(
+            self.fat_offset + self.active_fat * self.fat_bytes,
+            self.fat_bytes))
+        # Mirrored copies must agree; if they do not, one is stale or
+        # corrupt and there is no safe guess. (FAT32 with mirroring
+        # disabled maintains only the active copy, checked above.)
+        if self.fat_mirrored:
+            for i in range(self.num_fats):
+                if i == self.active_fat:
+                    continue
+                other = self._read_at(
+                    self.fat_offset + i * self.fat_bytes, self.fat_bytes)
+                if other != bytes(self.fat):
+                    raise FatEspError(
+                        "ESP FAT copies disagree (corrupt or stale "
+                        "mirror); refusing to touch it")
+        # Reserved entries: FAT[0] carries the media byte, FAT[1] the
+        # end-of-chain mark (plus dirty/shutdown flags on FAT16/32).
+        media = boot[21]
+        mask = {12: 0xFFF, 16: 0xFFFF, 32: 0x0FFFFFFF}[self.fat_type]
+        fat1_flags = {12: 0, 16: 0xC000, 32: 0x0C000000}[self.fat_type]
+        if ((self._fat_get(0) & 0xFF) != media
+                or (self._fat_get(0) & ~0xFF & mask) != (mask & ~0xFF)
+                or (self._fat_get(1) | fat1_flags) < self._eoc_min()):
+            raise FatEspError(
+                "ESP FAT reserved entries are corrupt; "
+                "refusing to touch it")
+
+    def _eoc_min(self):
+        return {12: 0xFF8, 16: 0xFFF8, 32: 0x0FFFFFF8}[self.fat_type]
+
+    def _eoc_value(self):
+        return {12: 0xFFF, 16: 0xFFFF, 32: 0x0FFFFFFF}[self.fat_type]
+
+    def _bad_value(self):
+        return {12: 0xFF7, 16: 0xFFF7, 32: 0x0FFFFFF7}[self.fat_type]
+
+    def _valid_cluster(self, c):
+        return 2 <= c < self.cluster_count + 2
+
+    def _cluster_offset(self, c):
+        return self.data_offset + (c - 2) * self.cluster_bytes
+
+    def _fat_get(self, cluster):
+        if self.fat_type == 12:
+            off = cluster + cluster // 2
+            v = _le16(self.fat, off)
+            return (v >> 4) if cluster & 1 else (v & 0xFFF)
+        if self.fat_type == 16:
+            return _le16(self.fat, cluster * 2)
+        return _le32(self.fat, cluster * 4) & 0x0FFFFFFF
+
+    def _fat_set(self, cluster, value):
+        # Preserve the reserved high nibble of FAT32 entries and the
+        # neighbour nibble of FAT12 entries.
+        if self.fat_type == 12:
+            off = cluster + cluster // 2
+            cur = _le16(self.fat, off)
+            if cluster & 1:
+                cur = (cur & 0x000F) | ((value & 0xFFF) << 4)
+            else:
+                cur = (cur & 0xF000) | (value & 0xFFF)
+            self.fat[off:off + 2] = cur.to_bytes(2, "little")
+        elif self.fat_type == 16:
+            self.fat[cluster * 2:cluster * 2 + 2] = \
+                (value & 0xFFFF).to_bytes(2, "little")
+        else:
+            cur = _le32(self.fat, cluster * 4)
+            self.fat[cluster * 4:cluster * 4 + 4] = \
+                ((cur & 0xF0000000) | (value & 0x0FFFFFFF)) \
+                .to_bytes(4, "little")
+
+    def _read_at(self, offset, length, missing_ok=False):
+        if offset > self.image_size or length > self.image_size - offset:
+            if missing_ok:
+                return None
+            raise FatEspError("ESP access outside the disk image")
+        self.io.seek(offset)
+        data = self.io.read(length)
+        if len(data) != length:
+            raise FatEspError("could not read the ESP in the disk image")
+        return data
+
+    def _write_at(self, offset, data):
+        if offset > self.image_size \
+                or len(data) > self.image_size - offset:
+            raise FatEspError("ESP access outside the disk image")
+        self.io.seek(offset)
+        if self.io.write(data) != len(data):
+            raise FatEspError("could not write the ESP in the disk image")
+
+    def _chain(self, first):
+        out, seen, c = [], set(), first
+        while True:
+            if not self._valid_cluster(c):
+                raise FatEspError(
+                    "corrupt FAT: cluster chain leaves the data region")
+            if c in seen:
+                raise FatEspError("corrupt FAT: cluster chain loops")
+            seen.add(c)
+            out.append(c)
+            nxt = self._fat_get(c)
+            if nxt >= self._eoc_min():
+                return out
+            if nxt == 0:
+                raise FatEspError(
+                    "corrupt FAT: cluster chain runs through a "
+                    "free cluster")
+            if nxt == self._bad_value():
+                raise FatEspError(
+                    "corrupt FAT: cluster chain runs through a "
+                    "bad cluster")
+            c = nxt
+
+    # -- directory walk --
+    def _read_directory(self, root, first_cluster):
+        if root and self.fat_type != 32:
+            raw = self._read_at(self.root_dir_offset, self.root_dir_bytes)
+            offsets = [self.root_dir_offset + i
+                       for i in range(0, len(raw) - 31, 32)]
+            return raw, offsets
+        clusters = self._chain(
+            self.root_cluster if root else first_cluster)
+        raw = b"".join(self._read_at(self._cluster_offset(c),
+                                      self.cluster_bytes)
+                       for c in clusters)
+        offsets = []
+        for c in clusters:
+            base = self._cluster_offset(c)
+            offsets += [base + j
+                        for j in range(0, self.cluster_bytes - 31, 32)]
+        return raw, offsets
+
+    @staticmethod
+    def _decode_short_name(e):
+        name = "".join(
+            ("\xe5" if i == 0 and e[0] == 0x05 else chr(e[i]))
+            for i in range(8) if e[i] != 0x20)
+        ext = "".join(chr(e[i]) for i in range(8, 11) if e[i] != 0x20)
+        # NT lowercase flags (byte 12): 0x08 = name, 0x10 = extension.
+        if e[12] & 0x08:
+            name = name.lower()
+        if e[12] & 0x10:
+            ext = ext.lower()
+        return name + ("." + ext if ext else "")
+
+    def _find_in_directory(self, root, first_cluster, component):
+        raw, offsets = self._read_directory(root, first_cluster)
+        want = component.upper()
+        # Pending LFN pieces, keyed by sequence number, reset on any
+        # non-LFN entry. LFN is honoured only when its sequence and
+        # checksum check out; otherwise the 8.3 name decides.
+        lfn_parts, lfn_sum, lfn_ok, lfn_expect = [], 0, False, 0
+        for idx, entry_offset in enumerate(offsets):
+            e = raw[idx * 32:(idx + 1) * 32]
+            if e[0] == 0x00:
+                break  # no entries beyond this point
+            if e[0] == 0xE5:  # deleted
+                lfn_ok, lfn_parts = False, []
+                continue
+            attr = e[11]
+            if attr == 0x0F:  # LFN entry
+                seq, last = e[0] & 0x1F, bool(e[0] & 0x40)
+                if seq == 0 or seq > 20:
+                    lfn_ok, lfn_parts = False, []
+                    continue
+                if last:
+                    lfn_parts = [""] * seq
+                    lfn_sum, lfn_expect, lfn_ok = e[13], seq, True
+                if not lfn_ok or seq != lfn_expect or e[13] != lfn_sum:
+                    lfn_ok, lfn_parts = False, []
+                    continue
+                chars = []
+                for pos in (1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24,
+                            28, 30):
+                    ch = _le16(e, pos)
+                    if ch in (0x0000, 0xFFFF):
+                        break
+                    chars.append(chr(ch))
+                lfn_parts[seq - 1] = "".join(chars)
+                lfn_expect -= 1
+                continue
+            lfn = ""
+            if lfn_ok and lfn_expect == 0:
+                total = 0
+                for i in range(11):
+                    total = (((total & 1) << 7) + (total >> 1)
+                             + e[i]) & 0xFF
+                if total == lfn_sum:
+                    lfn = "".join(lfn_parts)
+            lfn_ok, lfn_parts = False, []
+            if attr & 0x08:
+                continue  # volume label
+            short_name = self._decode_short_name(e)
+            if short_name.upper() != want and lfn.upper() != want:
+                continue
+            return {
+                "entry_offset": entry_offset,
+                "attr": attr,
+                "first_cluster": (_le16(e, 20) << 16) | _le16(e, 26),
+                "size": _le32(e, 28),
+            }
+        raise FatEspError(f"not found in the ESP: {component}")
+
+    def _locate(self, path):
+        parts = [p for p in path.split("/") if p and p != "."]
+        if not parts:
+            raise FatEspError("empty ESP path")
+        root, dir_cluster = True, 0
+        for i, part in enumerate(parts):
+            try:
+                entry = self._find_in_directory(root, dir_cluster, part)
+            except FatEspError as e:
+                raise FatEspError(f"{path} {e}") from None
+            if i + 1 < len(parts):
+                if not entry["attr"] & 0x10:
+                    raise FatEspError(
+                        f"{path}: {part} is not a directory in the ESP")
+                if not self._valid_cluster(entry["first_cluster"]):
+                    raise FatEspError(
+                        f"corrupt ESP: directory {part} has an "
+                        "invalid first cluster")
+                root, dir_cluster = False, entry["first_cluster"]
+            else:
+                if entry["attr"] & 0x10:
+                    raise FatEspError(
+                        f"{path} is a directory in the ESP, not a file")
+                return entry
+        raise FatEspError("empty ESP path")
+
+    # -- file read / replace --
+    def read_file(self, path):
+        try:
+            entry = self._locate(path)
+        except FatEspError as e:
+            raise FatEspError(
+                f"could not read {path} from ESP: {e}") from None
+        if entry["size"] == 0:
+            if entry["first_cluster"] != 0:
+                self._chain(entry["first_cluster"])
+            return b""
+        if not self._valid_cluster(entry["first_cluster"]):
+            raise FatEspError(
+                f"corrupt ESP: {path} has an invalid first cluster")
+        clusters = self._chain(entry["first_cluster"])
+        if entry["size"] > len(clusters) * self.cluster_bytes:
+            raise FatEspError(
+                f"corrupt ESP: {path} is larger than its cluster chain")
+        data = b"".join(self._read_at(self._cluster_offset(c),
+                                       self.cluster_bytes)
+                        for c in clusters)
+        return data[:entry["size"]]
+
+    def write_file(self, path, data):
+        if len(data) > 0xFFFFFFFF:
+            raise FatEspError(f"{path} is too large for a FAT file")
+        try:
+            entry = self._locate(path)
+        except FatEspError as e:
+            raise FatEspError(
+                f"could not write {path} into ESP: {e}") from None
+        # Validate the existing chain before changing anything.
+        old_chain = []
+        if entry["first_cluster"] != 0:
+            old_chain = self._chain(entry["first_cluster"])
+        elif entry["size"] != 0:
+            raise FatEspError(
+                f"corrupt ESP: {path} has a size but no cluster chain")
+        if entry["size"] > len(old_chain) * self.cluster_bytes:
+            raise FatEspError(
+                f"corrupt ESP: {path} is larger than its cluster chain")
+        needed = 0 if not data else \
+            (len(data) + self.cluster_bytes - 1) // self.cluster_bytes
+        if needed > self.cluster_count:
+            raise FatEspError(
+                f"not enough free space in the ESP for {path}")
+        # Plan the new chain: reuse the old one, then allocate free
+        # clusters. Nothing is written until the plan fits.
+        new_chain = old_chain[:needed]
+        if needed > len(new_chain):
+            old_set = set(old_chain)
+            for c in range(2, self.cluster_count + 2):
+                if len(new_chain) >= needed:
+                    break
+                if self._fat_get(c) == 0 and c not in old_set:
+                    new_chain.append(c)
+            if len(new_chain) < needed:
+                raise FatEspError(
+                    f"not enough free space in the ESP for {path}")
+        new_set = set(new_chain)
+        freed = [c for c in old_chain if c not in new_set]
+        free_delta = len(freed) - max(0, needed - len(old_chain))
+        # 1. File data (zero-padded tail cluster, so no stale bytes of
+        #    the previous contents leak past the new size).
+        for i, c in enumerate(new_chain):
+            chunk = data[i * self.cluster_bytes:
+                         (i + 1) * self.cluster_bytes]
+            chunk += b"\0" * (self.cluster_bytes - len(chunk))
+            self._write_at(self._cluster_offset(c), chunk)
+        # 2. FAT: link the new chain, free the surplus, write every
+        #    maintained copy.
+        for i, c in enumerate(new_chain):
+            self._fat_set(c, new_chain[i + 1]
+                          if i + 1 < len(new_chain) else self._eoc_value())
+        for c in freed:
+            self._fat_set(c, 0)
+        for i in range(self.num_fats):
+            if not self.fat_mirrored and i != self.active_fat:
+                continue
+            self._write_at(self.fat_offset + i * self.fat_bytes,
+                           bytes(self.fat))
+        # 3. Directory entry: first cluster + size, everything else kept.
+        raw_entry = bytearray(
+            self._read_at(entry["entry_offset"], 32))
+        first = new_chain[0] if new_chain else 0
+        raw_entry[20:22] = (first >> 16).to_bytes(2, "little")
+        raw_entry[26:28] = (first & 0xFFFF).to_bytes(2, "little")
+        raw_entry[28:32] = len(data).to_bytes(4, "little")
+        self._write_at(entry["entry_offset"], bytes(raw_entry))
+        # 4. FAT32 FSInfo free-cluster count, when it carries a known
+        #    value. A missing/stale FSInfo is not a write failure.
+        if self.fat_type == 32 and self.fsinfo_sector \
+                and free_delta != 0:
+            off = self.fsinfo_sector * self.bytes_per_sector
+            try:
+                info = bytearray(self._read_at(off, self.bytes_per_sector))
+            except FatEspError:
+                info = None
+            if info is not None \
+                    and _le32(info, 0) == 0x41615252 \
+                    and _le32(info, 484) == 0x61417272 \
+                    and info[510] == 0x55 and info[511] == 0xAA:
+                free_count = _le32(info, 488)
+                if free_count != 0xFFFFFFFF:
+                    updated = free_count + free_delta
+                    info[488:492] = (0xFFFFFFFF if updated < 0
+                                     else updated).to_bytes(4, "little")
+                    next_free = _le32(info, 492)
+                    if next_free != 0xFFFFFFFF and (
+                            not self._valid_cluster(next_free)
+                            or self._fat_get(next_free) != 0):
+                        hint = 0xFFFFFFFF
+                        for c in range(2, self.cluster_count + 2):
+                            if self._fat_get(c) == 0:
+                                hint = c
+                                break
+                        info[492:496] = hint.to_bytes(4, "little")
+                    self._write_at(off, bytes(info))
+        self.io.flush()
+
+
+def fat_esp_read_file(image, path):
+    """Read an existing file (e.g. "EFI/OC/config.plist") from the raw
+    ESP image. Any structural problem is an explicit FatEspError."""
+    with _FatEsp(image, writable=False) as vol:
+        return vol.read_file(path)
+
+
+def fat_esp_write_file(image, path, data):
+    """Replace an existing file's contents in the raw ESP image,
+    reallocating its cluster chain when the size changes. Refuses
+    (leaving the image byte-for-byte unchanged) when the volume is
+    structurally unexpected or the free space is insufficient. The
+    result is re-read and compared before success is reported."""
+    with _FatEsp(image, writable=True) as vol:
+        vol.write_file(path, data)
+    if fat_esp_read_file(image, path) != data:
+        raise FatEspError(f"ESP re-read verification failed for {path}")
+
+
 def strip_amfi_force_policy(esp, vm_dir):
     """Drop amfi_force_policy=* from the installed ESP's boot-args.
 
@@ -1041,66 +1541,52 @@ def strip_amfi_force_policy(esp, vm_dir):
     the token fixed Chrome, renderer crashes 25 -> 0 new).
     amfi_get_out_of_my_way=1 stays: hao still needs AMFI relaxed.
     Returns True when the config was rewritten."""
-    cfg_tmp = vm_dir / ".oc-config.plist"
     try:
-        try:
-            subprocess.run(["mcopy", "-n", "-i", str(esp),
-                            "::/EFI/OC/config.plist", str(cfg_tmp)],
-                           check=True, capture_output=True, text=True)
-        except (OSError, subprocess.CalledProcessError) as e:
-            # Never fail an otherwise finished install over this;
-            # mtools is a documented LSM dependency, so this is a
-            # broken-ESP warning, not an expected path.
-            log(f"warning: could not read ESP config.plist to strip "
-                f"amfi_force_policy: {e}")
-            return False
-        with open(cfg_tmp, "rb") as fh:
-            cfg = plistlib.load(fh)
-        changed = False
-        for guid, vals in cfg.get("NVRAM", {}).get("Add", {}).items():
-            if not isinstance(vals, dict):
-                continue
-            args = vals.get("boot-args")
-            if not isinstance(args, str):
-                continue
-            kept = [t for t in args.split()
-                    if not t.startswith("amfi_force_policy=")]
-            if kept != args.split():
-                vals["boot-args"] = " ".join(kept)
-                changed = True
-            # A stale NVRAM boot-args (written during the Recovery
-            # assembly boot) would override Add; Delete forces the
-            # config value to win on the installed system.
-            delete = cfg.setdefault("NVRAM", {}).setdefault("Delete", {})
-            lst = delete.setdefault(guid, [])
-            if "boot-args" not in lst:
-                lst.append("boot-args")
-                changed = True
-        if not changed:
-            return False
-        with open(cfg_tmp, "wb") as fh:
-            plistlib.dump(cfg, fh)
-        subprocess.run(["mcopy", "-o", "-i", str(esp), str(cfg_tmp),
-                        "::/EFI/OC/config.plist"],
-                       check=True, capture_output=True, text=True)
-        # Verify by re-reading: a silent mcopy failure must not
-        # leave the token in the installed ESP.
-        subprocess.run(["mcopy", "-n", "-i", str(esp),
-                        "::/EFI/OC/config.plist", str(cfg_tmp)],
-                       check=True, capture_output=True, text=True)
-        with open(cfg_tmp, "rb") as fh:
-            verify = plistlib.load(fh)
-        for vals in verify.get("NVRAM", {}).get("Add", {}).values():
-            if isinstance(vals, dict) and isinstance(
-                    vals.get("boot-args"), str):
-                assert not any(
-                    t.startswith("amfi_force_policy=")
-                    for t in vals["boot-args"].split()), vals["boot-args"]
-        log("removed amfi_force_policy from installed boot-args "
-            "(dyld @executable_path / Chrome renderer)")
-        return True
-    finally:
-        cfg_tmp.unlink(missing_ok=True)
+        raw = fat_esp_read_file(esp, "EFI/OC/config.plist")
+    except (OSError, FatEspError) as e:
+        # Never fail an otherwise finished install over this; the
+        # native FAT reader needs no mtools (parity item 31), so this
+        # is a broken-ESP warning, not an expected path.
+        log(f"warning: could not read ESP config.plist to strip "
+            f"amfi_force_policy: {e}")
+        return False
+    cfg = plistlib.loads(raw)
+    changed = False
+    for guid, vals in cfg.get("NVRAM", {}).get("Add", {}).items():
+        if not isinstance(vals, dict):
+            continue
+        args = vals.get("boot-args")
+        if not isinstance(args, str):
+            continue
+        kept = [t for t in args.split()
+                if not t.startswith("amfi_force_policy=")]
+        if kept != args.split():
+            vals["boot-args"] = " ".join(kept)
+            changed = True
+        # A stale NVRAM boot-args (written during the Recovery
+        # assembly boot) would override Add; Delete forces the
+        # config value to win on the installed system.
+        delete = cfg.setdefault("NVRAM", {}).setdefault("Delete", {})
+        lst = delete.setdefault(guid, [])
+        if "boot-args" not in lst:
+            lst.append("boot-args")
+            changed = True
+    if not changed:
+        return False
+    fat_esp_write_file(esp, "EFI/OC/config.plist", plistlib.dumps(cfg))
+    # Verify by re-reading: a silent write failure must not leave the
+    # token in the installed ESP. (fat_esp_write_file already re-reads
+    # and compares the bytes; this checks the token itself.)
+    verify = plistlib.loads(fat_esp_read_file(esp, "EFI/OC/config.plist"))
+    for vals in verify.get("NVRAM", {}).get("Add", {}).values():
+        if isinstance(vals, dict) and isinstance(
+                vals.get("boot-args"), str):
+            assert not any(
+                t.startswith("amfi_force_policy=")
+                for t in vals["boot-args"].split()), vals["boot-args"]
+    log("removed amfi_force_policy from installed boot-args "
+        "(dyld @executable_path / Chrome renderer)")
+    return True
 
 
 def finalize_opencore(disk, vm_dir):

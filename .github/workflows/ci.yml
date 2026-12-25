@@ -88,6 +88,8 @@ jobs:
         run: python3 -m unittest discover -s tests -p test_gfx_scanout_probe.py
       - name: Test Windows installer contract
         run: python3 -m unittest discover -s tests -p test_windows_installer.py
+      - name: Test GoldenGate native FAT ESP access (parity item 31)
+        run: python3 -m unittest discover -s tests -p test_goldengate_fat_esp.py
       - name: Test isolated display probe
         run: python3 -m unittest discover -s tests -p test_display_compositing_probe.py
       - name: Check Zed regression script syntax
@@ -138,6 +140,11 @@ jobs:
           }
       - name: Run tests
         run: ctest --test-dir build/ci-windows -C Release --output-on-failure
+      # The GoldenGate boot driver is bundled Python on Windows too;
+      # its native FAT ESP access (parity item 31, no mcopy/mtools)
+      # must pass on the Windows Python as well.
+      - name: Test GoldenGate native FAT ESP access (parity item 31)
+        run: python -m unittest discover -s tests -p test_goldengate_fat_esp.py
       # Installer: Inno Setup compiles packaging/windows/wsm.iss from
       # the staged payload. The custom QEMU/reims-vgpu runtime is not
       # bundled; first-run setup builds it on the user's machine, so CI

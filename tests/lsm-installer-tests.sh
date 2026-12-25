@@ -24,8 +24,8 @@ if command -v git >/dev/null 2>&1; then
   printf '#!/bin/sh\nexit 0\n' > "$T/bin/pkg-config"
   chmod +x "$T/bin/pkg-config"
   # Stub the remaining dependency probes so the test never tries to
-  # install packages on a machine without qemu-img/mtools/bsdtar.
-  for c in qemu-img mcopy bsdtar; do
+  # install packages on a machine without qemu-img/bsdtar.
+  for c in qemu-img bsdtar; do
     printf '#!/bin/sh\nexit 0\n' > "$T/bin/$c"
     chmod +x "$T/bin/$c"
   done
