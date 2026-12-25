@@ -1,6 +1,6 @@
-# Windows port (WSM-LSM-merge)
+# WSM on Windows (WSM-LSM-merge)
 
-This repository merges the LSM (Linux) feature set back onto a Windows
+This repository merges the Linux feature set back onto a Windows
 host target. The goal is feature parity with the Linux build, completed
 on Windows itself: **Windows-complete** is the rule, and POSIX shell
 scripts (`sh`/`bash`) may run under **WSL2** where a native port would
@@ -57,7 +57,7 @@ rows are 🔬 until a Windows machine test happens).
 
 | Feature | Linux | Windows |
 |---|---|---|
-| CLI (`lsm`) | ✅ full command set | ⚠️ upstream commands plus LSM-era `smbios`, `disk`, `agent-iso` (WSL2), `launch`, `help`/`--version`; `setup`, `vm …`, `apps-sync`, `usb`, `display-*`, `guest-*` not yet ported |
+| CLI (`lsm`) | ✅ full command set | ⚠️ upstream commands plus Linux-era `smbios`, `disk`, `agent-iso` (WSL2), `launch`, `help`/`--version`; `setup`, `vm …`, `apps-sync`, `usb`, `display-*`, `guest-*` not yet ported |
 | Daemon (`lsmd`) | ✅ | ✅ upstream implementation, 🔬 |
 | Manager GUI | ✅ Qt6 | ✅ WebView2 (`LsmManager.exe`), 🔬 |
 | App launcher / shortcuts | ✅ `.desktop` | ✅ `lsmlaunch.exe` + shell integration, 🔬 |
@@ -65,19 +65,30 @@ rows are 🔬 until a Windows machine test happens).
 | Rootless app windows | ✅ verified | ⚠️ `window_streamer.cpp` present, 🔬 |
 | Desktop mode | ✅ verified | ⚠️ present via compositor, 🔬 |
 | Clipboard sharing | ✅ verified | ⚠️ services code present, 🔬 |
-| Fresh macOS install / setup assistant | ✅ verified | ⚠️ `setup_assistant.cpp` + `provisioner.cpp` present; LSM-era fresh-install flow (`fresh_install_linux.cpp`) not ported |
+| Fresh macOS install / setup assistant | ✅ verified | ⚠️ `setup_assistant.cpp` + `provisioner.cpp` present; Linux-era fresh-install flow (`fresh_install_linux.cpp`) not ported |
 | Golden Gate / ARM64 guest support | ✅ (hao-embed etc.) | ❌ Linux-only so far; guest-side pieces are OS-agnostic but host plumbing is not ported |
 | SMBIOS editing | ✅ | ✅ `smbios.cpp` compiled on Windows: generate/validate plus `config.plist` read/apply (with backup). ESP-in-qcow2 access additionally needs `qemu-img` and `mcopy` (mtools) on `PATH`, 🔬 |
 | Disk-image / VM import-export | ✅ | ⚠️ `disk_import.cpp` compiled on Windows: inspect/import/resize, conversion via `qemu-img` on `PATH`. Gzip-compressed images need `gzip.exe` on `PATH` — Windows does not ship gzip (and `tar.exe` only unpacks tar archives, not a bare gzip stream), so without it (e.g. from Git for Windows/MSYS2) they fail with a clear "gzip is not installed" error. `vm_import_linux.cpp` (VM folder import/export) not ported, 🔬 |
-| Shared folders | ✅ | ⚠️ WebDAV server present (`webdav_server.cpp`); LSM shared-folder sync not ported |
-| Guest-agent ISO | ✅ | ⚠️ `lsm agent-iso build\|mount\|unmount\|status` runs `packaging/linux/agent-iso.sh` inside WSL2 on the same machine (paths via `wslpath`, `LSM_ROOT`/`LSM_VM_NAME` via `WSLENV`); clear error without WSL2 or the script. Mount still needs the Linux runtime assets (`reims-ctl`) the script drives, 🔬 |
-| App sync / icons | ✅ verified | ⚠️ `app_registry.cpp` present; LSM `guest_app_sync_linux.cpp` not ported |
+| Shared folders | ✅ | ⚠️ WebDAV server present (`webdav_server.cpp`); Linux shared-folder sync not ported |
+| Guest-agent ISO | ✅ | ⚠️ `lsm agent-iso build\|mount\|unmount\|status` runs `packaging/linux/agent-iso.sh` inside WSL2 on the same machine (paths via `wslpath`, `LSM_ROOT`/`LSM_VM_NAME` (compatibility names the script reads) via `WSLENV`); clear error without WSL2 or the script. Mount still needs the Linux runtime assets (`reims-ctl`) the script drives, 🔬 |
+| App sync / icons | ✅ verified | ⚠️ `app_registry.cpp` present; Linux `guest_app_sync_linux.cpp` not ported |
 | Updater | ✅ | ⚠️ `updater.cpp` present, 🔬 |
 | Installer | ✅ one-line `install.sh` | ❌ none yet (no release) |
 
-Parity work remaining, in rough order: the rest of the LSM-era CLI
+Parity work remaining, in rough order: the rest of the Linux-era CLI
 (`setup`, `vm …`, `apps-sync`, `usb`, `display-*`, `guest-*`) and daemon
 features, fresh-install and Golden Gate host plumbing, VM folder
 import/export, shared-folder sync wiring in the Windows daemon, then a
 Windows installer — each verified on real Windows hardware before it
 is claimed.
+
+## Naming
+
+On Windows the product is **WSM** (Windows Subsystem for macOS); new
+user-facing text says WSM. Retained for compatibility with existing
+installs and the shared Linux code, and not shown as branding: the
+`lsm.exe`/`lsmd.exe`/`LsmManager.exe`/`lsmlaunch.exe` binary names, the
+`LSM_*` environment variables (`WSM_ROOT`/`WSM_VM_NAME`/
+`WSM_MANAGER_PORT` are accepted first on Windows), the
+`%LOCALAPPDATA%\LSM` storage folder, the `LSM_WEBVIEW2_DIR` CMake
+option, and internal `lsm::` namespaces / `src/lsm-*` paths.

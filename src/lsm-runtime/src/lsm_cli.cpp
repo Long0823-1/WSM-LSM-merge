@@ -23,15 +23,15 @@
 #include <vector>
 
 static void print_usage() {
-    std::cout << "LSM \u2014 Windows Subsystem for macOS (CLI " << lsm::kLsmVersion << ")\n"
+    std::cout << "WSM \u2014 Windows Subsystem for macOS (CLI " << lsm::kLsmVersion << ")\n"
               << "Usage:\n"
               << "  lsm doctor              Probe WHPX, Vulkan/GPU, storage, and host readiness\n"
-              << "  lsm vm-cmd              Print the configured QEMU WHPX + LSM graphics command\n"
+              << "  lsm vm-cmd              Print the configured QEMU WHPX + WSM graphics command\n"
               << "  lsm inspect <path>      Inspect a macOS .app bundle or Mach-O binary\n"
               << "  lsm apps                List registered macOS applications\n"
               << "  lsm import <path>       Import a macOS .app/.dmg/.pkg and create Start Menu shortcut\n"
               << "  lsm open <path>         Handle double-clicked .dmg/.pkg/.app from Windows Explorer\n"
-              << "  lsm launch <bundle_id>  Auto-start LSM runtime and launch a registered macOS app\n"
+              << "  lsm launch <bundle_id>  Auto-start WSM runtime and launch a registered macOS app\n"
               << "  lsm register-shell      Register .dmg, .pkg, .app double-click handlers in Windows\n"
               << "  lsm bench               Measure real DirectComposition full-frame & dirty-rect latency\n"
               << "  lsm compositor-verify   Verify hardware DirectComposition rootless surface\n"
@@ -45,12 +45,12 @@ static void print_usage() {
               << "  lsm help | --version\n";
 }
 
-// --- LSM-era parity commands (mirror lsm_cli_linux.cpp) -------------------
+// --- Linux-era parity commands (mirror lsm_cli_linux.cpp) -------------------
 // smbios/disk run natively: smbios.cpp and disk_import.cpp are compiled
 // into the Windows lsm-appman library. agent-iso is the documented WSL2
 // exception (docs/WINDOWS.md): the POSIX script runs inside WSL2 on the
 // same machine; paths are converted with wslpath and LSM_ROOT/LSM_VM_NAME
-// are passed through the WSL environment. Without WSL2 or the script the
+// (compatibility names the POSIX script reads) are passed through the WSL environment. Without WSL2 or the script the
 // command fails with a clear message instead of pretending to work.
 static std::string cli_opt(int argc, char** argv, const char* name) {
     for (int i = 2; i + 1 < argc; ++i)
@@ -294,7 +294,7 @@ static int run_agent_iso_cli(int argc, char** argv) {
     }
     if (script.empty()) {
         std::cerr << "Error: agent-iso.sh is not installed next to lsm.exe or under "
-                  << root << "\\share\\lsm; reinstall LSM.\n";
+                  << root << "\\share\\lsm; reinstall WSM.\n";
         return 1;
     }
     std::string wsl_script, wsl_root;
@@ -333,7 +333,7 @@ static int run_launch_cli(const std::string& bundle_id) {
     if (connect(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
         std::cerr << "Error: lsmd is not running on 127.0.0.1:"
                   << lsm::core::resolve_manager_port()
-                  << "; start LSM Manager first.\n";
+                  << "; start WSM Manager first.\n";
         closesocket(s);
         WSACleanup();
         return 1;
@@ -363,9 +363,9 @@ int main(int argc, char** argv) {
     std::string cmd = argv[1];
 
     if (cmd == "snap-manager" && argc >= 3) {
-        // Dev aid: captures the LSM Manager window (including WebView2 content) to a BMP.
+        // Dev aid: captures the WSM Manager window (including WebView2 content) to a BMP.
         HWND h = FindWindowW(L"LsmNativeManagerWindow", nullptr);
-        if (!h) { std::cerr << "LSM window not found\n"; return 1; }
+        if (!h) { std::cerr << "WSM window not found\n"; return 1; }
         ShowWindow(h, SW_RESTORE); SetForegroundWindow(h); Sleep(500);
         RECT r{}; GetWindowRect(h, &r);
         int w = r.right - r.left, hh = r.bottom - r.top;
@@ -639,7 +639,7 @@ int main(int argc, char** argv) {
         desc.pid = GetCurrentProcessId();
         desc.bounds = {120, 120, 640, 360};
         desc.visible = 1;
-        comp.create_or_update_window(desc, "LSM DirectComposition Hardware Surface Check");
+        comp.create_or_update_window(desc, "WSM DirectComposition Hardware Surface Check");
         Sleep(150);
 
         std::vector<uint8_t> pixels(640u * 360u * 4u, 0xFF);

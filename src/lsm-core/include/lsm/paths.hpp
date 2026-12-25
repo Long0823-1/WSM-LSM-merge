@@ -11,10 +11,11 @@
 
 namespace lsm::core {
 
-// Portable, machine-agnostic LSM path resolver.
+// Portable, machine-agnostic WSM path resolver.
 // Priority:
-//   1. %LSM_ROOT% environment variable (if set)
-//   2. %LOCALAPPDATA%\LSM\root.txt (user-selected storage folder in LSM Manager)
+//   1. %WSM_ROOT% environment variable (if set; %LSM_ROOT% is a
+//      compatibility alias from the Linux build)
+//   2. %LOCALAPPDATA%\LSM\root.txt (user-selected storage folder in WSM Manager)
 //   3. Directory containing the executable if it contains a `runtime` or `ui` sibling
 //   4. %LOCALAPPDATA%\LSM (universal default on any Windows 10/11 PC)
 inline std::string resolve_lsm_root() {
@@ -22,7 +23,9 @@ inline std::string resolve_lsm_root() {
 
     // 1. Environment variable override
     char env_buf[MAX_PATH] = {};
-    DWORD n = GetEnvironmentVariableA("LSM_ROOT", env_buf, MAX_PATH);
+    DWORD n = GetEnvironmentVariableA("WSM_ROOT", env_buf, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH)
+        n = GetEnvironmentVariableA("LSM_ROOT", env_buf, MAX_PATH);
     if (n > 0 && n < MAX_PATH) {
         return std::string(env_buf, n);
     }
@@ -66,7 +69,9 @@ inline std::string resolve_lsm_root() {
 // WSL2 agent-iso invocation agree on VM name and Manager port.
 inline std::string resolve_vm_name() {
     char buf[128] = {};
-    DWORD n = GetEnvironmentVariableA("LSM_VM_NAME", buf, sizeof(buf));
+    DWORD n = GetEnvironmentVariableA("WSM_VM_NAME", buf, sizeof(buf));
+    if (n == 0 || n >= sizeof(buf))
+        n = GetEnvironmentVariableA("LSM_VM_NAME", buf, sizeof(buf));
     if (n == 0 || n >= sizeof(buf)) return "lsm-default";
     std::string s(buf, n);
     if (s.size() > 63 || s.front() == '-' || s.front() == '.') return "lsm-default";
@@ -77,7 +82,9 @@ inline std::string resolve_vm_name() {
 }
 inline uint16_t resolve_manager_port() {
     char buf[16] = {};
-    DWORD n = GetEnvironmentVariableA("LSM_MANAGER_PORT", buf, sizeof(buf));
+    DWORD n = GetEnvironmentVariableA("WSM_MANAGER_PORT", buf, sizeof(buf));
+    if (n == 0 || n >= sizeof(buf))
+        n = GetEnvironmentVariableA("LSM_MANAGER_PORT", buf, sizeof(buf));
     if (n == 0 || n >= sizeof(buf)) return 17421;
     char* end = nullptr;
     long v = std::strtol(buf, &end, 10);
