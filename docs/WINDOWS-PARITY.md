@@ -176,7 +176,7 @@ Linux packaging scripts only.
 | Golden Gate / ARM64 guest (hao-embed, identity bridge) | ⚠️ PowerShell host plumbing shipped (item 15), boot driver ESP edit native FAT with no mcopy/mtools (item 31); daemon install still refuses Golden Gate, real assembly 🔬 | 15 ⚠️ |
 | Shared folders | ⚠️ daemon serving + guest mount sync wired (served VM mounts; other VM config saved-only, item 22) 🔬 | 10 ✅, 22 ✅ |
 | Clipboard, audio | ✅ code present 🔬 | verify on hardware (item 12) |
-| USB passthrough | ⚠️ any device kind enumerated (hubs/Billboard excluded, Linux kind strings incl. `wifi` from PnP Net-class/NDIS-medium evidence, item 33), PnP device name/manufacturer reported (item 29), remembered selection done 🔬 | real-device attach per kind (item 12) |
+| USB passthrough | ⚠️ any device kind enumerated (hubs/Billboard excluded, Linux kind strings incl. `wifi` from PnP Net-class/NDIS-medium evidence, item 33), PnP device name/manufacturer reported (item 29), serial/ECID remembered identity from the PnP instance id (item 34) 🔬 | real-device attach per kind (item 12) |
 | Updater | ✅ wired to this repo's releases (item 24) 🔬; installer is the delivery vehicle | verify with first release |
 | Installer | ✅ Inno Setup + first-run setup; CI silent install/uninstall; no release yet | real-hardware setup verification pending (`docs/WINDOWS.md`) |
 | Code signing | ❌ | before any public release |
@@ -703,6 +703,46 @@ Linux packaging scripts only.
     wiring. Linux enumeration and JSON are unchanged. A Wi-Fi
     adapter whose driver declares no medium still reads as its
     descriptor kind, and real-device Wi-Fi listing 🔬.
+
+34. ✅ Windows USB serial/ECID identity (the USB row's remaining
+    identity limit: "identity is vendor:product only
+    (`vvvv:pppp:vp`, no serial/port), so two present devices sharing
+    a vendor:product are never auto-attached and an Apple device
+    that changes product id across DFU/Recovery/normal modes is a
+    different selection"). The device node's PnP instance id
+    carries the USB serial as its last segment when the device
+    reports one (a generated location id, recognisable by its `&`
+    separators, is not a serial), read through the same read-only
+    SetupAPI pass as items 29/33. Assignment is by vendor:product,
+    so a serial is assigned only when exactly one present device
+    carries the pair and the device nodes agree on it
+    (`usb_pnp_instance_serial`/`usb_choose_device_serial` in
+    `lsm/usb_device_name.hpp`); beside a twin both keep the vp
+    identity and nothing is guessed. The minted key is the Linux
+    form -- `vvvv:pppp:s:<serial>`, or `05ac:ecid:<ECID>` when an
+    Apple serial carries an ECID -- with the serial-meaningfulness
+    and ECID rules moved verbatim into shared
+    `lsm/usb_selection.hpp` so both daemons judge a serial the same
+    way (Linux enumeration/JSON/strings unchanged). Matching
+    (`usb_selection_matches_present`) covers exact serial/ECID,
+    legacy vp selections, and the same ECID across Apple modes; a
+    Linux port (`p:`) key still never matches on Windows. The
+    re-attach plan attaches a serial selection beside its twin,
+    keeps a vp selection beside twins ambiguous, and never detaches
+    a working attach merely because a twin made the serial
+    unassignable this tick. `/api/usb/devices` reports the Linux
+    `serial` field and lists absent serial/ECID selections (not
+    only vp), attach stores the serial key, and detach forgets an
+    absent selection even when libusb enumeration is unavailable.
+    Both-OS `lsm_usb_cli_tests` pin the instance-id, assignment,
+    key-minting, matching and planning rules; Windows CI seeds
+    serial/ECID selections and detaches the absent ECID one
+    against the installed daemon. Remaining limits: a device with
+    no serial, or beside a same-vendor:product twin, still reads
+    as the vp identity; an Apple device in normal mode reports its
+    device serial, not an ECID, so a DFU/Recovery ECID selection
+    does not match it there (the same as Linux); real-device
+    serial listing/attach 🔬.
 
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not

@@ -216,6 +216,21 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn("usb_kind_with_pnp_wifi", passthrough)
         self.assertIn("usb_pnp_is_wifi", self.parity)
 
+    def test_usb_serial_identity_from_pnp(self):
+        # Parity item 34: Windows mints the Linux serial/ECID
+        # selection keys from the PnP instance id (read-only), so a
+        # remembered device is one physical device, not a
+        # vendor:product pair; legacy vp and Linux-written serial
+        # selections still match, and an absent serial selection can
+        # be forgotten even without libusb enumeration.
+        passthrough = read("src/lsm-runtime/include/lsm/usb_passthrough.hpp")
+        self.assertIn("SetupDiGetDeviceInstanceIdW", passthrough)
+        self.assertIn("usb_choose_device_serial", passthrough)
+        self.assertIn("usb_selection_key_for_serial", passthrough)
+        self.assertIn("usb_selection_matches_present", self.daemon)
+        self.assertIn("usb_pnp_instance_serial", self.parity)
+        self.assertIn("usb-passthrough.txt", self.ci)
+
     def test_guest_agent_install_ssh_route(self):
         # Parity item 30: `guest-agent install` copies + registers
         # over SSH like Linux when WSM_GUEST_SSH_TARGET is set, and

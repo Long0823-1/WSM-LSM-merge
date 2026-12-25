@@ -62,33 +62,9 @@ inline unsigned usb_parse_dec(const std::string& s) {
 inline std::string usb_hex4(unsigned v) {
     char b[8]; std::snprintf(b, sizeof(b), "%04x", v & 0xffff); return b;
 }
-inline bool usb_serial_meaningful(const std::string& serial) {
-    if (serial.size() < 4) return false;
-    // VIA/Generic hubs and many cheap devices report placeholder
-    // serials; those collide across devices and must not be used as
-    // identity. Measured placeholders: all-zero, all-same-character,
-    // zero-padded tiny counters ("0000000000000001" on a USB-C PD
-    // device) and the Realtek generic "00e04c000001".
-    if (serial.find_first_not_of(serial[0]) == std::string::npos) return false;
-    std::string lower;
-    for (char c : serial) lower += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    if (lower == "00e04c000001") return false;
-    size_t first = serial.find_first_not_of('0');
-    if (first != std::string::npos && first >= 6 && serial.size() - first <= 2) return false;
-    return true;
-}
-// Apple DFU/Recovery devices report a descriptor string as the
-// serial, and both the product id (1227 DFU / 1281 Recovery) and the
-// descriptor change with the mode. The ECID inside it is the stable
-// per-device identity across modes and replugs.
-inline std::string usb_apple_ecid(const std::string& text) {
-    size_t pos = text.find("ECID:");
-    if (pos == std::string::npos) return {};
-    std::string ecid;
-    for (size_t i = pos + 5; i < text.size() && std::isxdigit(static_cast<unsigned char>(text[i])); ++i)
-        ecid += static_cast<char>(std::toupper(static_cast<unsigned char>(text[i])));
-    return ecid.size() >= 8 ? ecid : std::string{};
-}
+// usb_serial_meaningful / usb_apple_ecid are the shared rules in
+// lsm/usb_selection.hpp (Windows mints the same serial/ECID keys
+// from the PnP instance id, parity item 34).
 inline std::string usb_device_key(unsigned vendor, unsigned product,
                                   const std::string& serial, const std::string& sysfs_name) {
     if (vendor == 0x05ac) {

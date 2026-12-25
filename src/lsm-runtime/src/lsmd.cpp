@@ -2809,9 +2809,10 @@ int main() {
     // Remembered USB selection (parity with the Linux daemon): attach
     // persists the device in runtime\config\usb-passthrough.txt (same
     // file/format as Linux) and a tick re-attaches it when macOS
-    // starts or the device is replugged; detach forgets it. Windows
-    // enumeration has no serial/port, so identity is vendor:product
-    // ("vvvv:pppp:vp", see lsm/usb_selection.hpp) and an ambiguous
+    // starts or the device is replugged; detach forgets it. Identity
+    // is the Linux serial/ECID key when the PnP instance id carries
+    // an assignable serial (parity item 34), else vendor:product
+    // ("vvvv:pppp:vp", see lsm/usb_selection.hpp); an ambiguous
     // duplicate is never auto-attached. Attached state is per-QEMU:
     // a new qemu.pid means a new VM with no usb-host devices yet.
     std::mutex usb_mu;
@@ -2856,9 +2857,8 @@ int main() {
     // device_add one present device under its selection key's stable
     // QEMU id. Caller holds usb_mu and has checked the VM is running.
     auto usb_attach_one = [&](const lsm::runtime::UsbWindowsDevice& d,
-                              const std::vector<lsm::runtime::UsbWindowsDevice>& devices) {
-        const std::string key =
-            lsm::runtime::usb_selection_vp_key(d.vendor, d.product);
+                              const std::vector<lsm::runtime::UsbWindowsDevice>& devices,
+                              const std::string& key) {
         const std::string qid = lsm::runtime::usb_qid_for_key(key);
         const std::string command =
             "{\"execute\":\"device_add\",\"arguments\":{\"driver\":\"usb-host\","
@@ -2916,7 +2916,7 @@ int main() {
             if (!lsm::runtime::enumerate_usb_windows(lsm_root, devices)) continue;
             std::vector<lsm::runtime::UsbPresentDevice> present;
             for (const auto& d : devices)
-                present.push_back({d.bus, d.address, d.vendor, d.product});
+                present.push_back({d.bus, d.address, d.vendor, d.product, d.key});
             const auto plan =
                 lsm::runtime::usb_reattach_plan(usb_selected, present, usb_attached);
             for (const auto& key : plan.detach_gone)
@@ -2925,7 +2925,7 @@ int main() {
             for (const auto& [key, index] : plan.attach) {
                 auto retry = usb_retry_after.find(key);
                 if (retry != usb_retry_after.end() && now < retry->second) continue;
-                if (usb_attach_one(devices[index], devices))
+                if (usb_attach_one(devices[index], devices, key))
                     usb_retry_after.erase(key);
                 else
                     usb_retry_after[key] = now + std::chrono::seconds(30);
@@ -3138,23 +3138,65 @@ int main() {
             std::lock_guard<std::mutex> usb_lock(usb_mu);
             const std::string pid = usb_sync_vm_pid();
             std::vector<lsm::runtime::UsbWindowsDevice> devices;
+            const auto present_of = [](const lsm::runtime::UsbWindowsDevice& d) {
+                return lsm::runtime::UsbPresentDevice{
+                    d.bus, d.address, d.vendor, d.product, d.key};
+            };
+            // The remembered key naming a present device, if any
+            // (legacy vp and ECID forms included, like Linux's
+            // usb_selection_key_for), else the device's own key.
+            const auto selection_key_for =
+                [&](const lsm::runtime::UsbWindowsDevice& d) {
+                    for (const auto& [key, name] : usb_selected) {
+                        (void)name;
+                        if (lsm::runtime::usb_selection_matches_present(
+                                key, present_of(d)))
+                            return key;
+                    }
+                    return d.key;
+                };
             if (!lsm::runtime::enumerate_usb_windows(lsm_root, devices)) {
-                resp = http_response(503, "Service Unavailable", "{\"ok\":false,\"error\":\"USB support is unavailable in this runtime.\"}");
+                // Forgetting a remembered selection needs no
+                // enumeration: a runtime without libusb must still
+                // let the user remove it (Linux detach of an absent
+                // device works the same way).
+                std::string body = extract_http_body(req);
+                const size_t body_begin = body.find_first_not_of(" \t\r\n");
+                const size_t body_end = body.find_last_not_of(" \t\r\n");
+                body = body_begin == std::string::npos
+                           ? "" : body.substr(body_begin, body_end - body_begin + 1);
+                if (method == "POST" && path == "/api/usb/detach" &&
+                    usb_selected.count(body)) {
+                    usb_selected.erase(body);
+                    usb_save_selection();
+                    usb_retry_after.erase(body);
+                    usb_attached.erase(body);
+                    resp = http_response(200, "OK",
+                        "{\"ok\":true,\"selected\":false,\"attached\":false}");
+                } else {
+                    resp = http_response(503, "Service Unavailable", "{\"ok\":false,\"error\":\"USB support is unavailable in this runtime.\"}");
+                }
             } else if (method == "GET") {
                 // Same fields the shared Manager UI / CLI read from the
                 // Linux daemon: kind is classified from descriptors, as
-                // on Linux, and name/manufacturer come from the PnP
+                // on Linux, name/manufacturer come from the PnP
                 // properties Windows knows the device by (empty when
-                // only a generic class description exists). Writability
-                // is a driver question, not a permission the daemon can
-                // grant, so permission_needed stays off.
+                // only a generic class description exists), and the
+                // serial/key carry the Linux serial identity when the
+                // PnP instance id provides one (parity item 34).
+                // Writability is a driver question, not a permission
+                // the daemon can grant, so permission_needed stays off.
                 std::ostringstream out;
                 out << "{\"ok\":true,\"vm_running\":" << (pid.empty() ? "false" : "true")
                     << ",\"devices\":[";
                 bool first = true;
                 for (const auto& d : devices) {
-                    const std::string key =
-                        lsm::runtime::usb_selection_vp_key(d.vendor, d.product);
+                    const std::string key = selection_key_for(d);
+                    bool attached = false;
+                    for (const auto& attached_key : usb_attached)
+                        if (lsm::runtime::usb_selection_matches_present(
+                                attached_key, present_of(d)))
+                            attached = true;
                     if (!first) out << ','; first = false;
                     out << "{\"bus\":" << d.bus << ",\"address\":" << d.address
                         << ",\"product\":" << d.product << ",\"vendor\":" << d.vendor
@@ -3162,20 +3204,22 @@ int main() {
                         << ",\"name\":\"" << json_escape_str(d.name)
                         << "\",\"manufacturer\":\""
                         << json_escape_str(d.manufacturer) << "\""
-                        << ",\"key\":\"" << key << "\""
+                        << ",\"serial\":\"" << json_escape_str(d.serial) << "\""
+                        << ",\"key\":\"" << json_escape_str(d.key) << "\""
                         << ",\"writable\":true"
                         << ",\"selected\":" << (usb_selected.count(key) ? "true" : "false")
-                        << ",\"attached\":" << (usb_attached.count(key) ? "true" : "false")
+                        << ",\"attached\":" << (attached ? "true" : "false")
                         << ",\"present\":true}";
                 }
                 // Selected devices that are not plugged in right now
                 // stay visible so the user can see (and remove) the
-                // remembered selection, as on Linux.
+                // remembered selection, as on Linux -- serial/ECID
+                // keys included, not only the legacy vp form.
                 for (const auto& [key, name] : usb_selected) {
-                    if (!lsm::runtime::usb_selection_is_vp_key(key)) continue;
                     bool present = false;
                     for (const auto& d : devices)
-                        if (lsm::runtime::usb_selection_vp_key(d.vendor, d.product) == key)
+                        if (lsm::runtime::usb_selection_matches_present(
+                                key, present_of(d)))
                             present = true;
                     if (present) continue;
                     if (!first) out << ','; first = false;
@@ -3184,15 +3228,16 @@ int main() {
                         << ",\"vendor\":" << lsm::runtime::usb_selection_vendor(key)
                         << ",\"kind\":\"other\""
                         << ",\"name\":\"" << json_escape_str(name) << "\""
-                        << ",\"manufacturer\":\"\""
-                        << ",\"key\":\"" << key << "\""
+                        << ",\"manufacturer\":\"\",\"serial\":\"\""
+                        << ",\"key\":\"" << json_escape_str(key) << "\""
                         << ",\"writable\":false,\"selected\":true"
                         << ",\"attached\":false,\"present\":false}";
                 }
                 out << "],\"permission_needed\":false}";
                 resp = http_response(200, "OK", out.str());
             } else {
-                // Body: the selection key (Manager) or the legacy
+                // Body: the selection key (Manager / CLI: serial, ECID
+                // or legacy vp form) or the legacy
                 // "<bus> <address> <product> [vendor]" form (CLI).
                 std::string body = extract_http_body(req);
                 const size_t body_begin = body.find_first_not_of(" \t\r\n");
@@ -3200,36 +3245,31 @@ int main() {
                 body = body_begin == std::string::npos
                            ? "" : body.substr(body_begin, body_end - body_begin + 1);
                 const bool attach = path == "/api/usb/attach";
-                std::string key;
                 std::vector<size_t> matches;
-                bool valid = false;
-                if (lsm::runtime::usb_selection_is_vp_key(body) || usb_selected.count(body)) {
-                    key = body;
-                    valid = lsm::runtime::usb_selection_is_vp_key(key);
-                    for (size_t i = 0; i < devices.size(); ++i)
-                        if (lsm::runtime::usb_selection_vp_key(devices[i].vendor,
-                                                               devices[i].product) == key)
-                            matches.push_back(i);
-                } else {
+                for (size_t i = 0; i < devices.size(); ++i)
+                    if (lsm::runtime::usb_selection_matches_present(
+                            body, present_of(devices[i])))
+                        matches.push_back(i);
+                bool valid = !matches.empty() || usb_selected.count(body);
+                if (matches.empty() && !usb_selected.count(body)) {
                     unsigned bus = 0, address = 0, product = 0, vendor = 0x05ac;
                     std::string extra;
                     std::istringstream in(body);
                     valid = bool(in >> bus >> address >> product) &&
                             bus <= 255 && address <= 255 && product <= 65535;
                     if (valid && (in >> vendor)) valid = vendor <= 65535 && !(in >> extra);
-                    if (valid) {
-                        key = lsm::runtime::usb_selection_vp_key(vendor, product);
+                    if (valid)
                         for (size_t i = 0; i < devices.size(); ++i)
                             if (devices[i].bus == bus && devices[i].address == address &&
                                 devices[i].product == product && devices[i].vendor == vendor)
                                 matches.push_back(i);
-                    }
                 }
                 if (attach) {
                     if (!valid || matches.size() != 1) {
                         resp = http_response(400, "Bad Request", "{\"ok\":false,\"error\":\"Device unavailable. Refresh the list and start macOS.\"}");
                     } else {
                         const auto& d = devices[matches[0]];
+                        const std::string key = selection_key_for(d);
                         usb_selected[key] = lsm::runtime::usb_selection_label(
                             {d.name, d.manufacturer}, d.kind);
                         usb_save_selection();
@@ -3239,7 +3279,7 @@ int main() {
                             resp = http_response(200, "OK",
                                 "{\"ok\":true,\"selected\":true,\"attached\":false,\"pending\":true,"
                                 "\"message\":\"Selected. It will be connected to macOS when the VM starts.\"}");
-                        } else if (usb_attached.count(key) || usb_attach_one(d, devices)) {
+                        } else if (usb_attached.count(key) || usb_attach_one(d, devices, key)) {
                             resp = http_response(200, "OK",
                                 "{\"ok\":true,\"selected\":true,\"attached\":true}");
                         } else {
@@ -3252,9 +3292,12 @@ int main() {
                                 "macOS is running.\"}");
                         }
                     }
-                } else if (!valid || (!usb_selected.count(key) && matches.size() != 1)) {
+                } else if (!valid ||
+                           (!usb_selected.count(body) && matches.size() != 1)) {
                     resp = http_response(400, "Bad Request", "{\"ok\":false,\"error\":\"Device unavailable. Refresh the list and start macOS.\"}");
                 } else {
+                    const std::string key = usb_selected.count(body)
+                        ? body : selection_key_for(devices[matches[0]]);
                     usb_selected.erase(key);
                     usb_save_selection();
                     usb_retry_after.erase(key);
