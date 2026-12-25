@@ -2188,6 +2188,9 @@ int main() {
     auto run_powershell_stream = [&](const std::string& command,
                                      std::string& output,
                                      const std::function<void(const std::string&)>& on_line) {
+        // "; exit $LASTEXITCODE": a script invoked with & from
+        // -Command reports its exit code only via $LASTEXITCODE
+        // (the ps1's preflight exit 3 otherwise collapses to 1).
         const std::string cmd =
             "powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"" +
             [&] {
@@ -2197,7 +2200,7 @@ int main() {
                     esc += c;
                 }
                 return esc;
-            }() + "\"";
+            }() + "; exit $LASTEXITCODE\"";
         SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
         HANDLE rd = nullptr, wr = nullptr;
         if (!CreatePipe(&rd, &wr, &sa, 0)) return -1;
