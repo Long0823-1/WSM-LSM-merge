@@ -30,12 +30,12 @@ bool sync_guest_apps(AppRegistry& registry, int ssh_port, const std::string& tar
 
 // ---- Daemon app-library endpoints (shared JSON / routing) ----
 // POST /api/apps/sync-guest and GET /api/apps/status serve the same
-// JSON on both daemons. Linux keeps its per-VM libraries and the
-// fresh-install SSH backfill; the Windows daemon serves its single
-// apps.json library for its own VM only (per-VM libraries are not
-// wired there yet) and resolves the SSH route exactly like the
-// Windows `lsm apps-sync` CLI. No request body is read by either
-// endpoint, so no password can be accepted through them.
+// JSON on both daemons, over the per-VM app libraries
+// (config/apps/<vm>.json; the legacy single apps.json is migrated
+// to the daemon's current VM, never copied into other VMs). The
+// Windows daemon resolves the SSH route exactly like the Windows
+// `lsm apps-sync` CLI. No request body is read by either endpoint,
+// so no password can be accepted through them.
 
 // Same rule the Linux daemon applies to ?vm= names.
 bool apps_sync_valid_vm_name(const std::string& name);
@@ -72,12 +72,15 @@ GuestAppsSyncRoute resolve_guest_apps_sync_route(const std::string& root,
 using GuestAppsSyncFn = std::function<bool(
     AppRegistry&, int ssh_port, const std::string& target,
     const std::string& key, int& synced, std::string& error)>;
-// Single-library daemon endpoints (the Windows daemon): the registry
-// is reloaded from disk so a CLI sync shows up, a ?vm= naming another
-// VM is refused explicitly instead of syncing it into the wrong
-// library, and sync_fn is injectable for tests. Returns the JSON body
-// and sets http_code (200/400/409, as on Linux).
+// Per-VM daemon endpoints (the Windows daemon): `registry` is the
+// daemon's in-memory library for current_vm; a ?vm= naming another
+// VM loads (status) or syncs into (sync-guest) that VM's own
+// config/apps/<vm>.json library instead of the current VM's, like
+// Linux. The current registry is reloaded from disk so a CLI sync
+// shows up, and sync_fn is injectable for tests. Returns the JSON
+// body and sets http_code (200/400/409, as on Linux).
 std::string apps_library_status_response(AppRegistry& registry,
+                                         const std::string& root,
                                          const std::string& query,
                                          const std::string& current_vm,
                                          bool guest_connected,

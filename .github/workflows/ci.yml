@@ -248,14 +248,22 @@ jobs:
               "cpus = 4", "memory_mib = 5120", "", "[display]",
               'resolution = "1920x1080"', 'refresh_rate = "120"')
           }
-          # Fake registered app for /api/apps/shortcut.
-          $appsConfig = Join-Path $env:WSM_ROOT "runtime\config"
+          # Fake registered apps for /api/apps/shortcut: per-VM
+          # libraries (item 19), a different app in each VM.
+          $appsConfig = Join-Path $env:WSM_ROOT "runtime\config\apps"
           New-Item -ItemType Directory -Force -Path $appsConfig | Out-Null
-          Set-Content -Path (Join-Path $appsConfig "apps.json") -Value @(
+          Set-Content -Path (Join-Path $appsConfig "testvm.json") -Value @(
             '[', '  {',
             '    "id": "com.example.WsmFakeApp",',
             '    "name": "WSM Fake App",',
             '    "bundle_path": "/Applications/WSM Fake App.app",',
+            '    "source": "guest"',
+            '  }', ']')
+          Set-Content -Path (Join-Path $appsConfig "lsm-default.json") -Value @(
+            '[', '  {',
+            '    "id": "com.example.WsmOtherApp",',
+            '    "name": "WSM Other App",',
+            '    "bundle_path": "/Applications/WSM Other App.app",',
             '    "source": "guest"',
             '  }', ']')
           function Wait-DaemonHealth($proc) {
@@ -386,9 +394,29 @@ jobs:
             $desktopLnk = Join-Path ([Environment]::GetFolderPath("Desktop")) "WSM Fake App.lnk"
             if (-not (Test-Path $desktopLnk)) { throw "desktop shortcut not created: $desktopLnk" }
             Remove-Item $shortcut.path, $desktopLnk -Force -ErrorAction SilentlyContinue
+            # Per-VM libraries (item 19): the other VM's library is
+            # its own; testvm's app is not in it and vice versa.
+            $appsOther = Invoke-RestMethod "http://127.0.0.1:17499/api/apps?vm=lsm-default"
+            if (($appsOther | ConvertTo-Json -Compress) -notmatch "WsmOtherApp" -or
+                ($appsOther | ConvertTo-Json -Compress) -match "WsmFakeApp") {
+              throw "per-VM apps list wrong: $($appsOther | ConvertTo-Json -Compress)"
+            }
+            $statusOther = Invoke-RestMethod "http://127.0.0.1:17499/api/apps/status?vm=lsm-default"
+            if (-not $statusOther.ok -or $statusOther.current -or $statusOther.count -ne 1) {
+              throw "per-VM apps status wrong: $($statusOther | ConvertTo-Json -Compress)"
+            }
             $otherVm = Invoke-WebRequest "http://127.0.0.1:17499/api/apps/shortcut?vm=lsm-default" `
               -Method Post -Body "com.example.WsmFakeApp" -SkipHttpErrorCheck -UseBasicParsing
-            if ($otherVm.StatusCode -ne 409) { throw "shortcut for other VM gave $($otherVm.StatusCode), expected 409" }
+            if ($otherVm.StatusCode -ne 404) { throw "shortcut for other VM's missing app gave $($otherVm.StatusCode), expected 404" }
+            $otherShortcut = Invoke-RestMethod "http://127.0.0.1:17499/api/apps/shortcut?vm=lsm-default" `
+              -Method Post -Body "com.example.WsmOtherApp"
+            if (-not $otherShortcut.ok -or $otherShortcut.vm_name -ne "lsm-default" -or
+                -not (Test-Path $otherShortcut.path)) {
+              throw "other-VM shortcut failed: $($otherShortcut | ConvertTo-Json -Compress)"
+            }
+            Remove-Item $otherShortcut.path -Force -ErrorAction SilentlyContinue
+            $otherDesktopLnk = Join-Path ([Environment]::GetFolderPath("Desktop")) "WSM Other App.lnk"
+            Remove-Item $otherDesktopLnk -Force -ErrorAction SilentlyContinue
             $noApp = Invoke-WebRequest "http://127.0.0.1:17499/api/apps/shortcut?vm=testvm" `
               -Method Post -Body "com.example.NoSuchApp" -SkipHttpErrorCheck -UseBasicParsing
             if ($noApp.StatusCode -ne 404) { throw "shortcut for unknown app gave $($noApp.StatusCode), expected 404" }

@@ -321,6 +321,10 @@ bool export_diagnostics(const std::string& root, std::string& out_path) {
     r << "\n== daemon runtime log (tail) ==\n" << tail(fs::path(root) / "logs" / "lsm-default-qemu.log", 32 * 1024);
     r << "\n== serial (tail) ==\n" << tail(fs::path(root) / "logs" / "lsm-default-serial.log", 16 * 1024);
     r << "\n== apps.json ==\n" << tail(fs::path(root) / "runtime" / "config" / "apps.json", 32 * 1024);
+    { std::error_code aec;
+      for (auto& e : fs::directory_iterator(fs::path(root) / "runtime" / "config" / "apps", aec))
+        if (e.path().extension() == ".json")
+          r << "\n== apps/" << e.path().filename().string() << " ==\n" << tail(e.path(), 32 * 1024); }
     char stamp[32]; SYSTEMTIME st; GetLocalTime(&st);
     snprintf(stamp, sizeof(stamp), "%04d%02d%02d-%02d%02d%02d-%03d", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, st.wMilliseconds);
     std::vector<fs::path> locations;
@@ -723,7 +727,12 @@ int main() {
     lsm::services::ClipboardBridge clipboard;
     lsm::services::WasapiAudioBridge audio;
     lsm::services::SharedFolderManager shared_folders;
-    lsm::runtime::AppRegistry apps(lsm_root + "\\runtime\\config\\apps.json");
+    // Per-VM app library (config/apps/<vm>.json), like Linux. The
+    // legacy single apps.json migrates to this VM once and is never
+    // copied into other VMs.
+    lsm::runtime::migrate_legacy_app_registry(lsm_root, current_vm);
+    lsm::runtime::AppRegistry apps(
+        lsm::runtime::app_registry_path(lsm_root, current_vm));
     apps.load();
 
     lsm::runtime::GuestBridge guest_bridge(compositor, clipboard, audio);
@@ -4108,10 +4117,28 @@ int main() {
         } else if (method == "GET" && path == "/ui/setup.js") {
             resp = http_response(200, "OK", wsm_branding(read_file_text(ui_dir + "\\setup.js")), "application/javascript; charset=utf-8");
         } else if (method == "GET" && path == "/api/apps/icon") {
-            std::string id = query.rfind("id=", 0) == 0 ? url_decode(query.substr(3)) : "";
+            std::string id = query_get(query, "id");
+            std::string vm_name = query_get(query, "vm");
+            if (vm_name.empty()) vm_name = query_get(query, "name");
+            if (vm_name.empty()) vm_name = current_vm;
             lsm::runtime::AppBundleInfo info;
             std::string png;
-            if (!id.empty() && apps.find(id, info)) png = icon_png_cached(lsm_root, info);
+            if (!valid_vm_name(vm_name)) {
+                resp = http_response(400, "Bad Request",
+                    "{\"ok\":false,\"error\":\"invalid VM name\"}");
+            } else {
+                bool found = false;
+                if (vm_name == current_vm) {
+                    found = !id.empty() && apps.find(id, info);
+                } else {
+                    lsm::runtime::AppRegistry other(
+                        lsm::runtime::app_registry_path(lsm_root, vm_name));
+                    other.load();
+                    found = !id.empty() && other.find(id, info);
+                }
+                if (found) png = icon_png_cached(lsm_root, info);
+            }
+            if (resp.empty())
             resp = png.empty() ? http_response(404, "Not Found", "", "text/plain")
                                : http_response(200, "OK", png, "image/png");
         } else if (method == "POST" && path == "/api/diagnostics/export") {
@@ -4639,16 +4666,29 @@ int main() {
                 resp = http_response(200, "OK", "{\"ok\":true,\"path\":\"" + json_escape_str(picked) + "\"}");
             }
         } else if (method == "GET" && path == "/api/apps") {
-            resp = http_response(200, "OK", apps.to_json());
+            std::string vm_name = query_get(query, "vm");
+            if (vm_name.empty()) vm_name = query_get(query, "name");
+            if (vm_name.empty()) vm_name = current_vm;
+            if (!valid_vm_name(vm_name)) {
+                resp = http_response(400, "Bad Request",
+                    "{\"ok\":false,\"error\":\"invalid VM name\"}");
+            } else if (vm_name == current_vm) {
+                resp = http_response(200, "OK", apps.to_json());
+            } else {
+                lsm::runtime::migrate_legacy_app_registry(lsm_root, current_vm);
+                lsm::runtime::AppRegistry other(
+                    lsm::runtime::app_registry_path(lsm_root, vm_name));
+                other.load();
+                resp = http_response(200, "OK", other.to_json());
+            }
         } else if (method == "GET" && path == "/api/apps/status") {
             // Same status JSON as the Linux daemon; this is what the
-            // Manager Refresh row reads. Single apps.json library for
-            // this daemon's VM only: a ?vm= naming another VM is
-            // refused explicitly (per-VM libraries are not wired into
-            // the Windows daemon yet).
+            // Manager Refresh row reads. Per-VM libraries: a ?vm=
+            // naming another VM reports that VM's own library with
+            // current:false, like Linux.
             int code = 200;
             std::string body = lsm::runtime::apps_library_status_response(
-                apps, query, current_vm,
+                apps, lsm_root, query, current_vm,
                 streamer.watching(), code);
             resp = http_response(code, code == 200 ? "OK" : code == 400 ? "Bad Request" : "Conflict", body);
         } else if (method == "POST" && path == "/api/apps/sync-guest") {
@@ -4685,19 +4725,23 @@ int main() {
             if (!valid_vm_name(vm_name)) {
                 resp = http_response(400, "Bad Request",
                     "{\"ok\":false,\"error\":\"invalid VM name\"}");
-            } else if (vm_name != current_vm) {
-                resp = http_response(409, "Conflict",
-                    "{\"ok\":false,\"error\":\"Per-VM app libraries are not wired into the "
-                    "Windows daemon yet; shortcuts can only be created for the current VM.\"}");
             } else {
-                apps.load();
+                lsm::runtime::migrate_legacy_app_registry(lsm_root, current_vm);
+                lsm::runtime::AppRegistry other(
+                    lsm::runtime::app_registry_path(lsm_root, vm_name));
+                lsm::runtime::AppRegistry& reg =
+                    vm_name == current_vm ? apps : other;
+                reg.load();
                 lsm::runtime::AppBundleInfo info;
-                if (!apps.find(app_id, info)) {
+                if (!reg.find(app_id, info)) {
                     resp = http_response(404, "Not Found",
                         "{\"ok\":false,\"error\":\"app is not registered in " +
                         json_escape_str(vm_name) + " yet; refresh apps first\"}");
                 } else {
-                    std::string ico = lsm_root + "\\runtime\\apps\\icons\\" + info.id + ".ico";
+                    std::string ico = lsm_root + "\\runtime\\apps\\icons\\" +
+                        (vm_name == current_vm ? info.id
+                                               : vm_name + "-" + info.id) +
+                        ".ico";
                     if (!std::filesystem::exists(ico) && !info.icon_path.empty())
                         lsm::runtime::convert_icns_to_ico(info.icon_path, ico);
                     if (!std::filesystem::exists(ico)) ico.clear();

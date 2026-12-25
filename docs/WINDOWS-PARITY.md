@@ -138,11 +138,14 @@ start+status+stop, windows, desktop/open.
 | `/api/stream/input-test`, `/api/reims/*`, `/api/runtime/*`, `/api/setup/csr/restore` | no | 14 |
 | `/api/usb/grant-permission` | yes | 🐧 (Manager button hidden on Windows: `permission_needed:false`; endpoint answers explicit 409) |
 
-Per-VM app libraries: the Windows daemon serves one VM's apps;
-`?vm=` naming another VM is refused where wired. VM list/settings
-cover every VM folder, and select persists the next-start VM
-(`selected-vm`, env `WSM_VM_NAME`/`LSM_VM_NAME` still wins), but
-immediate live switching and per-VM app libraries remain unwired.
+Per-VM app libraries are wired (item 19): each VM has
+`config/apps/<vm>.json` (legacy `apps.json` migrates to the
+daemon's current VM once), and `/api/apps`, `/api/apps/status`,
+`/api/apps/icon`, `/api/apps/sync-guest` and `/api/apps/shortcut`
+honour `?vm=` for another VM like Linux. VM list/settings cover
+every VM folder, and select persists the next-start VM
+(`selected-vm`, env `WSM_VM_NAME`/`LSM_VM_NAME` still wins);
+immediate live switching of the running VM remains unwired.
 
 ### Host scripts: `sh` → PowerShell inventory
 
@@ -181,7 +184,8 @@ Linux packaging scripts only.
    display_mode/guest_performance/resources, Linux
    `lsm-settings.conf` format). Limits kept explicit: select of
    another VM persists `selected-vm` + 409 `restart_required`
-   (one-VM daemon; live switching/per-VM app libraries unwired),
+   (one-VM daemon; live switching unwired, per-VM app libraries
+   landed later as item 19),
    guest_performance delivery landed later as item 16,
    cpu_pinning landed later as item 18, x11/wayland backend explicit
    409, SIP object reports
@@ -318,6 +322,19 @@ Linux packaging scripts only.
     (Linux value) and the Manager select is enabled. CI checks
     the endpoint contract (default on, global across VMs, persisted
     file, Linux 400 string); real QEMU thread affinity/FPS 🔬.
+
+19. ✅ Per-VM app libraries. The Windows daemon and CLI
+    (`apps`, `apps-sync`, `import`, `open`, `relink-shortcuts`) use
+    `config/apps/<vm>.json` like Linux; the legacy single
+    `apps.json` migrates to the current VM once (owner recorded,
+    never copied into other VMs). `/api/apps`, `/api/apps/status`
+    (`current:false` for another VM), `/api/apps/icon`,
+    `/api/apps/sync-guest` (syncs into the named VM's library via
+    its own SSH route) and `/api/apps/shortcut` honour `?vm=`.
+    Both-OS tests assert legacy migration ownership, other-VM
+    status/sync isolation; Windows CI checks per-VM list/status/
+    shortcut against fake libraries. Real-guest sync into a
+    non-current VM 🔬.
 
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not

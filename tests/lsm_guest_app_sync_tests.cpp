@@ -276,33 +276,40 @@ int main() {
         CHECK(route.key == "cfg-key");
         CHECK(remove_guest_ssh_config(droot.string(), "lsm-default"));
 
+        {
+            AppRegistry legacy(
+                (droot / "runtime" / "config" / "apps.json").string());
+            AppBundleInfo cached;
+            cached.id = "com.example.Cached";
+            cached.name = "Cached";
+            cached.last_synced_at = "2026-03-03T00:00:00Z";
+            legacy.upsert(cached);
+            CHECK(legacy.save());
+        }
         AppRegistry daemon_reg(
-            (droot / "runtime" / "config" / "apps.json").string());
-        AppBundleInfo cached;
-        cached.id = "com.example.Cached";
-        cached.name = "Cached";
-        cached.last_synced_at = "2026-03-03T00:00:00Z";
-        daemon_reg.upsert(cached);
-        CHECK(daemon_reg.save());
+            app_registry_path(droot.string(), "lsm-default"));
 
         int code = 0;
-        CHECK(apps_library_status_response(daemon_reg, "", "lsm-default",
+        CHECK(apps_library_status_response(daemon_reg, droot.string(), "", "lsm-default",
                                            false, code) ==
               "{\"ok\":true,\"vm_name\":\"lsm-default\",\"current\":true,"
               "\"count\":1,\"icon_count\":0,"
               "\"last_synced_at\":\"2026-03-03T00:00:00Z\","
               "\"guest_connected\":false,\"cache_available\":true}");
         CHECK(code == 200);
-        // Another VM is refused explicitly, never served this
-        // library as if it were its own.
-        CHECK(apps_library_status_response(daemon_reg, "vm=Other",
+        // Another VM gets its own (empty) library, never this one
+        // served as if it were its own; the legacy library migrated
+        // to the current VM only.
+        CHECK(fs::exists(app_registry_path(droot.string(), "lsm-default")));
+        CHECK(apps_library_status_response(daemon_reg, droot.string(),
+                                           "vm=Other",
                                            "lsm-default", false, code) ==
-              "{\"ok\":false,\"error\":\"Per-VM app libraries are not "
-              "wired into this daemon yet; it serves lsm-default only, "
-              "not Other. Cached apps for lsm-default remain "
-              "available.\"}");
-        CHECK(code == 409);
-        CHECK(apps_library_status_response(daemon_reg, "vm=bad%2Fname",
+              "{\"ok\":true,\"vm_name\":\"Other\",\"current\":false,"
+              "\"count\":0,\"icon_count\":0,\"last_synced_at\":\"\","
+              "\"guest_connected\":false,\"cache_available\":false}");
+        CHECK(code == 200);
+        CHECK(apps_library_status_response(daemon_reg, droot.string(),
+                                           "vm=bad%2Fname",
                                            "lsm-default", false, code) ==
               "{\"ok\":false,\"error\":\"invalid VM name\"}");
         CHECK(code == 400);
@@ -338,16 +345,12 @@ int main() {
         CHECK(sync_calls == 0);
         CHECK(body == apps_sync_error_json(
                           apps_sync_not_connected_error("lsm-default")));
-        // Invalid / other VM names are refused before any sync.
+        // Invalid VM names are refused before any sync.
         body = apps_sync_guest_response(daemon_reg, droot.string(),
                                         "vm=bad%2Fname", "lsm-default",
                                         false, fake_ok, code);
         CHECK(code == 400);
         CHECK(body == "{\"ok\":false,\"error\":\"invalid VM name\"}");
-        body = apps_sync_guest_response(daemon_reg, droot.string(),
-                                        "vm=Other", "lsm-default", false,
-                                        fake_ok, code);
-        CHECK(code == 409);
         CHECK(sync_calls == 0);
 
         // Connected via the environment: the resolved route reaches
@@ -374,6 +377,27 @@ int main() {
               "\"guest_connected\":true,\"cache_available\":true}}");
         // The daemon registry was reloaded from what the sync saved.
         CHECK(daemon_reg.list().size() == 2);
+
+        // Syncing another VM writes its own library only; the
+        // current VM's library is untouched.
+        body = apps_sync_guest_response(daemon_reg, droot.string(),
+                                        "vm=Other", "lsm-default", true,
+                                        fake_ok, code);
+        CHECK(code == 200);
+        CHECK(sync_calls == 2);
+        CHECK(body ==
+              "{\"ok\":true,\"vm_name\":\"Other\",\"synced\":2,"
+              "\"status\":{\"ok\":true,\"vm_name\":\"Other\","
+              "\"current\":false,\"count\":1,\"icon_count\":0,"
+              "\"last_synced_at\":\"2026-04-04T00:00:00Z\","
+              "\"guest_connected\":false,\"cache_available\":true}}");
+        CHECK(daemon_reg.list().size() == 2);
+        {
+            AppRegistry other(app_registry_path(droot.string(), "Other"));
+            CHECK(other.load());
+            CHECK(other.list().size() == 1);
+            CHECK(other.list()[0].id == "com.example.Fresh");
+        }
 
         // Sync failure: 409 with the sync error verbatim (escaped).
         auto fake_fail = [&](AppRegistry&, int, const std::string&,

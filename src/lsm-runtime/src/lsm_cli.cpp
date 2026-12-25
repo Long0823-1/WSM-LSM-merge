@@ -1334,7 +1334,11 @@ int main(int argc, char** argv) {
 
     if (cmd == "relink-shortcuts") {
         // Re-creates every installed app's Start menu and Desktop shortcuts (used after upgrades).
-        lsm::runtime::AppRegistry reg;
+        std::string root = lsm::core::resolve_lsm_root();
+        std::string vm = lsm::core::resolve_vm_name();
+        lsm::runtime::migrate_legacy_app_registry(root, vm);
+        lsm::runtime::AppRegistry reg(
+            lsm::runtime::app_registry_path(root, vm));
         reg.load();
         for (const auto& a : reg.list()) {
             lsm::runtime::remove_app_shortcuts(a.name, a.id);
@@ -1418,7 +1422,11 @@ int main(int argc, char** argv) {
     }
 
     if (cmd == "apps") {
-        lsm::runtime::AppRegistry reg;
+        std::string root = lsm::core::resolve_lsm_root();
+        std::string vm = lsm::core::resolve_vm_name();
+        lsm::runtime::migrate_legacy_app_registry(root, vm);
+        lsm::runtime::AppRegistry reg(
+            lsm::runtime::app_registry_path(root, vm));
         reg.load();
         std::cout << reg.to_json();
         return 0;
@@ -1426,17 +1434,17 @@ int main(int argc, char** argv) {
 
     if (cmd == "apps-sync") {
         // Mirror of the Linux CLI: discover guest apps over SSH into
-        // the registry `lsm apps`/the daemon read, creating no
-        // shortcuts. Differences on Windows, by necessity: the
-        // registry is the single apps.json (per-VM libraries are not
-        // wired into the Windows daemon yet), and the SSH route may
+        // the per-VM registry `lsm apps`/the daemon read, creating no
+        // shortcuts. Difference on Windows, by necessity: the SSH route may
         // come from WSM_GUEST_SSH_TARGET/WSM_GUEST_SSH_KEY (LSM_*
         // aliases accepted) because the fresh-install state layer
         // that backfills guest-ssh-<vm>.conf on Linux is not ported;
         // a copied per-VM config file is honoured first, as on Linux.
         std::string root = lsm::core::resolve_lsm_root();
         std::string vm = lsm::core::resolve_vm_name();
-        lsm::runtime::AppRegistry reg;
+        lsm::runtime::migrate_legacy_app_registry(root, vm);
+        lsm::runtime::AppRegistry reg(
+            lsm::runtime::app_registry_path(root, vm));
         int synced = 0;
         std::string err;
         // Same route resolution the daemon's /api/apps/sync-guest
@@ -1464,7 +1472,11 @@ int main(int argc, char** argv) {
     }
 
     if (cmd == "import" && argc >= 3) {
-        lsm::runtime::AppRegistry reg;
+        std::string root = lsm::core::resolve_lsm_root();
+        std::string vm = lsm::core::resolve_vm_name();
+        lsm::runtime::migrate_legacy_app_registry(root, vm);
+        lsm::runtime::AppRegistry reg(
+            lsm::runtime::app_registry_path(root, vm));
         reg.load();
         lsm::runtime::AppBundleInfo info;
         std::string err;
@@ -1486,7 +1498,11 @@ int main(int argc, char** argv) {
 
     if (cmd == "open" && argc >= 3) {
         // Double-click handler for .dmg / .pkg / .app from Windows Explorer
-        lsm::runtime::AppRegistry reg;
+        std::string root = lsm::core::resolve_lsm_root();
+        std::string vm = lsm::core::resolve_vm_name();
+        lsm::runtime::migrate_legacy_app_registry(root, vm);
+        lsm::runtime::AppRegistry reg(
+            lsm::runtime::app_registry_path(root, vm));
         reg.load();
         lsm::runtime::AppBundleInfo info;
         std::string err;
