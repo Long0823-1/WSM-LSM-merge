@@ -1481,26 +1481,13 @@ struct Daemon{
    webdav->set_shares(webdav_token_for(name),shares);
  }
  std::string shared_folders_json(const std::string& name){
+   // Shared with the Windows daemon; byte-identical JSON (asserted
+   // in tests/lsm_shared_folders_tests.cpp).
    auto folders=lsm::runtime::load_shared_folders(root,name);
    bool running=show_running(vm_show(name));
    std::string hash=lsm::runtime::shared_folders_serialize(folders);
    bool applied=shared_applied[name]==hash&&running;
-   std::ostringstream o;
-   o<<"{\"ok\":true,\"vm_name\":\""<<esc(name)<<"\""
-    <<",\"running\":"<<(running?"true":"false")
-    <<",\"mounted\":"<<(applied?"true":"false")
-    <<",\"guest_path\":\"~/Linux\",\"folders\":[";
-   bool first=true;
-   for(auto&f:folders){
-     if(!first)o<<",";first=false;
-     o<<"{\"id\":\""<<esc(f.id)<<"\",\"name\":\""<<esc(f.name)
-      <<"\",\"host_path\":\""<<esc(f.host_path)
-      <<"\",\"guest_path\":\"~/Linux/"<<esc(f.name)
-      <<"\",\"read_only\":"<<(f.read_only?"true":"false")
-      <<",\"exists\":"<<(f.exists?"true":"false")<<"}";
-   }
-   o<<"]}";
-   return o.str();
+   return lsm::runtime::shared_folders_status_json(name,folders,running,applied);
  }
  // Mounts/refreshes ~/Linux in the guest over SSH and installs the
  // login LaunchAgent. Async: SSH/mount must not block the Manager
@@ -3742,45 +3729,24 @@ struct Daemon{
       path=="/api/vm/shared-folders/remove"||
       path=="/api/vm/shared-folders/pick"){
      build_cfg();
-     std::string name=query_get(query,"name");
-     if(name.empty())name=query_get(query,"vm");
-     if(name.empty())name=cfg.name;
-     if(!valid_vm_name(name)){code=400;return err_json("invalid VM name");}
-     if(!fs::is_directory(vm_dir_for(name))){
-       code=404;return err_json("VM not found: "+name);}
-     if(method=="GET")return shared_folders_json(name);
-     if(method!="POST"){code=405;return err_json("method not allowed");}
-     auto folders=lsm::runtime::load_shared_folders(root,name);
-     if(path=="/api/vm/shared-folders/remove"){
-       std::string id=json_string(body,"id");
-       if(id.empty())id=body;
-       if(!lsm::runtime::remove_shared_folder(folders,id)){
-         code=404;return err_json("shared folder not found");}
-     }else{
-       std::string folder_path=json_string(body,"path");
-       bool read_only=json_bool(body,"read_only",false);
-       if(path=="/api/vm/shared-folders/pick"&&folder_path.empty()){
-         folder_path=pick_path(true);
-         if(folder_path.empty()){
-           code=409;return err_json("No folder was chosen.");}
-       }
-       lsm::runtime::SharedFolder added;std::string err;
-       if(!lsm::runtime::add_shared_folder(folders,root,folder_path,
-                                           read_only,added,err)){
-         code=400;return err_json(err);}
-     }
-     std::string err;
-     if(!lsm::runtime::save_shared_folders(root,name,folders,err)){
-       code=500;return err_json(err);}
-     shared_applied.erase(name);
-     refresh_webdav_shares(name);
-     bool running=show_running(vm_show(name));
-     if(running)apply_shared_folders_async(name,true);
-     return ok_json(true,",\"vm_name\":\""+esc(name)+
-       "\",\"message\":\""+(running
-         ? "Shared folders updated; mounting in macOS at ~/Linux."
-         : "Shared folders saved; they mount at ~/Linux when this VM starts.")+
-       "\",\"shared\":"+shared_folders_json(name));
+     // Shared with the Windows daemon (single_vm there); the Linux
+     // responses are byte-identical to the previous inline handler.
+     lsm::runtime::SharedFoldersApiContext ctx;
+     ctx.root=root;ctx.default_vm=cfg.name;
+     ctx.vm_exists=[this](const std::string& n){
+       return fs::is_directory(vm_dir_for(n));};
+     ctx.running=[this](const std::string& n){
+       return show_running(vm_show(n));};
+     ctx.mounted=[this](const std::string& n){
+       return shared_applied[n]==lsm::runtime::shared_folders_serialize(
+           lsm::runtime::load_shared_folders(root,n));};
+     ctx.pick_folder=[this]{return pick_path(true);};
+     ctx.on_change=[this](const std::string& n,bool running){
+       shared_applied.erase(n);
+       refresh_webdav_shares(n);
+       if(running)apply_shared_folders_async(n,true);};
+     return lsm::runtime::shared_folders_api_response(
+         ctx,method,path,query,body,code);
    }
    if(method=="POST"&&path=="/api/fs/open"){
      fs::path shared=fs::path(root)/"fs";std::error_code ec;fs::create_directories(shared,ec);

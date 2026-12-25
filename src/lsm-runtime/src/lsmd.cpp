@@ -22,6 +22,7 @@
 #include "lsm/reims_registry.hpp"
 #include "lsm/usb_passthrough.hpp"
 #include "lsm/usb_selection.hpp"
+#include "lsm/shared_folders_linux.hpp"
 #include "lsm/runtime_storage.hpp"
 #include "lsm/runtime_idle.hpp"
 #include "lsm/updater.hpp"
@@ -37,7 +38,9 @@
 #include <shlobj.h>
 #include <tlhelp32.h>
 
+#include <algorithm>
 #include <atomic>
+#include <functional>
 #include <chrono>
 #include <cctype>
 #include <random>
@@ -138,14 +141,14 @@ std::string extract_http_body(const std::string& req) {
     return req.substr(pos + 4);
 }
 
-std::string pick_storage_folder() {
+std::string pick_storage_folder(const wchar_t* title = L"Choose a drive or folder for the macOS runtime") {
     std::string result;
     std::thread dialog([&] {
         const HRESULT initialized = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         IFileOpenDialog* picker = nullptr;
         if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&picker)))) {
             picker->SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR);
-            picker->SetTitle(L"Choose a drive or folder for the macOS runtime");
+            picker->SetTitle(title);
             if (SUCCEEDED(picker->Show(FindWindowW(L"LsmNativeManagerWindow", nullptr)))) {
                 IShellItem* item = nullptr;
                 if (SUCCEEDED(picker->GetResult(&item))) {
@@ -231,6 +234,7 @@ std::string wsm_branding(std::string text) {
         {"Start with Linux", "Start with Windows"},
         {"the Linux host", "the Windows host"},
         {"folder not found on Linux", "folder not found on Windows"},
+        {"your Linux home is", "your Windows home is"},
         {"Enter a Linux folder path", "Enter a Windows folder path"},
         {"in a Linux terminal", "in a Windows terminal"},
         {"returns it to Linux", "returns it to Windows"},
@@ -1248,6 +1252,115 @@ int main() {
         }
     }).detach();
 
+    // Per-VM shared folders (parity with the Linux daemon): the
+    // config layer (runtime\config\shared-folders-<vm>.conf, same
+    // file/format as Linux, `lsm share list|add|remove`) is served
+    // by the WebDAV server under this VM's own token at ~/Linux in
+    // the guest (mount name retained for guest LaunchAgent
+    // compatibility), next to the Windows home share. A tick
+    // refreshes the mappings and re-applies the guest mount script
+    // over the streamer's shell session when the config changes or
+    // the guest comes up, with the Linux daemon's retry backoff.
+    // This daemon serves one VM; another VM is refused with 409.
+    const std::string shared_vm = lsm::core::resolve_vm_name();
+    const std::string shared_token_file =
+        lsm_root + "\\runtime\\config\\webdav-token-" + shared_vm + ".txt";
+    std::string shared_token;
+    {
+        std::ifstream in(shared_token_file);
+        std::getline(in, shared_token);
+        while (!shared_token.empty() &&
+               (shared_token.back() == '\r' || shared_token.back() == ' '))
+            shared_token.pop_back();
+        bool good = shared_token.size() >= 16;
+        for (char c : shared_token)
+            good = good && (std::isalnum(static_cast<unsigned char>(c)) ||
+                            c == '-' || c == '_');
+        if (!good) {
+            std::random_device rd;
+            static const char* hex = "0123456789abcdef";
+            shared_token.clear();
+            for (int i = 0; i < 32; ++i) shared_token.push_back(hex[rd() % 16]);
+            std::error_code ec;
+            std::filesystem::create_directories(
+                lsm_root + "\\runtime\\config", ec);
+            std::ofstream(shared_token_file, std::ios::trunc)
+                << shared_token << "\n";
+        }
+    }
+    std::mutex shared_mu;
+    std::string shared_applied_hash;  // config hash mounted in guest
+    bool shared_applying = false;
+    int shared_failures = 0;
+    std::chrono::steady_clock::time_point shared_retry_after{};
+    auto shared_refresh = [&] {
+        std::vector<lsm::runtime::WebDavServer::Share> shares;
+        char profile[MAX_PATH] = {};
+        if (GetEnvironmentVariableA("USERPROFILE", profile, MAX_PATH) > 0 &&
+            profile[0])
+            shares.push_back({"home", profile, false});
+        for (auto& f : lsm::runtime::load_shared_folders(lsm_root, shared_vm))
+            shares.push_back({f.name, f.host_path, f.read_only});
+        share.set_shares(shared_token, shares);
+    };
+    std::function<void(bool)> shared_apply_async = [&](bool force) {
+        shared_refresh();
+        const std::string hash = lsm::runtime::shared_folders_serialize(
+            lsm::runtime::load_shared_folders(lsm_root, shared_vm));
+        {
+            std::lock_guard<std::mutex> lock(shared_mu);
+            if (!force && shared_applied_hash == hash) return;
+            if (shared_applying) return;
+            if (!force &&
+                shared_retry_after > std::chrono::steady_clock::now())
+                return;
+            if (!streamer.watching() ||
+                std::filesystem::exists(
+                    lsm_root + "\\runtime\\config\\setup-running"))
+                return;
+            shared_applying = true;
+        }
+        const std::string script = lsm::runtime::shared_folder_guest_script(
+            share.guest_url_for(shared_token));
+        if (script.empty()) {
+            std::lock_guard<std::mutex> lock(shared_mu);
+            shared_applying = false;
+            return;
+        }
+        std::thread([&, hash, script] {
+            std::string out;
+            // Not user activity: mounting must not keep macOS awake.
+            const int rc = streamer.quick(script, &out, 25000, false);
+            std::lock_guard<std::mutex> lock(shared_mu);
+            shared_applying = false;
+            if (rc == 0) {
+                shared_applied_hash = hash;
+                shared_failures = 0;
+                std::cerr << "[lsmd] shared folders mounted in " << shared_vm
+                          << " at ~/Linux\n";
+            } else {
+                // Same backoff as Linux (30 s -> 300 s cap, log the
+                // first failure plus every 10th).
+                const int fails = ++shared_failures;
+                const int delay = std::min(300, 30 << std::min(4, fails - 1));
+                shared_retry_after = std::chrono::steady_clock::now() +
+                                     std::chrono::seconds(delay);
+                if (fails == 1 || fails % 10 == 0)
+                    std::cerr << "[lsmd] shared folders mount failed for "
+                              << shared_vm << " (attempt " << fails
+                              << ", retry in " << delay << "s): " << out
+                              << "\n";
+            }
+        }).detach();
+    };
+    shared_refresh();
+    std::thread([&] {
+        for (;;) {
+            Sleep(5000);
+            shared_apply_async(false);
+        }
+    }).detach();
+
     std::mutex api_mutex;
     while (g_running.load()) {
         const auto tray_action = tray_request.exchange(-1);
@@ -1607,6 +1720,57 @@ int main() {
             share.set_enabled(on);
             streamer.set_share(share.guest_url(), on);
             resp = http_response(200, "OK", std::string("{\"ok\":true,\"enabled\":") + (on ? "true" : "false") + "}");
+        } else if (path == "/api/vm/shared-folders" ||
+                   path == "/api/vm/shared-folders/add" ||
+                   path == "/api/vm/shared-folders/remove" ||
+                   path == "/api/vm/shared-folders/pick") {
+            // Same endpoints and JSON as the Linux daemon (shared
+            // helper in shared_folders_linux.cpp), for this daemon's
+            // single VM: a ?name= naming another VM is refused with
+            // 409. Add/remove/pick carry only a folder path or id;
+            // no password is read. Saving refreshes the WebDAV
+            // mappings and re-applies the ~/Linux guest mount.
+            lsm::runtime::SharedFoldersApiContext ctx;
+            ctx.root = lsm_root;
+            ctx.default_vm = shared_vm;
+            ctx.single_vm = true;
+            ctx.vm_exists = [&](const std::string& n) {
+                return std::filesystem::is_directory(
+                    lsm_root + "\\runtime\\reims-ctl\\vms\\" + n);
+            };
+            ctx.running = [&](const std::string&) {
+                return runtime.status().pid != 0;
+            };
+            ctx.mounted = [&](const std::string& n) {
+                std::lock_guard<std::mutex> lock(shared_mu);
+                return shared_applied_hash ==
+                       lsm::runtime::shared_folders_serialize(
+                           lsm::runtime::load_shared_folders(lsm_root, n));
+            };
+            ctx.pick_folder = [] {
+                return pick_storage_folder(
+                    L"Choose a folder to share with macOS");
+            };
+            ctx.on_change = [&](const std::string&, bool running) {
+                {
+                    std::lock_guard<std::mutex> lock(shared_mu);
+                    shared_applied_hash.clear();
+                }
+                shared_refresh();
+                if (running) shared_apply_async(true);
+            };
+            int code = 200;
+            std::string body = lsm::runtime::shared_folders_api_response(
+                ctx, method, path, query, extract_http_body(req), code);
+            resp = http_response(
+                code,
+                code == 200 ? "OK"
+                : code == 400 ? "Bad Request"
+                : code == 404 ? "Not Found"
+                : code == 405 ? "Method Not Allowed"
+                : code == 409 ? "Conflict"
+                              : "Internal Server Error",
+                body);
         } else if (method == "GET" && path == "/api/system/storage") {
             // Follow links: the runtime's disk may live on another drive than LSM itself.
             std::string where = lsm_root;

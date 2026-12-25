@@ -1,4 +1,5 @@
 #include "lsm/webdav_server.hpp"
+#include "lsm/shared_folders_linux.hpp"
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -196,10 +197,14 @@ std::string response(int code, const char* reason, const std::string& body = {},
 
 // "/C/Users/x" (decoded, after the token) -> C:\Users\x. Empty path = the drive list.
 struct Target {
-    bool root = false;            // the list of drives
+    bool root = false;            // the list of drives / shared folders
     bool litter = false;          // a macOS AppleDouble/.DS_Store name: accepted, never stored
     fs::path path;                // otherwise the Windows path
     std::vector<std::string> segs;
+    // Per-VM shared folders (a token other than the drives token):
+    // segs is [share name, sub...], served under ~/Linux in the guest.
+    bool share_mode = false;
+    bool read_only = false;
 };
 
 bool map_path(const std::string& rel, Target& t) {
@@ -273,7 +278,21 @@ std::string prop_entry(const std::string& href, const std::string& name, bool di
 std::map<std::string, std::string>& litter_store() { static std::map<std::string, std::string> m; return m; }
 std::mutex& litter_mu() { static std::mutex m; return m; }
 
-bool dest_target(const Request& r, const std::string& token, Target& t) {
+bool share_target(const std::vector<SharedFolderMount>& mounts,
+                  const std::string& rel, Target& t) {
+    SharedFolderWebDavTarget st;
+    if (!shared_folder_webdav_map(mounts, rel, st)) return false;
+    t.root = st.root;
+    t.litter = st.litter;
+    t.path = st.path;
+    t.segs = st.segs;
+    t.share_mode = true;
+    t.read_only = st.read_only;
+    return true;
+}
+
+bool dest_target(const Request& r, const std::string& token, bool share_mode,
+                 const std::vector<SharedFolderMount>& mounts, Target& t) {
     std::string d = r.header("destination");
     size_t scheme = d.find("://");
     if (scheme != std::string::npos) {
@@ -282,14 +301,31 @@ bool dest_target(const Request& r, const std::string& token, Target& t) {
     }
     d = url_decode(d);
     const std::string pre = "/" + token;
-    if (d.rfind(pre, 0) != 0) return false;
-    return map_path(d.substr(pre.size()), t);
+    if (d.rfind(pre, 0) != 0 ||
+        (d.size() > pre.size() && d[pre.size()] != '/'))
+        return false;
+    // A MOVE/COPY stays inside the token it started in: the drives
+    // token cannot reach a VM's shared folders or the other way.
+    return share_mode ? share_target(mounts, d.substr(pre.size()), t)
+                      : map_path(d.substr(pre.size()), t);
 }
 
 } // namespace
 
 WebDavServer::WebDavServer(uint16_t port, std::string token) : port_(port), token_(std::move(token)) {}
 WebDavServer::~WebDavServer() { stop(); }
+
+// Per-VM shared folders, mirroring the Linux server: each VM's own
+// token maps only that VM's folders (plus its home share) under
+// ~/Linux; the main token keeps serving the Windows drives.
+void WebDavServer::set_shares(const std::string& token, std::vector<Share> shares) {
+    std::lock_guard<std::mutex> lk(shares_mu_);
+    shares_by_token_[token] = std::move(shares);
+}
+void WebDavServer::clear_shares(const std::string& token) {
+    std::lock_guard<std::mutex> lk(shares_mu_);
+    shares_by_token_.erase(token);
+}
 
 bool WebDavServer::start(std::string& err) {
     if (running_.load()) return true;
@@ -335,7 +371,6 @@ void WebDavServer::serve(uintptr_t sock) {
     DWORD to = 120000;
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&to), sizeof(to));
     Conn c{s, {}};
-    const std::string pre = "/" + token_;
 
     for (;;) {
         // ---- request line and headers
@@ -369,9 +404,36 @@ void WebDavServer::serve(uintptr_t sock) {
         size_t q = path.find('?');
         if (q != std::string::npos) path.erase(q);
         path = url_decode(path);
+        // First segment is the token: the main token serves the
+        // Windows drives (~/Windows), a per-VM token serves only
+        // that VM's shared folders (~/Linux/<name>), as on Linux.
+        std::string req_token =
+            path.size() > 1 ? path.substr(1, path.find('/', 1) - 1) : "";
+        const bool share_mode = req_token != token_;
+        std::vector<SharedFolderMount> mounts;
+        if (share_mode) {
+            std::lock_guard<std::mutex> lk(shares_mu_);
+            auto it = shares_by_token_.find(req_token);
+            if (it != shares_by_token_.end())
+                for (auto& sh : it->second)
+                    mounts.push_back({sh.name, sh.host_path, sh.read_only});
+        }
+        std::string pre = "/" + req_token;
         Target t;
-        bool ok_path = path.rfind(pre, 0) == 0 && (path.size() == pre.size() || path[pre.size()] == '/') &&
-                       map_path(path.substr(pre.size()), t);
+        bool ok_path = false;
+        if (!req_token.empty() &&
+            path.rfind(pre, 0) == 0 &&
+            (path.size() == pre.size() || path[pre.size()] == '/')) {
+            std::string rel = path.substr(pre.size());
+            if (share_mode) {
+                ok_path = !mounts.empty() && share_target(mounts, rel, t);
+                // hrefs keep the /Linux mount segment the guest used.
+                if (rel == "/Linux" || rel.rfind("/Linux/", 0) == 0)
+                    pre += "/Linux";
+            } else {
+                ok_path = map_path(rel, t);
+            }
+        }
         std::string out;
 
         if (!enabled_.load() || !ok_path) {
@@ -384,6 +446,17 @@ void WebDavServer::serve(uintptr_t sock) {
         std::string href = pre + "/";
         for (size_t i = 0; i < t.segs.size(); ++i) href += url_encode_segment(t.segs[i]) + (i + 1 < t.segs.size() ? "/" : "");
         std::error_code ec;
+
+        if (t.share_mode && t.litter) {
+            drain();
+            out = (r.method == "PUT" || r.method == "LOCK")
+                      ? response(201, "Created")
+                  : (r.method == "DELETE" || r.method == "UNLOCK")
+                      ? response(204, "No Content")
+                      : response(404, "Not Found");
+            if (!send_all(s, out) || close_after) break;
+            continue;
+        }
 
         // macOS's AppleDouble ("._name") and Finder files: kept in memory, never on the Windows
         // drive. macOS writes one next to a file before opening it and reads it back; when that
@@ -417,7 +490,7 @@ void WebDavServer::serve(uintptr_t sock) {
                     out = response(200, "OK", r.method == "GET" ? it->second : std::string(), "application/octet-stream");
                 else if (r.method == "MOVE" || r.method == "COPY") {
                     Target d;
-                    if (dest_target(r, token_, d) && d.litter) {
+                    if (dest_target(r, req_token, share_mode, mounts, d) && d.litter) {
                         std::string v = it->second;
                         if (r.method == "MOVE") store.erase(it);
                         store[lower(narrow(d.path.wstring()))] = std::move(v);
@@ -432,7 +505,20 @@ void WebDavServer::serve(uintptr_t sock) {
         const bool exists = t.root || fs::exists(t.path, ec);
         const bool is_dir = t.root || (exists && fs::is_directory(t.path, ec));
 
-        if (r.method == "OPTIONS") {
+        if (t.share_mode && t.root && r.method != "OPTIONS" &&
+            r.method != "PROPFIND" && r.method != "GET" &&
+            r.method != "HEAD" && r.method != "LOCK" &&
+            r.method != "UNLOCK" && r.method != "PROPPATCH") {
+            drain();
+            out = response(405, "Method Not Allowed", "share root is read-only",
+                           "text/plain; charset=utf-8");
+        } else if (t.share_mode && t.read_only &&
+                   (r.method == "PUT" || r.method == "DELETE" ||
+                    r.method == "MKCOL" || r.method == "MOVE")) {
+            drain();
+            out = response(403, "Forbidden", "shared folder is read-only",
+                           "text/plain; charset=utf-8");
+        } else if (r.method == "OPTIONS") {
             drain();
             out = response(200, "OK", {}, {}, "Allow: OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, COPY, MOVE, PROPFIND, PROPPATCH, LOCK, UNLOCK\r\n");
         } else if (r.method == "PROPFIND") {
@@ -444,8 +530,17 @@ void WebDavServer::serve(uintptr_t sock) {
                 bool children = is_dir && depth != "0";
                 std::string body = "<?xml version=\"1.0\" encoding=\"utf-8\"?><D:multistatus xmlns:D=\"DAV:\">";
                 if (t.root) {
-                    body += prop_entry(pre + "/", "Windows", true, 0, std::time(nullptr));
-                    if (children)
+                    body += prop_entry(pre + "/", t.share_mode ? "Linux" : "Windows", true, 0, std::time(nullptr));
+                    if (children && t.share_mode)
+                        for (auto& m : mounts) {
+                            std::error_code mec;
+                            if (!fs::is_directory(m.host_path, mec)) continue;
+                            ULARGE_INTEGER fr{}, tot{};
+                            GetDiskFreeSpaceExW(fs::path(m.host_path).wstring().c_str(), &fr, &tot, nullptr);
+                            body += prop_entry(pre + "/" + url_encode_segment(m.name) + "/", m.name, true, 0,
+                                               std::time(nullptr), fr.QuadPart, tot.QuadPart - fr.QuadPart, true);
+                        }
+                    else if (children)
                         for (auto& d : drives()) {
                             ULARGE_INTEGER fr{}, tot{};
                             GetDiskFreeSpaceExW(widen(d + ":\\").c_str(), &fr, &tot, nullptr);
@@ -490,7 +585,8 @@ void WebDavServer::serve(uintptr_t sock) {
             if (!exists) {
                 out = response(404, "Not Found");
             } else if (is_dir) {
-                out = response(200, "OK", "<html><body>LSM: Windows drives for macOS.</body></html>", "text/html");
+                out = response(200, "OK", t.share_mode ? "<html><body>WSM: shared folders for macOS.</body></html>"
+                                                        : "<html><body>LSM: Windows drives for macOS.</body></html>", "text/html");
             } else {
                 uint64_t size = fs::file_size(t.path, ec);
                 uint64_t from = 0, to_ = size ? size - 1 : 0;
@@ -567,7 +663,8 @@ void WebDavServer::serve(uintptr_t sock) {
             drain();
             Target d;
             bool overwrite = lower(r.header("overwrite")) != "f";
-            if (t.root || t.segs.size() < 2 || !dest_target(r, token_, d) || d.root || d.segs.size() < 2) {
+            if (t.root || t.segs.size() < 2 || !dest_target(r, req_token, share_mode, mounts, d) || d.root || d.segs.size() < 2 ||
+                (share_mode && d.read_only)) {
                 out = response(403, "Forbidden");
             } else if (t.litter || d.litter) {
                 out = response(201, "Created");
@@ -600,7 +697,7 @@ void WebDavServer::serve(uintptr_t sock) {
                                "<D:locktype><D:write/></D:locktype><D:lockscope><D:exclusive/></D:lockscope><D:depth>0</D:depth>" +
                                "<D:timeout>Second-3600</D:timeout><D:locktoken><D:href>" + tok + "</D:href></D:locktoken>" +
                                "</D:activelock></D:lockdiscovery></D:prop>";
-            if (!exists && !t.root && !t.litter && t.segs.size() >= 2 && fs::is_directory(t.path.parent_path(), ec))
+            if (!exists && !t.root && !t.litter && !t.read_only && t.segs.size() >= 2 && fs::is_directory(t.path.parent_path(), ec))
                 std::ofstream(t.path, std::ios::binary | std::ios::app);   // LOCK on a new name creates it
             out = response(200, "OK", body, "application/xml; charset=utf-8", std::string("Lock-Token: <") + tok + ">\r\n");
         } else if (r.method == "UNLOCK") {
