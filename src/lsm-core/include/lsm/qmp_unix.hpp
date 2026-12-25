@@ -17,12 +17,33 @@ bool ascii_to_qmp_key(char c, QmpKeySpec& out);
 // Builds an input-send-event QMP command from (qcode, down) pairs.
 std::string build_input_key_event_cmd(const std::vector<std::pair<std::string, bool>>& events);
 
+// Default QMP socket resolution, shared so both platforms target the
+// same VM. The environment override is a dev aid (drive another VM,
+// e.g. a test copy, with the same tools): the platform's primary
+// spelling wins (WSM_QMP_SOCKET on Windows, LSM_QMP_SOCKET on Linux),
+// the other spelling stays as a compatibility alias, and an empty
+// value counts as unset instead of masking the alias. Without an
+// override the socket is <vm-dir>/qmp.sock for the resolved VM
+// (WSM_VM_NAME/LSM_VM_NAME, then the persisted Manager selection on
+// Windows) -- never a hardcoded VM name, so selecting another VM
+// cannot leave QMP driving lsm-default.
+inline std::string qmp_socket_env_override(const char* primary,
+                                           const char* alias) {
+    if (primary && *primary) return primary;
+    if (alias && *alias) return alias;
+    return {};
+}
+inline std::string qmp_socket_in_vm_dir(const std::string& vm_dir,
+                                        char separator) {
+    return vm_dir + separator + "qmp.sock";
+}
+
 // Native Windows Winsock AF_UNIX QMP client for reims-ctl / QEMU unix: sockets.
 // Enables headless screendump capture, input-send-event injection, and VM control
 // directly inside LSM Manager without opening a separate Reims or QEMU window.
 class QmpUnixClient {
 public:
-    // Empty = the default runtime's socket under the LSM root.
+    // Empty = the resolved VM's socket under the root (see above).
     explicit QmpUnixClient(std::string socket_path = {});
 
     bool execute(const std::string& json_cmd, std::string& response, uint32_t timeout_ms = 3000) const;

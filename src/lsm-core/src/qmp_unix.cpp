@@ -180,11 +180,28 @@ std::string build_input_key_event_cmd(const std::vector<std::pair<std::string, b
 
 QmpUnixClient::QmpUnixClient(std::string socket_path) : socket_path_(std::move(socket_path)) {
     if (socket_path_.empty()) {
-        // LSM_QMP_SOCKET (dev aid): drive another VM, e.g. a test copy, with the same tools.
-        char env[MAX_PATH] = {};
-        DWORD n = GetEnvironmentVariableA("LSM_QMP_SOCKET", env, MAX_PATH);
-        socket_path_ = (n > 0 && n < MAX_PATH) ? std::string(env, n)
-                                               : resolve_lsm_root() + "\\runtime\\reims-ctl\\vms\\lsm-default\\qmp.sock";
+        // WSM_QMP_SOCKET (LSM_QMP_SOCKET alias, dev aid): drive
+        // another VM, e.g. a test copy, with the same tools. Linux
+        // accepts both spellings; Windows used to read only the
+        // LSM_ one. Without an override, target the resolved VM
+        // (WSM_VM_NAME/LSM_VM_NAME, then the persisted selected-vm)
+        // like Linux and like the daemon's current VM -- this used
+        // to hardcode lsm-default, so after selecting another VM
+        // the CLI qmp commands and the daemon's default-QMP paths
+        // still drove lsm-default.
+        char wsm_env[MAX_PATH] = {};
+        char lsm_env[MAX_PATH] = {};
+        const DWORD wn =
+            GetEnvironmentVariableA("WSM_QMP_SOCKET", wsm_env, MAX_PATH);
+        const DWORD ln =
+            GetEnvironmentVariableA("LSM_QMP_SOCKET", lsm_env, MAX_PATH);
+        const std::string override_path = qmp_socket_env_override(
+            (wn > 0 && wn < MAX_PATH) ? wsm_env : nullptr,
+            (ln > 0 && ln < MAX_PATH) ? lsm_env : nullptr);
+        socket_path_ = !override_path.empty()
+                           ? override_path
+                           : qmp_socket_in_vm_dir(
+                                 resolve_vm_dir(resolve_lsm_root()), '\\');
     }
     // Windows reims-ctl does not put QMP in the VM folder: QEMU is launched
     // with -qmp unix:%LOCALAPPDATA%\reims-ctl\run\<hash>.qmp. Looking only
