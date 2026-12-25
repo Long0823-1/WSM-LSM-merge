@@ -3547,9 +3547,8 @@ struct Daemon{
      // Deliberately no password/body handling here: enable/disable must run
      // interactively so sudo/account prompts stay inside macOS.
      code=409;
-     return err_json(path.find("enable")!=std::string::npos
-       ? "Fresh installs configure auto-login automatically. For an imported disk, run 'lsm guest-session enable' in a Linux terminal; it prompts inside macOS and passwords are not accepted by this API."
-       : "Run 'lsm guest-session disable' in a Linux terminal. It restores the settings captured before enable; passwords are not accepted by this API.");
+     return err_json(lsm::runtime::guest_session_api_refusal(
+       path.find("enable")!=std::string::npos));
    }
    if(method=="POST"&&path=="/api/guest-session/verify"){
      std::string err;

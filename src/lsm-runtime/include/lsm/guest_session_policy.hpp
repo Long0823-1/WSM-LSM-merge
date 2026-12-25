@@ -27,6 +27,12 @@ std::string guest_session_status_json(const GuestSessionHostStatus& status,
                                       const std::string& vm_state);
 bool valid_guest_session_user(const std::string& user);
 
+// Refusal text for POST /api/guest-session/enable|disable on either
+// daemon: enable/disable run interactively so sudo/account prompts
+// stay inside macOS, and passwords are never accepted by the API.
+// Only the host-terminal wording differs per platform.
+std::string guest_session_api_refusal(bool enable);
+
 // SSH argv builders. Enable/disable intentionally allocate a terminal so
 // sudo/account-password prompts stay in the guest session.
 std::vector<std::string> guest_session_ssh_argv(const GuestSessionHostStatus& status,

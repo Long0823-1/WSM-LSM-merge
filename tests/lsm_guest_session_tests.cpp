@@ -96,6 +96,29 @@ int main() {
     CHECK(js.find("\"manual_enable_command\":\"lsm guest-session enable\"") !=
           std::string::npos);
 
+    // Daemon enable/disable refusal: exact text per platform (the
+    // Linux strings are byte-identical to what lsmd_linux returned
+    // before the helper was shared), and no password path is offered.
+#ifdef _WIN32
+    CHECK(guest_session_api_refusal(true) ==
+          "Run 'lsm guest-session enable' in a Windows terminal; it "
+          "prompts inside macOS and passwords are not accepted by this API.");
+    CHECK(guest_session_api_refusal(false) ==
+          "Run 'lsm guest-session disable' in a Windows terminal. It "
+          "restores the settings captured before enable; passwords are "
+          "not accepted by this API.");
+#else
+    CHECK(guest_session_api_refusal(true) ==
+          "Fresh installs configure auto-login automatically. For an "
+          "imported disk, run 'lsm guest-session enable' in a Linux "
+          "terminal; it prompts inside macOS and passwords are not "
+          "accepted by this API.");
+    CHECK(guest_session_api_refusal(false) ==
+          "Run 'lsm guest-session disable' in a Linux terminal. It "
+          "restores the settings captured before enable; passwords are "
+          "not accepted by this API.");
+#endif
+
     // Interactive enable: terminal allocated so the password prompt
     // stays inside macOS; the key and port ride along.
     auto enable = guest_session_ssh_argv(hs, "enable", "alice", true, true);
