@@ -450,14 +450,11 @@ int main() {
     CHECK(create_app_shortcuts_in("Čarobnjak", "com.example.unicode", "", programs, desktop, link));
     CHECK(fs::exists(desktop / L"Čarobnjak.lnk"));
     // Per-VM naming: same app, scoped file beside the legacy one.
-    std::cerr << "scoped-tahoe\n" << std::flush;
     CHECK(create_app_shortcuts_in("Sketch", "com.example.sketch", "", programs, desktop, link, "Tahoe"));
     CHECK(fs::exists(programs / "Sketch (Tahoe).lnk"));
     CHECK(fs::exists(desktop / "Sketch (Tahoe).lnk"));
-    std::cerr << "scoped-gg\n" << std::flush;
     CHECK(create_app_shortcuts_in("Sketch", "com.example.sketch", "", programs, desktop, link, "GoldenGate"));
     CHECK(fs::exists(desktop / "Sketch (GoldenGate).lnk"));
-    std::cerr << "scoped-done\n" << std::flush;
     const auto db = (root / "apps.json").string();
     AppRegistry apps(db);
     AppBundleInfo app; app.id = "com.example.app"; app.name = "An \"App\" {Example}";
@@ -512,6 +509,8 @@ int main() {
     fs::remove(programs / "Sketch.lnk"); fs::remove(programs / "Sketch (macOS).lnk");
     fs::remove(desktop / "Sketch.lnk"); fs::remove(desktop / "Sketch (macOS).lnk");
     fs::remove(programs / L"Čarobnjak.lnk"); fs::remove(desktop / L"Čarobnjak.lnk");
+    fs::remove(programs / "Sketch (Tahoe).lnk"); fs::remove(desktop / "Sketch (Tahoe).lnk");
+    fs::remove(programs / "Sketch (GoldenGate).lnk"); fs::remove(desktop / "Sketch (GoldenGate).lnk");
     fs::remove(programs); fs::remove(desktop);
     fs::remove(redirected / "report.txt"); fs::remove(redirected);
     fs::remove(password_file); fs::remove(root / "apps.json");
