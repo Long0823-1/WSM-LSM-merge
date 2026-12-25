@@ -1,3 +1,5 @@
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include "lsm/host_probe.hpp"
 #include "lsm/vm_manager.hpp"
 #include "lsm/qmp_unix.hpp"
@@ -6,6 +8,10 @@
 #include "lsm/app_registry.hpp"
 #include "lsm/shell_integration.hpp"
 #include "lsm/paths.hpp"
+#include "lsm/smbios.hpp"
+#include "lsm/disk_import.hpp"
+#include "lsm/version.hpp"
+#include <cstdlib>
 
 #include <windows.h>
 #include <tlhelp32.h>
@@ -17,19 +23,335 @@
 #include <vector>
 
 static void print_usage() {
-    std::cout << "LSM — Windows Subsystem for macOS (CLI v0.1.0)\n"
+    std::cout << "WSM \u2014 Windows Subsystem for macOS (CLI " << lsm::kLsmVersion << ")\n"
               << "Usage:\n"
               << "  lsm doctor              Probe WHPX, Vulkan/GPU, storage, and host readiness\n"
-              << "  lsm vm-cmd              Print the configured QEMU WHPX + LSM graphics command\n"
+              << "  lsm vm-cmd              Print the configured QEMU WHPX + WSM graphics command\n"
               << "  lsm inspect <path>      Inspect a macOS .app bundle or Mach-O binary\n"
               << "  lsm apps                List registered macOS applications\n"
               << "  lsm import <path>       Import a macOS .app/.dmg/.pkg and create Start Menu shortcut\n"
               << "  lsm open <path>         Handle double-clicked .dmg/.pkg/.app from Windows Explorer\n"
-              << "  lsm launch <bundle_id>  Auto-start LSM runtime and launch a registered macOS app\n"
+              << "  lsm launch <bundle_id>  Auto-start WSM runtime and launch a registered macOS app\n"
               << "  lsm register-shell      Register .dmg, .pkg, .app double-click handlers in Windows\n"
               << "  lsm bench               Measure real DirectComposition full-frame & dirty-rect latency\n"
               << "  lsm compositor-verify   Verify hardware DirectComposition rootless surface\n"
-              << "  lsm audio-verify        Verify WASAPI low-latency audio endpoint\n";
+              << "  lsm audio-verify        Verify WASAPI low-latency audio endpoint\n"
+              << "  lsm smbios models|generate|show|set|apply|esp-show|esp-apply|esp-restore ...\n"
+              << "                          SMBIOS identity editing (same options as Linux)\n"
+              << "  lsm disk inspect|import|resize <image> ...\n"
+              << "                          Disk-image inspect/import/resize (qemu-img on PATH)\n"
+              << "  lsm agent-iso build|mount|unmount|status\n"
+              << "                          Guest-agent ISO via WSL2 (docs/WINDOWS.md)\n"
+              << "  lsm help | --version\n";
+}
+
+// --- Linux-era parity commands (mirror lsm_cli_linux.cpp) -------------------
+// smbios/disk run natively: smbios.cpp and disk_import.cpp are compiled
+// into the Windows lsm-appman library. agent-iso is the documented WSL2
+// exception (docs/WINDOWS.md): the POSIX script runs inside WSL2 on the
+// same machine; paths are converted with wslpath and LSM_ROOT/LSM_VM_NAME
+// (compatibility names the POSIX script reads) are passed through the WSL environment. Without WSL2 or the script the
+// command fails with a clear message instead of pretending to work.
+static std::string cli_opt(int argc, char** argv, const char* name) {
+    for (int i = 2; i + 1 < argc; ++i)
+        if (std::string(argv[i]) == name) return argv[i + 1];
+    return {};
+}
+static bool cli_flag(int argc, char** argv, const char* name) {
+    for (int i = 2; i < argc; ++i)
+        if (std::string(argv[i]) == name) return true;
+    return false;
+}
+static int run_smbios_cli(int argc, char** argv) {
+    using namespace lsm::runtime;
+    std::string sub = argc >= 3 ? argv[2] : "";
+    if (sub == "models") {
+        for (auto& m : smbios_models()) std::cout << m.product << "\t" << m.description << "\n";
+        return 0;
+    }
+    auto generate = [&](SmbiosIdentity& id, std::string& err) {
+        std::string model = cli_opt(argc, argv, "--model");
+        if (model.empty()) model = "iMac20,1";
+        std::string seed_s = cli_opt(argc, argv, "--seed");
+        uint64_t seed = 0;
+        if (!seed_s.empty()) {
+            char* end = nullptr;
+            seed = std::strtoull(seed_s.c_str(), &end, 10);
+            if (!end || *end) { err = "--seed must be a number"; return false; }
+        }
+        return smbios_generate(model, seed, id, err);
+    };
+    auto overrides = [&](SmbiosIdentity& id) {
+        auto over = [&](const char* name, std::string& dst) {
+            std::string v = cli_opt(argc, argv, name);
+            if (!v.empty()) dst = v;
+        };
+        over("--product", id.system_product_name);
+        over("--serial", id.system_serial_number);
+        over("--mlb", id.mlb);
+        over("--uuid", id.system_uuid);
+        over("--rom", id.rom);
+        over("--board-product", id.board_product);
+    };
+    std::string err;
+    if (sub == "generate") {
+        SmbiosIdentity id;
+        if (!generate(id, err)) { std::cerr << "Error: " << err << "\n"; return 1; }
+        overrides(id);
+        if (!smbios_validate(id, err)) { std::cerr << "Error: " << err << "\n"; return 1; }
+        std::cout << smbios_to_json(id) << "\n";
+        return 0;
+    }
+    if (sub == "show" && argc >= 4) {
+        SmbiosIdentity id;
+        if (!smbios_read_config(argv[3], id, err)) { std::cerr << "Error: " << err << "\n"; return 1; }
+        std::cout << smbios_to_json(id) << "\n";
+        return 0;
+    }
+    if ((sub == "set" || sub == "apply") && argc >= 4) {
+        SmbiosIdentity id;
+        if (sub == "apply" && !generate(id, err)) { std::cerr << "Error: " << err << "\n"; return 1; }
+        overrides(id);
+        std::string backup;
+        if (!smbios_apply_config(argv[3], id, backup, err)) { std::cerr << "Error: " << err << "\n"; return 1; }
+        SmbiosIdentity back;
+        smbios_read_config(argv[3], back, err);
+        std::cout << smbios_to_json(back) << "\nBackup: " << backup << "\n";
+        return 0;
+    }
+    if (sub == "esp-show" && argc >= 4) {
+        SmbiosIdentity id;
+        if (!smbios_read_opencore_qcow2(argv[3], id, err)) { std::cerr << "Error: " << err << "\n"; return 1; }
+        std::cout << smbios_to_json(id) << "\n";
+        return 0;
+    }
+    if (sub == "esp-apply" && argc >= 4) {
+        SmbiosIdentity id;
+        if (!cli_opt(argc, argv, "--model").empty() && !generate(id, err)) {
+            std::cerr << "Error: " << err << "\n"; return 1;
+        }
+        overrides(id);
+        std::string backup;
+        if (!smbios_apply_opencore_qcow2(argv[3], id, backup, err,
+                                         cli_flag(argc, argv, "--allow-running-replace"))) {
+            std::cerr << "Error: " << err << "\n"; return 1;
+        }
+        SmbiosIdentity back;
+        if (!smbios_read_opencore_qcow2(argv[3], back, err)) { std::cerr << "Error: " << err << "\n"; return 1; }
+        std::cout << smbios_to_json(back) << "\nBackup: " << backup
+                  << "\nRestore: lsm smbios esp-restore " << argv[3] << " " << backup << "\n";
+        return 0;
+    }
+    if (sub == "esp-restore" && argc >= 5) {
+        std::string pre;
+        if (!smbios_restore_opencore_qcow2(argv[3], argv[4], pre, err,
+                                           cli_flag(argc, argv, "--allow-running-replace"))) {
+            std::cerr << "Error: " << err << "\n"; return 1;
+        }
+        std::cout << "Restored. Pre-restore backup: " << pre << "\n";
+        return 0;
+    }
+    std::cerr << "usage: lsm smbios models|generate|show|set|apply|esp-show|esp-apply|esp-restore ...\n";
+    return 2;
+}
+static int run_disk_cli(int argc, char** argv) {
+    using namespace lsm::runtime;
+    std::string sub = argc >= 3 ? argv[2] : "";
+    std::string err;
+    if (sub == "inspect" && argc >= 4) {
+        DiskImageInfo info;
+        if (!disk_inspect(argv[3], info, err)) { std::cerr << "Error: " << err << "\n"; return 1; }
+        std::cout << disk_info_json(info) << "\n";
+        return 0;
+    }
+    if (sub == "import" && argc >= 4) {
+        std::string root = lsm::core::resolve_lsm_root();
+        std::string dest = cli_opt(argc, argv, "--dest");
+        if (dest.empty())
+            dest = (std::filesystem::path(lsm::core::resolve_vm_dir(root)) / "imported").string();
+        std::string name = cli_opt(argc, argv, "--name");
+        if (name.empty()) name = "imported";
+        std::string mode_s = cli_opt(argc, argv, "--mode");
+        DiskImportMode mode = DiskImportMode::Auto;
+        if (mode_s == "system") mode = DiskImportMode::System;
+        else if (mode_s == "data") mode = DiskImportMode::Data;
+        else if (mode_s == "wrap-gpt") mode = DiskImportMode::WrapGpt;
+        else if (!mode_s.empty() && mode_s != "auto") {
+            std::cerr << "Error: --mode must be auto|system|data|wrap-gpt\n"; return 2;
+        }
+        DiskImportResult res;
+        if (!disk_import(argv[3], dest, name, mode, res, err)) {
+            std::cerr << "Error: " << err << "\n"; return 1;
+        }
+        std::cout << disk_info_json(res.info) << "\n"
+                  << "Imported (" << res.mode_used << "): " << res.output_path << "\n"
+                  << res.note << "\nSource image unchanged.\n";
+        if (res.mode_used != "data" && !cli_flag(argc, argv, "--no-agent-iso"))
+            std::cout << "Guest-agent ISO: run 'lsm agent-iso mount' (WSL2) so it is "
+                         "present at the next VM start, then install the agent inside "
+                         "macOS (SSH or double-click install.command; macOS never "
+                         "auto-runs ISO content).\n";
+        return 0;
+    }
+    if (sub == "resize" && argc >= 5) {
+        char* end = nullptr;
+        uint64_t gib = std::strtoull(argv[4], &end, 10);
+        if (!end || *end || gib == 0) {
+            std::cerr << "Error: size must be a positive number of GiB\n"; return 2;
+        }
+        std::string note;
+        if (!disk_resize(argv[3], gib * (1ull << 30),
+                         cli_flag(argc, argv, "--allow-shrink"), note, err)) {
+            std::cerr << "Error: " << err << "\n"; return 1;
+        }
+        std::cout << "Resized to " << gib << " GiB. " << note << "\n";
+        return 0;
+    }
+    std::cerr << "usage: lsm disk inspect|import|resize <image> ...\n";
+    return 2;
+}
+// Quote one argument for a Windows command line (CreateProcess rules).
+static std::string quote_arg(const std::string& a) {
+    if (!a.empty() && a.find_first_of(" \t\"") == std::string::npos) return a;
+    std::string out = "\"";
+    size_t backslashes = 0;
+    for (char c : a) {
+        if (c == '\\') { ++backslashes; continue; }
+        if (c == '"') out.append(backslashes * 2 + 1, '\\');
+        else out.append(backslashes, '\\');
+        backslashes = 0;
+        out += c;
+    }
+    out.append(backslashes * 2, '\\');
+    return out + "\"";
+}
+static int run_process_wait(const std::string& cmdline, std::string* capture) {
+    HANDLE read_pipe = nullptr, write_pipe = nullptr;
+    SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+    if (capture && !CreatePipe(&read_pipe, &write_pipe, &sa, 0)) return -1;
+    if (capture) SetHandleInformation(read_pipe, HANDLE_FLAG_INHERIT, 0);
+    STARTUPINFOA si{};
+    si.cb = sizeof(si);
+    if (capture) {
+        si.dwFlags = STARTF_USESTDHANDLES;
+        si.hStdOutput = write_pipe;
+        si.hStdError = write_pipe;
+        si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    }
+    PROCESS_INFORMATION pi{};
+    std::vector<char> buf(cmdline.begin(), cmdline.end());
+    buf.push_back('\0');
+    BOOL ok = CreateProcessA(nullptr, buf.data(), nullptr, nullptr, TRUE, 0,
+                             nullptr, nullptr, &si, &pi);
+    if (write_pipe) CloseHandle(write_pipe);
+    if (!ok) { if (read_pipe) CloseHandle(read_pipe); return -1; }
+    if (capture) {
+        char chunk[4096];
+        DWORD n = 0;
+        while (ReadFile(read_pipe, chunk, sizeof(chunk), &n, nullptr) && n > 0)
+            capture->append(chunk, n);
+        CloseHandle(read_pipe);
+    }
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return static_cast<int>(code);
+}
+static bool wsl_path(const std::string& win_path, std::string& out) {
+    std::string captured;
+    int rc = run_process_wait("wsl.exe --exec wslpath -a " + quote_arg(win_path), &captured);
+    if (rc != 0) return false;
+    while (!captured.empty() && (captured.back() == '\n' || captured.back() == '\r'))
+        captured.pop_back();
+    out = captured;
+    return !out.empty();
+}
+static int run_agent_iso_cli(int argc, char** argv) {
+    std::string sub = argc >= 3 ? argv[2] : "status";
+    if (sub != "build" && sub != "mount" && sub != "unmount" && sub != "status") {
+        std::cerr << "usage: lsm agent-iso build|mount|unmount|status\n";
+        return 2;
+    }
+    namespace fs = std::filesystem;
+    std::string root = lsm::core::resolve_lsm_root();
+    char exe_buf[MAX_PATH] = {};
+    GetModuleFileNameA(nullptr, exe_buf, MAX_PATH);
+    fs::path exe_dir = fs::path(exe_buf).parent_path();
+    std::vector<fs::path> cand = {
+        exe_dir / "agent-iso.sh",
+        exe_dir / ".." / "share" / "lsm" / "agent-iso.sh",
+        fs::path(root) / "share" / "lsm" / "agent-iso.sh",
+        fs::path(root) / "packaging" / "linux" / "agent-iso.sh",
+        fs::current_path() / "packaging" / "linux" / "agent-iso.sh",
+    };
+    fs::path script;
+    for (auto& c : cand) {
+        std::error_code ec;
+        auto n = fs::weakly_canonical(c, ec);
+        if (fs::is_regular_file(n, ec)) { script = n; break; }
+    }
+    if (script.empty()) {
+        std::cerr << "Error: agent-iso.sh is not installed next to lsm.exe or under "
+                  << root << "\\share\\lsm; reinstall WSM.\n";
+        return 1;
+    }
+    std::string wsl_script, wsl_root;
+    if (!wsl_path(script.string(), wsl_script) || !wsl_path(root, wsl_root)) {
+        std::cerr << "Error: WSL2 is required for 'lsm agent-iso' on Windows "
+                     "(wsl.exe/wslpath not available). Install WSL2 with a Linux "
+                     "distribution, then retry. See docs/WINDOWS.md.\n";
+        return 1;
+    }
+    // WSLENV forwards the two variables into the distribution.
+    SetEnvironmentVariableA("LSM_ROOT", wsl_root.c_str());
+    SetEnvironmentVariableA("LSM_VM_NAME", lsm::core::resolve_vm_name().c_str());
+    SetEnvironmentVariableA("WSLENV", "LSM_ROOT:LSM_VM_NAME");
+    int rc = run_process_wait("wsl.exe --exec /bin/sh " + quote_arg(wsl_script) + " " + sub,
+                              nullptr);
+    if (rc < 0) {
+        std::cerr << "Error: could not start wsl.exe.\n";
+        return 1;
+    }
+    return rc;
+}
+// POST to the running lsmd (same endpoint the Linux CLI uses). The daemon
+// is not auto-started here: on Windows the Manager owns its lifecycle.
+static int run_launch_cli(const std::string& bundle_id) {
+    WSADATA wsa{};
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return 1;
+    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s == INVALID_SOCKET) { WSACleanup(); return 1; }
+    DWORD timeout_ms = 5000;
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof(timeout_ms));
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof(timeout_ms));
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(lsm::core::resolve_manager_port());
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (connect(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
+        std::cerr << "Error: lsmd is not running on 127.0.0.1:"
+                  << lsm::core::resolve_manager_port()
+                  << "; start WSM Manager first.\n";
+        closesocket(s);
+        WSACleanup();
+        return 1;
+    }
+    std::string req = "POST /api/apps/launch HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                      "Content-Length: " + std::to_string(bundle_id.size()) +
+                      "\r\nConnection: close\r\n\r\n" + bundle_id;
+    send(s, req.data(), static_cast<int>(req.size()), 0);
+    std::string resp;
+    char buf[4096];
+    int n;
+    while ((n = recv(s, buf, sizeof(buf), 0)) > 0) resp.append(buf, static_cast<size_t>(n));
+    closesocket(s);
+    WSACleanup();
+    auto p = resp.find("\r\n\r\n");
+    std::string body = p == std::string::npos ? resp : resp.substr(p + 4);
+    std::cout << body << "\n";
+    return body.find("\"ok\":true") != std::string::npos ? 0 : 1;
 }
 
 int main(int argc, char** argv) {
@@ -41,9 +363,9 @@ int main(int argc, char** argv) {
     std::string cmd = argv[1];
 
     if (cmd == "snap-manager" && argc >= 3) {
-        // Dev aid: captures the LSM Manager window (including WebView2 content) to a BMP.
+        // Dev aid: captures the WSM Manager window (including WebView2 content) to a BMP.
         HWND h = FindWindowW(L"LsmNativeManagerWindow", nullptr);
-        if (!h) { std::cerr << "LSM window not found\n"; return 1; }
+        if (!h) { std::cerr << "WSM window not found\n"; return 1; }
         ShowWindow(h, SW_RESTORE); SetForegroundWindow(h); Sleep(500);
         RECT r{}; GetWindowRect(h, &r);
         int w = r.right - r.left, hh = r.bottom - r.top;
@@ -317,7 +639,7 @@ int main(int argc, char** argv) {
         desc.pid = GetCurrentProcessId();
         desc.bounds = {120, 120, 640, 360};
         desc.visible = 1;
-        comp.create_or_update_window(desc, "LSM DirectComposition Hardware Surface Check");
+        comp.create_or_update_window(desc, "WSM DirectComposition Hardware Surface Check");
         Sleep(150);
 
         std::vector<uint8_t> pixels(640u * 360u * 4u, 0xFF);
@@ -354,6 +676,13 @@ int main(int argc, char** argv) {
         audio.shutdown();
         return ok ? 0 : 1;
     }
+
+    if (cmd == "help" || cmd == "--help" || cmd == "-h") { print_usage(); return 0; }
+    if (cmd == "--version" || cmd == "version") { std::cout << lsm::kLsmVersion << "\n"; return 0; }
+    if (cmd == "smbios") return run_smbios_cli(argc, argv);
+    if (cmd == "disk") return run_disk_cli(argc, argv);
+    if (cmd == "agent-iso") return run_agent_iso_cli(argc, argv);
+    if (cmd == "launch" && argc >= 3) return run_launch_cli(argv[2]);
 
     print_usage();
     return 1;

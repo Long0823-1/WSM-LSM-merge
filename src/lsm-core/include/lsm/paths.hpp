@@ -2,16 +2,20 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <shlobj.h>
+#include <cctype>
+#include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
 
 namespace lsm::core {
 
-// Portable, machine-agnostic LSM path resolver.
+// Portable, machine-agnostic WSM path resolver.
 // Priority:
-//   1. %LSM_ROOT% environment variable (if set)
-//   2. %LOCALAPPDATA%\LSM\root.txt (user-selected storage folder in LSM Manager)
+//   1. %WSM_ROOT% environment variable (if set; %LSM_ROOT% is a
+//      compatibility alias from the Linux build)
+//   2. %LOCALAPPDATA%\LSM\root.txt (user-selected storage folder in WSM Manager)
 //   3. Directory containing the executable if it contains a `runtime` or `ui` sibling
 //   4. %LOCALAPPDATA%\LSM (universal default on any Windows 10/11 PC)
 inline std::string resolve_lsm_root() {
@@ -19,7 +23,9 @@ inline std::string resolve_lsm_root() {
 
     // 1. Environment variable override
     char env_buf[MAX_PATH] = {};
-    DWORD n = GetEnvironmentVariableA("LSM_ROOT", env_buf, MAX_PATH);
+    DWORD n = GetEnvironmentVariableA("WSM_ROOT", env_buf, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH)
+        n = GetEnvironmentVariableA("LSM_ROOT", env_buf, MAX_PATH);
     if (n > 0 && n < MAX_PATH) {
         return std::string(env_buf, n);
     }
@@ -56,6 +62,38 @@ inline std::string resolve_lsm_root() {
         return (fs::path(local_app) / "LSM").string();
     }
     return "C:\\LSM";
+}
+
+// Windows counterparts of the Linux resolvers in the #else branch below:
+// same environment names and validation, so CLI/daemon code and the
+// WSL2 agent-iso invocation agree on VM name and Manager port.
+inline std::string resolve_vm_name() {
+    char buf[128] = {};
+    DWORD n = GetEnvironmentVariableA("WSM_VM_NAME", buf, sizeof(buf));
+    if (n == 0 || n >= sizeof(buf))
+        n = GetEnvironmentVariableA("LSM_VM_NAME", buf, sizeof(buf));
+    if (n == 0 || n >= sizeof(buf)) return "lsm-default";
+    std::string s(buf, n);
+    if (s.size() > 63 || s.front() == '-' || s.front() == '.') return "lsm-default";
+    for (unsigned char c : s)
+        if (!(std::isalnum(c) || c == '-' || c == '_' || c == '.')) return "lsm-default";
+    if (s.find("..") != std::string::npos) return "lsm-default";
+    return s;
+}
+inline uint16_t resolve_manager_port() {
+    char buf[16] = {};
+    DWORD n = GetEnvironmentVariableA("WSM_MANAGER_PORT", buf, sizeof(buf));
+    if (n == 0 || n >= sizeof(buf))
+        n = GetEnvironmentVariableA("LSM_MANAGER_PORT", buf, sizeof(buf));
+    if (n == 0 || n >= sizeof(buf)) return 17421;
+    char* end = nullptr;
+    long v = std::strtol(buf, &end, 10);
+    if (!end || *end || v < 1024 || v > 65535) return 17421;
+    return static_cast<uint16_t>(v);
+}
+inline std::string resolve_vm_dir(const std::string& root) {
+    return (std::filesystem::path(root) / "runtime" / "reims-ctl" / "vms" /
+            resolve_vm_name()).string();
 }
 
 inline bool save_lsm_root(const std::string& new_root) {
