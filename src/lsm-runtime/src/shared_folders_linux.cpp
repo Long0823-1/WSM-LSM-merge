@@ -452,19 +452,17 @@ std::string shared_folders_api_response(const SharedFoldersApiContext& ctx,
     http_code = 400;
     return shared_folders_error_json("invalid VM name");
   }
-  if (ctx.single_vm && name != ctx.default_vm) {
-    http_code = 409;
-    return shared_folders_error_json(
-        "Shared folders are not wired into this daemon for other VMs "
-        "yet; it serves " +
-        ctx.default_vm + " only, not " + name + ".");
-  }
+  // single_vm (Windows): another VM's config is readable/writable
+  // (saved-only, like its app library); only the served VM can be
+  // running/mounted here, so the status and the saved-message below
+  // never claim the other VM's guest can see the folders.
+  const bool served = !ctx.single_vm || name == ctx.default_vm;
   if (ctx.vm_exists && !ctx.vm_exists(name)) {
     http_code = 404;
     return shared_folders_error_json("VM not found: " + name);
   }
   auto status = [&] {
-    bool running = ctx.running && ctx.running(name);
+    bool running = served && ctx.running && ctx.running(name);
     return shared_folders_status_json(
         name, load_shared_folders(ctx.root, name), running,
         running && ctx.mounted && ctx.mounted(name));
@@ -508,7 +506,7 @@ std::string shared_folders_api_response(const SharedFoldersApiContext& ctx,
     http_code = 500;
     return shared_folders_error_json(err);
   }
-  bool running = ctx.running && ctx.running(name);
+  bool running = served && ctx.running && ctx.running(name);
   if (ctx.on_change) ctx.on_change(name, running);
   http_code = 200;
   return std::string("{\"ok\":true,\"vm_name\":\"") + json_esc(name) +
