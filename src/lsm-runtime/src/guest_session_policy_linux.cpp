@@ -1,16 +1,29 @@
 #include "lsm/guest_session_policy.hpp"
 #include <cstdlib>
 #include <filesystem>
+#ifdef _WIN32
+#include <windows.h>
+#include <vector>
+#else
 #include <unistd.h>
+#endif
 
 namespace fs = std::filesystem;
 namespace lsm::runtime {
 namespace {
 fs::path exe_dir() {
+#ifdef _WIN32
+    std::vector<char> buf(32768);
+    DWORD n = GetModuleFileNameA(nullptr, buf.data(),
+                                 static_cast<DWORD>(buf.size()));
+    if (n == 0 || n >= buf.size()) return fs::current_path();
+    return fs::path(std::string(buf.data(), n)).parent_path();
+#else
     char buf[4096]{};
     ssize_t n = ::readlink("/proc/self/exe", buf, sizeof(buf) - 1);
     if (n <= 0) return fs::current_path();
     return fs::path(std::string(buf, static_cast<size_t>(n))).parent_path();
+#endif
 }
 std::string esc(const std::string& s) {
     std::string o;
@@ -27,6 +40,17 @@ std::string env_or_empty(const char* name) {
     const char* v = std::getenv(name);
     return v && *v ? v : "";
 }
+// Windows naming: WSM_* is accepted first, the LSM_* name the Linux
+// build uses stays as a compatibility alias. Linux reads LSM_* only,
+// exactly as before.
+std::string env_alias_or_empty(const char* wsm_name, const char* lsm_name) {
+#ifdef _WIN32
+    if (auto v = env_or_empty(wsm_name); !v.empty()) return v;
+#else
+    (void)wsm_name;
+#endif
+    return env_or_empty(lsm_name);
+}
 } // namespace
 
 bool valid_guest_session_user(const std::string& user) {
@@ -42,7 +66,12 @@ bool valid_guest_session_user(const std::string& user) {
 
 std::string find_guest_session_script(const std::string& root) {
     std::vector<fs::path> candidates;
-    if (auto p = env_or_empty("LSM_GUEST_SESSION_SCRIPT"); !p.empty()) candidates.emplace_back(p);
+    if (auto p = env_alias_or_empty("WSM_GUEST_SESSION_SCRIPT", "LSM_GUEST_SESSION_SCRIPT"); !p.empty()) candidates.emplace_back(p);
+#ifdef _WIN32
+    candidates.push_back(exe_dir() / "guest" / "lsm-session-policy.sh");
+    candidates.push_back(exe_dir() / "share" / "lsm" / "guest" / "lsm-session-policy.sh");
+    candidates.push_back(exe_dir() / "lsm-session-policy.sh");
+#endif
     candidates.push_back(exe_dir() / ".." / "share" / "lsm" / "guest" / "lsm-session-policy.sh");
     candidates.push_back(fs::path(root) / "share" / "lsm" / "guest" / "lsm-session-policy.sh");
     candidates.push_back(exe_dir() / ".." / "share" / "wsm" / "guest" / "lsm-session-policy.sh");  // compat
@@ -51,6 +80,11 @@ std::string find_guest_session_script(const std::string& root) {
     candidates.push_back(fs::path(root) / "src" / "lsm-guest" / "agent" / "lsm-session-policy.sh");
     candidates.push_back(exe_dir() / ".." / ".." / "src" / "lsm-guest" / "agent" / "lsm-session-policy.sh");
     candidates.push_back(fs::current_path() / "src" / "lsm-guest" / "agent" / "lsm-session-policy.sh");
+#ifdef _WIN32
+    if (auto profile = env_or_empty("USERPROFILE"); !profile.empty()) {
+        candidates.push_back(fs::path(profile) / ".local" / "share" / "lsm" / "guest" / "lsm-session-policy.sh");
+    }
+#endif
     if (auto home = env_or_empty("HOME"); !home.empty()) {
         candidates.push_back(fs::path(home) / ".local" / "share" / "lsm" / "guest" / "lsm-session-policy.sh");
         candidates.push_back(fs::path(home) / ".local" / "share" / "wsm" / "guest" / "lsm-session-policy.sh");  // compat
@@ -67,7 +101,7 @@ GuestSessionHostStatus guest_session_host_status(const std::string& root, int ss
     GuestSessionHostStatus s;
     s.script_path = find_guest_session_script(root);
     s.script_present = !s.script_path.empty();
-    s.ssh_target = env_or_empty("LSM_GUEST_SSH_TARGET");
+    s.ssh_target = env_alias_or_empty("WSM_GUEST_SSH_TARGET", "LSM_GUEST_SSH_TARGET");
     s.ssh_target_configured = !s.ssh_target.empty();
     s.ssh_port = ssh_port > 0 ? ssh_port : 2222;
     s.manual_enable_command = "lsm guest-session enable";
@@ -105,7 +139,7 @@ std::vector<std::string> ssh_base(const GuestSessionHostStatus& s, bool interact
     }
     a.push_back("-o"); a.push_back("ConnectTimeout=5");
     a.push_back("-p"); a.push_back(std::to_string(s.ssh_port));
-    if (auto key = env_or_empty("LSM_GUEST_SSH_KEY"); !key.empty()) {
+    if (auto key = env_alias_or_empty("WSM_GUEST_SSH_KEY", "LSM_GUEST_SSH_KEY"); !key.empty()) {
         a.push_back("-i"); a.push_back(key);
     }
     a.push_back(s.ssh_target);
@@ -133,7 +167,7 @@ std::vector<std::string> guest_session_mkdir_argv(const GuestSessionHostStatus& 
 std::vector<std::string> guest_session_scp_argv(const GuestSessionHostStatus& s) {
     std::vector<std::string> a = {"scp", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
                                   "-P", std::to_string(s.ssh_port)};
-    if (auto key = env_or_empty("LSM_GUEST_SSH_KEY"); !key.empty()) {
+    if (auto key = env_alias_or_empty("WSM_GUEST_SSH_KEY", "LSM_GUEST_SSH_KEY"); !key.empty()) {
         a.push_back("-i"); a.push_back(key);
     }
     a.push_back(s.script_path);

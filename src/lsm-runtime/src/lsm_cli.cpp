@@ -16,6 +16,7 @@
 #include "lsm/shared_folders_linux.hpp"
 #include "lsm/usb_cli.hpp"
 #include "lsm/btm_profile.hpp"
+#include "lsm/guest_session_policy.hpp"
 #include "lsm/version.hpp"
 #include <cstdint>
 #include <cstdlib>
@@ -59,6 +60,11 @@ static void print_usage() {
               << "  lsm usb attach <vvvv:pppp|bus:address>  Give that USB device to macOS (VM must be running)\n"
               << "  lsm usb detach <vvvv:pppp|bus:address>  Return that USB device to Windows\n"
               << "  lsm guest-agent btm-profile [path]  Write a notifications-only profile that suppresses BTM advisories (manual install in macOS, admin password; never staged automatically)\n"
+              << "  lsm guest-session status|script  Show auto-login/keep-awake script and SSH route (host only)\n"
+              << "  lsm guest-session install-script  Copy the session-policy script into macOS over SSH\n"
+              << "  lsm guest-session enable [--user USER] [--replace-existing]  Interactive in macOS; password never leaves the guest prompt\n"
+              << "  lsm guest-session disable [--user USER]  Restore settings captured before enable\n"
+              << "  lsm guest-session verify [--user USER]  Check a logged-in Finder session over SSH\n"
               << "  lsm help | --version\n";
 }
 
@@ -707,6 +713,144 @@ static int run_guest_agent_cli(int argc, char** argv) {
     std::cerr << "usage: lsm guest-agent btm-profile [path]\n";
     return 2;
 }
+
+// Guest session policy (auto-login / keep-awake), mirroring the Linux
+// CLI. guest_session_policy_linux.cpp is plain C++ apart from exe_dir
+// and is compiled on Windows too; ssh/scp are the Windows OpenSSH
+// client (ssh.exe/scp.exe). The account password is prompted for only
+// inside macOS over the interactive SSH terminal -- never accepted
+// here. Fresh-install automation is not ported to Windows yet, so
+// this is the imported-disk path: WSM_GUEST_SSH_TARGET (LSM_* alias
+// accepted) names the guest SSH route.
+static int guest_session_env_port(const char* wsm_name, const char* lsm_name,
+                                  int fallback) {
+    for (const char* name : {wsm_name, lsm_name}) {
+        const char* v = std::getenv(name);
+        if (!v || !*v) continue;
+        char* end = nullptr;
+        long port = std::strtol(v, &end, 10);
+        if (end && !*end && port >= 1024 && port <= 65535)
+            return static_cast<int>(port);
+        return fallback;
+    }
+    return fallback;
+}
+static int run_argv_wait(const std::vector<std::string>& argv) {
+    std::string cmdline;
+    for (auto& a : argv) {
+        if (!cmdline.empty()) cmdline += ' ';
+        cmdline += quote_arg(a);
+    }
+    int rc = run_process_wait(cmdline, nullptr);
+    if (rc < 0) {
+        std::cerr << "Error: could not start '" << argv.front()
+                  << "'; install the Windows OpenSSH Client optional "
+                     "feature (Settings > System > Optional features), "
+                     "then retry.\n";
+        return 1;
+    }
+    return rc;
+}
+static int run_guest_session_cli(int argc, char** argv) {
+    using namespace lsm::runtime;
+    std::string sub = argc >= 3 ? argv[2] : "status";
+    std::string user;
+    bool replace = false;
+    for (int i = 3; i < argc; ++i) {
+        std::string a = argv[i];
+        if (a == "--user" && i + 1 < argc) user = argv[++i];
+        else if (a == "--replace-existing") replace = true;
+        else {
+            std::cerr << "Error: unknown guest-session argument: " << a << "\n";
+            return 2;
+        }
+    }
+    if (!user.empty() && !valid_guest_session_user(user)) {
+        std::cerr << "Error: invalid macOS user name: " << user << "\n";
+        return 2;
+    }
+    std::string root = lsm::core::resolve_lsm_root();
+    int ssh_port = guest_session_env_port("WSM_SSH_PORT", "LSM_SSH_PORT", 2222);
+    auto st = guest_session_host_status(root, ssh_port);
+    if (sub == "script") {
+        if (!st.script_present) {
+            std::cerr << "Error: lsm-session-policy.sh was not found; reinstall WSM.\n";
+            return 1;
+        }
+        std::cout << st.script_path << "\n";
+        return 0;
+    }
+    if (sub == "status") {
+        std::cout << guest_session_status_json(st, false, 0, "host-only") << "\n";
+        std::cout << "For an imported disk, run: lsm guest-session enable"
+                  << (user.empty() ? "" : " --user " + user) << "\n";
+        return st.script_present ? 0 : 1;
+    }
+    if (sub != "install-script" && sub != "enable" && sub != "disable" &&
+        sub != "verify" && sub != "remote-status") {
+        std::cerr << "usage: lsm guest-session status|script|install-script|"
+                     "enable|disable|verify|remote-status [--user USER] "
+                     "[--replace-existing]\n";
+        return 2;
+    }
+    if (!st.script_present) {
+        std::cerr << "Error: lsm-session-policy.sh was not found; reinstall WSM.\n";
+        return 1;
+    }
+    if (!st.ssh_target_configured) {
+        std::cerr << "Error: WSM_GUEST_SSH_TARGET is not set. Enable "
+                     "SSH/Remote Login in the guest, set "
+                     "WSM_GUEST_SSH_TARGET=user@127.0.0.1 (and "
+                     "WSM_GUEST_SSH_KEY if needed; the LSM_* names are "
+                     "also accepted), then retry. Alternatively copy "
+                  << st.script_path << " into macOS and run it there: "
+                     "sh lsm-session-policy.sh enable. The password is "
+                     "prompted for inside macOS only.\n";
+        return 1;
+    }
+    {
+        // Best effort, as on Linux: add loopback SSH/agent forwards to
+        // an already-running VM. The Windows QEMU command already
+        // forwards both, so failure here (already forwarded, VM not
+        // running) is not an error.
+        lsm::core::QmpUnixClient qmp;
+        std::string resp;
+        auto hostfwd = [&](int host_port, int guest_port) {
+            qmp.execute("{\"execute\":\"human-monitor-command\","
+                        "\"arguments\":{\"command-line\":\"hostfwd_add net0 "
+                        "tcp:127.0.0.1:" +
+                            std::to_string(host_port) + "-:" +
+                            std::to_string(guest_port) + "\"}}",
+                        resp, 1500);
+        };
+        hostfwd(ssh_port, 22);
+        hostfwd(guest_session_env_port("WSM_AGENT_PORT", "LSM_AGENT_PORT", 4445),
+                4445);
+    }
+    auto install_script = [&] {
+        int rc = run_argv_wait(guest_session_mkdir_argv(st));
+        if (rc != 0) return rc;
+        return run_argv_wait(guest_session_scp_argv(st));
+    };
+    if (sub == "install-script") {
+        int rc = install_script();
+        if (rc == 0)
+            std::cout << "Installed " << st.remote_script_path << " in macOS.\n";
+        return rc;
+    }
+    // Always refresh the guest copy first so enable/disable/verify use this build.
+    int rc = install_script();
+    if (rc != 0) {
+        std::cerr << "Error: could not copy the session-policy script into "
+                     "macOS over SSH.\n";
+        return rc;
+    }
+    std::string remote_cmd = sub == "verify" ? "verify-session"
+                             : sub == "remote-status" ? "status" : sub;
+    bool interactive = (sub == "enable" || sub == "disable");
+    return run_argv_wait(
+        guest_session_ssh_argv(st, remote_cmd, user, replace, interactive));
+}
 int main(int argc, char** argv) {
     if (argc < 2) {
         print_usage();
@@ -1040,6 +1184,7 @@ int main(int argc, char** argv) {
     if (cmd == "launch" && argc >= 3) return run_launch_cli(argv[2]);
     if (cmd == "usb") return run_usb_cli(argc, argv);
     if (cmd == "guest-agent") return run_guest_agent_cli(argc, argv);
+    if (cmd == "guest-session") return run_guest_session_cli(argc, argv);
 
     print_usage();
     return 1;
