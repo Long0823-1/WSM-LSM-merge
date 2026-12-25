@@ -21,7 +21,8 @@ int main() {
   auto loaded = load_shared_folders(root.string(), "Tahoe");
   CHECK(loaded.size() == 1);
   if (loaded.size() == 1) {
-    CHECK(loaded[0].host_path == fs::canonical(docs).string());
+    std::error_code eq_ec;
+    CHECK(fs::equivalent(loaded[0].host_path, docs, eq_ec));
     CHECK(loaded[0].read_only);
     CHECK(loaded[0].exists);
   }
