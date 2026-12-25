@@ -23,6 +23,10 @@ class WindowsInstallerContract(unittest.TestCase):
         cls.setup = read("scripts/wsm-first-run-setup.ps1")
         cls.build = read("scripts/build-wsm-installer.ps1")
         cls.docs = read("docs/WINDOWS.md")
+        cls.parity = read("docs/WINDOWS-PARITY.md")
+        cls.agent_iso = read("scripts/agent-iso.ps1")
+        cls.cli = read("src/lsm-runtime/src/lsm_cli.cpp")
+        cls.daemon = read("src/lsm-runtime/src/lsmd.cpp")
         cls.ci = read(".github/workflows/ci.yml")
 
     def test_installer_identity_and_silent_support(self):
@@ -75,7 +79,8 @@ class WindowsInstallerContract(unittest.TestCase):
     def test_setup_scripts_are_powershell51_safe(self):
         # Windows PowerShell 5.1 misreads BOM-less UTF-8; keep ASCII.
         for rel in ("scripts/wsm-first-run-setup.ps1",
-                    "scripts/build-wsm-installer.ps1"):
+                    "scripts/build-wsm-installer.ps1",
+                    "scripts/agent-iso.ps1"):
             data = (ROOT / rel).read_bytes()
             self.assertTrue(all(b < 128 for b in data), rel)
 
@@ -96,3 +101,53 @@ class WindowsInstallerContract(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WindowsNativeParityContract(unittest.TestCase):
+    """Native-first policy: host sh replaced by ps1, WSL2 optional,
+    guest sh stays, WindowMode endpoint present, inventory queued."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.iss = read("packaging/windows/wsm.iss")
+        cls.setup = read("scripts/wsm-first-run-setup.ps1")
+        cls.build = read("scripts/build-wsm-installer.ps1")
+        cls.docs = read("docs/WINDOWS.md")
+        cls.parity = read("docs/WINDOWS-PARITY.md")
+        cls.agent_iso = read("scripts/agent-iso.ps1")
+        cls.cli = read("src/lsm-runtime/src/lsm_cli.cpp")
+        cls.daemon = read("src/lsm-runtime/src/lsmd.cpp")
+        cls.ci = read(".github/workflows/ci.yml")
+
+    def test_wsl2_is_optional_in_installer(self):
+        self.assertIn('Name: "setupwsl"; Description: "{cm:SetupWslTask}"; Flags: unchecked',
+                      self.iss)
+        self.assertIn("off by default", self.docs)
+        self.assertIn("Optional WSL2", self.setup)
+
+    def test_agent_iso_is_windows_native(self):
+        self.assertIn("IMAPI2FS.MsftFileSystemImage", self.agent_iso)
+        self.assertIn("LSM_AGENT", self.agent_iso)
+        # CLI prefers the native script; WSL2 is fallback only.
+        self.assertLess(self.cli.index("agent-iso.ps1"),
+                        self.cli.index("agent-iso.sh"))
+        self.assertIn("agent-iso.ps1", self.build)
+        self.assertIn("agent-iso.ps1", self.ci)
+        # Guest-side scripts inside the ISO stay sh.
+        self.assertIn("install-in-guest-linux.sh", self.agent_iso)
+        self.assertIn("install.command", self.agent_iso)
+
+    def test_display_mode_endpoint_and_cli(self):
+        self.assertIn('"/api/settings/display-mode"', self.daemon)
+        self.assertIn('"/api/desktop/open"', self.daemon)
+        self.assertIn("g_desktop_mode", self.daemon)
+        self.assertIn('"display-mode"', self.cli)
+        self.assertIn("display-mode", self.ci)
+
+    def test_parity_inventory_and_policy(self):
+        self.assertIn("WindowMode audit", self.parity)
+        self.assertIn("one at a time", self.parity)
+        self.assertIn("guest", self.parity.lower())
+        self.assertIn("WINDOWS-PARITY.md", self.docs)
+        self.assertIn("Replace `sh` with `.ps1`/`.bat`", self.docs)
+        self.assertIn("Guest-side scripts stay `sh`", self.docs)

@@ -2,10 +2,16 @@
 
 This repository merges the Linux feature set back onto a Windows
 host target. The goal is feature parity with the Linux build, completed
-on Windows itself: **Windows-complete** is the rule, and POSIX shell
-scripts (`sh`/`bash`) may run under **WSL2** where a native port would
-be disproportionate. Nothing in the Windows path may require a separate
-Linux machine.
+on Windows itself: **Windows-complete** is the rule. Host-side
+processing that Linux does in `sh`/`bash` is replaced with PowerShell
+(`.ps1`) or batch (`.bat`) on Windows wherever possible; WSL2 is not a
+default dependency of the installer or of any feature, and where it
+(or MSYS2) remains the reason is documented and the surface kept
+minimal. Scripts that run **inside macOS** (guest agent, provisioning,
+`install.command`) stay `sh` — that is correct there. Nothing in the
+Windows path may require a separate Linux machine. The full feature
+inventory and the one-at-a-time porting queue live in
+`docs/WINDOWS-PARITY.md`.
 
 ## Status (honest)
 
@@ -123,9 +129,14 @@ each piece first and skipping what is already present:
 3. **WHPX**: enables the Windows Hypervisor Platform feature where
    disabled. Firmware virtualization (VT-x/AMD-V) must also be on;
    `lsm doctor` reports the partition probe.
-4. **WSL2**: where no distribution exists, runs
-   `wsl --install -d Ubuntu` (with `--no-launch` where supported).
-   Enabling WSL2/the hypervisor feature can require a **reboot**;
+4. **WSL2 (optional, off by default)**: WSM does not need WSL2 —
+   host processing is Windows-native PowerShell, including
+   `agent-iso.ps1`. The optional task exists only for the legacy
+   WSL2 fallback in pre-native installs and for running the Linux
+   packaging scripts. Where selected and no distribution exists, it
+   runs `wsl --install -d Ubuntu` (with `--no-launch` where
+   supported). Enabling WSL2/the hypervisor feature can require a
+   **reboot**;
    setup then registers a one-time resume (HKCU `RunOnce`, at most
    two attempts) and exits with code 2, so after reboot and sign-in
    it continues by itself. A fresh Ubuntu still needs **one
@@ -145,8 +156,9 @@ each piece first and skipping what is already present:
 6. **`lsm doctor`** probe (read-only, non-fatal).
 
 Wizard task checkboxes select steps 2+3 (`setupdeps`), 4
-(`setupwsl`), 5 (`setupruntime`), PATH, and the Desktop shortcut; all
-setup tasks default on. A setup failure never fails the install
+(`setupwsl`, **off by default** — optional, see above), 5
+(`setupruntime`), PATH, and the Desktop shortcut; the other setup
+tasks default on. A setup failure never fails the install
 itself: the summary lands in `<data root>\setup-status.json`, the
 transcript in `<data root>\logs\`, and "WSM Setup" re-runs it.
 macOS is never bundled; it is downloaded from Apple during VM setup.
@@ -234,18 +246,35 @@ install instead (above), not a plain copy. The GoldenGate disk
 (42.3 GiB) would fit,
 but Tahoe is verified first.
 
-## Windows-complete / WSL2 policy
+## Windows-complete / native-first policy
 
 - Native Windows first: daemon (`lsmd`), CLI (`lsm`), Manager
   (WebView2), app launcher (`lsmlaunch`), QEMU with WHPX
-  acceleration, shell integration (Start menu / Desktop shortcuts).
-- Shell scripts are the exception: guest provisioning and packaging
-  helpers written in `sh`/`bash` may run inside WSL2 on the same
-  machine. WSL2 is a build/provisioning convenience, not a runtime
-  dependency of the daemon or Manager, and never a second machine.
-- Anything that today exists only as a Linux `packaging/linux/*.sh`
-  script must, before it is claimed on Windows, either get a native
-  (PowerShell/C++) equivalent or a documented WSL2 invocation.
+  acceleration, shell integration (Start menu / Desktop shortcuts),
+  and PowerShell (`.ps1`) / batch (`.bat`) for host-side scripting.
+- **Replace `sh` with `.ps1`/`.bat` wherever possible.** Anything
+  that today exists only as a Linux `packaging/linux/*.sh` host
+  script gets a native PowerShell/C++ equivalent before it is
+  claimed on Windows (example: `agent-iso.sh` →
+  `scripts/agent-iso.ps1`, IMAPI2FS, no WSL2). A WSL2 invocation is
+  only a documented legacy fallback, never the primary path.
+- **Guest-side scripts stay `sh`:** anything running inside macOS
+  (guest agent, session policy, provisioning, `install.command`,
+  offline repair) is correct as `sh` and is not ported.
+- **WSL2 is optional and minimized:** not required by the installer
+  (task off by default), the daemon, the Manager, or any feature.
+  Remaining uses, with reasons: the legacy agent-iso fallback for
+  installs predating `agent-iso.ps1`, and running Linux packaging
+  scripts for development. MSYS2 is separate: it is the build
+  toolchain for the upstream reims-vgpu/QEMU build
+  (`install-ctl.sh` is upstream's script; forking it into PowerShell
+  would diverge from upstream), installed by setup, not a runtime
+  dependency.
+- **Porting process:** LSM features are inventoried in
+  `docs/WINDOWS-PARITY.md` and ported autonomously one at a time —
+  implement, verify (CI + scripted checks; real-hardware claims only
+  when actually tested), merge, update the inventory — in queue
+  order.
 
 ## Feature parity
 
@@ -255,12 +284,12 @@ rows are 🔬 until a Windows machine test happens).
 
 | Feature | Linux | Windows |
 |---|---|---|
-| CLI (`lsm`) | ✅ full command set | ⚠️ upstream commands plus Linux-era `smbios`, `disk`, `vm inspect\|import\|export\|delete`, `agent-iso` (WSL2), `launch`, `share`, `usb list\|attach\|detach`, `guest-agent btm-profile`, `vm catalog`, `vm sip show`, `guest-session`, `apps-sync`, `help`/`--version`; `setup`, `vm install`, `vm sip apply\|restore`, `display-*`, `guest-agent install\|offline-repair` not yet ported (the unported `vm sip`/`guest-agent` actions fail with an explicit not-ported error) |
+| CLI (`lsm`) | ✅ full command set | ⚠️ upstream commands plus Linux-era `smbios`, `disk`, `vm inspect\|import\|export\|delete`, `agent-iso` (native PowerShell), `display-mode`, `launch`, `share`, `usb list\|attach\|detach`, `guest-agent btm-profile`, `vm catalog`, `vm sip show`, `guest-session`, `apps-sync`, `help`/`--version`; `setup`, `vm install`, `vm sip apply\|restore`, `display-backend`/`display-scale` (see parity inventory), `guest-agent install\|offline-repair` not yet ported (the unported `vm sip`/`guest-agent` actions fail with an explicit not-ported error) |
 | Daemon (`lsmd`) | ✅ | ✅ upstream implementation, 🔬 |
 | Manager GUI | ✅ Qt6 | ✅ WebView2 (`LsmManager.exe`), 🔬 |
 | App launcher / shortcuts | ✅ `.desktop` | ✅ `lsmlaunch.exe` + shell integration, 🔬 |
 | VM engine | QEMU/KVM | QEMU/WHPX (`-accel whpx`), 🔬 |
-| WindowMode (rootless app windows) | ✅ verified | ⚠️ `window_streamer.cpp` present, 🔬. WindowMode is the LSM implementation standard (see Status); Windows carries that implementation over and the installer ships its guest-agent/UI assets |
+| WindowMode (rootless app windows) | ✅ verified | ⚠️ `window_streamer.cpp` + DirectComposition compositor present, 🔬 live pixels/input. WindowMode is the LSM implementation standard (see Status); Windows carries that implementation over and the installer ships its guest-agent/UI assets. `GET/POST /api/settings/display-mode`, `POST /api/desktop/open`, and `lsm display-mode` now match the Linux contract (CI-toggled against the installed daemon); per-VM settings and IME/scale verification are queued in `docs/WINDOWS-PARITY.md` |
 | Desktop mode | ✅ verified | ⚠️ present via compositor, 🔬 |
 | Clipboard sharing | ✅ verified | ⚠️ services code present, 🔬 |
 | Fresh macOS install / setup assistant | ✅ verified | ⚠️ `setup_assistant.cpp` + `provisioner.cpp` present; Linux-era fresh-install flow (`fresh_install_linux.cpp`) not ported |
@@ -268,14 +297,14 @@ rows are 🔬 until a Windows machine test happens).
 | SMBIOS editing | ✅ | ✅ `smbios.cpp` compiled on Windows: generate/validate plus `config.plist` read/apply (with backup). ESP-in-qcow2 access additionally needs `qemu-img` and `mcopy` (mtools) on `PATH`, 🔬 |
 | Disk-image / VM import-export | ✅ | ⚠️ `disk_import.cpp` compiled on Windows: inspect/import/resize, conversion via `qemu-img` on `PATH`. Gzip-compressed images need `gzip.exe` on `PATH` — Windows does not ship gzip (and `tar.exe` only unpacks tar archives, not a bare gzip stream), so without it (e.g. from Git for Windows/MSYS2) they fail with a clear "gzip is not installed" error. `vm_import.cpp` (VM folder import/export/delete) compiled on Windows with `lsm vm inspect|import|export|delete`: disk copied as-is (sparse-aware), runtime assets carried from the source root by copying (directory symlinks need privileges on Windows), running-VM detection via `qemu.pid`/disk lock instead of a `/proc` scan. The Linux daemon's VM import/export HTTP endpoints are not yet wired into the Windows daemon, 🔬 |
 | Shared folders | ✅ | ⚠️ WebDAV server present (`webdav_server.cpp`) and the per-VM shared-folder configuration layer is compiled on Windows with `lsm share list\|add\|remove` (same config format as Linux); the Windows daemon does not yet serve these folders or sync the guest mount, and the CLI says so on every change |
-| Guest-agent ISO | ✅ | ⚠️ `lsm agent-iso build\|mount\|unmount\|status` runs `packaging/linux/agent-iso.sh` inside WSL2 on the same machine (paths via `wslpath`, `LSM_ROOT`/`LSM_VM_NAME` (compatibility names the script reads) via `WSLENV`); clear error without WSL2 or the script. Mount still needs the Linux runtime assets (`reims-ctl`) the script drives, 🔬 |
+| Guest-agent ISO | ✅ | ⚠️ `lsm agent-iso build\|mount\|unmount\|status` runs Windows-native `scripts/agent-iso.ps1` (PowerShell + IMAPI2FS; same manifest/stale/idempotent-mount semantics as the Linux script; CI builds the ISO from the installed payload and verifies contents + fresh status). The Linux `.sh` under WSL2 remains only as a fallback for installs predating the `.ps1`. Joliet carries no Unix execute bit, so `install.command` double-click in the guest is 🔬 (SSH route unaffected); mount needs `reims-ctl.exe` from the runtime build, 🔬 |
 | USB passthrough | ✅ any device kind, remembered selection reconnects on VM start/replug, udev `grant-permission` | ⚠️ `lsm usb list\|attach\|detach <vvvv:pppp\|bus:address>` drives the Windows daemon's `/api/usb/*` endpoints, and the selection is now remembered in `runtime\config\usb-passthrough.txt` (same file/format as Linux): attach persists it (connecting at once when macOS runs, otherwise pending), a daemon tick re-attaches it on VM start/replug and drops the QEMU device on unplug, detach forgets it, and selected-but-absent devices stay listed. Limits: the daemon only enumerates Apple devices and Bluetooth adapters, and identity is vendor:product only (`vvvv:pppp:vp`, no serial/port), so two present devices sharing a vendor:product are never auto-attached and an Apple device that changes product id across DFU/Recovery/normal modes is a different selection. `usb grant-permission` is a Linux udev step and errors explicitly on Windows (attach needs a compatible WinUSB/UsbDk driver instead), 🔬 |
 | VM catalog / SIP show | ✅ `lsm vm catalog`, `lsm vm sip show\|apply\|restore` | ⚠️ `lsm vm catalog` prints the identical catalog (`vm_install.cpp` is plain C++ and now compiled on Windows; shared text via `lsm/vm_catalog_cli.hpp`) with a note that `vm install` is not ported yet. `lsm vm sip show <name>` reads csr-active-config/boot-args from `opencore.qcow2` via the already-ported `smbios.cpp` (needs `qemu-img` and `mcopy`/mtools on `PATH`); `sip apply\|restore` fail with an explicit not-ported error because the temporary-CSR state layer is Linux-only, 🔬 |
 | Guest session (auto-login / keep-awake) | ✅ `lsm guest-session status\|script\|install-script\|enable\|disable\|verify\|remote-status` | ⚠️ same command and status JSON (`guest_session_policy_linux.cpp` is compiled on Windows; only `exe_dir` and the `WSM_*`-first environment names differ, `LSM_*` stays as alias). `install-script`/`enable`/`disable`/`verify` drive the Windows OpenSSH client (`ssh.exe`/`scp.exe`, clear error when the optional feature is missing); the account password is prompted for only inside macOS over the interactive SSH terminal. This is the imported-disk path (`WSM_GUEST_SSH_TARGET`/`WSM_GUEST_SSH_KEY`): fresh-install automation is not ported yet. The Windows daemon serves `GET /api/guest-session/status` with the same host-only status JSON as Linux (so the Manager auto-login row shows when the policy script is present, with Windows-terminal wording), refuses `POST /api/guest-session/enable|disable` with 409 exactly as Linux does — passwords are never accepted by the API — and serves `POST /api/guest-session/verify` with the same check as Linux (connected guest agent, otherwise non-interactive SSH `verify-session` via the Windows OpenSSH client; `WSM_GUEST_USER`/`WSM_GUEST_SSH_TARGET` naming, no fresh-install claim), 🔬 |
 | Guest-agent BTM profile | ✅ `lsm guest-agent btm-profile` | ⚠️ same command, byte-identical profile text shared via `lsm/btm_profile.hpp`; manual install in macOS, never staged automatically, 🔬 |
 | App sync / icons | ✅ verified | ⚠️ `lsm apps-sync` discovers guest apps over SSH with the same enumeration, icon archive and registry format (`guest_app_sync_linux.cpp` is compiled on Windows; `ssh.exe`/`scp.exe` from the Windows OpenSSH client, `tar.exe` for the icon archive, clear error when OpenSSH is missing). No shortcuts are created. Differences: it writes the single `apps.json` the Windows CLI/daemon read (per-VM app libraries are not wired into the Windows daemon yet), and the SSH route may come from `WSM_GUEST_SSH_TARGET`/`WSM_GUEST_SSH_KEY` (`LSM_*` aliases accepted) because the fresh-install state layer that backfills `guest-ssh-<vm>.conf` is not ported — a copied per-VM config file is honoured first. The Windows daemon serves `POST /api/apps/sync-guest` and `GET /api/apps/status` with the same JSON as Linux (shared helpers in `guest_app_sync_linux.cpp`; the Linux daemon's status/success/error text is byte-identical), so Manager Refresh apps works for the daemon's VM: it drives the same sync core as the CLI, reads no request body (no password path), and a `?vm=` naming another VM is refused with 409 because per-VM app libraries are not wired into the Windows daemon yet, 🔬 |
 | Updater | ✅ | ⚠️ `updater.cpp` present, 🔬 |
-| Installer | ✅ one-line `install.sh` | ⚠️ Inno Setup installer + first-run environment setup (dependencies, WHPX, WSL2, QEMU/reims-vgpu runtime build); CI silent install/uninstall verified, full setup 🔬, no release published yet (see Installer) |
+| Installer | ✅ one-line `install.sh` | ⚠️ Inno Setup installer + first-run environment setup (dependencies, WHPX, optional WSL2 off by default, QEMU/reims-vgpu runtime build); CI silent install/uninstall verified, full setup 🔬, no release published yet (see Installer) |
 
 Parity work remaining, in rough order: the rest of the Linux-era CLI
 (`setup`, `vm install`, `vm sip apply|restore`, `display-*`,

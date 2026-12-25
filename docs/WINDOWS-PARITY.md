@@ -1,0 +1,206 @@
+# WSM Windows parity inventory (LSM feature porting queue)
+
+This is the full inventory of LSM (Linux) features against the WSM
+(Windows) port, and the queue for porting them **one at a time,
+autonomously**: pick the next item, implement it, verify it, merge
+it, update this inventory, repeat. `docs/WINDOWS.md` stays the
+user-facing status/policy document; this file is the working queue
+behind its parity table.
+
+## Rules for every item
+
+- **WindowMode standard:** displaying macOS apps as individual
+  windows — WindowMode (rootless) — follows the LSM implementation
+  standard (macOSのアプリをウィンドウで表示する機能 = WindowMode
+  （rootless）はLSM実装基準). Windows carries that implementation
+  over; it does not redefine WindowMode behavior, endpoints, or
+  settings semantics.
+- **Windows-native first:** host-side processing that Linux does in
+  `sh`/`bash` is replaced with PowerShell (`.ps1`) or batch (`.bat`)
+  on Windows wherever possible. WSL2 is not a default dependency of
+  the installer or of any feature; where WSL2 (or MSYS2) remains, the
+  reason is written down in the inventory row and in
+  `docs/WINDOWS.md`, and the surface is kept minimal.
+- **Guest-side scripts stay `sh`:** anything that runs inside macOS
+  (guest agent, session policy, provisioning, `install.command`,
+  offline repair, ARM64 preparer) is correct as `sh` and is not
+  ported to PowerShell.
+- **One item per PR**, in queue order unless a dependency forces a
+  swap (note it here). Each PR: implementation + tests/CI coverage
+  for the new surface + inventory row updated + `docs/WINDOWS.md`
+  parity table updated when user-visible.
+- **Verification levels, never blurred:** CI-green means compiles +
+  unit/contract tests + the scripted silent-install/endpoint checks
+  in CI. Real-hardware verification (booted macOS, Manager GUI,
+  WindowMode pixels/input on a physical Windows machine) is recorded
+  separately and only claimed when it actually happened.
+- Existing installs keep working: compatibility names (`lsm.exe`,
+  `LSM_*` env aliases, `%LOCALAPPDATA%\LSM`, `runtime\reims-ctl`
+  layout) are not renamed by parity work.
+
+## Status legend
+
+- ✅ present on Windows (CI-verified at least; 🔬 = not yet verified
+  on real Windows hardware)
+- ⚠️ partial: present but missing pieces named in the row
+- ❌ missing on Windows
+- 🐧 Linux-only by design (no Windows equivalent needed; reason in row)
+- 🍎 guest-side (runs in macOS; `sh` stays)
+
+## WindowMode audit (2026-12-25)
+
+How WindowMode works on Windows today, and where it diverges from
+the LSM standard:
+
+- **Acquisition path (取得経路):** `window_streamer.cpp` obtains the
+  guest window list over SSH to the guest and pixels/input over QMP;
+  `lsm-compositor` (DirectComposition) presents each Mac app as a
+  native Windows window. The guest agent + Screen Recording grant
+  path is the LSM one. 🔬 live pixels/input on real hardware after
+  the Tahoe Recovery boot are not yet verified.
+- **`display_mode` endpoint was missing:** the Manager calls
+  `GET/POST /api/settings/display-mode` and `POST /api/desktop/open`,
+  and Linux has `lsm display-mode`; the Windows daemon had neither,
+  so the Manager's Window/Desktop toggle could not work. **Fixed in
+  the same change that added this inventory:** daemon endpoint with
+  the Linux contract (`window` default, persisted
+  `runtime\config\display-mode`, `rootless_visible`/`applies`
+  fields), `POST /api/desktop/open` (already-open raise / start /
+  409 not-installed), QEMU window unparking in desktop mode and
+  re-parking in WindowMode, compositor `set_windows_visible` wired
+  to the mode, and `lsm display-mode [window|desktop]` CLI. CI
+  toggles the endpoint + CLI against the installed daemon. 🔬 the
+  actual desktop window raise / rootless hide on a booted VM.
+- **Settings stubs / gaps around WindowMode:** per-VM settings
+  (`/api/vm/settings`, incl. per-VM `display_mode` and
+  `guest_performance`) and VM list/select (`/api/vms`,
+  `/api/vm/select`) are missing, so the Manager's VM settings form
+  (which posts `display_mode=...` per VM) cannot work yet — queue
+  item 2. `display-backend` (x11/wayland) is 🐧 Linux-only;
+  `display-scale` has a Windows cousin (`ui-scale`, DPI-based) whose
+  semantics differ from LSM `display-scale` — queue item 11.
+- **Diagnostics:** `/api/diagnostics/export`, `/api/stream/status`,
+  `/api/stream/windows`, compositor test endpoints exist on Windows;
+  `/api/stream/input-test` is ❌. `lsm doctor` reports WHPX/Vulkan.
+- **IME / scale:** the QEMU window parking code already skips IME
+  windows (`IME`/`MSCTFIME UI` classes); compositor input goes
+  through `InputCallbacks` to the streamer. Japanese IME composition
+  in rootless windows, per-monitor DPI scale changes while windows
+  are open, and mixed-DPI multi-monitor behavior are 🔬 unverified —
+  queue item 12 (verification + fixes as found).
+
+## Inventory
+
+### CLI (`lsm`)
+
+| Command | Linux | Windows | Notes / queue |
+|---|---|---|---|
+| `doctor`, `vm-cmd`, `inspect`, `apps`, `apps-sync`, `import`, `open`, `launch`, `register-shell`, `bench`, `compositor-verify`, `audio-verify`, `qmp-reset-hold` | ✅ | ✅ 🔬 | upstream Windows commands |
+| `smbios …`, `disk inspect\|import\|resize`, `vm inspect\|import\|export\|delete`, `vm catalog`, `vm sip show`, `share …`, `usb list\|attach\|detach`, `guest-agent btm-profile`, `guest-session …` | ✅ | ✅/⚠️ 🔬 | ported; limits in `docs/WINDOWS.md` table (shared-folder daemon sync, SIP apply/restore, gzip dependency) |
+| `agent-iso build\|mount\|unmount\|status` | ✅ sh | ✅ 🔬 | **ported to `scripts/agent-iso.ps1`** (IMAPI2FS, no WSL2); `.sh`+WSL2 is fallback only for pre-native installs. Joliet has no Unix exec bit: `install.command` double-click 🔬, SSH route unaffected |
+| `display-mode [window\|desktop]` | ✅ | ✅ 🔬 | added with this inventory (daemon endpoint + CLI) |
+| `display-backend` | ✅ | 🐧 | x11/wayland selection; Windows has one backend (DirectComposition) |
+| `display-scale` | ✅ | ⚠️ | Windows `ui-scale` setting exists (DPI-based); LSM scale semantics/guest density not ported — item 11 |
+| `setup`, `setup-progress` | ✅ | ❌ | fresh-install CLI; Manager setup exists partially — item 13 |
+| `vm install` | ✅ | ❌ | catalog exists; install flow not ported — item 6 |
+| `vm sip apply\|restore` | ✅ | ❌ | temporary-CSR state layer is Linux-only — item 9 |
+| `guest-agent install`, `guest-agent offline-repair` | ✅ | ❌ | SSH agent install + Recovery repair — item 7 |
+| `app-shortcut`, `desktop-shortcut` | ✅ | ⚠️ | shell integration + installer shortcuts exist; per-app shortcut endpoint ❌ — item 3 |
+| `manager`, `daemon` | ✅ | ⚠️ | Manager exe + daemon exist; CLI launchers not ported — item 14 |
+| `qmp`, `qmp-status`, `qmp-type` | ✅ | ❌ | raw QMP CLI — item 14 |
+| `runtime <args…>` | ✅ | ⚠️ | reims-ctl exists after runtime build; no `lsm runtime` passthrough — item 14 |
+| `usb grant-permission` | ✅ | 🐧 | udev rule; Windows needs WinUSB/UsbDk driver, CLI errors explicitly |
+
+### Daemon endpoints (Manager-facing)
+
+Present on Windows: apps (+add-builtin/import/install/status/
+sync-guest/icon/launch/remove), compositor test, diagnostics/export,
+dialog/pick-app, fs/open, guest-session, health, provision,
+settings/auto-start, settings/display-mode, settings/idle-shutdown,
+settings/resources, settings/ui-scale, setup/begin+plan+progress+
+repair+storage (+click/frame/key/telemetry Windows setup driving),
+share, stream/dump+key+latency+status+windows, system(+storage),
+update, usb attach/detach/devices, vm/cmdline+compact+log+sleep+
+start+status+stop, windows, desktop/open.
+
+| Missing endpoint | Manager uses it | Queue |
+|---|---|---|
+| `/api/vms`, `/api/vm/select`, `/api/vm/settings` (per-VM display_mode, guest_performance, resources) | yes | 2 |
+| `/api/apps/shortcut` | yes | 3 |
+| `/api/setup/import`, `/api/setup/import/inspect`, `/api/setup/storage/validate` | yes | 4 |
+| `/api/smbios/models`, `/api/smbios/esp-apply` (+show/generate/apply/esp-show) | yes (models, esp-apply) | 5 |
+| `/api/vm/install`, `/api/vm/install/catalog` | yes | 6 |
+| `/api/guest/permissions`, `/api/guest/offline-repair` | yes | 7 |
+| `/api/vm/export` (+info/progress), `/api/vm/import` (+inspect), `/api/vm/delete` (+info), `/api/vm/action`, `/api/vm/agent-iso`, `/api/vm/shared-folders` (+add/pick/remove), `/api/vm/sip` (+restore) | partly | 8–10 |
+| `/api/disk/inspect`, `/api/disk/import`, `/api/disk/resize` | no (CLI exists) | 8 |
+| `/api/settings/display-scale`, `/api/settings/display-backend` | no | 11 (backend 🐧) |
+| `/api/stream/input-test`, `/api/reims/*`, `/api/runtime/*`, `/api/setup/csr/restore` | no | 14 |
+| `/api/usb/grant-permission` | yes | 🐧 (Manager must hide/disable on Windows — item 3 note) |
+
+Per-VM app libraries: the Windows daemon serves one VM's apps;
+`?vm=` naming another VM is refused where wired. Multi-VM daemon
+behavior is part of item 2.
+
+### Host scripts: `sh` → PowerShell inventory
+
+| Script | Runs where | Windows status |
+|---|---|---|
+| `packaging/linux/agent-iso.sh` | Linux host | ✅ replaced by `scripts/agent-iso.ps1` on Windows; `.sh` kept for Linux + WSL2 fallback |
+| `scripts/build-wsm-runtime.ps1` + upstream `install-ctl.sh` | Windows host | ⚠️ wrapper is PowerShell; upstream reims-vgpu build itself is `sh` under **MSYS2** (not WSL2). Reason kept: forking upstream's QEMU/reims build logic into PowerShell would diverge from upstream; revisit only if upstream ships a native build. MSYS2 is a build toolchain, installed by setup, not a runtime dependency |
+| `scripts/wsm-first-run-setup.ps1`, `scripts/build-wsm-installer.ps1`, `scripts/provision-guest.ps1` | Windows host | ✅ PowerShell native |
+| `packaging/linux/install*.sh`, `installer.sh`, `build-user.sh`, `preserve-settings.sh` | Linux host | 🐧 Linux install path; Windows equivalent is the Inno Setup installer + first-run setup |
+| `packaging/linux/goldengate-*.sh/.py`, `fetch-hao-embed-toolchain.sh` | Linux host | ❌ GoldenGate host plumbing not ported — item 15; when ported, PowerShell first |
+| `src/lsm-guest/**`, `src/lsm-guest-agent/install-in-guest*.sh`, ISO `install.command` | 🍎 macOS guest | ✅ `sh` stays |
+| `scripts/lsm-*.sh` (electron/vscode/homebrew launchers) | Linux host/guest helpers | ⚠️ audit per script when its feature is ported; guest-side parts stay `sh` |
+
+WSL2 remaining surface after the agent-iso port: **none required**.
+Optional installer task (off by default) for the legacy fallback and
+Linux packaging scripts only.
+
+### Other feature areas
+
+| Area | Windows | Queue / notes |
+|---|---|---|
+| Fresh macOS install / setup assistant | ⚠️ setup_assistant+provisioner present, Linux fresh-install flow not ported | 13 |
+| Golden Gate / ARM64 guest (hao-embed, identity bridge) | ❌ host plumbing Linux-only; guest pieces OS-agnostic | 15 |
+| Shared folders | ⚠️ config + WebDAV present; daemon serving/guest mount sync missing | 10 |
+| Clipboard, audio | ✅ code present 🔬 | verify on hardware (item 12) |
+| USB passthrough | ⚠️ Apple/Bluetooth enumeration, remembered selection done | widen enumeration later |
+| Updater | ⚠️ present 🔬; installer is the delivery vehicle | verify with first release |
+| Installer | ✅ Inno Setup + first-run setup; CI silent install/uninstall; no release yet | real-hardware setup verification pending (`docs/WINDOWS.md`) |
+| Code signing | ❌ | before any public release |
+
+## Queue (one at a time, in order)
+
+1. ✅ Windows-native agent-iso (`agent-iso.ps1`) + display-mode
+   endpoint/CLI + WSL2 optional in installer + this inventory.
+2. `/api/vms`, `/api/vm/select`, `/api/vm/settings` (per-VM
+   display_mode/guest_performance/resources) + multi-VM daemon
+   behavior the Manager expects.
+3. `/api/apps/shortcut`; hide/disable Linux-only Manager actions on
+   Windows (usb grant-permission).
+4. `/api/setup/import` (+inspect), `/api/setup/storage/validate`.
+5. `/api/smbios/*` endpoints over the ported `smbios.cpp`.
+6. `/api/vm/install` + catalog; `lsm vm install`.
+7. `/api/guest/permissions`, `/api/guest/offline-repair`;
+   `lsm guest-agent install|offline-repair`.
+8. `/api/vm/export|import|delete` (+info/progress), `/api/disk/*`,
+   `/api/vm/action`, `/api/vm/agent-iso`.
+9. SIP apply/restore state layer; `/api/vm/sip` (+restore),
+   `/api/setup/csr/restore`.
+10. Shared-folder daemon serving + guest mount sync;
+    `/api/vm/shared-folders*`.
+11. `display-scale` semantics on Windows (vs `ui-scale`): guest
+    density, per-monitor DPI.
+12. WindowMode real-hardware verification pass: IME composition,
+    mixed-DPI/multi-monitor, clipboard/audio, desktop raise/park —
+    fix what it finds.
+13. Fresh-install flow (`lsm setup`, setup-progress) parity.
+14. CLI/daemon leftovers: `manager`, `daemon`, `qmp*`, `runtime`
+    passthrough, `/api/stream/input-test`, `/api/reims/*`,
+    `/api/runtime/*`.
+15. GoldenGate/ARM64 host plumbing (PowerShell-first where host-side).
+
+Each item lands as its own PR with CI green before merge; this file
+and `docs/WINDOWS.md` are updated in the same PR. Items are not
+claimed verified on real hardware until they are.

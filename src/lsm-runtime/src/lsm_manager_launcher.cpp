@@ -72,7 +72,7 @@ bool is_lsmd_listening() {
     if (s != INVALID_SOCKET) {
         sockaddr_in addr{};
         addr.sin_family = AF_INET;
-        addr.sin_port = htons(17421);
+        addr.sin_port = htons(lsm::core::resolve_manager_port());
         inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
         ok = (connect(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0);
         closesocket(s);
@@ -92,7 +92,7 @@ void wake_runtime() {
         setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
         sockaddr_in addr{};
         addr.sin_family = AF_INET;
-        addr.sin_port = htons(17421);
+        addr.sin_port = htons(lsm::core::resolve_manager_port());
         inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
         if (connect(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0) {
             const char req[] = "POST /api/vm/start HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
@@ -256,7 +256,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
                             ComPtr<ICoreWebView2Controller2> c2;
                             if (SUCCEEDED(g_controller.As(&c2))) c2->put_DefaultBackgroundColor({0, 0, 0, 0});
                             const bool ready = std::filesystem::exists(lsm::core::resolve_lsm_root() + "\\runtime\\config\\runtime-ready.json");
-                            std::wstring url = ready ? L"http://127.0.0.1:17421/" : L"http://127.0.0.1:17421/setup";
+                            const std::wstring origin = L"http://127.0.0.1:" +
+                                std::to_wstring(lsm::core::resolve_manager_port()) + L"/";
+                            std::wstring url = ready ? origin : origin + L"setup";
                             if (ready && wcsstr(GetCommandLineW(), L"--settings")) url += L"#settings";
                             // Drag and drop: the page posts dropped files ("install"); a web page
                             // can't see file paths, so the host reads them and hands them back.
@@ -267,7 +269,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
                                         std::wstring source;
                                         if (SUCCEEDED(args->get_Source(&raw_source)) && raw_source) source = raw_source;
                                         CoTaskMemFree(raw_source);
-                                        const std::wstring allowed = L"http://127.0.0.1:17421/";
+                                        const std::wstring allowed = L"http://127.0.0.1:" +
+                                            std::to_wstring(lsm::core::resolve_manager_port()) + L"/";
                                         const bool trusted = source == allowed || source.rfind(allowed + L"#", 0) == 0;
                                         LPWSTR raw_message = nullptr;
                                         if (trusted && SUCCEEDED(args->TryGetWebMessageAsString(&raw_message)) && raw_message) {

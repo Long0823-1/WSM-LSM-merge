@@ -331,8 +331,19 @@ bool export_diagnostics(const std::string& root, std::string& out_path) {
     return saved;
 }
 
-// The macOS runtime must stay invisible: any top-level window owned by a QEMU process is hidden.
+// WindowMode (rootless app windows) is the LSM implementation
+// standard and the default: the QEMU desktop window stays parked
+// off-screen and Mac apps appear as individual Windows windows via
+// the compositor. Desktop mode is the explicit alternative: the full
+// macOS desktop window is shown and rootless windows hide. The mode
+// is persisted by the daemon (runtime\config\display-mode) and
+// exposed at /api/settings/display-mode, same contract as Linux.
+std::atomic<bool> g_desktop_mode{false};
+
+// The macOS runtime must stay invisible in WindowMode: any top-level
+// window owned by a QEMU process is parked off-screen.
 void hide_runtime_windows_once() {
+    if (g_desktop_mode.load()) return;
     std::vector<DWORD> pids;
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     PROCESSENTRY32W pe{}; pe.dwSize = sizeof(pe);
@@ -360,6 +371,52 @@ void hide_runtime_windows_once() {
         }
         return TRUE;
     }, reinterpret_cast<LPARAM>(&pids));
+}
+
+// Desktop mode: bring the parked QEMU window back on-screen as a
+// normal taskbar window and activate it. Returns true when a QEMU
+// window was found and raised. The window was never SW_HIDE-n (that
+// stalls reims-vgpu's swapchain), so unparking is just style +
+// position, and re-parking on return to WindowMode is the inverse.
+bool show_runtime_windows_once() {
+    std::vector<DWORD> pids;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    PROCESSENTRY32W pe{}; pe.dwSize = sizeof(pe);
+    if (snap == INVALID_HANDLE_VALUE) return false;
+    if (Process32FirstW(snap, &pe)) do {
+        if (_wcsicmp(pe.szExeFile, L"qemu-system-x86_64.exe") == 0) pids.push_back(pe.th32ProcessID);
+    } while (Process32NextW(snap, &pe));
+    CloseHandle(snap);
+    if (pids.empty()) return false;
+    struct Ctx { std::vector<DWORD>* pids; bool raised; };
+    Ctx ctx{&pids, false};
+    EnumWindows([](HWND h, LPARAM l) -> BOOL {
+        auto* ctx = reinterpret_cast<Ctx*>(l);
+        DWORD pid = 0; GetWindowThreadProcessId(h, &pid);
+        for (DWORD p : *ctx->pids) if (p == pid) {
+            wchar_t cls[64]{}; GetClassNameW(h, cls, 64);
+            if (wcscmp(cls, L"IME") == 0 || wcscmp(cls, L"MSCTFIME UI") == 0) continue;
+            RECT r{}; GetWindowRect(h, &r);
+            const int w = r.right - r.left, hh = r.bottom - r.top;
+            LONG_PTR ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+            ex = (ex & ~(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT)) | WS_EX_APPWINDOW;
+            SetWindowLongPtrW(h, GWL_EXSTYLE, ex);
+            int x = r.left, y = r.top;
+            if (x <= -30000 || y <= -30000) {
+                // Was parked: center on the primary monitor work area.
+                RECT work{}; SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+                x = work.left + ((work.right - work.left) - w) / 2;
+                y = work.top + ((work.bottom - work.top) - hh) / 2;
+                if (x < work.left) x = work.left;
+                if (y < work.top) y = work.top;
+            }
+            SetWindowPos(h, HWND_TOP, x, y, w, hh, SWP_SHOWWINDOW | SWP_FRAMECHANGED);
+            SetForegroundWindow(h);
+            ctx->raised = true;
+        }
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&ctx));
+    return ctx.raised;
 }
 
 std::string json_escape_str(const std::string& s) {
@@ -720,6 +777,30 @@ int main() {
     // GetDpiForSystem() always reports 96 (100 %).
     apply_ui_scale();
 
+    // Display mode: WindowMode (window, default) or full desktop.
+    // Persisted like ui-scale; applied to the compositor (rootless
+    // windows visible only in WindowMode) and to the QEMU window
+    // parking threads via g_desktop_mode.
+    auto display_mode_setting = [&]() {
+        std::ifstream f(lsm_root + "\\runtime\\config\\display-mode");
+        std::string v; std::getline(f, v);
+        while (!v.empty() && (v.back() == '\r' || v.back() == ' ')) v.pop_back();
+        return v == "desktop" ? std::string("desktop") : std::string("window");
+    };
+    auto apply_display_mode = [&](const std::string& mode, bool persist) {
+        const bool desktop = mode == "desktop";
+        g_desktop_mode.store(desktop);
+        compositor.set_windows_visible(!desktop);
+        if (persist) {
+            std::error_code dec;
+            std::filesystem::create_directories(lsm_root + "\\runtime\\config", dec);
+            std::ofstream(lsm_root + "\\runtime\\config\\display-mode") << mode << "\n";
+        }
+        if (desktop) show_runtime_windows_once();
+        else hide_runtime_windows_once();
+    };
+    apply_display_mode(display_mode_setting(), false);
+
     // Shared clipboard: Windows <-> the Mac apps (text).
     clipboard.start([&](const std::string& text) { streamer.set_guest_clipboard(text); });
     streamer.set_on_guest_clipboard([&](const std::string& text) { clipboard.set_host_text(text); });
@@ -1020,17 +1101,21 @@ int main() {
 
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
-    addr.sin_port = htons(17421);
+    // Same port resolution as the CLI/Manager (WSM_MANAGER_PORT,
+    // LSM_MANAGER_PORT compatibility alias, default 17421); the
+    // daemon used to hardcode 17421 and ignore the setting.
+    const uint16_t manager_port = lsm::core::resolve_manager_port();
+    addr.sin_port = htons(manager_port);
     inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
 
     if (bind(listen_sock, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0 ||
         listen(listen_sock, 16) != 0) {
-        std::cerr << "[lsmd] Failed to bind 127.0.0.1:17421\n";
+        std::cerr << "[lsmd] Failed to bind 127.0.0.1:" << manager_port << "\n";
         closesocket(listen_sock);
         return 1;
     }
 
-    std::cout << "[lsmd] LSM Runtime Daemon listening on http://127.0.0.1:17421\n";
+    std::cout << "[lsmd] LSM Runtime Daemon listening on http://127.0.0.1:" << manager_port << "\n";
 
     std::atomic<int> tray_request{-1};
     lsm::runtime::TrayIcon tray;
@@ -1619,6 +1704,53 @@ int main() {
                 resp = http_response(200, "OK", "{\"ok\":true}");
             } else {
                 resp = http_response(400, "Bad Request", "{\"ok\":false}");
+            }
+        } else if (method == "GET" && path == "/api/settings/display-mode") {
+            resp = http_response(200, "OK", "{\"display_mode\":\"" + display_mode_setting() +
+                                 "\",\"modes\":[\"window\",\"desktop\"]}");
+        } else if (method == "POST" && path == "/api/settings/display-mode") {
+            std::string mode = extract_http_body(req);
+            // Accept both the Linux body ("window\n") and the
+            // key=value form the per-VM settings form posts.
+            const std::string prefix = "display_mode=";
+            if (mode.rfind(prefix, 0) == 0) mode = mode.substr(prefix.size());
+            while (!mode.empty() && (mode.back() == '\n' || mode.back() == '\r' || mode.back() == ' ')) mode.pop_back();
+            if (mode != "window" && mode != "desktop") {
+                resp = http_response(400, "Bad Request",
+                    "{\"ok\":false,\"error\":\"display mode must be window or desktop\"}");
+            } else {
+                apply_display_mode(mode, true);
+                const bool running = runtime.status().pid != 0;
+                resp = http_response(200, "OK", "{\"ok\":true,\"display_mode\":\"" + mode +
+                                     "\",\"rootless_visible\":" + (mode == "window" ? "true" : "false") +
+                                     ",\"applies\":\"" + (running ? "immediately-seamless" : "immediately") + "\"}");
+            }
+        } else if (method == "POST" && path == "/api/desktop/open") {
+            // Explicit macOS Desktop press (Manager button): switch to
+            // desktop mode and show/start the full desktop window.
+            // Same response shape as Linux.
+            auto rt = runtime.status();
+            if (rt.state == lsm::runtime::RtState::NotInstalled) {
+                resp = http_response(409, "Conflict",
+                    "{\"ok\":false,\"error\":\"macOS is not installed yet. Finish setup before opening the desktop.\"}");
+            } else if (rt.pid) {
+                apply_display_mode("desktop", true);
+                const bool raised = show_runtime_windows_once();
+                resp = http_response(200, "OK", std::string("{\"ok\":true,\"display_mode\":\"desktop\",\"action\":\"already_open\",\"raised\":") +
+                                     (raised ? "true" : "false") + "}");
+            } else {
+                ++foreground_requests;
+                apply_display_mode("desktop", true);
+                std::string start_err;
+                uint64_t ms = 0;
+                if (runtime.ensure_running(start_err, &ms)) {
+                    show_runtime_windows_once();
+                    resp = http_response(200, "OK",
+                        "{\"ok\":true,\"display_mode\":\"desktop\",\"action\":\"started\"}");
+                } else {
+                    resp = http_response(409, "Conflict", "{\"ok\":false,\"error\":\"Could not start the macOS desktop: " +
+                                         json_escape_str(start_err) + "\"}");
+                }
             }
         } else if (method == "GET" && path == "/api/settings/idle-shutdown") {
             MEMORYSTATUSEX ms{}; ms.dwLength = sizeof(ms);

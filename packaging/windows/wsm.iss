@@ -75,7 +75,7 @@ Name: "japanese"; MessagesFile: "compiler:Languages\Japanese.isl"
 
 [CustomMessages]
 english.SetupDepsTask=Install dependencies (WebView2 Runtime, VC++ redistributable, OpenSSH client, Windows Hypervisor Platform)
-english.SetupWslTask=Set up WSL2 with Ubuntu (may require a reboot; setup resumes automatically)
+english.SetupWslTask=Optional: set up WSL2 with Ubuntu (not required for WSM; only for the legacy WSL2 fallback and Linux packaging scripts. May require a reboot; setup resumes automatically)
 english.SetupRuntimeTask=Build the QEMU / reims-vgpu runtime (downloads sources, MSYS2 build; ~20 GB peak, 30 GB free required)
 english.AddToPathTask=Add the WSM command line tools to the system PATH
 english.DesktopIconTask=Create a desktop shortcut
@@ -84,9 +84,9 @@ english.SetupShortcut=WSM Setup (environment setup)
 english.CliShortcut=WSM Command Prompt
 english.UninstallShortcut=Uninstall WSM
 english.SetupPageTitle=Environment setup
-english.SetupPageText=After copying the program files, WSM Setup prepares the environment: WebView2 / VC++ / OpenSSH dependencies, the Windows Hypervisor Platform feature (WHPX), WSL2 with Ubuntu, and the custom QEMU / reims-vgpu runtime build (MSYS2; about 20 GB peak disk use).%n%nWSL2 and the hypervisor feature can require a reboot. If one is needed, setup registers itself to resume automatically after you sign in again, and the Start menu entry 'WSM Setup' can re-run it at any time. A fresh Ubuntu also needs one launch from the Start menu to create its user account.%n%nmacOS itself is not bundled; it is downloaded from Apple during VM setup. Your VMs and settings live in the data root (%LOCALAPPDATA%\LSM by default), separate from the install folder, and survive uninstalling.
+english.SetupPageText=After copying the program files, WSM Setup prepares the environment natively on Windows (PowerShell): WebView2 / VC++ / OpenSSH dependencies, the Windows Hypervisor Platform feature (WHPX), and the custom QEMU / reims-vgpu runtime build (MSYS2; about 20 GB peak disk use). WSL2 is optional and off by default: WSM does not need it (only the legacy fallback and Linux packaging scripts use it).%n%nThe hypervisor feature (and optional WSL2) can require a reboot. If one is needed, setup registers itself to resume automatically after you sign in again, and the Start menu entry 'WSM Setup' can re-run it at any time. A fresh Ubuntu also needs one launch from the Start menu to create its user account.%n%nmacOS itself is not bundled; it is downloaded from Apple during VM setup. Your VMs and settings live in the data root (%LOCALAPPDATA%\LSM by default), separate from the install folder, and survive uninstalling.
 japanese.SetupDepsTask=依存関係を導入する (WebView2 Runtime、VC++ 再頒布可能パッケージ、OpenSSH クライアント、Windows ハイパーバイザー プラットフォーム)
-japanese.SetupWslTask=WSL2 と Ubuntu をセットアップする (再起動が必要な場合あり。再起動後に自動で再開します)
+japanese.SetupWslTask=任意: WSL2 と Ubuntu をセットアップする (WSM 本体には不要。旧 WSL2 フォールバックと Linux 用スクリプト用。再起動が必要な場合あり)
 japanese.SetupRuntimeTask=QEMU / reims-vgpu ランタイムをビルドする (ソース取得と MSYS2 ビルド。ピーク約20GB、空き30GB以上が必要)
 japanese.AddToPathTask=WSM のコマンドラインツールをシステム PATH に追加する
 japanese.DesktopIconTask=デスクトップにショートカットを作成する
@@ -95,11 +95,11 @@ japanese.SetupShortcut=WSM セットアップ (環境構築)
 japanese.CliShortcut=WSM コマンドプロンプト
 japanese.UninstallShortcut=WSM のアンインストール
 japanese.SetupPageTitle=環境構築について
-japanese.SetupPageText=プログラムのコピー後、WSM セットアップが環境を構築します: WebView2 / VC++ / OpenSSH の依存関係、Windows ハイパーバイザー プラットフォーム (WHPX)、WSL2 と Ubuntu、そしてカスタム QEMU / reims-vgpu ランタイムのビルド (MSYS2、ディスク使用ピーク約20GB)。%n%nWSL2 とハイパーバイザー機能は再起動が必要な場合があります。その場合は再起動・サインイン後に自動で再開するよう登録されます。スタートメニューの「WSM セットアップ」からいつでも再実行できます。新規の Ubuntu は、ユーザーアカウント作成のため一度だけスタートメニューから起動が必要です。%n%nmacOS 本体は同梱されません。VM セットアップ時に Apple からダウンロードされます。VM と設定はインストールフォルダとは別のデータルート (既定 %LOCALAPPDATA%\LSM) に置かれ、アンインストール後も残ります。
+japanese.SetupPageText=プログラムのコピー後、WSM セットアップが Windows ネイティブ (PowerShell) で環境を構築します: WebView2 / VC++ / OpenSSH の依存関係、Windows ハイパーバイザー プラットフォーム (WHPX)、そしてカスタム QEMU / reims-vgpu ランタイムのビルド (MSYS2、ディスク使用ピーク約20GB)。WSL2 は任意で既定オフです。WSM 本体には不要です (旧フォールバックと Linux 用スクリプトのみ)。%n%nハイパーバイザー機能 (と任意の WSL2) は再起動が必要な場合があります。その場合は再起動・サインイン後に自動で再開するよう登録されます。スタートメニューの「WSM セットアップ」からいつでも再実行できます。新規の Ubuntu は、ユーザーアカウント作成のため一度だけスタートメニューから起動が必要です。%n%nmacOS 本体は同梱されません。VM セットアップ時に Apple からダウンロードされます。VM と設定はインストールフォルダとは別のデータルート (既定 %LOCALAPPDATA%\LSM) に置かれ、アンインストール後も残ります。
 
 [Tasks]
 Name: "setupdeps"; Description: "{cm:SetupDepsTask}"
-Name: "setupwsl"; Description: "{cm:SetupWslTask}"
+Name: "setupwsl"; Description: "{cm:SetupWslTask}"; Flags: unchecked
 Name: "setupruntime"; Description: "{cm:SetupRuntimeTask}"
 Name: "addtopath"; Description: "{cm:AddToPathTask}"
 Name: "desktopicon"; Description: "{cm:DesktopIconTask}"; Flags: unchecked
