@@ -576,13 +576,6 @@ int apps_env_port() {
   return 2222;
 }
 
-std::string apps_other_vm_error(const std::string& name,
-                                const std::string& current_vm) {
-  return "Per-VM app libraries are not wired into this daemon yet; it "
-         "serves " +
-         current_vm + " only, not " + name + ". Cached apps for " +
-         current_vm + " remain available.";
-}
 } // namespace
 
 bool apps_sync_valid_vm_name(const std::string& name) {
@@ -695,7 +688,7 @@ GuestAppsSyncRoute resolve_guest_apps_sync_route(const std::string& root,
   return route;
 }
 
-std::string apps_library_status_response(AppRegistry& registry,
+std::string apps_library_status_response(const std::string& root,
                                          const std::string& query,
                                          const std::string& current_vm,
                                          bool guest_connected,
@@ -705,17 +698,15 @@ std::string apps_library_status_response(AppRegistry& registry,
     http_code = 400;
     return apps_sync_error_json("invalid VM name");
   }
-  if (name != current_vm) {
-    http_code = 409;
-    return apps_sync_error_json(apps_other_vm_error(name, current_vm));
-  }
+  migrate_legacy_app_registry(root, current_vm);
+  AppRegistry registry(app_registry_path(root, name));
   registry.load();
   http_code = 200;
-  return apps_library_status_json(registry, name, true, guest_connected);
+  return apps_library_status_json(registry, name, name == current_vm,
+                                  guest_connected && name == current_vm);
 }
 
-std::string apps_sync_guest_response(AppRegistry& registry,
-                                     const std::string& root,
+std::string apps_sync_guest_response(const std::string& root,
                                      const std::string& query,
                                      const std::string& current_vm,
                                      bool guest_connected,
@@ -726,10 +717,8 @@ std::string apps_sync_guest_response(AppRegistry& registry,
     http_code = 400;
     return apps_sync_error_json("invalid VM name");
   }
-  if (name != current_vm) {
-    http_code = 409;
-    return apps_sync_error_json(apps_other_vm_error(name, current_vm));
-  }
+  migrate_legacy_app_registry(root, current_vm);
+  AppRegistry registry(app_registry_path(root, name));
   GuestAppsSyncRoute route = resolve_guest_apps_sync_route(root, name);
   if (route.ssh_port <= 0 || route.target.empty()) {
     http_code = 409;
@@ -742,13 +731,14 @@ std::string apps_sync_guest_response(AppRegistry& registry,
     http_code = 409;
     return apps_sync_error_json(err);
   }
-  // The sync saved the registry; reload so the daemon's in-memory
-  // library (and the status counts) match what is on disk.
+  // The sync saved the registry; reload so the status counts match
+  // what is on disk.
   registry.load();
   http_code = 200;
   return apps_sync_success_json(
       name, synced,
-      apps_library_status_json(registry, name, true, guest_connected));
+      apps_library_status_json(registry, name, name == current_vm,
+                               guest_connected && name == current_vm));
 }
 
 } // namespace lsm::runtime
