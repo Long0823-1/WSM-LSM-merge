@@ -422,9 +422,34 @@ int main() {
     for (const char* rel :
          {"runtime/reims-ctl/qemu", "runtime/reims-ctl/prebuilt",
           "runtime/reims-ctl/ambrosia"}) {
+#ifdef _WIN32
+      // A junction is a reparse point, not a symlink.
+      const DWORD attrs =
+          GetFileAttributesW((linked_root / rel).c_str());
+      CHECK(attrs != INVALID_FILE_ATTRIBUTES &&
+            (attrs & FILE_ATTRIBUTE_REPARSE_POINT));
+#else
       std::error_code lec;
       CHECK(fs::is_symlink(linked_root / rel, lec));
+#endif
     }
+    // Re-carry with the links in place (one file asset removed to
+    // force the repair path) keeps the links and never copies the
+    // source onto itself through them.
+    fs::remove(linked_root / "runtime/reims-ctl/install.toml");
+    CHECK(ensure_reims_runtime_assets(linked_root.string(),
+                                      src_root.string(), nullptr, status,
+                                      e));
+    CHECK(status.ready);
+#ifdef _WIN32
+    CHECK(read_text(src_root /
+                    "runtime/reims-ctl/qemu/current/bin/"
+                    "qemu-system-x86_64.exe") == "qemu");
+#else
+    CHECK(read_text(src_root /
+                    "runtime/reims-ctl/qemu/current/bin/"
+                    "qemu-system-x86_64") == "qemu");
+#endif
 #ifdef _WIN32
     CHECK(read_text(linked_root /
                     "runtime/reims-ctl/qemu/current/bin/"

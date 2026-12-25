@@ -981,11 +981,21 @@ bool make_junction(const fs::path& link, const fs::path& target) {
 
 CarryDestState carry_dest_state(const fs::path& dst) {
   std::error_code ec;
+  // A junction is a reparse point but not a symlink, so
+  // symlink_status alone would report it as a plain directory and
+  // a re-carry would merge-copy the source onto itself through
+  // the junction. Check the reparse attribute first.
+  const DWORD attrs = GetFileAttributesW(dst.c_str());
+  if (attrs != INVALID_FILE_ATTRIBUTES &&
+      (attrs & FILE_ATTRIBUTE_REPARSE_POINT)) {
+    // A live link already points somewhere; keep it. A dangling one
+    // is a broken earlier carry and gets replaced (Linux rule).
+    return fs::exists(dst, ec) ? CarryDestState::Other
+                               : CarryDestState::DanglingLink;
+  }
   auto st = fs::symlink_status(dst, ec);
   if (ec || !fs::exists(st)) return CarryDestState::Absent;
   if (fs::is_symlink(st)) {
-    // A live link already points somewhere; keep it. A dangling one
-    // is a broken earlier carry and gets replaced (Linux rule).
     return fs::exists(dst, ec) ? CarryDestState::Other
                                : CarryDestState::DanglingLink;
   }
