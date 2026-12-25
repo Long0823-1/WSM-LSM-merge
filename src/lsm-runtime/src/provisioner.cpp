@@ -464,17 +464,17 @@ bool Provisioner::step_create_runtime() {
         : " --macos tahoe --offline";
     SYSTEM_INFO si{}; GetSystemInfo(&si);
     const int setup_cpus = si.dwNumberOfProcessors >= 16 ? 8 : si.dwNumberOfProcessors >= 12 ? 6 : 4;
-    const int ssh_port = pick_free_ssh_port(kDefaultSshPort);
-    int rc = reims("create lsm-default" + source + " --memory " + memory_arg + " --cpus " + std::to_string(setup_cpus) +
+    const int ssh_port = vm_ == "lsm-default" ? pick_free_ssh_port(kDefaultSshPort) : ssh_port_;
+    int rc = reims("create " + vm_ + "" + source + " --memory " + memory_arg + " --cpus " + std::to_string(setup_cpus) +
                    " --ssh-port " + std::to_string(ssh_port > 0 ? ssh_port : kDefaultSshPort) + " --network false --audio false", &create_output);
     if (rc != 0) {
-        if (create_output.find("a VM named lsm-default already exists") != std::string::npos)
+        if (create_output.find("a VM named " + vm_ + " already exists") != std::string::npos)
             fail("A LSM runtime with this name is already registered elsewhere. Save a diagnostic report so the existing runtime can be located safely.");
         else
             fail("macOS couldn't be prepared. Save a diagnostic report to check what went wrong, then try again.");
         return false;
     }
-    reims("set lsm-default --env REIMS_VGPU_WINDOW=1");
+    reims("set " + vm_ + " --env REIMS_VGPU_WINDOW=1");
     // Keep the entire 128 GiB qcow2 L2 metadata table (16 MiB) in RAM during installation so
     // macOS's ~200 GB of install I/O never thrashes NTFS with metadata seeks.
     apply_install_io_profile();
@@ -487,7 +487,7 @@ bool Provisioner::step_create_runtime() {
 // disposable: a host crash meanwhile means setup runs again, exactly as before. First boot
 // (96 %) replaces these options with the runtime's own, which flush normally.
 void Provisioner::apply_install_io_profile() {
-    if (fs::exists(root_ + "\\runtime\\config\\runtime-ready.json") || vm_running()) return;
+    if ((vm_ == "lsm-default" && fs::exists(root_ + "\\runtime\\config\\runtime-ready.json")) || vm_running()) return;
     const std::string toml = read_all(vm_dir_ + "\\vm.toml");
     if (toml.find("lsmpayload") != std::string::npos || toml.find("lsm-cap.sock") != std::string::npos) return;
     if (toml.find("cache.no-flush=on") != std::string::npos) return;
@@ -498,7 +498,7 @@ bool Provisioner::step_boot_recovery(bool* setup_detected) {
     if (setup_detected) *setup_detected = false;
     set(ProvState::BootingRecovery, 42, "Starting the macOS installer");
     apply_install_io_profile();
-    if (!vm_running() && reims("start lsm-default") != 0) { fail("The macOS installer didn't start."); return false; }
+    if (!vm_running() && reims("start " + vm_) != 0) { fail("The macOS installer didn't start."); return false; }
     // Recovery's desktop is a mostly-dark full-screen picture; wait until it has drawn and settled.
     // On a retry of an already-installed macOS, sshd can answer while the screen is still on the
     // Apple boot logo (< 2% lit); detect that here so retries never time out at 42%.
@@ -658,7 +658,7 @@ bool Provisioner::step_wait_first_boot() {
         }
         if (!vm_running()) {  // the guest powered off rather than restarting: start it again
             log("runtime stopped during install; starting it again");
-            reims("start lsm-default");
+            reims("start " + vm_);
             continue;
         }
         if (recover_paused_setup_vm()) {
@@ -1146,7 +1146,7 @@ bool Provisioner::wait_for_first_sign_in() {
     int last_clicked_step = 0;
     int same_step_clicks = 0;
     int stopped_restarts = 0;
-    const bool new_install = !fs::exists(root_ + "\\runtime\\config\\runtime-ready.json");
+    const bool new_install = vm_ != "lsm-default" || !fs::exists(root_ + "\\runtime\\config\\runtime-ready.json");
     const auto restart_marker = vm_dir_ + "\\lsm-welcome-restart";
     bool restart_attempted = fs::exists(restart_marker);
     int uau_since = -1;
@@ -1366,10 +1366,10 @@ bool Provisioner::repair_first_boot(const std::string& vm, int ssh_port, std::st
         if (step_first_boot_setup()) {
             // The main runtime, not yet marked ready (a reset or a just-installed macOS): finish
             // exactly like setup does.
-            if (vm_ == "wsm-default" && !fs::exists(root_ + "\\runtime\\config\\runtime-ready.json")) step_finish();
+            if (vm_ == "lsm-default" && !fs::exists(root_ + "\\runtime\\config\\runtime-ready.json")) step_finish();
             else set(ProvState::Ready, 100, "macOS is set up for LSM");
         }
-        vm_ = "wsm-default";
+        vm_ = "lsm-default";
         ssh_port_ = 2222;
         vm_dir_ = root_ + "\\runtime\\reims-ctl\\vms\\lsm-default";
         running_ = false;
@@ -1379,21 +1379,23 @@ bool Provisioner::repair_first_boot(const std::string& vm, int ssh_port, std::st
 
 bool Provisioner::step_finish() {
     set(ProvState::Finishing, 94, "Finishing up");
-    reims("eject lsm-default");
-    reims("set lsm-default --network true");
+    reims("eject " + vm_);
+    reims("set " + vm_ + " --network true");
     // The install ran with macOS's screen in a window (REIMS_VGPU_WINDOW=1). From now on macOS is
     // never shown: no window at all, so no Apple logo or progress bar at boot.
-    reims("set lsm-default --env REIMS_VGPU_WINDOW=0");
+    reims("set " + vm_ + " --env REIMS_VGPU_WINDOW=0");
     {
         // Install-time memory boost (see step_create_runtime) back to the everyday size; a size
         // the user chose in Settings is never below 4 GB and is kept only if they set it later.
         MEMORYSTATUSEX memory{}; memory.dwLength = sizeof(memory);
         const uint64_t host_mib = GlobalMemoryStatusEx(&memory) ? memory.ullTotalPhys / (1024 * 1024) : 16384;
         if (host_mib >= 24 * 1024 && read_all(vm_dir_ + "\\vm.toml").find("memory_mib = 8192") != std::string::npos)
-            reims("set lsm-default --memory " + std::to_string(setup_memory_mib(host_mib)) + "M");
+            reims("set " + vm_ + " --memory " + std::to_string(setup_memory_mib(host_mib)) + "M");
     }
-    fs::create_directories(root_ + "\\runtime\\config");
-    std::ofstream(root_ + "\\runtime\\config\\runtime-ready.json") << "{\"runtime\":\"full\",\"vm\":\"lsm-default\"}\n";
+    if (vm_ == "lsm-default") {
+        fs::create_directories(root_ + "\\runtime\\config");
+        std::ofstream(root_ + "\\runtime\\config\\runtime-ready.json") << "{\"runtime\":\"full\",\"vm\":\"lsm-default\"}\n";
+    }
     std::error_code ec;
     fs::remove(vm_dir_ + "\\lsm-installing", ec);
     set(ProvState::Ready, 100, "macOS is ready");
@@ -1417,6 +1419,38 @@ bool Provisioner::begin(bool license_accepted, std::string& err) {
     return true;
 }
 
+bool Provisioner::begin_additional(const std::string& vm_name, bool license_accepted,
+                                   FreshInstallSettings settings, CsrOptions csr,
+                                   int ssh_port, std::string& err) {
+    (void)settings;  // Windows first-boot uses the fixed LSM account (item 13)
+    (void)csr;       // csr application is item 9; daemon refuses non-default
+    if (!license_accepted) { err = "Apple's license must be accepted before macOS can be installed."; return false; }
+    bool safe = !vm_name.empty() && vm_name.size() <= 63;
+    for (char c : vm_name)
+        if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || c == '.'))
+            safe = false;
+    if (!safe) { err = "invalid VM name"; return false; }
+    if (fs::exists(root_ + "\\runtime\\reims-ctl\\vms\\" + vm_name + "\\vm.toml")) {
+        err = "VM '" + vm_name + "' already exists and was not modified; choose another VM name.";
+        return false;
+    }
+    if (running_.exchange(true)) { err = "Setup is already running."; return false; }
+    vm_ = vm_name;
+    ssh_port_ = ssh_port > 0 ? ssh_port : 2222;
+    vm_dir_ = root_ + "\\runtime\\reims-ctl\\vms\\" + vm_name;
+    { std::lock_guard<std::mutex> l(mu_); snap_ = {}; }
+    if (worker_.joinable()) worker_.join();
+    worker_ = std::thread([this] {
+        SetupLock lock(root_);
+        run();
+        vm_ = "lsm-default";
+        ssh_port_ = 2222;
+        vm_dir_ = root_ + "\\runtime\\reims-ctl\\vms\\lsm-default";
+        running_ = false;
+    });
+    return true;
+}
+
 void Provisioner::run() {
     setup_crash_restarts_ = 0;
     set(ProvState::Preparing, 1, "Checking this PC");
@@ -1437,7 +1471,7 @@ void Provisioner::run() {
             return;
         }
     }
-    if (!fs::exists(root_ + "\\runtime\\config\\runtime-ready.json")) {
+    if (vm_ != "lsm-default" || !fs::exists(root_ + "\\runtime\\config\\runtime-ready.json")) {
         // What is still to be written: the rest of the download, and the disk's growth to its
         // install-time peak. A resumed setup needs only what is left.
         const auto storage = plan();
@@ -1455,7 +1489,7 @@ void Provisioner::run() {
     }
     if (!step_create_runtime()) return;
     if (!fs::exists(vm_dir_ + "\\lsm-installing") &&
-        !fs::exists(root_ + "\\runtime\\config\\runtime-ready.json") &&
+        (vm_ != "lsm-default" || !fs::exists(root_ + "\\runtime\\config\\runtime-ready.json")) &&
         legacy_install_needs_resume(read_all(root_ + "\\logs\\provision.log"))) {
         std::ofstream marker(vm_dir_ + "\\lsm-installing", std::ios::binary);
         marker << "resuming installer launched by an older LSM build\n"; marker.close();
@@ -1465,7 +1499,7 @@ void Provisioner::run() {
     if (fs::exists(vm_dir_ + "\\lsm-installing") && !vm_running()) {
         log("retry: continuing the installation already launched on the existing disk");
         apply_install_io_profile();
-        if (reims("start lsm-default") != 0) { fail("The existing macOS installation couldn't be resumed. Save a diagnostic report."); return; }
+        if (reims("start " + vm_) != 0) { fail("The existing macOS installation couldn't be resumed. Save a diagnostic report."); return; }
     }
     if (vm_running() && ssh_ok(10000, false)) {
         log("retry: existing macOS account is reachable; continuing first sign-in without reinstalling");

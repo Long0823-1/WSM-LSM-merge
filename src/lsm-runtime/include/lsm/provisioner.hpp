@@ -211,7 +211,7 @@ private:
     mutable std::chrono::steady_clock::time_point runtime_ok_at_{};
     mutable std::string runtime_ok_root_;
 #ifdef _WIN32
-    std::string vm_ = "wsm-default";
+    std::string vm_ = "lsm-default";
     int ssh_port_ = 2222;
 #else
     std::string vm_ = core::resolve_vm_name();
