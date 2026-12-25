@@ -46,6 +46,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #pragma comment(lib, "ws2_32.lib")
@@ -212,10 +213,27 @@ std::string ui_not_found_page(const std::string& page, const std::string& ui_dir
 // serving, leaving identifiers such as window.LSM_LOCALE_CATALOG and
 // paths such as ~/Linux untouched.
 std::string wsm_branding(std::string text) {
-    const std::string from = "Linux Subsystem for macOS";
-    const std::string to = "Windows Subsystem for macOS";
-    for (size_t pos = 0; (pos = text.find(from, pos)) != std::string::npos; pos += to.size())
-        text.replace(pos, from.size(), to);
+    // Product name and host-platform phrases. Deliberately phrase-
+    // based, not a blanket Linux->Windows swap: guest paths such as
+    // ~/Linux and identifiers must survive untouched.
+    static const std::pair<const char*, const char*> phrases[] = {
+        {"Linux Subsystem for macOS", "Windows Subsystem for macOS"},
+        {"Mac apps, at home on Linux", "Mac apps, at home on Windows"},
+        {"at home on Linux", "at home on Windows"},
+        {"this Linux PC", "this Windows PC"},
+        {"Linux shortcuts", "Windows shortcuts"},
+        {"on your Linux desktop", "on your Windows desktop"},
+        {"your Linux desktop", "your Windows desktop"},
+        {"Start with Linux", "Start with Windows"},
+        {"the Linux host", "the Windows host"},
+        {"folder not found on Linux", "folder not found on Windows"},
+        {"Enter a Linux folder path", "Enter a Windows folder path"},
+    };
+    for (const auto& [from, to] : phrases) {
+        const std::string f = from, t = to;
+        for (size_t pos = 0; (pos = text.find(f, pos)) != std::string::npos; pos += t.size())
+            text.replace(pos, f.size(), t);
+    }
     for (size_t pos = 0; (pos = text.find("LSM", pos)) != std::string::npos; pos += 3) {
         const bool prev_ok = pos == 0 ||
             !(std::isalnum(static_cast<unsigned char>(text[pos - 1])) || text[pos - 1] == '_');
