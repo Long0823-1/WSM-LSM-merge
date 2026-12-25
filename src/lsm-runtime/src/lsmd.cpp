@@ -2836,7 +2836,8 @@ int main() {
     // refreshes the mappings and re-applies the guest mount script
     // over the streamer's shell session when the config changes or
     // the guest comes up, with the Linux daemon's retry backoff.
-    // This daemon serves one VM; another VM is refused with 409.
+    // This daemon serves/mounts one VM; another VM's shared-folder
+    // config is saved-only via the API below (item 22).
     const std::string shared_vm = lsm::core::resolve_vm_name();
     const std::string shared_token_file =
         lsm_root + "\\runtime\\config\\webdav-token-" + shared_vm + ".txt";
@@ -4301,11 +4302,13 @@ int main() {
                    path == "/api/vm/shared-folders/remove" ||
                    path == "/api/vm/shared-folders/pick") {
             // Same endpoints and JSON as the Linux daemon (shared
-            // helper in shared_folders_linux.cpp), for this daemon's
-            // single VM: a ?name= naming another VM is refused with
-            // 409. Add/remove/pick carry only a folder path or id;
-            // no password is read. Saving refreshes the WebDAV
-            // mappings and re-applies the ~/Linux guest mount.
+            // helper in shared_folders_linux.cpp). A ?name= naming
+            // another VM reads/writes that VM's saved config only
+            // (running/mounted false; it mounts when that VM becomes
+            // this daemon's VM) -- never served into the current
+            // guest. Add/remove/pick carry only a folder path or id;
+            // no password is read. Saving the current VM refreshes
+            // the WebDAV mappings and re-applies the ~/Linux mount.
             lsm::runtime::SharedFoldersApiContext ctx;
             ctx.root = lsm_root;
             ctx.default_vm = shared_vm;
@@ -4314,10 +4317,11 @@ int main() {
                 return std::filesystem::is_directory(
                     lsm_root + "\\runtime\\reims-ctl\\vms\\" + n);
             };
-            ctx.running = [&](const std::string&) {
-                return runtime.status().pid != 0;
+            ctx.running = [&](const std::string& n) {
+                return n == shared_vm && runtime.status().pid != 0;
             };
             ctx.mounted = [&](const std::string& n) {
+                if (n != shared_vm) return false;
                 std::lock_guard<std::mutex> lock(shared_mu);
                 return shared_applied_hash ==
                        lsm::runtime::shared_folders_serialize(
@@ -4327,7 +4331,8 @@ int main() {
                 return pick_storage_folder(
                     L"Choose a folder to share with macOS");
             };
-            ctx.on_change = [&](const std::string&, bool running) {
+            ctx.on_change = [&](const std::string& n, bool running) {
+                if (n != shared_vm) return;  // saved-only, not served
                 {
                     std::lock_guard<std::mutex> lock(shared_mu);
                     shared_applied_hash.clear();

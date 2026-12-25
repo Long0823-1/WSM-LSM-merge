@@ -72,23 +72,31 @@ int main() {
           "{\"ok\":true,\"vm_name\":\"Tahoe\",\"running\":false,"
           "\"mounted\":false,\"guest_path\":\"~/Linux\",\"folders\":[]}");
 
-    // Another VM is refused explicitly (single-VM daemon), an
-    // invalid name is a 400, a missing VM a 404, other methods 405.
+    // Another existing VM (single-VM daemon): its saved config is
+    // readable/writable, but running/mounted stay false even when
+    // the served VM is running -- nothing is served into the wrong
+    // guest. An invalid name is a 400, a missing VM a 404 (both
+    // daemons), other methods 405.
+    fs::create_directories(
+        root / "runtime" / "reims-ctl" / "vms" / "GoldenGate", ec);
+    running = true;
+    mounted = true;
     body = shared_folders_api_response(ctx, "GET", "/api/vm/shared-folders",
                                        "name=GoldenGate", "", code);
-    CHECK(code == 409);
-    CHECK(body.find("it serves Tahoe only, not GoldenGate.") !=
-          std::string::npos);
+    CHECK(code == 200);
+    CHECK(body ==
+          "{\"ok\":true,\"vm_name\":\"GoldenGate\",\"running\":false,"
+          "\"mounted\":false,\"guest_path\":\"~/Linux\",\"folders\":[]}");
+    running = false;
+    mounted = false;
     body = shared_folders_api_response(ctx, "GET", "/api/vm/shared-folders",
                                        "name=..%2Fevil", "", code);
     CHECK(code == 400);
     CHECK(body == "{\"ok\":false,\"error\":\"invalid VM name\"}");
-    ctx.single_vm = false;  // the Linux daemon reaches the 404
     body = shared_folders_api_response(ctx, "GET", "/api/vm/shared-folders",
-                                       "name=GoldenGate", "", code);
+                                       "name=NoSuchVm", "", code);
     CHECK(code == 404);
-    CHECK(body == "{\"ok\":false,\"error\":\"VM not found: GoldenGate\"}");
-    ctx.single_vm = true;
+    CHECK(body == "{\"ok\":false,\"error\":\"VM not found: NoSuchVm\"}");
     body = shared_folders_api_response(ctx, "PUT", "/api/vm/shared-folders",
                                        "name=Tahoe", "", code);
     CHECK(code == 405);
@@ -158,6 +166,31 @@ int main() {
     CHECK(code == 404);
     CHECK(body ==
           "{\"ok\":false,\"error\":\"shared folder not found\"}");
+    // Add/remove for the other VM: saved-only (exact Linux
+    // not-running message even while the served VM runs), persisted
+    // in that VM's config, current VM untouched, on_change told the
+    // VM name so the Windows daemon can skip serving it.
+    running = true;
+    mounted = true;
+    const int changes_before = changes;
+    body = shared_folders_api_response(
+        ctx, "POST", "/api/vm/shared-folders/add", "name=GoldenGate",
+        add_body, code);
+    CHECK(code == 200);
+    CHECK(changes == changes_before + 1);
+    CHECK(body.find("\"message\":\"Shared folders saved; they mount at "
+                    "~/Linux when this VM starts.\"") != std::string::npos);
+    CHECK(body.find("\"running\":false,\"mounted\":false") !=
+          std::string::npos);
+    CHECK(load_shared_folders(root.string(), "GoldenGate").size() == 1);
+    CHECK(load_shared_folders(root.string(), "Tahoe").empty());
+    body = shared_folders_api_response(
+        ctx, "POST", "/api/vm/shared-folders/remove", "name=GoldenGate",
+        "{\"id\":\"My-Docs\"}", code);
+    CHECK(code == 200);
+    CHECK(load_shared_folders(root.string(), "GoldenGate").empty());
+    running = false;
+    mounted = false;
   }
 
   // ---- WebDAV share mapping (Windows server) ----

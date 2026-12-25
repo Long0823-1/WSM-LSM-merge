@@ -451,6 +451,39 @@ jobs:
               throw "scoped/legacy shortcut survived its app removal"
             }
             Write-Host "VM-scoped shortcut naming + removal OK"
+            # Shared folders for another VM (queue item 22): current
+            # VM is testvm; lsm-default's config is saved-only via
+            # the API (running/mounted false, exact not-running
+            # message), persisted per-VM, current VM untouched.
+            $shareDir = Join-Path $env:RUNNER_TEMP "wsm-shared-other"
+            New-Item -ItemType Directory -Force -Path $shareDir | Out-Null
+            $otherShare = Invoke-RestMethod "http://127.0.0.1:17499/api/vm/shared-folders?name=lsm-default"
+            if (-not $otherShare.ok -or $otherShare.vm_name -ne "lsm-default" -or
+                $otherShare.running -or $otherShare.mounted -or @($otherShare.folders).Count -ne 0) {
+              throw "other-VM shared-folders GET wrong: $($otherShare | ConvertTo-Json -Compress)"
+            }
+            $addShare = Invoke-RestMethod "http://127.0.0.1:17499/api/vm/shared-folders/add?name=lsm-default" `
+              -Method Post -ContentType "application/json" `
+              -Body (@{ path = $shareDir; read_only = $true } | ConvertTo-Json)
+            if (-not $addShare.ok -or $addShare.vm_name -ne "lsm-default" -or
+                $addShare.message -ne "Shared folders saved; they mount at ~/Linux when this VM starts." -or
+                @($addShare.shared.folders).Count -ne 1 -or -not $addShare.shared.folders[0].read_only) {
+              throw "other-VM shared-folders add wrong: $($addShare | ConvertTo-Json -Compress)"
+            }
+            $shareConf = Join-Path $env:WSM_ROOT "runtime\config\shared-folders-lsm-default.conf"
+            if (-not (Test-Path $shareConf)) { throw "other-VM shared-folders config not persisted: $shareConf" }
+            $currentShare = Invoke-RestMethod "http://127.0.0.1:17499/api/vm/shared-folders?name=testvm"
+            if (@($currentShare.folders).Count -ne 0) {
+              throw "current VM shared folders changed by other-VM add: $($currentShare | ConvertTo-Json -Compress)"
+            }
+            $shareId = $addShare.shared.folders[0].id
+            $removeShare = Invoke-RestMethod "http://127.0.0.1:17499/api/vm/shared-folders/remove?name=lsm-default" `
+              -Method Post -ContentType "application/json" `
+              -Body (@{ id = $shareId } | ConvertTo-Json)
+            if (-not $removeShare.ok -or @($removeShare.shared.folders).Count -ne 0) {
+              throw "other-VM shared-folders remove wrong: $($removeShare | ConvertTo-Json -Compress)"
+            }
+            Write-Host "other-VM shared folders saved-only OK"
             $noApp = Invoke-WebRequest "http://127.0.0.1:17499/api/apps/shortcut?vm=testvm" `
               -Method Post -Body "com.example.NoSuchApp" -SkipHttpErrorCheck -UseBasicParsing
             if ($noApp.StatusCode -ne 404) { throw "shortcut for unknown app gave $($noApp.StatusCode), expected 404" }

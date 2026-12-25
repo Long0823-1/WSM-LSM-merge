@@ -61,7 +61,8 @@ std::string shared_folder_guest_script(const std::string& guest_url);
 // ---- Daemon API (shared by the Linux and Windows daemons) ----
 // The JSON below is byte-identical to what the Linux daemon has
 // always returned for /api/vm/shared-folders*; the Windows daemon
-// serves the same endpoints for its single VM. No password is ever
+// serves the same endpoints (config for every VM, serving/mount
+// for its single current VM). No password is ever
 // read from a request: add/remove/pick carry only a folder path or
 // id, exactly as on Linux.
 std::string shared_folders_status_json(
@@ -72,9 +73,11 @@ std::string shared_folders_error_json(const std::string& error);
 struct SharedFoldersApiContext {
   std::string root;
   std::string default_vm;
-  // Windows daemon: it serves one VM, so a ?name= naming another VM
-  // is refused with 409 instead of serving that VM's folders into
-  // the wrong guest. Linux daemon: false (per-VM serving).
+  // Windows daemon: it serves (WebDAV + guest mount) one VM, so a
+  // ?name= naming another VM reads/writes that VM's saved config
+  // only -- running/mounted stay false and nothing is served into
+  // the wrong guest; the folders mount when that VM becomes the
+  // daemon's VM. Linux daemon: false (per-VM serving).
   bool single_vm = false;
   std::function<bool(const std::string& vm_name)> vm_exists;
   std::function<bool(const std::string& vm_name)> running;

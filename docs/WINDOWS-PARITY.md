@@ -172,7 +172,7 @@ Linux packaging scripts only.
 |---|---|---|
 | Fresh macOS install / setup assistant | ⚠️ setup_assistant+provisioner present, Linux fresh-install flow not ported | 13 |
 | Golden Gate / ARM64 guest (hao-embed, identity bridge) | ⚠️ PowerShell host plumbing shipped (item 15); daemon install still refuses Golden Gate, real assembly 🔬 | 15 ⚠️ |
-| Shared folders | ⚠️ daemon serving + guest mount sync wired (single VM, other VM 409) 🔬 | 10 ✅ |
+| Shared folders | ⚠️ daemon serving + guest mount sync wired (served VM mounts; other VM config saved-only, item 22) 🔬 | 10 ✅, 22 ✅ |
 | Clipboard, audio | ✅ code present 🔬 | verify on hardware (item 12) |
 | USB passthrough | ⚠️ any device kind enumerated (hubs/Billboard excluded, Linux kind strings), remembered selection done 🔬 | real-device attach per kind (item 12) |
 | Updater | ⚠️ present 🔬; installer is the delivery vehicle | verify with first release |
@@ -252,7 +252,8 @@ Linux packaging scripts only.
    mirror Linux. Limits: csr during import/install still refused
    (adjust after via VM Settings); real OpenCore apply 🔬.
 10. ✅ Shared-folder daemon serving + guest mount sync;
-    `/api/vm/shared-folders*` (single VM; real-hardware 🔬).
+    `/api/vm/shared-folders*` (served VM mounts, other VM config
+    saved-only since item 22; real-hardware 🔬).
 11. ✅ `display-scale` semantics: `/api/settings/display-scale` +
     `lsm display-scale`, exact manual multiplier 0.5–3 (below 100%
     allowed, no 25% rounding), persisted `runtime\config\display-scale`
@@ -393,6 +394,24 @@ Linux packaging scripts only.
     limit, corrupt CRC, truncation, trailing garbage), and the
     Windows disk-import test now requires gzip inspect to succeed
     with no gzip.exe present. Real `.img.gz` import on hardware 🔬.
+
+22. ✅ Shared-folder config for another VM (item 10's remaining
+    limit). `/api/vm/shared-folders*` with `?name=` naming a
+    non-served VM now reads/writes that VM's saved config
+    (`shared-folders-<vm>.conf`, same file/format and JSON as
+    Linux) instead of answering 409, like its per-VM app library
+    (item 19): `running`/`mounted` stay false and the exact Linux
+    not-running message is returned, so nothing claims the other
+    guest can see the folders, and the Windows daemon's
+    running/mounted/on-change callbacks are VM-guarded so another
+    VM's folders are never served into the current guest. They
+    mount when that VM becomes the daemon's VM (live switching of
+    the served VM remains a separate item). Both-OS
+    `lsm_shared_folders_tests` pin the saved-only status/message
+    bytes and per-VM isolation; Windows CI adds/removes a folder
+    for the non-current VM against the real daemon and checks the
+    persisted config and the current VM's isolation. Real
+    multi-VM Manager use 🔬.
 
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
