@@ -48,13 +48,47 @@ target_link_libraries(lsmd PRIVATE
 
 add_executable(LsmManager WIN32 src/lsm_manager_launcher.cpp src/runtime_password.cpp)
 target_include_directories(LsmManager PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
-set(LSM_WEBVIEW2_DIR "${PROJECT_SOURCE_DIR}/third_party/webview2" CACHE PATH "Extracted Microsoft.Web.WebView2 SDK")
+# WebView2 SDK acquisition: the SDK is not vendored in this repository
+# (third_party/webview2 does not exist). By default the pinned NuGet
+# package is downloaded at configure time and verified by SHA-256;
+# pass -DLSM_WEBVIEW2_DIR=<extracted SDK> for an offline build.
+# The pinned version matches THIRD_PARTY_NOTICES.md.
+set(LSM_WEBVIEW2_VERSION "1.0.4370.26")
+set(LSM_WEBVIEW2_DIR "" CACHE PATH
+    "Extracted Microsoft.Web.WebView2 SDK (empty: download the pinned NuGet package)")
+if(NOT LSM_WEBVIEW2_DIR)
+    include(FetchContent)
+    FetchContent_Declare(lsm_webview2_sdk
+        URL "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/${LSM_WEBVIEW2_VERSION}/microsoft.web.webview2.${LSM_WEBVIEW2_VERSION}.nupkg"
+        URL_HASH "SHA256=1c0dacac84b70109b3fd42f90c53a0ba942abc3a87590d7a4e0ccd86e4a06cf4"
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    )
+    FetchContent_MakeAvailable(lsm_webview2_sdk)
+    set(LSM_WEBVIEW2_DIR "${lsm_webview2_sdk_SOURCE_DIR}")
+endif()
+if(CMAKE_GENERATOR_PLATFORM MATCHES "ARM64" OR CMAKE_SYSTEM_PROCESSOR MATCHES "ARM64|aarch64")
+    set(LSM_WEBVIEW2_ARCH "arm64")
+elseif(CMAKE_SIZEOF_VOID_P EQUAL 8)
+    set(LSM_WEBVIEW2_ARCH "x64")
+else()
+    set(LSM_WEBVIEW2_ARCH "x86")
+endif()
+foreach(required
+        "${LSM_WEBVIEW2_DIR}/build/native/include/WebView2.h"
+        "${LSM_WEBVIEW2_DIR}/build/native/${LSM_WEBVIEW2_ARCH}/WebView2LoaderStatic.lib")
+    if(NOT EXISTS "${required}")
+        message(FATAL_ERROR
+            "WebView2 SDK incomplete: ${required} not found. "
+            "Delete the build directory to re-download Microsoft.Web.WebView2 "
+            "${LSM_WEBVIEW2_VERSION}, or pass -DLSM_WEBVIEW2_DIR=<extracted SDK>.")
+    endif()
+endforeach()
 target_include_directories(LsmManager PRIVATE
     "${LSM_WEBVIEW2_DIR}/build/native/include"
 )
 target_link_libraries(LsmManager PRIVATE
     lsm-core
-    "${LSM_WEBVIEW2_DIR}/build/native/x64/WebView2LoaderStatic.lib"
+    "${LSM_WEBVIEW2_DIR}/build/native/${LSM_WEBVIEW2_ARCH}/WebView2LoaderStatic.lib"
     dwmapi
     ole32
     ws2_32

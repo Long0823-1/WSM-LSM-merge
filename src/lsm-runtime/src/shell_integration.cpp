@@ -244,10 +244,14 @@ bool create_app_start_menu_shortcut(const std::string& app_name,
 bool create_app_desktop_shortcut(const std::string& app_name,
                                  const std::string& bundle_id,
                                  const std::string& icon_path,
-                                 std::string& out_path) {
+                                 std::string& out_path,
+                                 const std::string& /*vm_name*/) {
+    // Per-VM shortcut naming (Linux) is not ported yet; Windows
+    // shortcuts are per-app regardless of VM.
     return create_app_start_menu_shortcut(app_name, bundle_id, icon_path, out_path);
 }
-void remove_app_shortcuts(const std::string& app_name, const std::string& bundle_id) {
+void remove_app_shortcuts(const std::string& app_name, const std::string& bundle_id,
+                          const std::string& /*vm_name*/) {
     on_sta([&] {
         const auto programs = known_folder(FOLDERID_Programs), desktop = known_folder(FOLDERID_Desktop);
         if (programs.empty() || desktop.empty()) return;

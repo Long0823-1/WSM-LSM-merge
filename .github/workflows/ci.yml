@@ -107,3 +107,32 @@ jobs:
       # These checks do not boot macOS, emulate hardware or validate real
       # app/device behavior. Relevant changes still require manual LSM
       # testing on Arch Linux before maintainer approval.
+  windows:
+    name: Windows build and tests
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The WebView2 SDK is not vendored: CMake downloads the pinned
+      # Microsoft.Web.WebView2 NuGet package at configure time and
+      # verifies it by SHA-256 (see src/lsm-runtime/CMakeLists.txt).
+      - name: Configure (MSVC, x64)
+        run: cmake -S . -B build/ci-windows -A x64
+      - name: Build native targets
+        run: cmake --build build/ci-windows --config Release --parallel
+      - name: Verify Windows executables were built
+        shell: pwsh
+        run: |
+          foreach ($exe in 'lsm.exe','lsmd.exe','LsmManager.exe','lsmlaunch.exe') {
+            $path = "build/ci-windows/bin/Release/$exe"
+            if (-not (Test-Path $path)) { throw "Missing $path" }
+            Write-Host "OK $path"
+          }
+      - name: Run tests
+        run: ctest --test-dir build/ci-windows -C Release --output-on-failure
+      # Build/test only: this job does not boot macOS, exercise WHPX,
+      # or validate the Manager GUI. Real-hardware Windows verification
+      # is still pending; see docs/WINDOWS.md.
