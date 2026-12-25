@@ -93,8 +93,8 @@ powershell -ExecutionPolicy Bypass -File scripts\build-wsm-installer.ps1
 
 ### Code signing
 
-Authenticode signing is wired into the installer build (parity item
-37) but no public release certificate exists yet, so no published
+Authenticode signing is wired into the installer build (parity items
+37-38) but no public release certificate exists yet, so no published
 build is signed with a trusted chain and SmartScreen behaviour is
 still unverified. Signing is opt-in and explicit:
 
@@ -109,8 +109,10 @@ powershell -ExecutionPolicy Bypass -File scripts\build-wsm-installer.ps1 `
 # WSM_SIGN_TIMESTAMP_URL, WSM_SIGNTOOL (explicit signtool.exe path).
 # PFX route: -SignPfxPath <file.pfx> (WSM_SIGN_PFX_PATH); the password
 # is read only from WSM_SIGN_PFX_PASSWORD, the PFX is imported
-# non-exportable into CurrentUser\My for the build and removed after,
-# and the password never appears in an argument or log.
+# non-exportable into CurrentUser\My for the build and removed after
+# (a certificate that already lived in the store is left in place),
+# and the password never appears in an argument or log. A wrong
+# password or a missing WSM_SIGN_PFX_PASSWORD fails the build.
 ```
 
 When a certificate is configured, every staged payload `.exe`/`.dll`
@@ -133,7 +135,15 @@ CI proves the wiring with a **self-signed** certificate created in
 the runner's `CurrentUser` store: the installer, the staged and
 installed payload executables, and the installed uninstaller must all
 carry that signer's signature, an unsigned build must warn, and a
-bogus thumbprint must fail. A self-signed CI signature is not a
+bogus thumbprint must fail. CI also builds the installer through the
+PFX route (parity item 38): a second self-signed certificate is
+exported to a PFX under a CI-generated password and deleted from the
+store, so the build's temporary import is the only copy; the same
+signer assertions run on that installer, its staged/installed
+payload, and its uninstaller, the imported certificate must be gone
+from `CurrentUser\My` after the build, the password must not appear
+in the build output, and a wrong or missing PFX password must fail
+the build loudly. A self-signed CI signature is not a
 release signature (untrusted chain); signing a public release with a
 real certificate and checking SmartScreen remains to be done before
 the first public release.

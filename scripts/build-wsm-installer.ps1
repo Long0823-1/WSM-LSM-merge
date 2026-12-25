@@ -17,7 +17,7 @@
 # installs it with Chocolatey instead. -StageOnly stops after staging
 # and manifest generation, without needing Inno Setup.
 #
-# Code signing (parity item 37) is optional but explicit. With
+# Code signing (parity items 37-38) is optional but explicit. With
 # -SignCertThumbprint <thumbprint> (or WSM_SIGN_CERT_THUMBPRINT) the
 # staged payload executables/libraries and the final installer (and,
 # via Inno Setup's SignedUninstaller, the uninstaller) are Authenticode
@@ -52,7 +52,11 @@ param(
     [switch]$InstallInno
 )
 $ErrorActionPreference = "Stop"
-function Say($m) { Write-Output "==> $m" }
+# Write-Host, not Write-Output: Say lines inside
+# Resolve-SigningCertificate were swallowed by the caller's Out-Null
+# (and would otherwise pollute function return values), so the PFX
+# import report never reached the build log.
+function Say($m) { Write-Host "==> $m" }
 
 function Get-Sha256Hex($path) {
     # .NET directly, not Get-FileHash: cmdlet autoload depends on
@@ -69,7 +73,7 @@ function Get-Sha256Hex($path) {
 }
 
 
-# --- Code signing configuration (parity item 37) -------------------------
+# --- Code signing configuration (parity items 37-38) -------------------------
 # Resolved before staging so a bad certificate fails fast, and so even
 # -StageOnly states plainly whether the payload will be signed.
 if ($SignCertThumbprint -eq "" -and $env:WSM_SIGN_CERT_THUMBPRINT) {
@@ -165,19 +169,41 @@ function Resolve-SigningCertificate {
             -AsPlainText -Force
         # Imported non-exportable into CurrentUser\My so signing goes
         # through the thumbprint like a store certificate; the password
-        # never reaches a signtool command line. Removed again by
-        # Remove-ImportedSigningCert / the trap above.
-        $imported = @(Import-PfxCertificate -FilePath $SignPfxPath `
-            -CertStoreLocation Cert:\CurrentUser\My -Password $password)
+        # never reaches a signtool command line. No -Exportable flag is
+        # passed, so the imported private key cannot be exported again.
+        # Only certificates this import actually added are removed
+        # afterwards (Remove-ImportedSigningCert / the trap above): if
+        # the same certificate already lives in the store, the build
+        # must not delete the user's pre-existing copy on cleanup.
+        $storeBefore = @(Get-ChildItem Cert:\CurrentUser\My `
+            -ErrorAction SilentlyContinue |
+            ForEach-Object { $_.Thumbprint.ToUpper() })
+        try {
+            $imported = @(Import-PfxCertificate -FilePath $SignPfxPath `
+                -CertStoreLocation Cert:\CurrentUser\My -Password $password)
+        } catch {
+            # A failed import (wrong password, corrupt file) can still
+            # have added chain certificates before throwing; remove
+            # exactly those, then fail loudly without the password.
+            foreach ($now in @(Get-ChildItem Cert:\CurrentUser\My `
+                    -ErrorAction SilentlyContinue)) {
+                if ($storeBefore -notcontains $now.Thumbprint.ToUpper()) {
+                    Remove-Item "Cert:\CurrentUser\My\$($now.Thumbprint)" `
+                        -Force -ErrorAction SilentlyContinue
+                }
+            }
+            throw "failed to import signing PFX $SignPfxPath (wrong WSM_SIGN_PFX_PASSWORD or corrupt PFX file); refusing to build unsigned"
+        }
         $script:ImportedSignCertThumbprints = @(
-            $imported | ForEach-Object { $_.Thumbprint.ToUpper() })
+            $imported | ForEach-Object { $_.Thumbprint.ToUpper() } |
+            Where-Object { $storeBefore -notcontains $_ })
         $leaf = $imported | Where-Object { $_.HasPrivateKey } |
             Select-Object -First 1
         if (-not $leaf) {
             throw "signing PFX $SignPfxPath contains no certificate with a private key"
         }
         $script:SignCertThumbprint = $leaf.Thumbprint.ToUpper()
-        Say "imported signing certificate from PFX (thumbprint $($script:SignCertThumbprint)); it is removed from the user store after the build"
+        Say "imported signing certificate from PFX (thumbprint $($script:SignCertThumbprint)); certificates added by this import are removed from the user store after the build"
     }
     foreach ($store in "Cert:\CurrentUser\My", "Cert:\LocalMachine\My") {
         $cert = Get-ChildItem $store -ErrorAction SilentlyContinue |

@@ -492,3 +492,50 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn("37. ✅ Authenticode code-signing wiring",
                       self.parity)
         self.assertNotIn("| Code signing | ❌ |", self.parity)
+
+    def test_pfx_signing_route_ci(self):
+        # Parity item 38: the PFX route (-SignPfxPath /
+        # WSM_SIGN_PFX_PATH, password only from
+        # WSM_SIGN_PFX_PASSWORD) is exercised in Windows CI at the
+        # same level as the thumbprint route: a self-signed PFX whose
+        # certificate was deleted from the store first, signer
+        # asserted on installer/payload/uninstaller, imported
+        # certificate removed afterwards, wrong/missing password
+        # failing loudly, password never in output.
+        for needle in ("PFX signing route",
+                       "Export-PfxCertificate",
+                       "WSM CI PFX code signing",
+                       "not a release certificate",
+                       "WSM_SIGN_PFX_PATH",
+                       "-SignPfxPath $pfxPath",
+                       "imported signing certificate from PFX",
+                       "imported PFX certificate removed from store",
+                       "PFX installer signed by PFX certificate",
+                       "PFX staged $exe signed",
+                       "OK PFX signed $rel",
+                       "wrong PFX password silently succeeded",
+                       "failed to import signing PFX",
+                       "missing WSM_SIGN_PFX_PASSWORD silently succeeded",
+                       "WSM_SIGN_PFX_PASSWORD is not set",
+                       "password leaked"):
+            self.assertIn(needle, self.ci)
+        # The CI password is generated in-step and never persisted to
+        # GITHUB_ENV (only the thumbprint route's thumbprint is).
+        self.assertNotIn("WSM_SIGN_PFX_PASSWORD=", self.ci.replace(
+            "$env:WSM_SIGN_PFX_PASSWORD = $pfxPassword", "").replace(
+            "$env:WSM_SIGN_PFX_PASSWORD = $wrongPassword", ""))
+        self.assertNotIn("PFX_PASSWORD=$", self.ci)
+        # Build script: non-exportable import (no -Exportable flag),
+        # cleanup removes only certificates the import added (a
+        # pre-existing store copy survives), failed imports clean up
+        # chain certificates and fail with a named message.
+        self.assertNotIn("-Exportable", self.build.replace(
+            "No -Exportable flag is", ""))
+        for needle in ("storeBefore",
+                       "failed to import signing PFX",
+                       "refusing to build unsigned",
+                       "Remove-ImportedSigningCert"):
+            self.assertIn(needle, self.build)
+        self.assertIn("38. \u2705 PFX code-signing route", self.parity)
+        self.assertIn("items 37-38", self.parity)
+        self.assertIn("parity item 38", self.docs)
