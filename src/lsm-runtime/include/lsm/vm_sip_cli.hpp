@@ -2,8 +2,8 @@
 // Portable helpers for `lsm vm sip …` (shared by the Linux and
 // Windows CLIs): the offline `show` text and VM-name validation. The
 // csr/boot-args values themselves are read from opencore.qcow2 by
-// smbios.cpp (compiled on both platforms; needs qemu-img and mcopy
-// from mtools on PATH). No OS headers: unit-testable on both
+// smbios.cpp (compiled on both platforms; needs qemu-img, ESP FAT
+// access is native). No OS headers: unit-testable on both
 // platforms.
 #include <cstdint>
 #include <cstdio>

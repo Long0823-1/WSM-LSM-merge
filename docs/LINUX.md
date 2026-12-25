@@ -639,7 +639,8 @@ logged-in Finder session, and only then launches the app.
 ## SMBIOS in the OpenCore ESP
 
 `opencore.qcow2`'s ESP `EFI/OC/config.plist` can be read and edited
-directly (qemu-img + mtools on a converted copy):
+directly (qemu-img on a converted copy, native FAT access in
+`lsm/fat_esp.hpp` — no mtools):
 
 ```sh
 lsm smbios esp-show   ~/.local/share/lsm/runtime/reims-ctl/vms/lsm-default/opencore.qcow2

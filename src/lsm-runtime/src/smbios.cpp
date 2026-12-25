@@ -1,5 +1,6 @@
 // OpenCore SMBIOS identity generation/validation and config.plist editing.
 #include "lsm/smbios.hpp"
+#include "lsm/fat_esp.hpp"
 #include "lsm/qemu_img.hpp"
 
 #include <algorithm>
@@ -719,10 +720,35 @@ bool extract_config(const std::string& qcow2, const TempDir& tmp,
   offset_out = esp_offset(raw_out);
   if (!offset_out) { error = "no EFI System Partition found in " + qcow2; return false; }
   config_out = tmp.path / "config.plist";
-  std::string image = raw_out.string() + "@@" + std::to_string(offset_out);
-  if (run_tool({"mcopy", "-n", "-i", image, "::/EFI/OC/config.plist",
-                config_out.string()}, &out) != 0) {
-    error = "could not read EFI/OC/config.plist from ESP (mtools required): " + out;
+  // Native FAT access (lsm/fat_esp.hpp, parity item 28): no external
+  // ESP tool on either OS. The raw image here is the converted copy;
+  // the original qcow2 is only replaced after backup + re-read
+  // verification by the callers below.
+  std::string config_bytes;
+  if (!fat_esp_read_file(raw_out, offset_out, "EFI/OC/config.plist",
+                         config_bytes, error))
+    return false;
+  std::ofstream config_file(config_out, std::ios::binary | std::ios::trunc);
+  config_file << config_bytes;
+  if (!config_file) {
+    error = "could not stage EFI/OC/config.plist from ESP";
+    return false;
+  }
+  return true;
+}
+// Writes the edited config.plist back into the ESP of the converted
+// raw copy, natively (see fat_esp.hpp). The file must already exist
+// in EFI/OC, exactly as extract_config required it to.
+bool write_config_to_esp(const fs::path& raw, uint64_t offset,
+                         const fs::path& config, std::string& error) {
+  std::string config_bytes;
+  if (!read_file(config.string(), config_bytes)) {
+    error = "could not read edited config.plist for ESP write";
+    return false;
+  }
+  if (!fat_esp_write_file(raw, offset, "EFI/OC/config.plist", config_bytes,
+                          error)) {
+    error = "could not write EFI/OC/config.plist into ESP copy: " + error;
     return false;
   }
   return true;
@@ -792,12 +818,8 @@ bool smbios_apply_opencore_qcow2(const std::string& qcow2_path,
   if (!extract_config(qcow2_path, tmp, raw, offset, config, error)) return false;
   std::string config_backup;
   if (!smbios_apply_config(config.string(), id, config_backup, error)) return false;
-  std::string image = raw.string() + "@@" + std::to_string(offset);
   std::string out;
-  if (run_tool({"mcopy", "-o", "-i", image, config.string(),
-                "::/EFI/OC/config.plist"}, &out) != 0) {
-    error = "could not write EFI/OC/config.plist into ESP copy: " + out; return false;
-  }
+  if (!write_config_to_esp(raw, offset, config, error)) return false;
   fs::path new_qcow2 = tmp.path / "opencore-new.qcow2";
   if (run_tool({qemu_img_command(), "convert", "-O", "qcow2", raw.string(),
                 new_qcow2.string()}, &out) != 0) {
@@ -1313,13 +1335,8 @@ bool modify_opencore_qcow2(
   bool have_identity = smbios_read_config(config.string(), before, error);
   error.clear();
   if (!edit_config(config.string(), error)) return false;
-  std::string image = raw.string() + "@@" + std::to_string(offset);
   std::string out;
-  if (run_tool({"mcopy", "-o", "-i", image, config.string(),
-                "::/EFI/OC/config.plist"}, &out) != 0) {
-    error = "could not write EFI/OC/config.plist into ESP copy: " + out;
-    return false;
-  }
+  if (!write_config_to_esp(raw, offset, config, error)) return false;
   fs::path new_qcow2 = tmp.path / "opencore-new.qcow2";
   if (run_tool({qemu_img_command(), "convert", "-O", "qcow2", raw.string(),
                 new_qcow2.string()}, &out) != 0) {

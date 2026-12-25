@@ -83,11 +83,12 @@ the LSM standard:
   `guest_performance` is saved per-VM and applied into the guest
   (item 16); `cpu_pinning` pins QEMU vCPU threads like Linux
   (item 18); x11/wayland `rootless_backend` answers an explicit 409. `display-backend` (x11/wayland) is 🐧 Linux-only;
-  `display-scale` has a Windows cousin (`ui-scale`, DPI-based) whose
-  semantics differ from LSM `display-scale` — queue item 11.
+  `display-scale` semantics are ported (queue item 11, exact manual
+  multiplier, `ui-scale` kept as legacy alias).
 - **Diagnostics:** `/api/diagnostics/export`, `/api/stream/status`,
-  `/api/stream/windows`, compositor test endpoints exist on Windows;
-  `/api/stream/input-test` is ❌. `lsm doctor` reports WHPX/Vulkan.
+  `/api/stream/windows`, compositor test endpoints and
+  `/api/stream/input-test` (item 14) exist on Windows.
+  `lsm doctor` reports WHPX/Vulkan.
 - **IME / scale:** the QEMU window parking code already skips IME
   windows (`IME`/`MSCTFIME UI` classes); compositor input goes
   through `InputCallbacks` to the streamer. Japanese IME composition
@@ -106,36 +107,37 @@ the LSM standard:
 | `agent-iso build\|mount\|unmount\|status` | ✅ sh | ✅ 🔬 | **ported to `scripts/agent-iso.ps1`** (IMAPI2FS, no WSL2); `.sh`+WSL2 is fallback only for pre-native installs. Joliet has no Unix exec bit: `install.command` double-click 🔬, SSH route unaffected |
 | `display-mode [window\|desktop]` | ✅ | ✅ 🔬 | added with this inventory (daemon endpoint + CLI) |
 | `display-backend` | ✅ | 🐧 | x11/wayland selection; Windows has one backend (DirectComposition) |
-| `display-scale` | ✅ | ⚠️ | Windows `ui-scale` setting exists (DPI-based); LSM scale semantics/guest density not ported — item 11 |
+| `display-scale` | ✅ | ✅ 🔬 | exact manual multiplier 0.5–3, `ui-scale` percent migrated/kept as legacy alias — item 11 |
 | `setup`, `setup-progress` | ✅ | ✅ 🔬 | fresh-install CLI with account/locale options (password prompted, never an argument); no account options keeps the fixed-account setup — item 13 |
 | `vm install` | ✅ | ✅ 🔬 | Tahoe only; account/locale options applied like Linux — items 6, 13 |
-| `vm sip apply\|restore` | ✅ | ✅ 🔬 | state layer extracted verbatim to shared `setup_options_sip.cpp`; same options/output/exit codes as Linux, `--queue` applied by `RuntimeHost` before next start; daemon `/api/vm/sip` endpoint still item 9 |
+| `vm sip apply\|restore` | ✅ | ✅ 🔬 | state layer extracted verbatim to shared `setup_options_sip.cpp`; same options/output/exit codes as Linux, `--queue` applied by `RuntimeHost` before next start; daemon `/api/vm/sip` endpoint landed as item 9 |
 | `guest-agent install`, `guest-agent offline-repair` | ✅ | ⚠️ 🔬 | install stages agent ISO (in-guest double-click remains); offline-repair runs first-boot repair via daemon — item 7 |
 | `app-shortcut`, `desktop-shortcut` | ✅ | ✅ 🔬 | CLI ported (item 23): VM-scoped `App (VM).lnk` from the resolved VM's library; Manager `WSM.lnk` (installer name), foreign file never overwritten |
-| `manager`, `daemon` | ✅ | ⚠️ | Manager exe + daemon exist; CLI launchers not ported — item 14 |
-| `qmp`, `qmp-status`, `qmp-type` | ✅ | ❌ | raw QMP CLI — item 14 |
-| `runtime <args…>` | ✅ | ⚠️ | reims-ctl exists after runtime build; no `lsm runtime` passthrough — item 14 |
+| `manager`, `daemon` | ✅ | ✅ 🔬 | CLI launchers ported — item 14 |
+| `qmp`, `qmp-status`, `qmp-type` | ✅ | ✅ 🔬 | raw QMP CLI (already existed; confirmed item 14) |
+| `runtime <args…>` | ✅ | ✅ 🔬 | `lsm runtime` passthrough (reims alias) — item 14 |
 | `usb grant-permission` | ✅ | 🐧 | udev rule; Windows needs WinUSB/UsbDk driver, CLI errors explicitly |
 
 ### Daemon endpoints (Manager-facing)
 
 Present on Windows: apps (+add-builtin/import/install/status/
 sync-guest/icon/launch/remove), compositor test, diagnostics/export,
-dialog/pick-app, fs/open, guest-session, health, provision,
-settings/auto-start, settings/display-mode, settings/idle-shutdown,
-vms, vm/select, vm/settings,
+dialog/pick-app, disk/inspect+import+resize, fs/open, guest-session,
+health, provision, reims/* + runtime/* (compat aliases),
+settings/auto-start, settings/display-mode, settings/display-scale,
+settings/idle-shutdown, vms, vm/select, vm/settings,
 settings/resources, settings/ui-scale, setup/begin+plan+progress+
-repair+storage (+click/frame/key/telemetry Windows setup driving),
-share, stream/dump+key+latency+status+windows, system(+storage),
-update, usb attach/detach/devices, vm/cmdline+compact+log+sleep+
-start+status+stop, windows, desktop/open.
+repair+storage+csr/restore (+click/frame/key/telemetry Windows setup
+driving), share, stream/dump+input-test+key+latency+status+windows,
+system(+storage), update, usb attach/detach/devices,
+vm/action+agent-iso+cmdline+compact+delete(+info)+export
+(+info/progress)+import(+inspect)+log+shared-folders
+(+add/pick/remove)+sip(+restore)+sleep+start+status+stop, windows,
+desktop/open (items 8–11, 14).
 
 | Missing endpoint | Manager uses it | Queue |
 |---|---|---|
-| `/api/vm/export` (+info/progress), `/api/vm/import` (+inspect), `/api/vm/delete` (+info), `/api/vm/action`, `/api/vm/agent-iso`, `/api/vm/shared-folders` (+add/pick/remove), `/api/vm/sip` (+restore) | partly | 8–10 |
-| `/api/disk/inspect`, `/api/disk/import`, `/api/disk/resize` | no (CLI exists) | 8 |
-| `/api/settings/display-scale`, `/api/settings/display-backend` | no | 11 (backend 🐧) |
-| `/api/stream/input-test`, `/api/reims/*`, `/api/runtime/*`, `/api/setup/csr/restore` | no | 14 |
+| `/api/settings/display-backend` | no | 🐧 x11/wayland selection; Windows has one backend (DirectComposition) |
 | `/api/usb/grant-permission` | yes | 🐧 (Manager button hidden on Windows: `permission_needed:false`; endpoint answers explicit 409) |
 
 Per-VM app libraries are wired (item 19): `?vm=` names that VM's
@@ -170,7 +172,7 @@ Linux packaging scripts only.
 
 | Area | Windows | Queue / notes |
 |---|---|---|
-| Fresh macOS install / setup assistant | ⚠️ setup_assistant+provisioner present, Linux fresh-install flow not ported | 13 |
+| Fresh macOS install / setup assistant | ✅ account/locale flow applied like Linux (item 13) 🔬 | real fresh install 🔬 |
 | Golden Gate / ARM64 guest (hao-embed, identity bridge) | ⚠️ PowerShell host plumbing shipped (item 15); daemon install still refuses Golden Gate, real assembly 🔬 | 15 ⚠️ |
 | Shared folders | ⚠️ daemon serving + guest mount sync wired (served VM mounts; other VM config saved-only, item 22) 🔬 | 10 ✅, 22 ✅ |
 | Clipboard, audio | ✅ code present 🔬 | verify on hardware (item 12) |
@@ -219,7 +221,7 @@ Linux packaging scripts only.
    `confirm=apply` guard as Linux. CI covers models/generate and
    config.plist show/apply with backup; ESP apply against a real
    opencore.qcow2 🔬 (bundled runtime qemu-img since item 27;
-   mcopy/mtools still on PATH).
+   native ESP FAT access since item 28, no mcopy/mtools).
 6. ✅ `/api/vm/install` + catalog; `lsm vm install --os tahoe`.
    Catalog lists every OS with honest support; only Tahoe is
    installable on Windows (Golden Gate item 15, legacy planned).
@@ -535,8 +537,39 @@ Linux packaging scripts only.
     pin the candidate path, the fallback and the messages;
     Windows CI plants a stub `qemu-img.exe` in the runtime layout
     and requires disk inspect to report its distinctive
-    virtual-size. `mcopy`/mtools for the ESP edit remain a PATH
-    dependency. Real disk import / ESP apply on hardware 🔬.
+    virtual-size. `mcopy`/mtools for the ESP edit were removed by
+    item 28. Real disk import / ESP apply on hardware 🔬.
+
+28. ✅ Native FAT ESP access (the `mcopy`/mtools PATH dependency
+    left by items 5/27, the same shape as item 21's gzip.exe and
+    item 27's qemu-img). Reading/writing `EFI/OC/config.plist` in
+    the converted OpenCore raw image now uses shared header-only
+    `lsm/fat_esp.hpp` on both OSes: FAT12/16/32 BPB parsing,
+    directory walk (8.3 + LFN with sequence/checksum validation),
+    file read, and file replace with cluster-chain reallocation
+    (old clusters reused, extras allocated, surplus freed, every
+    maintained FAT copy updated, FAT32 FSInfo free count kept).
+    Anything structurally unexpected — implausible BPB, mirrored
+    FATs disagreeing, a chain that loops / leaves the data region /
+    runs through a free or bad cluster, size larger than its chain,
+    insufficient free space — is an explicit error before any byte
+    is written, so a refused edit leaves the copy unchanged; the
+    existing whole-image backup + re-read verification in
+    `smbios.cpp` is unchanged. Linux behaviour change, explicitly:
+    the ESP error strings no longer mention mtools (e.g. a missing
+    config now reads `could not read EFI/OC/config.plist from ESP:
+    EFI/OC/config.plist not found in the ESP: config.plist`), and
+    a volume whose mirrored FATs disagree is refused instead of
+    edited. Both-OS `lsm_fat_esp_tests` build synthetic FAT12/16/32
+    ESPs in-test (LFN config.plist, same-size/grow/shrink/to-zero/
+    regrow, FSInfo delta, FAT-mirror equality, insufficient space
+    and corrupt-FAT refusal with the image byte-identical).
+    Remaining `mcopy` user, excluded from this item: the
+    GoldenGate boot-install driver
+    (`packaging/linux/goldengate-boot-install.py`, item 15 🔬)
+    still shells out to mcopy for its amfi boot-args strip, so
+    Linux keeps mtools as a documented dependency for that path.
+    Real ESP apply on hardware 🔬.
 
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not

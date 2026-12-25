@@ -48,7 +48,8 @@ bool smbios_apply_config(const std::string& config_path,
 
 
 // Direct OpenCore ESP access inside opencore.qcow2 (EFI/OC/config.plist).
-// Uses qemu-img + mtools on a converted copy; the original image is only
+// Uses qemu-img on a converted copy plus native FAT access
+// (lsm/fat_esp.hpp, no mtools on either OS); the original image is only
 // replaced after a whole-image backup and a re-read verification of the new
 // image. Apply/restore refuse while a sibling qemu.pid is alive unless
 // allow_running_replace is set (the running QEMU keeps the old inode; the
