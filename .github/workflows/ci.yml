@@ -86,6 +86,8 @@ jobs:
         run: python3 -m unittest discover -s tests -p test_metal_render_probe.py
       - name: Test virtual GPU scanout probe
         run: python3 -m unittest discover -s tests -p test_gfx_scanout_probe.py
+      - name: Test Windows installer contract
+        run: python3 -m unittest discover -s tests -p test_windows_installer.py
       - name: Test isolated display probe
         run: python3 -m unittest discover -s tests -p test_display_compositing_probe.py
       - name: Check Zed regression script syntax
@@ -108,9 +110,9 @@ jobs:
       # app/device behavior. Relevant changes still require manual LSM
       # testing on Arch Linux before maintainer approval.
   windows:
-    name: Windows build and tests
+    name: Windows build, tests, and installer
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -133,6 +135,99 @@ jobs:
           }
       - name: Run tests
         run: ctest --test-dir build/ci-windows -C Release --output-on-failure
-      # Build/test only: this job does not boot macOS, exercise WHPX,
-      # or validate the Manager GUI. Real-hardware Windows verification
-      # is still pending; see docs/WINDOWS.md.
+      # Installer: Inno Setup compiles packaging/windows/wsm.iss from
+      # the staged payload. The custom QEMU/reims-vgpu runtime is not
+      # bundled; first-run setup builds it on the user's machine, so CI
+      # verifies the installer with the setup tasks deselected plus a
+      # check-only setup report -- it does not build QEMU, enable WSL2,
+      # or reboot the runner.
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+          if ($LASTEXITCODE -ne 0) { throw "choco install innosetup failed ($LASTEXITCODE)" }
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe missing at $iscc" }
+          Write-Host "ISCC: $iscc"
+      - name: Build WSM installer
+        shell: pwsh
+        run: |
+          ./scripts/build-wsm-installer.ps1 `
+            -BuildDir build/ci-windows/bin/Release `
+            -OutputDir build/windows-installer/out
+          $installer = Get-ChildItem build/windows-installer/out/WSM-Setup-*-x64.exe
+          if (@($installer).Count -ne 1) { throw "expected one installer, got $($installer.Count)" }
+          Write-Host "installer: $($installer.FullName) ($($installer.Length) bytes)"
+          Write-Host "sha256: $((Get-FileHash $installer.FullName -Algorithm SHA256).Hash)"
+      - name: Silent install, verify payload, silent uninstall
+        shell: pwsh
+        run: |
+          $installer = (Get-ChildItem build/windows-installer/out/WSM-Setup-*-x64.exe).FullName
+          $app = Join-Path $env:RUNNER_TEMP "WSM-install-test"
+          $log = Join-Path $env:RUNNER_TEMP "wsm-install.log"
+          $proc = Start-Process $installer -Wait -PassThru -ArgumentList @(
+            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART",
+            "/DIR=$app", "/TASKS=desktopicon,addtopath", "/LOG=$log")
+          if ($proc.ExitCode -ne 0) {
+            Get-Content $log -Tail 50 -ErrorAction SilentlyContinue
+            throw "silent install failed (exit $($proc.ExitCode))"
+          }
+          foreach ($rel in "bin\lsm.exe", "bin\lsmd.exe", "bin\LsmManager.exe",
+                           "bin\lsmlaunch.exe", "ui\index.html", "ui\setup.html",
+                           "scripts\build-wsm-runtime.ps1",
+                           "scripts\wsm-first-run-setup.ps1",
+                           "share\lsm\agent-iso.sh",
+                           "share\lsm\guest-agent\lsm-guest-agent",
+                           "share\lsm\guest-agent\lsm-guest-agent-legacy",
+                           "assets\brand\lsm.ico", "payload-manifest.txt",
+                           "unins000.exe") {
+            if (-not (Test-Path (Join-Path $app $rel))) { throw "installed payload missing $rel" }
+            Write-Host "OK $rel"
+          }
+          $desktop = [Environment]::GetFolderPath("CommonDesktopDirectory")
+          $programs = [Environment]::GetFolderPath("CommonPrograms")
+          foreach ($lnk in (Join-Path $desktop "WSM.lnk"),
+                           (Join-Path $programs "WSM\WSM.lnk")) {
+            if (-not (Test-Path $lnk)) { throw "shortcut missing: $lnk" }
+            Write-Host "OK shortcut $lnk"
+          }
+          $machinePath = [Environment]::GetEnvironmentVariable("Path", "Machine")
+          if ($machinePath -notlike "*$app\bin*") { throw "system PATH missing $app\bin" }
+          Write-Host "OK system PATH entry"
+          $version = & (Join-Path $app "bin\lsm.exe") --version
+          if ($LASTEXITCODE -ne 0 -or -not $version) { throw "installed lsm.exe --version failed" }
+          Write-Host "installed lsm --version: $version"
+          # First-run setup in check-only mode: reports WebView2 / VC++ /
+          # WSL2 / WHPX / QEMU runtime state, changes nothing.
+          $report = & powershell.exe -ExecutionPolicy Bypass `
+            -File (Join-Path $app "scripts\wsm-first-run-setup.ps1") `
+            -InstallDir $app -CheckOnly 2>&1 | Out-String
+          Write-Host $report
+          if ($LASTEXITCODE -ne 0) { throw "setup -CheckOnly failed (exit $LASTEXITCODE)" }
+          foreach ($needle in "webview2", "vc-redist", "wsl2", "whpx", "qemu-runtime") {
+            if ($report -notmatch $needle) { throw "setup report missing $needle" }
+          }
+          # Silent uninstall; the Inno uninstaller relaunches itself
+          # from %TEMP%, so poll for the payload to disappear.
+          $unins = Join-Path $app "unins000.exe"
+          Start-Process $unins -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART") | Out-Null
+          $deadline = (Get-Date).AddSeconds(120)
+          while ((Test-Path (Join-Path $app "bin\lsm.exe")) -and (Get-Date) -lt $deadline) {
+            Start-Sleep -Seconds 2
+          }
+          if (Test-Path (Join-Path $app "bin\lsm.exe")) { throw "silent uninstall left bin\lsm.exe behind" }
+          if (Test-Path (Join-Path $desktop "WSM.lnk")) { throw "uninstall left the desktop shortcut" }
+          $machinePath = [Environment]::GetEnvironmentVariable("Path", "Machine")
+          if ($machinePath -like "*$app\bin*") { throw "uninstall left the system PATH entry" }
+          Write-Host "silent uninstall OK"
+      - name: Upload WSM installer
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: wsm-windows-installer
+          path: build/windows-installer/out/WSM-Setup-*-x64.exe
+          if-no-files-found: error
+      # Build/test/installer only: this job does not boot macOS,
+      # exercise WHPX, build the QEMU runtime, enable WSL2, or
+      # validate the Manager GUI. Real-hardware Windows verification
+      # of the full first-run setup is still pending; see
+      # docs/WINDOWS.md.

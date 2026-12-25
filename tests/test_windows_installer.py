@@ -1,0 +1,98 @@
+"""Static contract tests for the WSM Windows installer.
+
+These run anywhere (Linux CI included) and pin the pieces the Windows
+CI job then exercises for real: silent install/uninstall, payload
+layout, and the first-run setup check-only report. They do not prove
+the installer works on Windows; the windows-latest CI job does that.
+"""
+
+import pathlib
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+
+def read(rel):
+    return (ROOT / rel).read_text(encoding="utf-8-sig")
+
+
+class WindowsInstallerContract(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.iss = read("packaging/windows/wsm.iss")
+        cls.setup = read("scripts/wsm-first-run-setup.ps1")
+        cls.build = read("scripts/build-wsm-installer.ps1")
+        cls.docs = read("docs/WINDOWS.md")
+        cls.ci = read(".github/workflows/ci.yml")
+
+    def test_installer_identity_and_silent_support(self):
+        self.assertIn("AppName={#AppName}", self.iss)
+        self.assertIn('OutputBaseFilename=WSM-Setup-{#AppVersion}-x64', self.iss)
+        self.assertIn("PrivilegesRequired=admin", self.iss)
+        self.assertIn("DefaultDirName={autopf}\\WSM", self.iss)
+        # Documented silent install/uninstall switches.
+        self.assertIn("/VERYSILENT", self.iss)
+        self.assertIn("unins000.exe /VERYSILENT", self.iss)
+        self.assertIn("/WSMROOT=", self.iss)
+
+    def test_tasks_cover_environment_setup(self):
+        for task in ("setupdeps", "setupwsl", "setupruntime",
+                     "addtopath", "desktopicon"):
+            self.assertIn('Name: "%s"' % task, self.iss)
+        # Task selection reaches the setup script as skip switches.
+        for switch in ("-SkipDependencies", "-SkipWsl", "-SkipRuntime"):
+            self.assertIn(switch, self.iss)
+            self.assertIn(switch, self.setup)
+
+    def test_shortcuts_use_wsm_name_and_standard_icon(self):
+        self.assertIn('Name: "{group}\\WSM"', self.iss)
+        self.assertIn('Name: "{autodesktop}\\WSM"', self.iss)
+        self.assertIn("assets\\brand\\lsm.ico", self.iss)
+        self.assertIn("LsmManager.exe", self.iss)
+
+    def test_payload_keeps_windowmode_guest_assets(self):
+        # WindowMode (rootless) is the LSM implementation standard; the
+        # installer must not drop the guest agent / UI / scripts.
+        for needle in ("ui\\index.html", "agent-iso.sh",
+                       "lsm-guest-agent", "lsm-guest-agent-legacy",
+                       "wsm-first-run-setup.ps1",
+                       "build-wsm-runtime.ps1", "payload-manifest"):
+            self.assertIn(needle, self.build)
+        for exe in ("lsm.exe", "lsmd.exe", "LsmManager.exe", "lsmlaunch.exe"):
+            self.assertIn(exe, self.build)
+
+    def test_setup_covers_environment_construction(self):
+        for needle in ("WebView2", "vc_redist.x64.exe", "OpenSSH.Client",
+                       "HypervisorPlatform", "wsl.exe --install",
+                       "build-wsm-runtime.ps1", "reims-graphics-pci",
+                       "steelbrain/reims-vgpu", "RunOnce",
+                       "setup-status.json", "-CheckOnly", "root.txt"):
+            self.assertIn(needle, self.setup)
+        # Existing user state is never silently overwritten.
+        self.assertIn("-ForceRoot", self.setup)
+        self.assertIn("kept as-is", self.setup)
+
+    def test_setup_scripts_are_powershell51_safe(self):
+        # Windows PowerShell 5.1 misreads BOM-less UTF-8; keep ASCII.
+        for rel in ("scripts/wsm-first-run-setup.ps1",
+                    "scripts/build-wsm-installer.ps1"):
+            data = (ROOT / rel).read_bytes()
+            self.assertTrue(all(b < 128 for b in data), rel)
+
+    def test_ci_builds_and_silently_verifies_installer(self):
+        self.assertIn("build-wsm-installer.ps1", self.ci)
+        self.assertIn("/VERYSILENT", self.ci)
+        self.assertIn("wsm-first-run-setup.ps1", self.ci)
+        self.assertIn("-CheckOnly", self.ci)
+        self.assertIn("unins000.exe", self.ci)
+        self.assertIn("wsm-windows-installer", self.ci)
+
+    def test_docs_state_windowmode_standard_and_limits(self):
+        self.assertIn("WindowMode", self.docs)
+        self.assertIn("LSM implementation standard", self.docs)
+        self.assertIn("WSM-Setup-", self.docs)
+        self.assertIn("not yet verified", self.docs)
+
+
+if __name__ == "__main__":
+    unittest.main()
