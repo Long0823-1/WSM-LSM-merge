@@ -225,6 +225,38 @@ class WindowsInstallerContract(unittest.TestCase):
         self.assertIn("44. \u2705 Windows legacy", self.parity)
         self.assertIn("parity item 44", self.docs)
 
+    def test_windows_repair_ssh_target_follows_served_vm(self):
+        # Parity item 45: POST /api/setup/repair defaulted its SSH
+        # port to hardcoded 2222 although the served VM's vm.toml
+        # ssh_port is the Windows source of truth (the forward
+        # moves when 2222 is taken); the unused legacy
+        # /api/provision/deploy-agent interpolated the raw body
+        # into a PowerShell command line, defaulted user "user" at
+        # fixed 2222, and pointed at a source-checkout-only payload
+        # path; `lsm vm import` wrote the raw atoi of
+        # WSM_SSH_PORT/LSM_SSH_PORT into the imported vm.toml.
+        # Repair now resolves the named VM's vm.toml port (shared
+        # setup_repair_contract.hpp), deploy-agent is retired 410
+        # towards `lsm guest-agent install`, and import uses the
+        # validated resolve_ssh_port like Linux.
+        self.assertIn("parse_setup_repair_body", self.daemon)
+        self.assertIn("resolve_setup_repair_port", self.daemon)
+        self.assertIn("kDeployAgentRetiredError", self.daemon)
+        self.assertNotIn("provision-guest.ps1", self.daemon)
+        self.assertNotIn('-GuestUser', self.daemon)
+        header = read(
+            "src/lsm-runtime/include/lsm/setup_repair_contract.hpp")
+        self.assertIn("parse_ssh_port_toml", header)
+        self.assertIn("Use 'lsm guest-agent install'.", header)
+        ssh_port = read("src/lsm-runtime/include/lsm/ssh_port.hpp")
+        self.assertIn("parse_ssh_port_toml(all)", ssh_port)
+        self.assertIn("o.ssh_port = lsm::core::resolve_ssh_port();",
+                      self.cli)
+        self.assertNotIn("resolve_ssh_port is Linux-only", self.cli)
+        self.assertIn("45. \u2705 Windows repair/deploy SSH target",
+                      self.parity)
+        self.assertIn("parity item 45", self.docs)
+
 if __name__ == "__main__":
     unittest.main()
 

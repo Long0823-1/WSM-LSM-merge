@@ -20,6 +20,7 @@
 #include "lsm/window_streamer.hpp"
 #include "lsm/app_installer.hpp"
 #include "lsm/diagnostic_output.hpp"
+#include "lsm/setup_repair_contract.hpp"
 #include "lsm/reims_registry.hpp"
 #include "lsm/usb_passthrough.hpp"
 #include "lsm/usb_selection.hpp"
@@ -4819,19 +4820,22 @@ int main() {
         } else if (method == "POST" && path == "/api/setup/repair") {
             // Re-runs macOS's first-boot setup for LSM (account, key, auto-login, sudo) on an
             // installed runtime. Body: "<vm> <ssh port>" (default: the
-            // served VM, port 2222; parity item 43 -- it used to name a
-            // wsm-default VM no install creates); another
+            // served VM and its vm.toml ssh_port; parity item 43 fixed
+            // the VM, item 45 the port -- it used to hardcode 2222
+            // even after the forward moved to a free port); another
             // VM is for testing the step on a copy. Progress: GET /api/setup/progress.
-            std::string body = extract_http_body(req), vm_name = current_vm;
-            int port = 2222;
-            {
-                std::istringstream in(body);
-                std::string v; int p = 0;
-                if (in >> v) vm_name = v;
-                if (in >> p && p > 0 && p < 65536) port = p;
-            }
-            bool safe = !vm_name.empty() && vm_name.size() < 40;
-            for (char c : vm_name) if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_')) safe = false;
+            const auto repair_req = lsm::runtime::parse_setup_repair_body(
+                extract_http_body(req), current_vm);
+            const std::string& vm_name = repair_req.vm;
+            const int port = lsm::runtime::resolve_setup_repair_port(
+                repair_req,
+                repair_req.valid
+                    ? read_file_text(lsm::runtime::diagnostic_vm_paths(
+                                         std::filesystem::path(lsm_root),
+                                         vm_name)
+                                         .vm_toml.string())
+                    : std::string());
+            const bool safe = repair_req.valid;
             std::string err = safe ? "" : "Bad runtime name.";
             if (safe && provisioner.repair_first_boot(vm_name, port, err)) resp = http_response(200, "OK", "{\"ok\":true}");
             else resp = http_response(400, "Bad Request", "{\"ok\":false,\"error\":\"" + json_escape_str(err) + "\"}");
@@ -5371,11 +5375,17 @@ int main() {
             provision.cancel();
             resp = http_response(200, "OK", "{\"ok\":true}");
         } else if (method == "POST" && path == "/api/provision/deploy-agent") {
-            std::string user = extract_http_body(req);
-            if (user.empty()) user = "user";
-            std::string cmd = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"" + lsm::core::resolve_lsm_root() + "\\scripts\\provision-guest.ps1\" -DeployAgent -GuestUser \"" + user + "\"";
-            bool ok = provision.start_command(cmd, "Deploying LSM Guest Agent over SSH...");
-            resp = http_response(200, "OK", std::string("{\"ok\":") + (ok ? "true" : "false") + "}");
+            // Retired (parity item 45): unused legacy route with no
+            // Linux counterpart and no Manager caller. It built a
+            // PowerShell command line from the raw request body,
+            // defaulted the guest user to "user" at fixed port
+            // 2222, and its payload path existed only in a source
+            // checkout. Guest-agent deployment is the item 30
+            // `lsm guest-agent install` route (SSH or agent ISO).
+            resp = http_response(
+                410, "Gone",
+                std::string("{\"ok\":false,\"error\":\"") +
+                    lsm::runtime::kDeployAgentRetiredError + "\"}");
         } else if (method == "POST" && path == "/api/fs/open") {
             // Finder at the Windows drives inside macOS (~/Windows/C, ~/Windows/D ...).
             std::string start_err;

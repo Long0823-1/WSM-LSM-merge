@@ -369,13 +369,11 @@ static int run_vm_cli(int argc, char** argv) {
         o.dest_name = cli_opt(argc, argv, "--name");
         if (o.dest_name.empty()) o.dest_name = chosen->name;
         o.display_mode = cli_opt(argc, argv, "--display-mode");
-        // paths.hpp resolve_ssh_port is Linux-only; same env/default here.
-        o.ssh_port = 2222;
-        for (const char* env : {"WSM_SSH_PORT", "LSM_SSH_PORT"})
-            if (const char* v = std::getenv(env); v && *v) {
-                o.ssh_port = std::atoi(v);
-                break;
-            }
+        // Same validated resolver as Linux (parity item 45): an
+        // invalid WSM_SSH_PORT/LSM_SSH_PORT falls back to 2222
+        // instead of writing the raw atoi result (0, 22, 99999...)
+        // into the imported VM's vm.toml.
+        o.ssh_port = lsm::core::resolve_ssh_port();
         o.progress = [](const std::string& line) {
             std::cout << line << "\n";
         };

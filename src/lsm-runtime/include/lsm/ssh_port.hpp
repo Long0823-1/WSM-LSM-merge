@@ -8,6 +8,8 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 
+#include "lsm/setup_repair_contract.hpp"
+
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
@@ -21,25 +23,14 @@ inline std::string runtime_vm_toml_path(const std::string& root, const std::stri
     return root + "\\runtime\\reims-ctl\\vms\\" + vm + "\\vm.toml";
 }
 
-// Reads `ssh_port = N` from vm.toml; 2222 when the file or key is missing.
+// Reads `ssh_port = N` from vm.toml; 2222 when the file or key is
+// missing. Parsing is the shared parse_ssh_port_toml (parity item
+// 45) so the repair endpoint and this reader cannot drift apart.
 inline int runtime_ssh_port(const std::string& root, const std::string& vm = "wsm-default") {
     std::ifstream in(runtime_vm_toml_path(root, vm), std::ios::binary);
     if (!in) return kDefaultSshPort;
     std::string all((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    size_t at = 0;
-    while ((at = all.find("ssh_port", at)) != std::string::npos) {
-        const bool line_start = at == 0 || all[at - 1] == '\n' || all[at - 1] == ' ' || all[at - 1] == '\t';
-        size_t p = at + 8;
-        at = p;
-        if (!line_start) continue;
-        while (p < all.size() && (all[p] == ' ' || all[p] == '\t')) ++p;
-        if (p >= all.size() || all[p] != '=') continue;
-        ++p;
-        while (p < all.size() && (all[p] == ' ' || all[p] == '\t')) ++p;
-        const int v = std::atoi(all.c_str() + p);
-        if (v > 0 && v < 65536) return v;
-    }
-    return kDefaultSshPort;
+    return parse_ssh_port_toml(all);
 }
 
 // True when nothing listens on 127.0.0.1:<port> (and nothing holds it exclusively).
