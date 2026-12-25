@@ -15,6 +15,7 @@ add_library(lsm-appman STATIC
     src/smbios.cpp
     src/disk_import.cpp
     src/vm_import.cpp
+    src/shared_folders_linux.cpp
 )
 target_include_directories(lsm-appman PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/include"

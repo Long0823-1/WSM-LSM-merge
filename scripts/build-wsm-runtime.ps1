@@ -1,0 +1,106 @@
+# Builds the WSM (Windows Subsystem for macOS) runtime on Windows:
+# the reims-vgpu GPU library, the custom QEMU carrying the
+# reims-graphics-pci device, and reims-ctl, from the upstream
+# checkout named by -ReimsCheckout (see THIRD_PARTY_NOTICES.md).
+# Stock QEMU is not a substitute: it has no reims-graphics-pci
+# device, so WSM on Windows always uses this custom build.
+#
+#   powershell -ExecutionPolicy Bypass -File scripts\build-wsm-runtime.ps1 `
+#       -ReimsCheckout C:\work\reims-vgpu [-WsmRoot DIR] [-Msys2Dir DIR] [-DryRun]
+#
+# Layout produced under the WSM root (the "runtime\reims-ctl" part is
+# the compatibility layout shared with existing installs; the default
+# root %LOCALAPPDATA%\LSM is likewise kept for compatibility --
+# -WsmRoot, %WSM_ROOT%, or compat %LSM_ROOT% selects another):
+#   cache\cargo\bin\reims-ctl.exe
+#   runtime\reims-ctl\qemu\current\bin\qemu-system-x86_64.exe
+#   runtime\reims-ctl\prebuilt\...
+#
+# The build runs in MSYS2's CLANG64 shell. MSYS2 is installed with
+# winget where missing. Capacity: MSYS2 + packages, Rust, the QEMU
+# build tree and the installed runtime peak at roughly 20 GB, so the
+# script refuses to start with less than 30 GB free (reserve incl.).
+param(
+    [string]$WsmRoot = "",
+    [string]$Msys2Dir = "C:\msys64",
+    [string]$ReimsCheckout = "",
+    [switch]$DryRun
+)
+$ErrorActionPreference = "Stop"
+
+function Say($m) { Write-Output "==> $m" }
+
+if ($WsmRoot -eq "") {
+    if ($env:WSM_ROOT) { $WsmRoot = $env:WSM_ROOT }
+    elseif ($env:LSM_ROOT) { $WsmRoot = $env:LSM_ROOT }  # compatibility alias
+    else { $WsmRoot = Join-Path $env:LOCALAPPDATA "LSM" }  # compatibility default
+}
+if ($ReimsCheckout -eq "") {
+    $ReimsCheckout = Join-Path $WsmRoot "upstream\reims-vgpu"
+}
+$bash = Join-Path $Msys2Dir "usr\bin\bash.exe"
+$qemuExe = Join-Path $WsmRoot "runtime\reims-ctl\qemu\current\bin\qemu-system-x86_64.exe"
+$ctlExe = Join-Path $WsmRoot "cache\cargo\bin\reims-ctl.exe"
+
+# Capacity pre-check before moving any bytes.
+$drive = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($WsmRoot))
+$free = (Get-PSDrive -Name $drive.TrimEnd(':\')).Free
+Say "WSM root: $WsmRoot (drive $drive free $([math]::Round($free/1GB,1)) GB; build peak ~20 GB + reserve)"
+if ($free -lt 30GB) { throw "less than 30 GB free on $drive; refusing to build the WSM runtime" }
+Say "reims-vgpu checkout: $ReimsCheckout"
+Say "MSYS2: $Msys2Dir"
+
+if ($DryRun) {
+    if (-not (Test-Path $bash)) { Say "would install MSYS2: winget install --id MSYS2.MSYS2 -e" }
+    if (-not (Test-Path (Join-Path $ReimsCheckout "scripts\install-ctl.sh"))) {
+        Say "would need the upstream reims-vgpu checkout at $ReimsCheckout (not present)"
+    }
+    Say "would run scripts/install-ctl.sh --yes in MSYS2 CLANG64 with XDG_DATA_HOME=$WsmRoot\runtime, XDG_CACHE_HOME=$WsmRoot\cache, CARGO_INSTALL_ROOT=$WsmRoot\cache\cargo"
+    Say "would then verify $qemuExe (whpx + reims-graphics-pci) and $ctlExe"
+    return
+}
+
+if (-not (Test-Path (Join-Path $ReimsCheckout "scripts\install-ctl.sh"))) {
+    throw "no reims-vgpu checkout at $ReimsCheckout (scripts\install-ctl.sh missing): clone the upstream named in THIRD_PARTY_NOTICES.md there, or pass -ReimsCheckout"
+}
+if (-not (Test-Path $bash)) {
+    if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
+        throw "MSYS2 is missing ($bash) and winget is too: install MSYS2 yourself, then run this again"
+    }
+    Say "installing MSYS2 with winget (MSYS2.MSYS2)"
+    winget install --id MSYS2.MSYS2 -e `
+        --accept-source-agreements --accept-package-agreements --silent
+    if ($LASTEXITCODE -ne 0) { throw "winget could not install MSYS2 (exit $LASTEXITCODE)" }
+    if (-not (Test-Path $bash)) { throw "MSYS2 installed but $bash is missing; pass its folder with -Msys2Dir" }
+}
+
+New-Item -ItemType Directory -Force -Path `
+    (Join-Path $WsmRoot "runtime"), (Join-Path $WsmRoot "cache\tmp") | Out-Null
+
+$env:MSYSTEM = "CLANG64"
+$env:CHERE_INVOKING = "1"
+$env:WSM_ROOT_WIN = $WsmRoot
+$env:REIMS_CHECKOUT_WIN = $ReimsCheckout
+# Paths cross into MSYS2 through cygpath; no drive letter is assumed.
+$inner = 'export XDG_DATA_HOME="$(cygpath -u "$WSM_ROOT_WIN")/runtime" ' +
+         'XDG_CACHE_HOME="$(cygpath -u "$WSM_ROOT_WIN")/cache" ' +
+         'CARGO_INSTALL_ROOT="$(cygpath -u "$WSM_ROOT_WIN")/cache/cargo" ' +
+         'TMPDIR="$(cygpath -u "$WSM_ROOT_WIN")/cache/tmp" && ' +
+         'cd "$(cygpath -u "$REIMS_CHECKOUT_WIN")" && scripts/install-ctl.sh --yes'
+Say "building the WSM runtime (reims-vgpu + custom QEMU + reims-ctl) in MSYS2 CLANG64"
+& $bash -lc $inner
+if ($LASTEXITCODE -ne 0) { throw "WSM runtime build failed (exit $LASTEXITCODE)" }
+
+# Verify placement: a stock QEMU in this path is a failure, not a pass.
+if (-not (Test-Path $qemuExe)) { throw "build finished but $qemuExe is missing" }
+if (-not (Test-Path $ctlExe)) { throw "build finished but $ctlExe is missing" }
+Say (& $qemuExe --version | Select-Object -First 1)
+$accel = (& $qemuExe -accel help) -join "`n"
+if ($accel -notmatch "(?m)^whpx$") { throw "placed QEMU has no whpx accelerator" }
+Say "accelerator whpx: present"
+$devices = (& cmd /c "`"$qemuExe`" -device help") -join "`n"
+if ($devices -notmatch "reims-graphics-pci") {
+    throw "placed QEMU has no reims-graphics-pci device (stock QEMU?): WSM on Windows requires the custom reims-vgpu QEMU"
+}
+Say "device reims-graphics-pci: present"
+Say "done: $qemuExe"

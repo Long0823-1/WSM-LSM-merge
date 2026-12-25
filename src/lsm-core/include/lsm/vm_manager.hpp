@@ -55,19 +55,53 @@ inline std::string resolve_reims_rom_path(const std::string& root) {
 
 struct VmConfig {
 #ifdef _WIN32
-    std::string name = "wsm-default";
+    // Compatibility default "lsm-default"; WSM_VM_NAME selects another
+    // VM folder (e.g. a copied "Tahoe"). See paths.hpp.
+    std::string name = lsm::core::resolve_vm_name();
 #else
     std::string name = lsm::core::resolve_vm_name();
 #endif
 #ifdef _WIN32
-    std::string qemu_binary = lsm::core::resolve_lsm_root() + "\\runtime\\reims-ctl\\qemu\\current\\bin\\qemu-system-x86_64.exe";
-    std::string ovmf_code_path = lsm::core::resolve_lsm_root() + "\\runtime\\reims-ctl\\vms\\lsm-default\\OVMF_CODE.fd";
-    std::string ovmf_vars_path = lsm::core::resolve_lsm_root() + "\\runtime\\reims-ctl\\vms\\lsm-default\\OVMF_VARS.fd";
-    std::string opencore_disk = lsm::core::resolve_lsm_root() + "\\runtime\\reims-ctl\\vms\\lsm-default\\opencore.qcow2";
-    std::string system_disk = lsm::core::resolve_lsm_root() + "\\runtime\\reims-ctl\\vms\\lsm-default\\disk.qcow2";
-    std::string reims_rom_path = resolve_reims_rom_path(resolve_lsm_root());
-    std::string shared_dir = lsm::core::resolve_lsm_root() + "\\fs";
-    std::string log_dir = lsm::core::resolve_lsm_root() + "\\logs";
+    // runtime\reims-ctl\... is the compatibility layout shared with
+    // existing installs; scripts/install-qemu-windows.ps1 places QEMU
+    // there. WSM_* overrides win, LSM_* are compatibility aliases.
+    std::string qemu_binary = [] {
+        const std::string v = lsm::core::wsm_env("WSM_QEMU_BINARY", "LSM_QEMU_BINARY");
+        return v.empty() ? lsm::core::resolve_wsm_root() +
+                               "\\runtime\\reims-ctl\\qemu\\current\\bin\\qemu-system-x86_64.exe"
+                         : v;
+    }();
+    std::string ovmf_code_path = [] {
+        const std::string v = lsm::core::wsm_env("WSM_OVMF_CODE", "LSM_OVMF_CODE");
+        return v.empty() ? lsm::core::resolve_wsm_root() +
+                               "\\runtime\\reims-ctl\\vms\\" +
+                               lsm::core::resolve_vm_name() + "\\OVMF_CODE.fd"
+                         : v;
+    }();
+    std::string ovmf_vars_path = [] {
+        const std::string v = lsm::core::wsm_env("WSM_OVMF_VARS", "LSM_OVMF_VARS");
+        return v.empty() ? lsm::core::resolve_wsm_root() +
+                               "\\runtime\\reims-ctl\\vms\\" +
+                               lsm::core::resolve_vm_name() + "\\OVMF_VARS.fd"
+                         : v;
+    }();
+    std::string opencore_disk = [] {
+        const std::string v = lsm::core::wsm_env("WSM_OPENCORE_DISK", "LSM_OPENCORE_DISK");
+        return v.empty() ? lsm::core::resolve_wsm_root() +
+                               "\\runtime\\reims-ctl\\vms\\" +
+                               lsm::core::resolve_vm_name() + "\\opencore.qcow2"
+                         : v;
+    }();
+    std::string system_disk = [] {
+        const std::string v = lsm::core::wsm_env("WSM_SYSTEM_DISK", "LSM_SYSTEM_DISK");
+        return v.empty() ? lsm::core::resolve_wsm_root() +
+                               "\\runtime\\reims-ctl\\vms\\" +
+                               lsm::core::resolve_vm_name() + "\\disk.qcow2"
+                         : v;
+    }();
+    std::string reims_rom_path = resolve_reims_rom_path(resolve_wsm_root());
+    std::string shared_dir = lsm::core::resolve_wsm_root() + "\\fs";
+    std::string log_dir = lsm::core::resolve_wsm_root() + "\\logs";
 #else
     std::string qemu_binary = lsm::core::resolve_lsm_root() + "/runtime/reims-ctl/qemu/current/bin/qemu-system-x86_64";
     std::string ovmf_code_path = lsm::core::resolve_vm_dir(lsm::core::resolve_lsm_root()) + "/OVMF_CODE.fd";
@@ -94,6 +128,8 @@ struct VmConfig {
     // guest-resolution choice turns it off (LSM_AUTO_RESOLUTION=0).
     bool display_auto_resolution = true;
     bool headless = true;
+    // Windows GPU is reims-vgpu, always: stock QEMU (plain VGA) is
+    // not a substitute and has no reims-graphics-pci device.
     bool enable_reims_vgpu = true;
     // Legacy guests (vm.toml os profile, docs/LEGACY_MACOS.md):
     // pre-Big Sur has no virtio-net driver (e1000-82545em instead)

@@ -6,7 +6,9 @@
 #include <fstream>
 #include <set>
 #include <sstream>
+#ifndef _WIN32
 #include <sys/stat.h>
+#endif
 
 namespace lsm::runtime {
 namespace fs = std::filesystem;
@@ -53,7 +55,7 @@ std::string shared_folders_config_path(const std::string& root,
 std::string shared_folders_serialize(
     const std::vector<SharedFolder>& folders) {
   std::ostringstream out;
-  out << "# LSM shared folders for this VM. Managed by VM Settings.\n";
+  out << "# WSM shared folders for this VM. Managed by VM Settings.\n";
   for (const auto& f : folders) {
     out << "folder id=" << shared_folder_encode(f.id)
         << " name=" << shared_folder_encode(f.name)
@@ -127,7 +129,9 @@ bool save_shared_folders(const std::string& root, const std::string& vm_name,
       return false;
     }
   }
+#ifndef _WIN32
   ::chmod(tmp.c_str(), 0600);
+#endif
   fs::rename(tmp, file, ec);
   if (ec) {
     fs::remove(tmp, ec);
@@ -140,28 +144,28 @@ bool save_shared_folders(const std::string& root, const std::string& vm_name,
 bool validate_shared_folder_path(const std::string& root,
                                  const std::string& path,
                                  std::string& canonical, std::string& error) {
-  if (path.empty() || path.front() != '/') {
-    error = "Choose an absolute Linux folder path.";
+  if (path.empty() || !fs::path(path).is_absolute()) {
+    error = "Choose an absolute folder path.";
     return false;
   }
   std::error_code ec;
   fs::path canon = fs::canonical(path, ec);
   if (ec || !fs::is_directory(canon, ec)) {
-    error = "That folder does not exist on Linux: " + path;
+    error = "That folder does not exist on this host: " + path;
     return false;
   }
-  if (canon == fs::path("/")) {
-    error = "The whole Linux filesystem cannot be shared. Choose a folder.";
+  if (canon == canon.root_path()) {
+    error = "A whole filesystem root cannot be shared. Choose a folder.";
     return false;
   }
-  // Never share LSM's VM storage back into a guest: macOS could
+  // Never share WSM's VM storage back into a guest: macOS could
   // modify a running VM's disk/OpenCore files through the share.
   fs::path vms = fs::weakly_canonical(
       fs::path(root) / "runtime" / "reims-ctl" / "vms", ec);
-  std::string c = canon.string(), v = vms.string();
+  std::string c = canon.generic_string(), v = vms.generic_string();
   if (c == v || c.rfind(v + "/", 0) == 0 ||
       v.rfind(c + "/", 0) == 0) {
-    error = "LSM's VM storage folder cannot be shared into macOS.";
+    error = "WSM's VM storage folder cannot be shared into macOS.";
     return false;
   }
   canonical = c;

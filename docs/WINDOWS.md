@@ -12,11 +12,18 @@ Linux machine.
 - The Windows native targets build in CI on `windows-latest`
   (MSVC x64): `lsm.exe`, `lsmd.exe`, `LsmManager.exe` (WebView2),
   `lsmlaunch.exe`, plus the Windows unit tests via `ctest`.
-- **Not yet verified on real Windows hardware.** No Windows machine
-  was reachable when this port was revived, so WHPX boot, the
-  WebView2 Manager GUI, rootless window streaming, and end-to-end
-  macOS install on Windows are all **unverified**. CI success means
-  "compiles and unit tests pass", nothing more.
+- **Partially verified on real Windows hardware** (2026-12-25,
+  dynabook G83/FP, Windows 11, i5-10210U, 16 GB): the native
+  targets build, `lsm doctor` reports WHPX `dll_present=true` and
+  `partition_create_verified=true`, `lsm vm-cmd` generates the
+  QEMU/WHPX + reims-vgpu command, and the WSL2 agent-iso path
+  (`wslpath` conversion plus `WSLENV` forwarding of the root/VM
+  name) ran `agent-iso.sh status` successfully inside WSL2 Ubuntu.
+  **macOS boot on Windows is still unverified**: the custom
+  reims-vgpu QEMU (below) was not yet placed on that machine, and
+  the WebView2 Manager GUI, rootless window streaming, end-to-end
+  macOS install, and ISO `build`/`mount` are likewise unverified.
+  CI success means "compiles and unit tests pass", nothing more.
 - No Windows installer, winget package, or release exists yet, and
   none is produced by CI.
 
@@ -35,6 +42,57 @@ cmake --build build\windows --config Release --parallel
 ctest --test-dir build\windows -C Release --output-on-failure
 # binaries: build\windows\bin\Release\{lsm,lsmd,LsmManager,lsmlaunch}.exe
 ```
+
+## QEMU / reims-vgpu placement
+
+WSM on Windows uses the **custom reims-vgpu QEMU** -- the build
+carrying the `reims-graphics-pci` device -- with WHPX acceleration.
+Stock QEMU is not a substitute: it has no `reims-graphics-pci`
+device (verified 2026-12-25 with stock QEMU 11.2.0 on the G83:
+`whpx` present, `reims-graphics-pci` absent), so it cannot drive
+the WSM GPU path at all.
+
+Build and place the runtime (reims-vgpu library, custom QEMU,
+`reims-ctl`) from the upstream checkout named in
+`THIRD_PARTY_NOTICES.md`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build-wsm-runtime.ps1 `
+    -ReimsCheckout C:\work\reims-vgpu -WsmRoot C:\work\WSM-root
+# -DryRun prints the plan and capacity check without changing anything.
+```
+
+This runs the upstream build in MSYS2's CLANG64 shell (MSYS2 is
+installed with winget where missing) and verifies the result:
+`qemu-system-x86_64.exe` must list both the `whpx` accelerator and
+the `reims-graphics-pci` device, or the script fails. Layout under
+the WSM root:
+
+```text
+cache\cargo\bin\reims-ctl.exe
+runtime\reims-ctl\qemu\current\bin\qemu-system-x86_64.exe
+runtime\reims-ctl\prebuilt\...
+runtime\reims-ctl\vms\<vm>\{disk.qcow2,opencore.qcow2,OVMF_CODE.fd,OVMF_VARS.fd}
+```
+
+Naming / compatibility: new names are WSM (`%WSM_ROOT%`,
+`%WSM_VM_NAME%`, `%WSM_QEMU_BINARY%`, `%WSM_SYSTEM_DISK%`,
+`%WSM_OPENCORE_DISK%`, `%WSM_OVMF_CODE%`, `%WSM_OVMF_VARS%`).
+Kept for compatibility with existing installs, and only for that:
+the `%LSM_*%` aliases of those variables, the default root
+`%LOCALAPPDATA%\LSM`, the `runtime\reims-ctl` layout, the default
+VM folder name `lsm-default`, and the `lsm.exe`/`lsmd.exe` binary
+names. `%WSM_VM_NAME%` selects another VM folder (for example a
+copied `Tahoe`); copy a VM, never boot the original in place.
+
+Capacity (measured 2026-12-25): G83 free space was ~149 GB. The
+runtime build peaks at roughly 20 GB (script requires 30 GB free).
+A macOS disk copy must fit on top of that: the Arch Tahoe VM's
+`disk.qcow2` is 262 GiB of allocated data (282 GiB virtual), which
+does **not** fit the G83 -- boot verification there needs a smaller
+disk, a fresh install, or a read-only backing store with a local
+overlay, not a plain copy. The GoldenGate disk (42.3 GiB) would fit,
+but Tahoe is verified first.
 
 ## Windows-complete / WSL2 policy
 
@@ -69,7 +127,7 @@ rows are 🔬 until a Windows machine test happens).
 | Golden Gate / ARM64 guest support | ✅ (hao-embed etc.) | ❌ Linux-only so far; guest-side pieces are OS-agnostic but host plumbing is not ported |
 | SMBIOS editing | ✅ | ✅ `smbios.cpp` compiled on Windows: generate/validate plus `config.plist` read/apply (with backup). ESP-in-qcow2 access additionally needs `qemu-img` and `mcopy` (mtools) on `PATH`, 🔬 |
 | Disk-image / VM import-export | ✅ | ⚠️ `disk_import.cpp` compiled on Windows: inspect/import/resize, conversion via `qemu-img` on `PATH`. Gzip-compressed images need `gzip.exe` on `PATH` — Windows does not ship gzip (and `tar.exe` only unpacks tar archives, not a bare gzip stream), so without it (e.g. from Git for Windows/MSYS2) they fail with a clear "gzip is not installed" error. `vm_import.cpp` (VM folder import/export/delete) compiled on Windows with `lsm vm inspect|import|export|delete`: disk copied as-is (sparse-aware), runtime assets carried from the source root by copying (directory symlinks need privileges on Windows), running-VM detection via `qemu.pid`/disk lock instead of a `/proc` scan. The Linux daemon's VM import/export HTTP endpoints are not yet wired into the Windows daemon, 🔬 |
-| Shared folders | ✅ | ⚠️ WebDAV server present (`webdav_server.cpp`); Linux shared-folder sync not ported |
+| Shared folders | ✅ | ⚠️ WebDAV server present (`webdav_server.cpp`) and the per-VM shared-folder configuration layer is compiled on Windows with `lsm share list\|add\|remove` (same config format as Linux); the Windows daemon does not yet serve these folders or sync the guest mount, and the CLI says so on every change |
 | Guest-agent ISO | ✅ | ⚠️ `lsm agent-iso build\|mount\|unmount\|status` runs `packaging/linux/agent-iso.sh` inside WSL2 on the same machine (paths via `wslpath`, `LSM_ROOT`/`LSM_VM_NAME` (compatibility names the script reads) via `WSLENV`); clear error without WSL2 or the script. Mount still needs the Linux runtime assets (`reims-ctl`) the script drives, 🔬 |
 | App sync / icons | ✅ verified | ⚠️ `app_registry.cpp` present; Linux `guest_app_sync_linux.cpp` not ported |
 | Updater | ✅ | ⚠️ `updater.cpp` present, 🔬 |
