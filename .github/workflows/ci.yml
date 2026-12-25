@@ -334,6 +334,49 @@ jobs:
             throw "lsm agent-iso status (native) did not report fresh"
           }
           Remove-Item Env:WSM_ROOT -ErrorAction SilentlyContinue
+          # Parity item 50: agent-iso.ps1 resolves the VM like the
+          # daemon/CLI (persisted selected-vm when no -Vm/env) and
+          # honours the WSM_* spelling of its env overrides.
+          $isoPs1 = Join-Path $app "share\lsm\agent-iso.ps1"
+          New-Item -ItemType Directory -Force -Path (Join-Path $isoRoot "runtime\config"), (Join-Path $isoRoot "runtime\reims-ctl\vms\testvm") | Out-Null
+          Set-Content -Path (Join-Path $isoRoot "runtime\config\selected-vm") -Value "testvm"
+          Set-Content -Path (Join-Path $isoRoot "runtime\reims-ctl\vms\testvm\vm.toml") -Value ""
+          Remove-Item Env:WSM_VM_NAME, Env:LSM_VM_NAME -ErrorAction SilentlyContinue
+          $selStatus = & powershell.exe -ExecutionPolicy Bypass -File $isoPs1 status -Root $isoRoot | Out-String
+          Write-Host $selStatus
+          if ($LASTEXITCODE -ne 0 -or $selStatus -notmatch "vm: testvm") {
+            throw "agent-iso.ps1 status did not follow selected-vm"
+          }
+          $env:WSM_VM_NAME = "..\evil"
+          $badStatus = & powershell.exe -ExecutionPolicy Bypass -File $isoPs1 status -Root $isoRoot | Out-String
+          Remove-Item Env:WSM_VM_NAME -ErrorAction SilentlyContinue
+          if ($LASTEXITCODE -ne 0 -or $badStatus -notmatch "vm: lsm-default") {
+            throw "agent-iso.ps1 status did not reject an invalid WSM_VM_NAME"
+          }
+          $fakeCtl = Join-Path $env:RUNNER_TEMP "fake-reims-ctl.cmd"
+          Set-Content -Path $fakeCtl -Value "@echo installer = lsm-guest-agent.iso"
+          $env:WSM_RUNTIME_CTL = $fakeCtl
+          $ctlStatus = & powershell.exe -ExecutionPolicy Bypass -File $isoPs1 status -Root $isoRoot | Out-String
+          Remove-Item Env:WSM_RUNTIME_CTL -ErrorAction SilentlyContinue
+          Write-Host $ctlStatus
+          if ($LASTEXITCODE -ne 0 -or $ctlStatus -notmatch "mounted: mounted") {
+            throw "agent-iso.ps1 status did not honour WSM_RUNTIME_CTL"
+          }
+          # A lone copy of the script can only build via the share
+          # override; WSM_AGENT_SHARE must be honoured like the
+          # LSM_AGENT_SHARE alias.
+          $loneDir = Join-Path $env:RUNNER_TEMP "WSM-iso-lone"
+          New-Item -ItemType Directory -Force -Path $loneDir | Out-Null
+          Copy-Item $isoPs1 (Join-Path $loneDir "agent-iso.ps1")
+          $isoRoot2 = Join-Path $env:RUNNER_TEMP "WSM-iso-test2"
+          $env:WSM_AGENT_SHARE = Join-Path $app "share\lsm"
+          & powershell.exe -ExecutionPolicy Bypass -File (Join-Path $loneDir "agent-iso.ps1") build -Root $isoRoot2
+          $shareRc = $LASTEXITCODE
+          Remove-Item Env:WSM_AGENT_SHARE -ErrorAction SilentlyContinue
+          if ($shareRc -ne 0 -or -not (Test-Path (Join-Path $isoRoot2 "agent\lsm-guest-agent.iso"))) {
+            throw "agent-iso.ps1 build did not honour WSM_AGENT_SHARE"
+          }
+          Write-Host "agent-iso served-VM/env spelling OK"
           # Display-mode endpoint (WindowMode standard): run the
           # installed daemon against a temp root and toggle modes.
           $env:WSM_ROOT = Join-Path $env:RUNNER_TEMP "WSM-daemon-test"

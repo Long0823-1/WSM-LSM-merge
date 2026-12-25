@@ -38,21 +38,62 @@ param(
 )
 $ErrorActionPreference = "Stop"
 
+# Windows environment naming (parity items 49-50): WSM_* is primary
+# and LSM_* the compatibility alias, like every other Windows
+# setting. Empty counts as unset.
+function Env-First($wsmName, $lsmName) {
+    $v = [Environment]::GetEnvironmentVariable($wsmName)
+    if ($v) { return $v }
+    $v = [Environment]::GetEnvironmentVariable($lsmName)
+    if ($v) { return $v }
+    return ""
+}
+# Same name rules as the daemon/CLI resolve_vm_name()
+# (valid_vm_name_windows in lsm/paths.hpp).
+function Test-VmName($name) {
+    if (-not $name -or $name.Length -gt 63) { return $false }
+    if ($name.StartsWith("-") -or $name.StartsWith(".")) { return $false }
+    if ($name.Contains("..")) { return $false }
+    return ($name -match '^[A-Za-z0-9._-]+$')
+}
+
 if ($Root -eq "") {
-    if ($env:WSM_ROOT) { $Root = $env:WSM_ROOT }
-    elseif ($env:LSM_ROOT) { $Root = $env:LSM_ROOT }
+    $envRoot = Env-First "WSM_ROOT" "LSM_ROOT"
+    if ($envRoot) { $Root = $envRoot }
     else { $Root = Join-Path $env:LOCALAPPDATA "LSM" }
 }
-if ($Vm -eq "") {
-    if ($env:WSM_VM_NAME) { $Vm = $env:WSM_VM_NAME }
-    elseif ($env:LSM_VM_NAME) { $Vm = $env:LSM_VM_NAME }
-    else { $Vm = "lsm-default" }
+# Resolve the VM exactly like the daemon/CLI (parity item 50): an
+# explicit -Vm wins (invalid is an error, never a silent retarget),
+# then WSM_VM_NAME / LSM_VM_NAME (invalid falls back to the
+# compatibility default, as resolve_vm_name does), then the
+# persisted Manager selection (runtime\config\selected-vm, when it
+# names an existing VM folder), then lsm-default. This script used
+# to ignore selected-vm, so running it directly after selecting
+# another VM mounted/ejected/reported lsm-default instead.
+if ($Vm -ne "") {
+    if (-not (Test-VmName $Vm)) { throw "invalid VM name: $Vm" }
+} else {
+    $envVm = Env-First "WSM_VM_NAME" "LSM_VM_NAME"
+    if ($envVm) {
+        $Vm = if (Test-VmName $envVm) { $envVm } else { "lsm-default" }
+    } else {
+        $Vm = "lsm-default"
+        $selectedFile = Join-Path $Root "runtime\config\selected-vm"
+        if (Test-Path $selectedFile) {
+            $selected = ([IO.File]::ReadAllText($selectedFile)).Trim()
+            if ((Test-VmName $selected) -and
+                (Test-Path (Join-Path $Root "runtime\reims-ctl\vms\$selected") -PathType Container)) {
+                $Vm = $selected
+            }
+        }
+    }
 }
 $Iso = Join-Path $Root "agent\lsm-guest-agent.iso"
 $Manifest = "$Iso.manifest"
 if ($Share -eq "") {
-    if ($env:LSM_AGENT_SHARE) {
-        $Share = $env:LSM_AGENT_SHARE
+    $envShare = Env-First "WSM_AGENT_SHARE" "LSM_AGENT_SHARE"
+    if ($envShare) {
+        $Share = $envShare
     } elseif (Test-Path (Join-Path $PSScriptRoot "guest-agent\lsm-guest-agent")) {
         # Installed layout: <install>\share\lsm\agent-iso.ps1 beside
         # guest-agent\ and guest\.
@@ -87,8 +128,13 @@ function Get-Sha256Hex($path) {
 }
 
 function Find-ReimsCtl {
-    if ($env:LSM_RUNTIME_CTL -and (Test-Path $env:LSM_RUNTIME_CTL)) { return $env:LSM_RUNTIME_CTL }
-    if ($env:LSM_REIMS_CTL -and (Test-Path $env:LSM_REIMS_CTL)) { return $env:LSM_REIMS_CTL }
+    # WSM_* primary, LSM_* alias (parity item 50); these overrides
+    # used to be read under the LSM_* spelling only.
+    foreach ($name in "WSM_RUNTIME_CTL", "LSM_RUNTIME_CTL",
+                      "WSM_REIMS_CTL", "LSM_REIMS_CTL") {
+        $v = [Environment]::GetEnvironmentVariable($name)
+        if ($v -and (Test-Path $v)) { return $v }
+    }
     foreach ($candidate in (Join-Path $Root "cache\cargo\bin\reims-ctl.exe"),
                            (Join-Path $Root "runtime\reims-ctl\bin\reims-ctl.exe"),
                            (Join-Path $Root "bin\reims-ctl.exe")) {

@@ -785,3 +785,26 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn("49. \u2705 Windows Golden Gate env spelling",
                       self.parity)
         self.assertIn("parity item 49", self.docs)
+
+    def test_agent_iso_follows_served_vm_and_wsm_env(self):
+        # Parity item 50: agent-iso.ps1 ignored the persisted
+        # selected-vm (mount/unmount/status/register drove
+        # lsm-default after selecting another VM, unless the
+        # daemon/CLI passed the name) and read its share/reims-ctl
+        # overrides under LSM_* only. It now resolves the VM like
+        # resolve_vm_name and takes WSM_* primary, LSM_* alias.
+        ps1 = self.agent_iso
+        self.assertIn('Env-First "WSM_VM_NAME" "LSM_VM_NAME"', ps1)
+        self.assertIn('Env-First "WSM_AGENT_SHARE" "LSM_AGENT_SHARE"',
+                      ps1)
+        self.assertIn('"WSM_RUNTIME_CTL", "LSM_RUNTIME_CTL"', ps1)
+        self.assertIn('"WSM_REIMS_CTL", "LSM_REIMS_CTL"', ps1)
+        self.assertIn("runtime\\config\\selected-vm", ps1)
+        self.assertIn("function Test-VmName", ps1)
+        self.assertNotIn("$env:LSM_AGENT_SHARE", ps1)
+        self.assertNotIn("$env:LSM_RUNTIME_CTL", ps1)
+        self.assertNotIn("$env:LSM_REIMS_CTL", ps1)
+        self.assertIn("agent-iso served-VM/env spelling OK", self.ci)
+        self.assertIn("50. \u2705 Windows agent-iso follows the served VM",
+                      self.parity)
+        self.assertIn("parity item 50", self.docs)
