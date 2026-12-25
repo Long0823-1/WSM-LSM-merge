@@ -158,6 +158,17 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn("selected-vm", self.parity)
         self.assertIn("selected-vm", self.docs)
 
+    def test_apps_shortcut_and_linux_only_actions(self):
+        self.assertIn('"/api/apps/shortcut"', self.daemon)
+        self.assertIn("create_app_desktop_shortcut", self.daemon)
+        self.assertIn('"/api/usb/grant-permission"', self.daemon)
+        self.assertIn("permission_needed", self.daemon)
+        manager = read("src/lsm-manager/app.js")
+        self.assertIn("directcomposition", manager)
+        self.assertIn("vm-rootless-backend", manager)
+        self.assertIn("/api/apps/shortcut", self.ci)
+        self.assertIn("grant-permission", self.ci)
+
     def test_parity_inventory_and_policy(self):
         self.assertIn("WindowMode audit", self.parity)
         self.assertIn("one at a time", self.parity)

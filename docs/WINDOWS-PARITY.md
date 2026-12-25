@@ -132,7 +132,6 @@ start+status+stop, windows, desktop/open.
 
 | Missing endpoint | Manager uses it | Queue |
 |---|---|---|
-| `/api/apps/shortcut` | yes | 3 |
 | `/api/setup/import`, `/api/setup/import/inspect`, `/api/setup/storage/validate` | yes | 4 |
 | `/api/smbios/models`, `/api/smbios/esp-apply` (+show/generate/apply/esp-show) | yes (models, esp-apply) | 5 |
 | `/api/vm/install`, `/api/vm/install/catalog` | yes | 6 |
@@ -141,7 +140,7 @@ start+status+stop, windows, desktop/open.
 | `/api/disk/inspect`, `/api/disk/import`, `/api/disk/resize` | no (CLI exists) | 8 |
 | `/api/settings/display-scale`, `/api/settings/display-backend` | no | 11 (backend 🐧) |
 | `/api/stream/input-test`, `/api/reims/*`, `/api/runtime/*`, `/api/setup/csr/restore` | no | 14 |
-| `/api/usb/grant-permission` | yes | 🐧 (Manager must hide/disable on Windows — item 3 note) |
+| `/api/usb/grant-permission` | yes | 🐧 (Manager button hidden on Windows: `permission_needed:false`; endpoint answers explicit 409) |
 
 Per-VM app libraries: the Windows daemon serves one VM's apps;
 `?vm=` naming another VM is refused where wired. VM list/settings
@@ -191,8 +190,14 @@ Linux packaging scripts only.
    cpu_pinning/x11/wayland backend explicit 409, SIP object reports
    queue item 9. CI exercises list/settings/select + daemon restart
    against fake VM folders; real-VM behavior 🔬.
-3. `/api/apps/shortcut`; hide/disable Linux-only Manager actions on
-   Windows (usb grant-permission).
+3. ✅ `/api/apps/shortcut` (Start menu + Desktop `.lnk` via
+   `lsmlaunch.exe`, current VM only; other VM 409); Linux-only
+   Manager actions hidden/disabled on Windows (USB grant button via
+   `permission_needed:false` + explicit 409 endpoint, x11/wayland
+   backend select and CPU-pinning select disabled when the daemon
+   reports DirectComposition / not-implemented). CI exercises the
+   shortcut endpoint against a fake registered app and the USB 409;
+   real Desktop/Start-menu appearance 🔬.
 4. `/api/setup/import` (+inspect), `/api/setup/storage/validate`.
 5. `/api/smbios/*` endpoints over the ported `smbios.cpp`.
 6. `/api/vm/install` + catalog; `lsm vm install`.

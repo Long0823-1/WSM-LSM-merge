@@ -2070,6 +2070,13 @@ int main() {
             std::string html = read_file_text(ui_dir + "\\setup.html");
             resp = html.empty() ? http_response(404, "Not Found", ui_not_found_page("setup", ui_dir), "text/html; charset=utf-8")
                                 : http_response(200, "OK", wsm_branding(html), "text/html; charset=utf-8");
+        } else if (method == "POST" && path == "/api/usb/grant-permission") {
+            // Linux udev step; Windows has no permission the daemon can
+            // grant. The Manager button stays hidden because
+            // /api/usb/devices reports permission_needed:false here.
+            resp = http_response(409, "Conflict",
+                "{\"ok\":false,\"error\":\"USB permission granting is a Linux udev step. "
+                "On Windows, attach needs a compatible WinUSB/UsbDk driver for the device.\"}");
         } else if ((method == "GET" && path == "/api/usb/devices") ||
                    (method == "POST" && (path == "/api/usb/attach" || path == "/api/usb/detach"))) {
             std::lock_guard<std::mutex> usb_lock(usb_mu);
@@ -2814,6 +2821,45 @@ int main() {
                 },
                 code);
             resp = http_response(code, code == 200 ? "OK" : code == 400 ? "Bad Request" : "Conflict", body);
+        } else if (method == "POST" && path == "/api/apps/shortcut") {
+            // Explicit per-app request from the Manager context menu:
+            // the only route that places a macOS app shortcut on the
+            // Windows Start menu + Desktop (same contract as Linux).
+            std::string vm_name = query_get(query, "vm");
+            if (vm_name.empty()) vm_name = query_get(query, "name");
+            if (vm_name.empty()) vm_name = current_vm;
+            std::string app_id = trim_copy(extract_http_body(req));
+            if (!valid_vm_name(vm_name)) {
+                resp = http_response(400, "Bad Request",
+                    "{\"ok\":false,\"error\":\"invalid VM name\"}");
+            } else if (vm_name != current_vm) {
+                resp = http_response(409, "Conflict",
+                    "{\"ok\":false,\"error\":\"Per-VM app libraries are not wired into the "
+                    "Windows daemon yet; shortcuts can only be created for the current VM.\"}");
+            } else {
+                apps.load();
+                lsm::runtime::AppBundleInfo info;
+                if (!apps.find(app_id, info)) {
+                    resp = http_response(404, "Not Found",
+                        "{\"ok\":false,\"error\":\"app is not registered in " +
+                        json_escape_str(vm_name) + " yet; refresh apps first\"}");
+                } else {
+                    std::string ico = lsm_root + "\\runtime\\apps\\icons\\" + info.id + ".ico";
+                    if (!std::filesystem::exists(ico) && !info.icon_path.empty())
+                        lsm::runtime::convert_icns_to_ico(info.icon_path, ico);
+                    if (!std::filesystem::exists(ico)) ico.clear();
+                    std::string lnk;
+                    if (!lsm::runtime::create_app_desktop_shortcut(
+                            info.name, info.id, ico, lnk, vm_name)) {
+                        resp = http_response(500, "Internal Server Error",
+                            "{\"ok\":false,\"error\":\"could not create desktop shortcut\"}");
+                    } else {
+                        resp = http_response(200, "OK",
+                            "{\"ok\":true,\"path\":\"" + json_escape_str(lnk) +
+                            "\",\"vm_name\":\"" + json_escape_str(vm_name) + "\"}");
+                    }
+                }
+            }
         } else if (method == "POST" && path == "/api/apps/import") {
             std::string app_path = extract_http_body(req);
             lsm::runtime::AppBundleInfo info;

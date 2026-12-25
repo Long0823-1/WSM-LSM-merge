@@ -523,8 +523,9 @@ $("menu").addEventListener("click", async (e) => {
   if (!app) return;
   if (act === "open") openApp(app);
   if (act === "shortcut") {
-    // The only place a macOS app shortcut reaches the Linux
-    // desktop: this explicit per-app request.
+    // The only place a macOS app shortcut reaches the host desktop
+    // (Linux desktop / Windows Start menu + Desktop): this explicit
+    // per-app request.
     const r = await api(vmPath("/api/apps/shortcut"), { method: "POST", body: app.id });
     if (r.ok) toast(`Desktop shortcut created for ${app.name}.`, "ok");
     else toast(r.error || `Couldn't create a shortcut for ${app.name}.`, "bad");
@@ -790,11 +791,17 @@ function renderVmSettings(r) {
   $("vm-scale-note").textContent =
     `Host monitor scale ${Number(r.host_scale || 1).toFixed(2)}x - effective ${Number(r.effective_scale || 1).toFixed(2)}x - guest frame density ${Number(r.guest_density || 1).toFixed(2)}x. ` +
     (monitors ? `Displays: ${monitors}. ` : "") +
-    "Auto follows the display each window is on (fractional scale/output enter-leave on Wayland, RandR/Xft.dpi on X11) and switches when a window moves between displays; manual sizes windows as if the display had that scale. Applies immediately.";
-  $("vm-backend-note").textContent =
-    `Rootless windows via ${r.rootless_backend_active || "not started"}${r.rootless_backend_note ? " · " + r.rootless_backend_note : ""}. ` +
-    "Auto uses native Wayland in a Wayland session, X11 otherwise. Applies immediately; the VM keeps running. " +
-    "On Wayland, host window position is compositor-controlled, so moves are visual only.";
+    (r.rootless_backend_active === "directcomposition"
+      ? "Auto follows Windows display scaling (ui-scale); manual sizes windows as if the display had that scale. Applies immediately."
+      : "Auto follows the display each window is on (fractional scale/output enter-leave on Wayland, RandR/Xft.dpi on X11) and switches when a window moves between displays; manual sizes windows as if the display had that scale. Applies immediately.");
+  const windowsBackend = r.rootless_backend_active === "directcomposition";
+  $("vm-rootless-backend").disabled = windowsBackend;
+  $("vm-cpu-pinning").disabled = r.applies?.cpu_pinning === "not-implemented";
+  $("vm-backend-note").textContent = windowsBackend
+    ? `Rootless windows via DirectComposition${r.rootless_backend_note ? " · " + r.rootless_backend_note : ""}`
+    : `Rootless windows via ${r.rootless_backend_active || "not started"}${r.rootless_backend_note ? " · " + r.rootless_backend_note : ""}. ` +
+      "Auto uses native Wayland in a Wayland session, X11 otherwise. Applies immediately; the VM keeps running. " +
+      "On Wayland, host window position is compositor-controlled, so moves are visual only.";
   $("vm-cpus").value = r.cpus || "";
   $("vm-memory").value = r.memory_mib ? String(r.memory_mib / 1024) : "";
   const hddGib = r.disk_virtual_bytes ? Math.round(r.disk_virtual_bytes / 1073741824) : "";
