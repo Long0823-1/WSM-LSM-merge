@@ -1413,7 +1413,8 @@ static int run_guest_session_cli(int argc, char** argv) {
     }
     if (sub == "status") {
         std::cout << guest_session_status_json(st, false, 0, "host-only") << "\n";
-        std::cout << "For an imported disk, run: lsm guest-session enable"
+        std::cout << "Fresh installs configure auto-login automatically. "
+                     "For an imported disk, run: lsm guest-session enable"
                   << (user.empty() ? "" : " --user " + user) << "\n";
         return st.script_present ? 0 : 1;
     }
@@ -1429,8 +1430,10 @@ static int run_guest_session_cli(int argc, char** argv) {
         return 1;
     }
     if (!st.ssh_target_configured) {
-        std::cerr << "Error: WSM_GUEST_SSH_TARGET is not set. Enable "
-                     "SSH/Remote Login in the guest, set "
+        std::cerr << "Error: WSM_GUEST_SSH_TARGET is not set. Fresh "
+                     "installs set this up automatically; for an "
+                     "imported disk, enable SSH/Remote Login in the "
+                     "guest, set "
                      "WSM_GUEST_SSH_TARGET=user@127.0.0.1 (and "
                      "WSM_GUEST_SSH_KEY if needed; the LSM_* names are "
                      "also accepted), then retry. Alternatively copy "

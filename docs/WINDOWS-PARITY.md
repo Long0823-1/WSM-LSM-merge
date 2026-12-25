@@ -923,6 +923,28 @@ Linux packaging scripts only.
     timestamping against a public TSA, and SmartScreen evaluation
     🔬 before any public release.
 
+40. ✅ Windows fresh-install guidance (stale-string audit after
+    items 7/13). The Windows branches of the guest-session refusal,
+    the logged-in-session verify failure, both app-sync
+    not-connected errors, and the `lsm guest-session`
+    status/not-configured messages still claimed fresh-install
+    automation was not ported to Windows and sent every user to
+    manual `WSM_GUEST_SSH_TARGET` setup. That stopped being true
+    with item 13 (the shared offline payload sets
+    autoLoginUser/kcpassword and keep-awake, and the chosen account
+    is recorded in `guest-ssh-<vm>.conf`) and item 7 (first-boot
+    repair via `/api/guest/offline-repair`). The Windows strings now
+    carry the same fresh-install claim as Linux (terminal name and
+    `WSM_*`-first env naming stay Windows), the verify failure text
+    is byte-identical on both OSes, and the app-sync errors name
+    `lsm guest-agent offline-repair` — the Windows counterpart of
+    the Manager's Repair guest integration, whose banner stays
+    hidden on Windows — beside the imported-disk Remote Login
+    route. Both-OS unit tests pin the exact strings and a contract
+    test forbids the stale claim returning. Linux behaviour and
+    strings are unchanged; no host `sh`/WSL2 added. Real
+    fresh-install/repair guidance on hardware 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

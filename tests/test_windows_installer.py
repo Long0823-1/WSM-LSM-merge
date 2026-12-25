@@ -120,6 +120,27 @@ class WindowsInstallerContract(unittest.TestCase):
         self.assertIn("not yet verified", self.docs)
 
 
+    def test_windows_fresh_install_guidance(self):
+        # Parity item 40: fresh installs configure auto-login and
+        # record the guest SSH route on Windows too (item 13), and
+        # first-boot repair exists (item 7), so the Windows guidance
+        # strings must not keep claiming fresh-install automation is
+        # unported or send fresh-install users to manual env setup.
+        session = read("src/lsm-runtime/src/guest_session_policy_linux.cpp")
+        sync = read("src/lsm-runtime/src/guest_app_sync_linux.cpp")
+        for src in (session, sync):
+            self.assertNotIn("not ported to Windows yet", src)
+        self.assertIn("Fresh installs configure auto-login automatically",
+                      session)
+        self.assertIn("guest-agent offline-repair", sync)
+        self.assertIn("Fresh installs configure auto-login automatically",
+                      self.cli)
+        self.assertIn("installs set this up automatically", self.cli)
+        self.assertIn("40. \u2705 Windows fresh-install guidance",
+                      self.parity)
+        self.assertIn("parity item 40", self.docs)
+        self.assertNotIn("no fresh-install claim", self.docs)
+
 if __name__ == "__main__":
     unittest.main()
 

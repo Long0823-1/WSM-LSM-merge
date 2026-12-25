@@ -358,10 +358,11 @@ bool sync_guest_apps(AppRegistry& registry, int ssh_port, int& synced,
   if (target.empty()) {
     synced = 0;
 #ifdef _WIN32
-    error = "macOS app sync is not connected yet. Enable Remote Login "
-            "in macOS and set WSM_GUEST_SSH_TARGET=user@127.0.0.1 "
-            "(the LSM_* name is also accepted). "
-            "Cached apps and icons remain available.";
+    error = "macOS app sync is not connected yet. Run 'lsm "
+            "guest-agent offline-repair' (first-boot repair, no macOS "
+            "password), or enable Remote Login in macOS and set "
+            "WSM_GUEST_SSH_TARGET=user@127.0.0.1 (the LSM_* name is "
+            "also accepted). Cached apps and icons remain available.";
 #else
     error = "macOS app sync is not connected yet. Use Repair guest integration "
             "in the LSM Manager (one Recovery restart, no macOS password), or "
@@ -645,11 +646,14 @@ std::string apps_sync_success_json(const std::string& vm_name, int synced,
 
 std::string apps_sync_not_connected_error(const std::string& vm_name) {
 #ifdef _WIN32
-  // Fresh-install automation (and its Repair guest integration) is
-  // not ported to Windows yet, so name the imported-disk route the
-  // Windows CLI uses instead.
+  // Fresh installs record the guest SSH route automatically (item
+  // 13) and first-boot repair is the Windows counterpart of the
+  // Manager's Repair guest integration (item 7; the Manager banner
+  // stays hidden on Windows, so name the CLI route). The env route
+  // remains for imported disks.
   return "App sync is not connected for " + vm_name +
-         " yet. Enable Remote Login in macOS and set "
+         " yet. Start that VM and run 'lsm guest-agent "
+         "offline-repair', or enable Remote Login in macOS and set "
          "WSM_GUEST_SSH_TARGET=user@127.0.0.1 (and WSM_GUEST_SSH_KEY "
          "if needed; the LSM_* names are also accepted), then retry. "
          "Cached apps for " +
