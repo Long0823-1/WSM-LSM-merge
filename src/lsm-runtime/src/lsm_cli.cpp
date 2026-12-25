@@ -10,11 +10,14 @@
 #include "lsm/paths.hpp"
 #include "lsm/smbios.hpp"
 #include "lsm/disk_import.hpp"
+#include "lsm/vm_catalog_cli.hpp"
 #include "lsm/vm_import.hpp"
+#include "lsm/vm_sip_cli.hpp"
 #include "lsm/shared_folders_linux.hpp"
 #include "lsm/usb_cli.hpp"
 #include "lsm/btm_profile.hpp"
 #include "lsm/version.hpp"
+#include <cstdint>
 #include <cstdlib>
 
 #include <windows.h>
@@ -46,6 +49,8 @@ static void print_usage() {
               << "                          Disk-image inspect/import/resize (qemu-img on PATH)\n"
               << "  lsm vm inspect|import|export|delete ...\n"
               << "                          VM folder import/export (same options as Linux)\n"
+              << "  lsm vm catalog          List installable macOS versions with support levels\n"
+              << "  lsm vm sip show <name>  Show SIP csr-active-config/boot-args from opencore.qcow2\n"
               << "  lsm agent-iso build|mount|unmount|status\n"
               << "                          Guest-agent ISO via WSL2 (docs/WINDOWS.md)\n"
               << "  lsm share list|add <folder> [--read-only]|remove <id> [--vm NAME]\n"
@@ -348,11 +353,62 @@ static int run_vm_cli(int argc, char** argv) {
         std::cout << "Deleted VM '" << name << "'. This cannot be undone.\n";
         return 0;
     }
+    if (sub == "catalog") {
+        // vm_install.cpp is plain C++ and compiled on Windows too, so
+        // the catalog text is identical to Linux. Installing from it
+        // is not ported yet; say so instead of implying it works.
+        std::cout << vm_catalog_cli_text()
+                  << "Note: 'lsm vm install' is not ported to Windows "
+                     "yet; this catalog is read-only information.\n";
+        return 0;
+    }
+    if (sub == "sip" && argc >= 5) {
+        std::string action = argv[3], name = argv[4];
+        if (action == "apply" || action == "restore") {
+            std::cerr << "Error: 'lsm vm sip " << action
+                      << "' is not ported to Windows yet (the temporary "
+                         "CSR state layer is Linux-only); 'lsm vm sip "
+                         "show <name>' works.\n";
+            return 1;
+        }
+        if (action != "show") {
+            std::cerr << "usage: lsm vm sip show <name>\n";
+            return 2;
+        }
+        if (!vm_sip_cli_valid_name(name)) {
+            std::cerr << "Error: invalid VM name: " << name << "\n";
+            return 2;
+        }
+        std::string root = lsm::core::resolve_lsm_root();
+        std::filesystem::path oc = std::filesystem::path(root) / "runtime" /
+                                   "reims-ctl" / "vms" / name /
+                                   "opencore.qcow2";
+        if (!std::filesystem::exists(oc)) {
+            std::cerr << "Error: no opencore.qcow2 for VM '" << name
+                      << "' at " << oc.string() << "\n";
+            return 1;
+        }
+        // smbios.cpp is compiled on Windows; reading the ESP inside
+        // the qcow2 needs qemu-img and mcopy (mtools) on PATH, and
+        // its error says so when they are missing.
+        uint32_t csr = 0;
+        bool present = false;
+        std::string boot;
+        if (!opencore_read_csr_qcow2(oc.string(), csr, present, err) ||
+            !opencore_read_boot_args_qcow2(oc.string(), boot, present, err)) {
+            std::cerr << "Error: " << err << "\n";
+            return 1;
+        }
+        std::cout << vm_sip_show_text(name, csr, boot);
+        return 0;
+    }
     std::cerr << "usage: lsm vm inspect|import <path> [--source-vm NAME] "
                  "[--name NAME] [--cpus N] [--memory-mib N] "
                  "[--display-mode window|desktop] [--no-agent-iso]\n"
               << "       lsm vm export <name> <dest-folder> [--no-runtime]\n"
-              << "       lsm vm delete <name> --confirm <name>\n";
+              << "       lsm vm delete <name> --confirm <name>\n"
+              << "       lsm vm catalog\n"
+              << "       lsm vm sip show <name>\n";
     return 2;
 }
 

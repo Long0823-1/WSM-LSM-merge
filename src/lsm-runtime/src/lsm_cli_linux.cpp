@@ -8,8 +8,10 @@
 #include "lsm/services.hpp"
 #include "lsm/shell_integration.hpp"
 #include "lsm/disk_import.hpp"
+#include "lsm/vm_catalog_cli.hpp"
 #include "lsm/vm_import.hpp"
 #include "lsm/vm_install.hpp"
+#include "lsm/vm_sip_cli.hpp"
 #include "lsm/fresh_install.hpp"
 #include "lsm/guest_session_policy.hpp"
 #include "lsm/guest_app_sync.hpp"
@@ -708,25 +710,7 @@ int main(int argc,char** argv){
 
 
    if(sub=="catalog"){
-     for(auto&os:vm_os_catalog()){
-       std::cout<<os.id<<"\t"<<os.label<<" "<<os.version<<"\t"
-                <<vm_os_support_id(os.support)
-                <<"\tSMBIOS "<<os.smbios<<"\t"<<os.route;
-       if(os.note&&*os.note)std::cout<<"\t"<<os.note;
-       std::cout<<"\n";
-       if(auto*profile=vm_legacy_profile(os.kind)){
-         std::cout<<"  legacy profile: cpu "<<profile->qemu_cpu
-                  <<"\n    nic "<<profile->nic_device<<"  gpu "<<profile->gpu_device
-                  <<"\n    opencore: "<<profile->opencore
-                  <<"\n    agent: "<<profile->agent_mode;
-         auto plan=legacy_installer_plan(os.kind,".");
-         if(plan.ok)std::cout<<"\n    installer: "<<plan.url;
-         std::string mr=macrecovery_command(os.kind);
-         if(!mr.empty())std::cout<<"\n    macrecovery: "<<mr;
-         std::cout<<"\n    promotion blockers: "
-                  <<legacy_promotion_blockers(os.kind).size()<<" unmet (docs/LEGACY_MACOS.md)\n";
-       }
-     }
+     std::cout<<vm_catalog_cli_text();
      return 0;
    }
    if(sub=="install"){
@@ -949,9 +933,7 @@ int main(int argc,char** argv){
           !opencore_read_boot_args_qcow2(oc.string(),boot,present,err)){
          std::cerr<<"Error: "<<err<<"\n";return 1;
        }
-       char hex[16];snprintf(hex,sizeof hex,"0x%X",csr);
-       std::cout<<"VM: "<<name<<"\ncsr-active-config: "<<hex
-                <<"\nboot-args: "<<(boot.empty()?"(empty)":boot)<<"\n";
+       std::cout<<vm_sip_show_text(name,csr,boot);
        TemporaryCsrState st;
        if(load_temporary_csr_state(root,name,st)){
          char ohex[16];snprintf(ohex,sizeof ohex,"0x%X",st.original_csr);
