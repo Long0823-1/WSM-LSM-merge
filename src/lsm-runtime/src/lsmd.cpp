@@ -1141,7 +1141,7 @@ int main() {
                         PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(
                         buf.data() + off);
                     if (entry->Relationship == RelationGroup) {
-                        for (WORD g = 0; g < entry->Group.GroupCount; ++g) {
+                        for (WORD g = 0; g < entry->Group.ActiveGroupCount; ++g) {
                             const KAFFINITY mask =
                                 entry->Group.GroupInfo[g].ActiveProcessorMask;
                             for (int bit = 0; bit < 64; ++bit)
