@@ -340,7 +340,10 @@ ProvPlan Provisioner::plan() const {
    }
  }
  p.download_bytes=p.reuse_installer?0:19700000000ull;
- p.disk_needed_bytes=140ull*1024*1024*1024;
+ // Measured install peak (installer download + sparse disk growth +
+ // margin), matching vm_install_required_bytes(Tahoe); the 128 GiB
+ // virtual disk size is not reserved up front.
+ p.disk_needed_bytes=70ull*1024*1024*1024;
  return p;
 }
 

@@ -396,7 +396,15 @@ uint64_t vm_install_required_bytes(VmOsKind kind) {
         // Golden Gate assembly peak measured on Arch 2026-12-11 was
         // kit 73G + installer image 73G + target 42G before cleanup.
         case VmOsKind::GoldenGate: return 160 * gib;
-        case VmOsKind::Tahoe: return 140 * gib;  // matches Provisioner::plan
+        // Tahoe peak measured, not the 128 GiB virtual disk size: the
+        // qcow2 is sparse and grows ~38-40 GB through install (Windows
+        // Provisioner::plan budgets 19.7 GB installer download + 40 GB
+        // disk peak; a used G83 Tahoe VM measured disk.qcow2 41.4 GB +
+        // installer.img 2.7 GB on 2026-12-25). 70 GiB covers download +
+        // disk peak + installer image/runtime + margin on both OSes.
+        // The old 140 GiB reserved the full virtual size and blocked
+        // installs with ample real space (133.8 GB free on G83).
+        case VmOsKind::Tahoe: return 70 * gib;
         // Legacy installers are far smaller; budget disk + installer.
         case VmOsKind::Lion:
         case VmOsKind::MountainLion:
