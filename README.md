@@ -18,8 +18,10 @@ redistributed by this project.
 
 Early, actively developed. The tested/supported host target is
 **Arch Linux x86_64 with KVM** (verified with a Radeon RX 570); other
-distributions are untested. Windows is not a target of this repository
-(see "Windows policy" below).
+distributions are untested. A Windows host target is being revived in
+this repository (builds in CI; not yet verified on real Windows
+hardware — see "Windows policy" below and
+[docs/WINDOWS.md](docs/WINDOWS.md)).
 
 Verified on real hardware:
 
@@ -293,14 +295,20 @@ Screen & System Audio Recording) and detects the grant automatically.
 
 ## Windows policy
 
-LSM is Linux-only. This repository ships no Windows installer, no
-winget package and no Windows release; for Windows use upstream
-[WSM](https://github.com/mxhm11cr/WSM). Shared upstream `WIN32` code
-and a legacy Windows CI job remain only as a compile guard for shared
-code and are unsupported. Fork attribution and third-party licenses
-(including the WebView2 and QEMU/WHPX notices for that legacy code)
-are preserved in [NOTICE](NOTICE) and
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+This repository (WSM-LSM-merge) ports the LSM feature set back to a
+Windows host, aiming at parity with the Linux build. The rule is
+**Windows-complete**: everything runs on the Windows machine itself,
+with POSIX shell scripts allowed to run under WSL2 on that same
+machine where a native port would be disproportionate. The Windows
+targets (`lsm.exe`, `lsmd.exe`, the WebView2 `LsmManager.exe`,
+`lsmlaunch.exe`) build and unit-test in CI on `windows-latest`, but
+they are **not yet verified on real Windows hardware** — WHPX boot,
+the Manager GUI and end-to-end macOS install on Windows remain
+unverified, and there is no Windows installer, winget package or
+release yet. Feature-by-feature parity status is tracked in
+[docs/WINDOWS.md](docs/WINDOWS.md). Fork attribution and third-party
+licenses (including the WebView2 and QEMU/WHPX notices) are preserved
+in [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Naming note
 

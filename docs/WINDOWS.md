@@ -1,0 +1,82 @@
+# Windows port (WSM-LSM-merge)
+
+This repository merges the LSM (Linux) feature set back onto a Windows
+host target. The goal is feature parity with the Linux build, completed
+on Windows itself: **Windows-complete** is the rule, and POSIX shell
+scripts (`sh`/`bash`) may run under **WSL2** where a native port would
+be disproportionate. Nothing in the Windows path may require a separate
+Linux machine.
+
+## Status (honest)
+
+- The Windows native targets build in CI on `windows-latest`
+  (MSVC x64): `lsm.exe`, `lsmd.exe`, `LsmManager.exe` (WebView2),
+  `lsmlaunch.exe`, plus the Windows unit tests via `ctest`.
+- **Not yet verified on real Windows hardware.** No Windows machine
+  was reachable when this port was revived, so WHPX boot, the
+  WebView2 Manager GUI, rootless window streaming, and end-to-end
+  macOS install on Windows are all **unverified**. CI success means
+  "compiles and unit tests pass", nothing more.
+- No Windows installer, winget package, or release exists yet, and
+  none is produced by CI.
+
+## Build
+
+Requirements: Windows 10/11 x64, Visual Studio 2022 (MSVC) or Build
+Tools, CMake ≥ 3.25. The WebView2 SDK is not vendored in this
+repository; CMake downloads the pinned `Microsoft.Web.WebView2`
+NuGet package (version in `THIRD_PARTY_NOTICES.md`) at configure time
+and verifies it by SHA-256. For an offline build, extract that package
+yourself and pass `-DLSM_WEBVIEW2_DIR=<extracted SDK>`.
+
+```powershell
+cmake -S . -B build\windows -A x64
+cmake --build build\windows --config Release --parallel
+ctest --test-dir build\windows -C Release --output-on-failure
+# binaries: build\windows\bin\Release\{lsm,lsmd,LsmManager,lsmlaunch}.exe
+```
+
+## Windows-complete / WSL2 policy
+
+- Native Windows first: daemon (`lsmd`), CLI (`lsm`), Manager
+  (WebView2), app launcher (`lsmlaunch`), QEMU with WHPX
+  acceleration, shell integration (Start menu / Desktop shortcuts).
+- Shell scripts are the exception: guest provisioning and packaging
+  helpers written in `sh`/`bash` may run inside WSL2 on the same
+  machine. WSL2 is a build/provisioning convenience, not a runtime
+  dependency of the daemon or Manager, and never a second machine.
+- Anything that today exists only as a Linux `packaging/linux/*.sh`
+  script must, before it is claimed on Windows, either get a native
+  (PowerShell/C++) equivalent or a documented WSL2 invocation.
+
+## Feature parity
+
+Legend: ✅ present in tree · ⚠️ partial / older upstream implementation ·
+❌ missing on Windows · 🔬 unverified on real hardware (all Windows
+rows are 🔬 until a Windows machine test happens).
+
+| Feature | Linux | Windows |
+|---|---|---|
+| CLI (`lsm`) | ✅ full command set | ⚠️ smaller upstream command set (`lsm_cli.cpp` vs `lsm_cli_linux.cpp`); LSM-era commands not yet ported |
+| Daemon (`lsmd`) | ✅ | ✅ upstream implementation, 🔬 |
+| Manager GUI | ✅ Qt6 | ✅ WebView2 (`LsmManager.exe`), 🔬 |
+| App launcher / shortcuts | ✅ `.desktop` | ✅ `lsmlaunch.exe` + shell integration, 🔬 |
+| VM engine | QEMU/KVM | QEMU/WHPX (`-accel whpx`), 🔬 |
+| Rootless app windows | ✅ verified | ⚠️ `window_streamer.cpp` present, 🔬 |
+| Desktop mode | ✅ verified | ⚠️ present via compositor, 🔬 |
+| Clipboard sharing | ✅ verified | ⚠️ services code present, 🔬 |
+| Fresh macOS install / setup assistant | ✅ verified | ⚠️ `setup_assistant.cpp` + `provisioner.cpp` present; LSM-era fresh-install flow (`fresh_install_linux.cpp`) not ported |
+| Golden Gate / ARM64 guest support | ✅ (hao-embed etc.) | ❌ Linux-only so far; guest-side pieces are OS-agnostic but host plumbing is not ported |
+| SMBIOS editing | ✅ | ⚠️ `smbios.cpp` is compiled only in the Linux branch today |
+| Disk-image / VM import-export | ✅ | ⚠️ `disk_import.cpp` Linux-branch only; `vm_import_linux.cpp` not ported |
+| Shared folders | ✅ | ⚠️ WebDAV server present (`webdav_server.cpp`); LSM shared-folder sync not ported |
+| Guest-agent ISO | ✅ | ❌ `packaging/linux/agent-iso.sh` only (WSL2 candidate) |
+| App sync / icons | ✅ verified | ⚠️ `app_registry.cpp` present; LSM `guest_app_sync_linux.cpp` not ported |
+| Updater | ✅ | ⚠️ `updater.cpp` present, 🔬 |
+| Installer | ✅ one-line `install.sh` | ❌ none yet (no release) |
+
+Parity work remaining, in rough order: port the LSM-era CLI/daemon
+features, fresh-install and Golden Gate host plumbing, SMBIOS/disk/VM
+import, shared folders, guest-agent ISO (or its WSL2 form), then a
+Windows installer — each verified on real Windows hardware before it
+is claimed.
