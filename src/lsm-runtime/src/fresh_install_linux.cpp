@@ -61,7 +61,7 @@ void chmod_best_effort(const fs::path& p, int mode) {
 #ifdef _WIN32
     (void)p; (void)mode;  // ACLs inherit from the user profile
 #else
-    chmod_best_effort(p, mode);
+    ::chmod(p.c_str(), static_cast<mode_t>(mode));
 #endif
 }
 std::string env_or_empty(const char* name) {
@@ -75,7 +75,7 @@ bool write_file(const fs::path& p, const std::string& data, int mode) {
     if (!f) return false;
     f << data;
     f.close();
-    ::chmod(p.c_str(), static_cast<mode_t>(mode));
+    chmod_best_effort(p, mode);
     return static_cast<bool>(f);
 }
 std::string read_file(const fs::path& p) {
