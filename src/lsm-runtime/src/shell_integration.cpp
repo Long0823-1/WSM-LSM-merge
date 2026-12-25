@@ -295,8 +295,87 @@ bool register_windows_shell_associations(const std::string& lsm_exe_path, std::s
 }
 
 
-bool create_manager_desktop_shortcut(std::string&, std::string& err) {
-    err = "Desktop shortcut creation is implemented on Linux.";
+bool create_manager_desktop_shortcut(std::string& out_path, std::string& err) {
+    // Windows form of the Linux Manager desktop shortcut: "WSM.lnk"
+    // on the user's Desktop, opening LsmManager.exe beside this
+    // executable, with the installer's icon/comment/working dir.
+    // Ours is updated in place; a foreign file with the same name
+    // is never overwritten, a numbered name is used instead (the
+    // Linux numbering, pinned in shortcut_naming.hpp).
+    const auto desktop = known_folder(FOLDERID_Desktop);
+    if (desktop.empty()) {
+        err = "desktop directory is not available";
+        return false;
+    }
+    wchar_t buf[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, buf, MAX_PATH);
+    const std::filesystem::path exe_dir =
+        std::filesystem::path(buf).parent_path();
+    const std::filesystem::path manager = exe_dir / L"LsmManager.exe";
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(manager, ec)) {
+        err = "LsmManager.exe not found next to lsm.exe: " +
+              wide_to_utf8(manager.wstring());
+        return false;
+    }
+    // Installed layout: bin\LsmManager.exe, assets\brand\lsm.ico at
+    // the install root (the installer's shortcut icon). A build
+    // tree has no assets folder; the Manager's own icon is used.
+    std::filesystem::path icon =
+        exe_dir.parent_path() / L"assets" / L"brand" / L"lsm.ico";
+    if (!std::filesystem::is_regular_file(icon, ec)) icon = manager;
+
+    bool ok = false;
+    bool placed = false;
+    on_sta([&] {
+        for (unsigned int variant = 0; variant < 100; ++variant) {
+            const auto file = desktop /
+                utf8_to_wide(manager_shortcut_file_name(variant));
+            std::error_code fec;
+            if (std::filesystem::exists(file, fec) && !fec) {
+                // Update only our own shortcut (target is this
+                // install's Manager); anything else is foreign.
+                Microsoft::WRL::ComPtr<IShellLinkW> link;
+                Microsoft::WRL::ComPtr<IPersistFile> persist;
+                wchar_t target[32768]{};
+                const bool ours =
+                    SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr,
+                                               CLSCTX_INPROC_SERVER,
+                                               IID_PPV_ARGS(&link))) &&
+                    SUCCEEDED(link.As(&persist)) &&
+                    SUCCEEDED(persist->Load(file.c_str(), STGM_READ)) &&
+                    SUCCEEDED(link->GetPath(
+                        target, static_cast<int>(std::size(target)),
+                        nullptr, SLGP_RAWPATH)) &&
+                    _wcsicmp(target, manager.wstring().c_str()) == 0;
+                if (!ours) continue;
+            }
+            Microsoft::WRL::ComPtr<IShellLinkW> link;
+            if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr,
+                                        CLSCTX_INPROC_SERVER,
+                                        IID_PPV_ARGS(&link))))
+                return;
+            link->SetPath(manager.wstring().c_str());
+            link->SetWorkingDirectory(exe_dir.wstring().c_str());
+            link->SetDescription(
+                utf8_to_wide(manager_shortcut_description()).c_str());
+            link->SetIconLocation(icon.wstring().c_str(), 0);
+            Microsoft::WRL::ComPtr<IPersistFile> persist;
+            placed = true;
+            ok = SUCCEEDED(link.As(&persist)) &&
+                 SUCCEEDED(persist->Save(file.wstring().c_str(), TRUE));
+            if (ok) out_path = wide_to_utf8(file.wstring());
+            return;
+        }
+    });
+    SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+    if (ok) {
+        err.clear();
+        return true;
+    }
+    err = placed ? "cannot place shortcut at " +
+                       wide_to_utf8(desktop.wstring())
+                 : "no free shortcut name on the desktop";
     return false;
 }
 

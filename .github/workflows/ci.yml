@@ -431,6 +431,52 @@ jobs:
             if ($otherLaunch.StatusCode -ne 409 -or $otherLaunch.Content -notmatch "restart_required") {
               throw "launch for other VM should 409 restart_required: $($otherLaunch.Content)"
             }
+            # CLI app-shortcut / desktop-shortcut (queue item 23):
+            # the Linux commands on Windows. app-shortcut reads the
+            # resolved VM's library and recreates the VM-scoped
+            # shortcut; an unregistered app fails with the Linux
+            # message. desktop-shortcut creates the Manager "WSM"
+            # shortcut, never overwriting a foreign WSM.lnk.
+            $env:WSM_VM_NAME = "testvm"
+            try {
+              $cliShortcut = & (Join-Path $app "bin\lsm.exe") app-shortcut com.example.WsmTestVmApp | Out-String
+              if ($LASTEXITCODE -ne 0 -or $cliShortcut -notmatch "Desktop shortcut:" -or
+                  -not (Test-Path $desktopLnk)) {
+                throw "lsm app-shortcut failed: $cliShortcut"
+              }
+              $cliNoApp = & (Join-Path $app "bin\lsm.exe") app-shortcut com.example.NoSuchApp 2>&1 | Out-String
+              if ($LASTEXITCODE -ne 1 -or $cliNoApp -notmatch "app is not registered yet") {
+                throw "lsm app-shortcut unknown app should fail like Linux: $cliNoApp"
+              }
+            } finally {
+              Remove-Item Env:WSM_VM_NAME -ErrorAction SilentlyContinue
+            }
+            $userDesktop = [Environment]::GetFolderPath("Desktop")
+            $foreignLnk = Join-Path $userDesktop "WSM.lnk"
+            if (Test-Path $foreignLnk) { throw "user Desktop WSM.lnk already exists: $foreignLnk" }
+            $foreign = $wsh.CreateShortcut($foreignLnk)
+            $foreign.TargetPath = Join-Path $env:SystemRoot "System32\cmd.exe"
+            $foreign.Save()
+            $mgrShortcut = & (Join-Path $app "bin\lsm.exe") desktop-shortcut | Out-String
+            $mgrLnk = Join-Path $userDesktop "WSM (2).lnk"
+            if ($LASTEXITCODE -ne 0 -or $mgrShortcut -notmatch "WSM \(2\)\.lnk" -or
+                -not (Test-Path $mgrLnk)) {
+              throw "lsm desktop-shortcut past foreign WSM.lnk failed: $mgrShortcut"
+            }
+            if ($wsh.CreateShortcut($mgrLnk).TargetPath -ne (Join-Path $app "bin\LsmManager.exe")) {
+              throw "desktop-shortcut target is not LsmManager.exe"
+            }
+            if ($wsh.CreateShortcut($foreignLnk).TargetPath -ne (Join-Path $env:SystemRoot "System32\cmd.exe")) {
+              throw "foreign WSM.lnk was overwritten"
+            }
+            # Idempotent: a second run updates ours in place.
+            $mgrAgain = & (Join-Path $app "bin\lsm.exe") desktop-shortcut | Out-String
+            if ($LASTEXITCODE -ne 0 -or $mgrAgain -notmatch "WSM \(2\)\.lnk" -or
+                (Test-Path (Join-Path $userDesktop "WSM (3).lnk"))) {
+              throw "lsm desktop-shortcut not idempotent: $mgrAgain"
+            }
+            Remove-Item $mgrLnk, $foreignLnk -Force
+            Write-Host "CLI app-shortcut + desktop-shortcut OK"
             # Removing from another VM touches only its library.
             $removed = Invoke-RestMethod "http://127.0.0.1:17499/api/apps/remove?vm=lsm-default" `
               -Method Post -Body "com.example.WsmFakeApp"
