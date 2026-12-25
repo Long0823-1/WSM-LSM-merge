@@ -267,6 +267,24 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn("/api/vm/export", self.ci)
         self.assertIn("/api/vm/delete", self.ci)
 
+    def test_vm_import_export_daemon_contract(self):
+        # Parity item 32: the daemon import/export/delete endpoints
+        # answer with the Linux contract (shared header-only gate /
+        # strings / defaults), and CI round-trips an exported VM
+        # back through the /api/vm/import alias.
+        for needle in ('"/api/vm/import/inspect"', '"/api/vm/import"',
+                       '"/api/setup/import/inspect"',
+                       "vm_import_export_contract.hpp", "vm_delete_gate",
+                       "vm_import_display_mode", "vm_import_agent_iso",
+                       "needs_stop"):
+            self.assertIn(needle, self.daemon)
+        self.assertNotIn("not yet wired into the Windows daemon",
+                         self.docs)
+        self.assertIn("vm_import_export_contract.hpp", self.parity)
+        self.assertIn("vm import/export/delete daemon contract OK",
+                      self.ci)
+        self.assertIn("/api/vm/import/inspect", self.ci)
+
     def test_vm_sip_endpoints(self):
         for needle in ('"/api/vm/sip"', '"/api/vm/sip/restore"',
                        '"/api/setup/csr/restore"', "sip_status_json",

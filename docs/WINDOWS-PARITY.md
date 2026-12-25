@@ -650,6 +650,33 @@ Linux packaging scripts only.
     shells out to mcopy; CI runs it on Linux and Windows Python.
     Real GoldenGate assembly/finalize on hardware 🔬 (item 15).
 
+
+32. ✅ VM import/export/delete daemon contract (the
+    `docs/WINDOWS.md` disk-image / VM import-export row's remaining
+    claim: "The Linux daemon's VM import/export HTTP endpoints are
+    not yet wired into the Windows daemon"). Audit result: the
+    endpoints themselves landed as items 4 and 8
+    (`POST /api/setup/import|inspect` + `/api/vm/import|inspect`
+    aliases, `GET /api/vm/export-info`, `POST /api/vm/export`,
+    `GET /api/vm/export/progress`, `GET /api/vm/delete-info`,
+    `POST /api/vm/delete`) and CI already imported/exported/deleted
+    fake VMs through them; the row was stale and the remaining
+    contract drift was in the details. Windows now matches Linux
+    exactly there: delete answers the Linux decision order, status
+    codes and error text (confirm mismatch, importing-this-VM,
+    setup-busy, missing VM 404 instead of 409, running VM 409 with
+    `needs_stop:true`); import answers the Linux invalid-name and
+    no-path errors and resolves display_mode/agent_iso defaults
+    from the source VM candidate before the daemon setting, like
+    `start_vm_import`. The gate, strings and default resolution
+    are shared header-only `lsm/vm_import_export_contract.hpp`;
+    Linux code, behaviour and strings are unchanged. Both-OS
+    `lsm_vm_import_export_contract_tests` pin the contract;
+    Windows CI probes the `/api/vm/import(+inspect)` aliases, the
+    error cases, and an export → re-import → delete round trip
+    against the installed daemon. Real VM import/export/delete on
+    hardware 🔬 (unchanged).
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

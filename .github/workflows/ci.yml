@@ -1009,6 +1009,90 @@ jobs:
               throw "csr import should fail at csr apply: $($progress | ConvertTo-Json -Compress)"
             }
             Write-Host "csr during import apply-stage OK"
+            # VM import/export/delete daemon contract (queue item 32):
+            # the /api/vm/import(+inspect) aliases, the Linux error
+            # text/status codes, and an export -> re-import -> delete
+            # round trip through the real daemon on fake VM folders.
+            $noPath = Invoke-WebRequest "http://127.0.0.1:17499/api/vm/import/inspect" `
+              -Method Post -ContentType "application/json" -Body '{}' `
+              -SkipHttpErrorCheck -UseBasicParsing
+            if ($noPath.StatusCode -ne 400 -or
+                $noPath.Content -notmatch "Choose a disk image or an LSM VM folder first") {
+              throw "import/inspect without path should 400: $($noPath.Content)"
+            }
+            $aliasInspect = Invoke-RestMethod "http://127.0.0.1:17499/api/vm/import/inspect" `
+              -Method Post -ContentType "application/json" `
+              -Body (@{ path = $exportProgress.dest_dir } | ConvertTo-Json)
+            if (-not $aliasInspect.ok -or $aliasInspect.kind -ne "vm-folder" -or
+                $aliasInspect.candidates[0].name -ne "importedvm") {
+              throw "vm/import/inspect alias failed: $($aliasInspect | ConvertTo-Json -Compress -Depth 5)"
+            }
+            $badName = Invoke-WebRequest "http://127.0.0.1:17499/api/vm/import" `
+              -Method Post -ContentType "application/json" -SkipHttpErrorCheck -UseBasicParsing `
+              -Body (@{ source_kind = "vm"; source_vm_name = "importedvm";
+                        path = $exportProgress.dest_dir;
+                        vm_name = "bad name!" } | ConvertTo-Json)
+            if ($badName.StatusCode -ne 400 -or
+                $badName.Content -notmatch "VM name may use letters, digits") {
+              throw "import with bad vm_name should 400 with the Linux error: $($badName.Content)"
+            }
+            $dupImport = Invoke-WebRequest "http://127.0.0.1:17499/api/vm/import" `
+              -Method Post -ContentType "application/json" -SkipHttpErrorCheck -UseBasicParsing `
+              -Body (@{ source_kind = "vm"; source_vm_name = "importedvm";
+                        path = $exportProgress.dest_dir;
+                        vm_name = "importedvm" } | ConvertTo-Json)
+            if ($dupImport.StatusCode -ne 400 -or
+                $dupImport.Content -notmatch "already exists and was not modified") {
+              throw "import over existing VM should 400: $($dupImport.Content)"
+            }
+            $roundTrip = Invoke-RestMethod "http://127.0.0.1:17499/api/vm/import" `
+              -Method Post -ContentType "application/json" `
+              -Body (@{ source_kind = "vm"; source_vm_name = "importedvm";
+                        path = $exportProgress.dest_dir;
+                        vm_name = "roundtripvm"; agent_iso = $false } | ConvertTo-Json)
+            if (-not $roundTrip.ok -or $roundTrip.mode -ne "import") {
+              throw "vm/import alias not accepted"
+            }
+            $progress = $null
+            for ($i = 0; $i -lt 60; $i++) {
+              $progress = Invoke-RestMethod "http://127.0.0.1:17499/api/setup/progress"
+              if ($progress.state -eq "ready" -or $progress.state -eq "failed") { break }
+              Start-Sleep -Seconds 1
+            }
+            if ($progress.state -ne "ready" -or $progress.vm_name -ne "roundtripvm" -or
+                -not (Test-Path (Join-Path $env:WSM_ROOT "runtime\reims-ctl\vms\roundtripvm\vm.toml"))) {
+              throw "export round-trip import did not finish ready: $($progress | ConvertTo-Json -Compress)"
+            }
+            $missingInfo = Invoke-WebRequest "http://127.0.0.1:17499/api/vm/delete-info?name=nosuchvm" `
+              -SkipHttpErrorCheck -UseBasicParsing
+            if ($missingInfo.StatusCode -ne 404) {
+              throw "delete-info for missing VM gave $($missingInfo.StatusCode), expected 404"
+            }
+            $missingDelete = Invoke-WebRequest "http://127.0.0.1:17499/api/vm/delete?name=nosuchvm" `
+              -Method Post -Body "confirm_name=nosuchvm`nstop_if_running=false`n" `
+              -SkipHttpErrorCheck -UseBasicParsing
+            if ($missingDelete.StatusCode -ne 404 -or
+                $missingDelete.Content -notmatch "VM not found") {
+              throw "delete of missing VM should 404: $($missingDelete.Content)"
+            }
+            $badConfirm = Invoke-WebRequest "http://127.0.0.1:17499/api/vm/delete?name=roundtripvm" `
+              -Method Post -Body "confirm_name=wrong`n" -SkipHttpErrorCheck -UseBasicParsing
+            if ($badConfirm.StatusCode -ne 400 -or
+                $badConfirm.Content -notmatch "Deletion was not confirmed: type the VM name exactly") {
+              throw "delete without exact confirm should 400 with the Linux error: $($badConfirm.Content)"
+            }
+            $missingExport = Invoke-WebRequest ("http://127.0.0.1:17499/api/vm/export-info?name=nosuchvm&dest=" +
+              [uri]::EscapeDataString($exportDest)) -SkipHttpErrorCheck -UseBasicParsing
+            if ($missingExport.StatusCode -ne 409) {
+              throw "export-info for missing VM gave $($missingExport.StatusCode), expected 409"
+            }
+            $rtDeleted = Invoke-RestMethod "http://127.0.0.1:17499/api/vm/delete?name=roundtripvm" `
+              -Method Post -Body "confirm_name=roundtripvm`nstop_if_running=false`n"
+            if (-not $rtDeleted.ok -or $rtDeleted.deleted -ne "roundtripvm" -or
+                (Test-Path (Join-Path $env:WSM_ROOT "runtime\reims-ctl\vms\roundtripvm"))) {
+              throw "round-trip VM delete failed: $($rtDeleted | ConvertTo-Json -Compress)"
+            }
+            Write-Host "vm import/export/delete daemon contract OK"
           } finally {
             if (-not $daemon.HasExited) { Stop-Process -Id $daemon.Id -Force -ErrorAction SilentlyContinue }
             Remove-Item Env:WSM_ROOT, Env:WSM_MANAGER_PORT -ErrorAction SilentlyContinue
