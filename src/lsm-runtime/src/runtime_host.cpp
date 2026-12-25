@@ -5,6 +5,7 @@
 #include "lsm/process_identity.hpp"
 #include "lsm/vm_health.hpp"
 #include "lsm/ssh_port.hpp"
+#include "lsm/setup_options.hpp"
 
 #include <windows.h>
 #include <psapi.h>
@@ -142,7 +143,17 @@ bool RuntimeHost::ensure_running(std::string& err, uint64_t* took_ms) {
             return false;
         }
         std::lock_guard<std::mutex> l(mu_);
-        if (reims("stop " + vm_ + " --force") != 0 || reims("start " + vm_) != 0) {
+        if (reims("stop " + vm_ + " --force") != 0) {
+            err = "The stopped macOS runtime couldn't be restarted."; return false;
+        }
+        // Queued SIP apply/restore (`lsm vm sip apply|restore --queue`
+        // while running) lands before the next start, as on Linux.
+        { std::string sip_err; bool applied = false;
+          if (!apply_pending_csr(root_, vm_, sip_err, applied)) {
+              err = "Queued SIP settings could not be applied before starting " + vm_ + ": " + sip_err;
+              return false;
+          } }
+        if (reims("start " + vm_) != 0) {
             err = "The stopped macOS runtime couldn't be restarted."; return false;
         }
         return done();
@@ -159,6 +170,13 @@ bool RuntimeHost::ensure_running(std::string& err, uint64_t* took_ms) {
         fs::rename(vm_dir_ + "\\qemu.pid", vm_dir_ + "\\qemu.pid.stale-" + std::to_string(GetTickCount64()), ec);
         if (ec) { err = "LSM couldn't preserve the stale runtime process record."; return false; }
     }
+    // Queued SIP apply/restore (`lsm vm sip apply|restore --queue`
+    // while running) lands before the next start, as on Linux.
+    { std::string sip_err; bool applied = false;
+      if (!apply_pending_csr(root_, vm_, sip_err, applied)) {
+          err = "Queued SIP settings could not be applied before starting " + vm_ + ": " + sip_err;
+          return false;
+      } }
     apply_profile();
     ensure_free_ssh_port();
     std::string out;

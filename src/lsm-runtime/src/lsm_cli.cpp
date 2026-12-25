@@ -13,6 +13,7 @@
 #include "lsm/vm_catalog_cli.hpp"
 #include "lsm/vm_import.hpp"
 #include "lsm/vm_sip_cli.hpp"
+#include "lsm/setup_options.hpp"
 #include "lsm/shared_folders_linux.hpp"
 #include "lsm/usb_cli.hpp"
 #include "lsm/btm_profile.hpp"
@@ -20,6 +21,7 @@
 #include "lsm/guest_app_sync.hpp"
 #include "lsm/version.hpp"
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 
 #include <windows.h>
@@ -53,7 +55,11 @@ static void print_usage() {
               << "  lsm vm inspect|import|export|delete ...\n"
               << "                          VM folder import/export (same options as Linux)\n"
               << "  lsm vm catalog          List installable macOS versions with support levels\n"
-              << "  lsm vm sip show <name>  Show SIP csr-active-config/boot-args from opencore.qcow2\n"
+              << "  lsm vm sip show <name>  Show SIP csr-active-config/boot-args and pending state\n"
+              << "  lsm vm sip apply <name> --profile sip|minimal|oclp|custom [--custom 0xFFF]\n"
+              << "                          [--temporary|--permanent] [--boot-args TEXT --confirm-boot-args] [--queue]\n"
+              << "                          Adjust SIP after install; backup kept, applies at next start\n"
+              << "  lsm vm sip restore <name> [--queue]  Restore the original SIP setting (backup kept)\n"
               << "  lsm agent-iso build|mount|unmount|status\n"
               << "                          Guest-agent ISO, Windows native (docs/WINDOWS.md)\n"
               << "  lsm display-mode [window|desktop]  WindowMode rootless app windows or full macOS desktop\n"
@@ -372,18 +378,15 @@ static int run_vm_cli(int argc, char** argv) {
         return 0;
     }
     if (sub == "sip" && argc >= 5) {
+        // Same semantics and output as the Linux CLI's offline path
+        // (lsm_cli_linux.cpp): the temporary-CSR state layer
+        // (setup_options_sip.cpp) and the opencore.qcow2 edit
+        // (smbios.cpp, needs qemu-img and mcopy/mtools on PATH) are
+        // shared code. The Windows daemon has no /api/vm/sip endpoint
+        // yet (parity queue item 9), so this always runs offline; a
+        // queued change is applied by RuntimeHost before the next
+        // start, exactly as the Linux daemon applies it.
         std::string action = argv[3], name = argv[4];
-        if (action == "apply" || action == "restore") {
-            std::cerr << "Error: 'lsm vm sip " << action
-                      << "' is not ported to Windows yet (the temporary "
-                         "CSR state layer is Linux-only); 'lsm vm sip "
-                         "show <name>' works.\n";
-            return 1;
-        }
-        if (action != "show") {
-            std::cerr << "usage: lsm vm sip show <name>\n";
-            return 2;
-        }
         if (!vm_sip_cli_valid_name(name)) {
             std::cerr << "Error: invalid VM name: " << name << "\n";
             return 2;
@@ -392,23 +395,146 @@ static int run_vm_cli(int argc, char** argv) {
         std::filesystem::path oc = std::filesystem::path(root) / "runtime" /
                                    "reims-ctl" / "vms" / name /
                                    "opencore.qcow2";
-        if (!std::filesystem::exists(oc)) {
-            std::cerr << "Error: no opencore.qcow2 for VM '" << name
-                      << "' at " << oc.string() << "\n";
+        if (action == "show") {
+            if (!std::filesystem::exists(oc)) {
+                std::cerr << "Error: no opencore.qcow2 for VM '" << name
+                          << "' at " << oc.string() << "\n";
+                return 1;
+            }
+            uint32_t csr = 0;
+            bool present = false;
+            std::string boot;
+            if (!opencore_read_csr_qcow2(oc.string(), csr, present, err) ||
+                !opencore_read_boot_args_qcow2(oc.string(), boot, present,
+                                               err)) {
+                std::cerr << "Error: " << err << "\n";
+                return 1;
+            }
+            std::cout << vm_sip_show_text(name, csr, boot);
+            TemporaryCsrState st;
+            if (load_temporary_csr_state(root, name, st)) {
+                char ohex[16];
+                std::snprintf(ohex, sizeof ohex, "0x%X", st.original_csr);
+                std::cout << "temporary: " << (st.temporary ? "yes" : "no")
+                          << "\noriginal csr-active-config: " << ohex
+                          << "\noriginal boot-args: "
+                          << (st.original_boot_args.empty()
+                                  ? "(empty)"
+                                  : st.original_boot_args)
+                          << "\npending apply: "
+                          << (st.pending_apply ? "yes" : "no")
+                          << "\npending restore: "
+                          << (st.pending_restore ? "yes" : "no")
+                          << "\nbackup: " << st.backup_path << "\n";
+            }
+            return 0;
+        }
+        if (action != "apply" && action != "restore") {
+            std::cerr << "usage: lsm vm sip show|apply|restore <name> ...\n";
+            return 2;
+        }
+        auto json_esc = [](const std::string& v) {
+            std::string o;
+            for (unsigned char c : v) {
+                if (c == '"' || c == '\\') { o += '\\'; o += c; }
+                else if (c == '\n') o += "\\n";
+                else if (c == '\r') o += "\\r";
+                else if (c == '\t') o += "\\t";
+                else if (c < 0x20) {
+                    char b[8];
+                    std::snprintf(b, sizeof(b), "\\u%04x", c);
+                    o += b;
+                } else o += c;
+            }
+            return o;
+        };
+        CsrOptions opt;
+        bool queue = false, boot_set = false;
+        std::string profile, custom, boot_args;
+        for (int i = 5; i < argc; ++i) {
+            std::string a = argv[i];
+            if (a == "--profile" && i + 1 < argc) profile = argv[++i];
+            else if (a == "--custom" && i + 1 < argc) custom = argv[++i];
+            else if (a == "--temporary") opt.temporary = true;
+            else if (a == "--permanent") opt.temporary = false;
+            else if (a == "--boot-args" && i + 1 < argc) {
+                boot_args = argv[++i];
+                boot_set = true;
+            }
+            else if (a == "--confirm-boot-args")
+                opt.boot_args_confirmed = true;
+            else if (a == "--queue") queue = true;
+            else {
+                std::cerr << "Error: unknown vm sip argument: " << a << "\n";
+                return 2;
+            }
+        }
+        if (action == "apply") {
+            if (profile.empty()) {
+                std::cerr << "Error: --profile sip|minimal|oclp|custom is "
+                             "required.\n";
+                return 2;
+            }
+            std::string body = "{\"csr_profile\":\"" + json_esc(profile) +
+                "\",\"csr_custom\":\"" + json_esc(custom) +
+                "\",\"csr_temporary\":" + (opt.temporary ? "true" : "false") +
+                ",\"boot_args\":\"" + json_esc(boot_args) +
+                "\",\"boot_args_set\":" + (boot_set ? "true" : "false") +
+                ",\"boot_args_confirmed\":" +
+                (opt.boot_args_confirmed ? "true" : "false") + "}";
+            if (!parse_csr_options_json(body, opt, err)) {
+                std::cerr << "Error: " << err << "\n";
+                return 2;
+            }
+            opt.boot_args_set = boot_set;
+        }
+        VmDeleteInfo info;
+        bool running = vm_delete_inspect(root, name, info, err) && info.running;
+        TemporaryCsrState st;
+        if (running && !queue) {
+            std::cerr << "Error: VM '" << name
+                      << "' is running; stop it first or pass --queue "
+                         "to apply at the next start.\n";
             return 1;
         }
-        // smbios.cpp is compiled on Windows; reading the ESP inside
-        // the qcow2 needs qemu-img and mcopy (mtools) on PATH, and
-        // its error says so when they are missing.
-        uint32_t csr = 0;
-        bool present = false;
-        std::string boot;
-        if (!opencore_read_csr_qcow2(oc.string(), csr, present, err) ||
-            !opencore_read_boot_args_qcow2(oc.string(), boot, present, err)) {
+        bool ok = false;
+        if (action == "apply") {
+            ok = running
+                     ? queue_temporary_csr(root, name, oc.string(), opt, st,
+                                           err)
+                     : apply_temporary_csr(root, name, oc.string(), opt, st,
+                                           err);
+            if (ok) {
+                char hex[16];
+                std::snprintf(hex, sizeof hex, "0x%X", opt.value);
+                std::cout << (running ? "Queued" : "Applied")
+                          << " SIP csr-active-config " << hex << " ("
+                          << opt.profile << ", "
+                          << (opt.temporary ? "temporary" : "permanent")
+                          << ") for VM '" << name
+                          << "'; applies at next start.\n";
+                if (!st.backup_path.empty())
+                    std::cout << "Backup: " << st.backup_path << "\n";
+            }
+        } else if (running) {
+            ok = queue_csr_restore(root, name, oc.string(), st, err);
+            if (ok)
+                std::cout << "Queued SIP restore for VM '" << name
+                          << "'; applies at next start.\n";
+        } else {
+            bool restored = false;
+            ok = restore_recorded_csr(root, name, err, restored);
+            if (ok)
+                std::cout << (restored
+                                  ? "Restored original SIP setting for VM '"
+                                  : "No recorded SIP setting to restore for "
+                                    "VM '")
+                          << name << "'.\n";
+        }
+        if (!ok) {
             std::cerr << "Error: " << err << "\n";
             return 1;
         }
-        std::cout << vm_sip_show_text(name, csr, boot);
         return 0;
     }
     std::cerr << "usage: lsm vm inspect|import <path> [--source-vm NAME] "
@@ -417,7 +543,7 @@ static int run_vm_cli(int argc, char** argv) {
               << "       lsm vm export <name> <dest-folder> [--no-runtime]\n"
               << "       lsm vm delete <name> --confirm <name>\n"
               << "       lsm vm catalog\n"
-              << "       lsm vm sip show <name>\n";
+              << "       lsm vm sip show|apply|restore <name> ...\n";
     return 2;
 }
 
