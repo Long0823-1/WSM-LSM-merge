@@ -149,6 +149,21 @@ private:
     // recognised as ready instead of keeping the constructor's idle
     // state for the default VM name.
     void refresh_initial_snapshot();
+    // Account this job logs in to: the fresh-install settings being
+    // applied, else the VM's recorded account (guest-ssh/fresh-install
+    // state), else the historical fixed "lsm" account.
+    std::string guest_user() const;
+    // Shared start path for begin()/begin_additional(): the password in
+    // `settings` (when has_settings) is kept in memory only until the
+    // offline payload is written, then wiped. On failure the password
+    // is wiped and no earlier job's settings are clobbered.
+    bool start_setup(bool license_accepted, bool has_settings,
+                     FreshInstallSettings settings, CsrOptions csr,
+                     bool additional, std::string& err);
+    // Persist the finished account: guest-ssh-<vm>.conf for later SSH
+    // routes and the fresh-install state (ready, or failed with `why`).
+    // Never writes the password.
+    void record_setup_result(bool ready, const std::string& why = {});
     void run();
     void set(ProvState s, double pct, const std::string& title, const std::string& detail = {});
     void fail(const std::string& why);
@@ -224,6 +239,7 @@ private:
     FreshInstallSettings fresh_settings_;
     CsrOptions csr_options_;
     bool has_fresh_settings_ = false;
+    bool fresh_additional_ = false;  // job came from begin_additional()
     std::thread worker_;
 };
 

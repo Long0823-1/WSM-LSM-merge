@@ -15,6 +15,10 @@
 #include "lsm/ssh_port.hpp"
 #include "lsm/drive_kind.hpp"
 #include "lsm/runtime_ready.hpp"
+#include "lsm/app_registry.hpp"
+#include "lsm/guest_user.hpp"
+
+#include <ctime>
 
 #include <windows.h>
 
@@ -100,12 +104,61 @@ void Provisioner::set(ProvState s, double pct, const std::string& title, const s
     log(std::string("[") + prov_state_name(s) + "] " + title + (detail.empty() ? "" : " — " + detail));
 }
 
+std::string Provisioner::guest_user() const {
+    if (has_fresh_settings_ && valid_guest_username(fresh_settings_.username))
+        return fresh_settings_.username;
+    return resolve_guest_user(root_, vm_);
+}
+
+void Provisioner::record_setup_result(bool ready, const std::string& why) {
+    if (!has_fresh_settings_) return;
+    const std::string user = fresh_settings_.username;
+    if (ready && valid_guest_username(user)) {
+        // Later SSH routes (apps sync, streamer, password change) find
+        // the account here; scoped to this VM like Linux.
+        save_guest_ssh_config(root_, vm_, user + "@127.0.0.1",
+                              fresh_install_ssh_key_path(root_), user);
+        if (!fresh_additional_) {
+            // The saved generated password belonged to the historical
+            // fixed account. A custom account's password is the user's
+            // own and is never stored, so a stale file would only make
+            // the Manager show a password macOS does not accept.
+            std::error_code ec;
+            fs::remove(root_ + "\\runtime\\config\\guest\\password", ec);
+        }
+    }
+    FreshInstallState state;
+    state.origin = "fresh";
+    state.phase = ready ? "ready" : "failed";
+    state.settings = fresh_settings_;
+    state.settings.password.clear();  // never persisted
+    state.last_error = ready ? "" : why;
+    state.os_kind = "tahoe";
+    {
+        auto snap = snapshot();
+        state.stage_index = snap.stage_index;
+        state.stage_name = snap.stage;
+        state.current_activity = snap.detail;
+        state.started_at = snap.started_epoch;
+        state.stage_started_at = snap.stage_started_epoch;
+    }
+    std::string err;
+    save_fresh_install_state(root_, vm_, state, err);
+    fresh_settings_.wipe_password();
+}
+
 void Provisioner::fail(const std::string& why) {
     {
         std::lock_guard<std::mutex> l(mu_);
         snap_.state = ProvState::Failed; snap_.error = why;
     }
     log("[failed] " + why);
+    // The job is over: the account password and any payload copy of it
+    // must not outlive it. A retry re-enters the settings (the state
+    // file keeps the non-secret fields and the failure reason).
+    erase_fresh_install_payload(root_);
+    record_setup_result(false, why);
+    fresh_settings_.wipe_password();
 }
 
 ProvSnapshot Provisioner::snapshot() const { std::lock_guard<std::mutex> l(mu_); return snap_; }
@@ -466,7 +519,11 @@ bool Provisioner::step_create_runtime() {
     SYSTEM_INFO si{}; GetSystemInfo(&si);
     const int setup_cpus = si.dwNumberOfProcessors >= 16 ? 8 : si.dwNumberOfProcessors >= 12 ? 6 : 4;
     const int ssh_port = vm_ == "lsm-default" ? pick_free_ssh_port(kDefaultSshPort) : ssh_port_;
-    int rc = reims("create " + vm_ + "" + source + " --memory " + memory_arg + " --cpus " + std::to_string(setup_cpus) +
+    // Installer language follows the chosen locale, as on Linux
+    // (--prev-lang <language>:0); absent settings keep the default.
+    const std::string prev_lang = has_fresh_settings_
+        ? " --prev-lang " + fresh_settings_.language + ":0" : "";
+    int rc = reims("create " + vm_ + "" + source + prev_lang + " --memory " + memory_arg + " --cpus " + std::to_string(setup_cpus) +
                    " --ssh-port " + std::to_string(ssh_port > 0 ? ssh_port : kDefaultSshPort) + " --network false --audio false", &create_output);
     if (rc != 0) {
         if (create_output.find("a VM named " + vm_ + " already exists") != std::string::npos)
@@ -836,9 +893,43 @@ bool Provisioner::make_payload(std::string& dir, std::string& err) {
     if (!fs::exists(key, ec)) {
         int rc = run_quiet(ssh_tool_command("ssh-keygen") + " -q -t ed25519 -N \"\" -C lsm-runtime -f \"" + key + "\"", 60000);
         if (rc != 0 || !fs::exists(key + ".pub", ec)) { err = "Windows' OpenSSH client (ssh-keygen) isn't available."; return false; }
+    } else if (!fs::exists(key + ".pub", ec)) {
+        // prepare_fresh_install_payload needs the public half; derive
+        // it instead of letting ssh-keygen prompt to overwrite the key.
+        std::string pub;
+        if (run_quiet_capture(ssh_tool_command("ssh-keygen") + " -y -f \"" + key + "\"", 60000, pub) != 0 || pub.empty()) {
+            err = "Windows' OpenSSH client (ssh-keygen) isn't available."; return false;
+        }
+        std::ofstream(key + ".pub", std::ios::binary | std::ios::trunc) << pub << " lsm-runtime\n";
     }
     // OpenSSH refuses a private key other accounts can read.
     if (ssh_private_key_path(root_).empty()) { err = "LSM couldn't protect its private SSH key."; return false; }
+    if (has_fresh_settings_) {
+        // User-chosen account/locale, exactly as Linux: the shared
+        // payload writer emits settings/password/kcpassword/
+        // authorized_keys plus the guest scripts, and the guest-side
+        // lsm-offline-setup.sh applies them. The password exists in
+        // this payload only until step_first_boot_setup erases it;
+        // it is never written to state, settings or logs.
+        if (!prepare_fresh_install_payload(root_, fresh_settings_, dir, err))
+            return false;
+        return true;
+    }
+    {
+        // No settings in memory (legacy fixed-account setup or repair).
+        // If this VM was fresh-installed with a chosen account, the
+        // fixed payload would create/reset the wrong account with
+        // default locale; refuse and ask for the settings instead.
+        FreshInstallState state;
+        if (load_fresh_install_state(root_, vm_, state) &&
+            state.origin == "fresh" && !state.settings.username.empty() &&
+            fs::exists(fresh_install_state_path(root_, vm_), ec)) {
+            err = "This macOS uses the account '" + state.settings.username +
+                  "' chosen at install. Re-enter your macOS account and "
+                  "locale settings to continue setup; the password is not stored.";
+            return false;
+        }
+    }
     // The runtime account's password (only for auto-login; LSM itself logs in with the key).
     std::string pw = read_all(pwfile);
     while (!pw.empty() && (pw.back() == '\n' || pw.back() == '\r' || pw.back() == ' ')) pw.pop_back();
@@ -975,22 +1066,23 @@ bool Provisioner::boot_into_recovery() {
 bool Provisioner::skip_setup_assistant_via_ssh() const {
     const std::string key = ssh_private_key_path(root_);
     if (key.empty()) return false;
+    const std::string user = guest_user();
     const std::string script =
         "D=/private/var/db; S=$D/ConfigurationProfiles/Settings\n"
         "touch $D/.AppleSetupDone $D/.AppleDiagnosticsSetupDone; chown root:wheel $D/.AppleSetupDone; chmod 644 $D/.AppleSetupDone\n"
         "rm -f $D/.AppleSetupTermsOfService $D/.AppleSetupResume\n"
         "mkdir -p $S; touch $S/.cloudConfigProfileInstalled $S/.cloudConfigRecordNotFound\n"
         "rm -f $S/.cloudConfigHasActivationRecord $S/.cloudConfigRecordFound\n"
-        "defaults write /Library/Preferences/com.apple.loginwindow autoLoginUser lsm\n"
+        "defaults write /Library/Preferences/com.apple.loginwindow autoLoginUser " + user + "\n"
         "chmod 644 /Library/Preferences/com.apple.loginwindow.plist\n"
-        "touch /Users/lsm/.skipbuddy; chown lsm:staff /Users/lsm/.skipbuddy\n"
+        "touch /Users/" + user + "/.skipbuddy; chown " + user + ":staff /Users/" + user + "/.skipbuddy\n"
         "pkill -x 'Setup Assistant'; pkill -x SetupAssistantSpringboard; sleep 2\n"
         "launchctl kickstart -k system/com.apple.loginwindow 2>/dev/null || pkill -x loginwindow\n"
         "exit 0\n";
     const std::string cmd = ssh_tool_command("ssh") + " -i \"" + key + "\"" +
         " -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o LogLevel=ERROR"
         " -o ConnectTimeout=8 -p " + std::to_string(runtime_ssh_port(root_, vm_)) +
-        " lsm@127.0.0.1 \"printf %s " + guest_command_base64(script) + " | base64 -D | sudo -n /bin/sh\"";
+        " " + user + "@127.0.0.1 \"printf %s " + guest_command_base64(script) + " | base64 -D | sudo -n /bin/sh\"";
     return run_quiet(cmd, 30000) == 0;
 }
 
@@ -1000,7 +1092,7 @@ bool Provisioner::request_guest_restart() const {
     const std::string cmd = ssh_tool_command("ssh") + " -i \"" + key + "\"" +
         " -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o LogLevel=ERROR"
         " -o ConnectTimeout=8 -p " + std::to_string(runtime_ssh_port(root_, vm_)) +
-        " lsm@127.0.0.1 \"sudo -n /sbin/shutdown -r now\"";
+        " " + guest_user() + "@127.0.0.1 \"sudo -n /sbin/shutdown -r now\"";
     return run_quiet(cmd, 15000) == 0;
 }
 
@@ -1010,10 +1102,11 @@ bool Provisioner::ssh_ok(uint32_t timeout_ms, bool require_desktop) const {
     std::string cmd = ssh_tool_command("ssh") + " -i \"" + key + "\"" +
                       " -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o LogLevel=ERROR"
                       " -o ConnectTimeout=8 -p " + std::to_string(runtime_ssh_port(root_, vm_)) +
-                      // sshd answers before anyone is signed in: ready means LSM's account owns the
-                      // desktop (auto-login got past any first-run screen) and sudo needs no password.
-                      " lsm@127.0.0.1 \"sudo -n true";
-    if (require_desktop) cmd += " && [ \\\"$(stat -f %Su /dev/console)\\\" = lsm ] && "
+                      // sshd answers before anyone is signed in: ready means the install
+                      // account owns the desktop (auto-login got past any first-run screen)
+                      // and sudo needs no password.
+                      " " + guest_user() + "@127.0.0.1 \"sudo -n true";
+    if (require_desktop) cmd += " && [ \\\"$(stat -f %Su /dev/console)\\\" = " + guest_user() + " ] && "
                                "pgrep -x Finder >/dev/null && ! pgrep -x 'Setup Assistant' >/dev/null && "
                                "! pgrep -x SetupAssistantSpringboard >/dev/null";
     cmd += "\"";
@@ -1026,7 +1119,7 @@ bool Provisioner::ssh_signin_status(uint32_t timeout_ms, std::string& summary) c
     const std::string cmd = ssh_tool_command("ssh") + " -i \"" + key + "\"" +
         " -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o LogLevel=ERROR"
         " -o ConnectTimeout=8 -p " + std::to_string(runtime_ssh_port(root_, vm_)) +
-        " lsm@127.0.0.1 \"sudo -n true && echo console=$(stat -f %Su /dev/console) "
+        " " + guest_user() + "@127.0.0.1 \"sudo -n true && echo console=$(stat -f %Su /dev/console) "
         "finder=$(pgrep -x Finder | wc -l | tr -d ' ') "
         "sa=$(pgrep -x 'Setup Assistant' | wc -l | tr -d ' ') "
         "sb=$(pgrep -x SetupAssistantSpringboard | wc -l | tr -d ' ') "
@@ -1050,10 +1143,17 @@ bool Provisioner::click_blue_button(int* clicked_step) {
 }
 
 bool Provisioner::step_first_boot_setup() {
-    set(ProvState::FirstBoot, 93, "Setting up macOS for LSM", "Creating the runtime's account");
-    if (ssh_ok(30000)) { log("first-boot setup: already reachable"); return true; }
+    set(ProvState::FirstBoot, 93, "Setting up macOS for LSM",
+        has_fresh_settings_ ? "Creating your account, language and locale"
+                            : "Creating the runtime's account");
+    if (ssh_ok(30000)) {
+        log("first-boot setup: already reachable");
+        fresh_settings_.wipe_password();  // account exists; not needed
+        return true;
+    }
     if (ssh_ok(10000, false)) {
         log("first-boot setup: account and key already work; resuming desktop setup without Recovery");
+        fresh_settings_.wipe_password();  // account exists; not needed
         return wait_for_first_sign_in();
     }
     std::string dir, err;
@@ -1114,8 +1214,11 @@ bool Provisioner::step_first_boot_setup() {
               " -qmp " + qemu_extra_arg("unix:" + qemu_option_path(d) + "/lsm-in.sock,server=on,wait=off") +
               " -qmp " + qemu_extra_arg("unix:" + qemu_option_path(d) + "/lsm-cap.sock,server=on,wait=off") + "\"");
     }
-    std::error_code ec;
-    fs::remove_all(dir, ec);   // holds the password in clear text
+    // Holds the password in clear text: secure-erase the payload and
+    // wipe the in-memory copy now that the guest account is created
+    // (or the attempt is over; a retry re-enters the settings).
+    erase_fresh_install_payload(root_);
+    fresh_settings_.wipe_password();
     if (!ok) { fail(err); return false; }
 
     set(ProvState::FirstBoot, 96, "Starting macOS", "First sign-in");
@@ -1163,7 +1266,7 @@ bool Provisioner::wait_for_first_sign_in() {
         const std::string cmd = ssh_tool_command("ssh") + " -i \"" + key + "\"" +
             " -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o LogLevel=ERROR"
             " -o ConnectTimeout=8 -p " + std::to_string(runtime_ssh_port(root_, vm_)) +
-            " lsm@127.0.0.1 \"V=$(defaults read /System/Library/CoreServices/SystemVersion ProductVersion 2>/dev/null); "
+            " " + guest_user() + "@127.0.0.1 \"V=$(defaults read /System/Library/CoreServices/SystemVersion ProductVersion 2>/dev/null); "
             "B=$(defaults read /System/Library/CoreServices/SystemVersion ProductBuildVersion 2>/dev/null); "
             "if [ -n \\\"$V\\\" ] && [ -n \\\"$B\\\" ]; then "
             "defaults write com.apple.loginwindow BuildVersionStampAsString -string \\\"$B\\\"; "
@@ -1276,7 +1379,7 @@ bool Provisioner::wait_for_first_sign_in() {
                     uau_since = -1;
                     if (ssh_stalled_since < 0) ssh_stalled_since = now_s;
                 }
-                const bool buddy_running = status.find("console=lsm") == std::string::npos &&
+                const bool buddy_running = status.find("console=" + guest_user()) == std::string::npos &&
                     (status.find("sa=0") == std::string::npos || status.find("sb=0") == std::string::npos ||
                      status.find("console=_mbsetupuser") != std::string::npos ||
                      current_step != SetupAssistantStep::Unknown);
@@ -1356,6 +1459,11 @@ bool Provisioner::wait_for_first_sign_in() {
 bool Provisioner::repair_first_boot(const std::string& vm, int ssh_port, std::string& err) {
     if (!ssh_tools_available()) { err = ssh_tools_missing_message(); return false; }
     if (running_.exchange(true)) { err = "Setup is already running."; return false; }
+    // Repair carries no account settings: never reuse an earlier job's
+    // (the recorded account for this VM is resolved from disk instead).
+    fresh_settings_.wipe_password();
+    has_fresh_settings_ = false;
+    fresh_additional_ = false;
     vm_ = vm;
     ssh_port_ = ssh_port;
     vm_dir_ = root_ + "\\runtime\\reims-ctl\\vms\\" + vm;
@@ -1365,6 +1473,11 @@ bool Provisioner::repair_first_boot(const std::string& vm, int ssh_port, std::st
     worker_ = std::thread([this] {
         SetupLock lock(root_);
         if (step_first_boot_setup()) {
+            // The account that just answered is this VM's SSH route
+            // from now on (custom account or the fixed one alike).
+            const std::string user = guest_user();
+            save_guest_ssh_config(root_, vm_, user + "@127.0.0.1",
+                                  fresh_install_ssh_key_path(root_), user);
             // The main runtime, not yet marked ready (a reset or a just-installed macOS): finish
             // exactly like setup does.
             if (!fs::exists(root_ + "\\runtime\\config\\runtime-ready.json")) step_finish();
@@ -1400,25 +1513,95 @@ bool Provisioner::step_finish() {
     lsm::core::mark_runtime_ready(root_, vm_);
     std::error_code ec;
     fs::remove(vm_dir_ + "\\lsm-installing", ec);
+    // Record the chosen account (guest-ssh-<vm>.conf + ready state)
+    // before reporting ready, so the first apps sync / streamer
+    // connection already resolves the right user.
+    record_setup_result(true);
     set(ProvState::Ready, 100, "macOS is ready");
     return true;
 }
 
 // ---------------------------------------------------------------- driver
 
-bool Provisioner::begin(bool license_accepted, std::string& err) {
-    if (!license_accepted) { err = "Apple's license must be accepted before macOS can be installed."; return false; }
-    if (running_.exchange(true)) { err = "Setup is already running."; return false; }
+bool Provisioner::start_setup(bool license_accepted, bool has_settings,
+                              FreshInstallSettings settings, CsrOptions csr,
+                              bool additional, std::string& err) {
+    if (!license_accepted) {
+        settings.wipe_password();
+        err = "Apple's license must be accepted before macOS can be installed.";
+        return false;
+    }
+    if (has_settings && !validate_fresh_install_settings(settings, err)) {
+        settings.wipe_password();
+        return false;
+    }
+    if (running_.exchange(true)) {
+        settings.wipe_password();
+        err = "Setup is already running.";
+        return false;
+    }
+    // Only now take ownership: a refused start must not clobber the
+    // running job's settings or retain this password.
+    fresh_settings_ = std::move(settings);
+    csr_options_ = csr;
+    has_fresh_settings_ = has_settings;
+    fresh_additional_ = additional;
+    if (has_settings) {
+        // Non-secret fields only; the password stays in memory until
+        // the offline payload is written, then it is wiped.
+        FreshInstallState state;
+        state.origin = "fresh";
+        state.phase = "prepared";
+        state.settings = fresh_settings_;
+        state.settings.password.clear();
+        state.os_kind = "tahoe";
+        std::string state_err;
+        save_fresh_install_state(root_, vm_, state, state_err);
+    }
     fs::create_directories(root_ + "\\runtime\\config");
     SYSTEMTIME st; GetLocalTime(&st);
     char ts[40]; snprintf(ts, sizeof(ts), "%04d-%02d-%02dT%02d:%02d:%02d", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
     std::ofstream(root_ + "\\runtime\\config\\license-acceptance.json")
         << "{\"license\":\"Apple macOS Software License Agreement\",\"accepted\":true,\"accepted_at\":\"" << ts
         << "\",\"accepted_via\":\"Install in LSM setup, with the license notice and link shown above it\"}\n";
-    { std::lock_guard<std::mutex> l(mu_); snap_ = {}; }
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        snap_ = {};
+        snap_.os_kind = "tahoe";
+        snap_.started_epoch = static_cast<int64_t>(std::time(nullptr));
+        snap_.stage_started_epoch = snap_.started_epoch;
+    }
     if (worker_.joinable()) worker_.join();
-    worker_ = std::thread([this] { SetupLock lock(root_); run(); running_ = false; });
+    worker_ = std::thread([this, additional] {
+        SetupLock lock(root_);
+        run();
+        if (additional) {
+            vm_ = "lsm-default";
+            ssh_port_ = 2222;
+            vm_dir_ = root_ + "\\runtime\\reims-ctl\\vms\\lsm-default";
+        }
+        running_ = false;
+    });
     return true;
+}
+
+bool Provisioner::begin(bool license_accepted, std::string& err) {
+    // No account fields: the historical fixed-account setup. A VM
+    // whose fresh install chose an account must re-enter it (the
+    // password is not stored), exactly as on Linux; never silently
+    // fall back to the fixed account for such a VM.
+    FreshInstallState state;
+    std::error_code ec;
+    if (fs::exists(fresh_install_state_path(root_, vm_), ec) &&
+        load_fresh_install_state(root_, vm_, state) &&
+        state.origin == "fresh" && state.phase != "ready" &&
+        !state.settings.username.empty()) {
+        err = "Re-enter your macOS account and locale settings to resume "
+              "setup; the password is not stored.";
+        return false;
+    }
+    return start_setup(license_accepted, false, FreshInstallSettings{},
+                       CsrOptions{}, false, err);
 }
 
 bool Provisioner::begin(bool license_accepted, FreshInstallSettings settings,
@@ -1427,56 +1610,47 @@ bool Provisioner::begin(bool license_accepted, FreshInstallSettings settings,
 }
 bool Provisioner::begin(bool license_accepted, FreshInstallSettings settings,
                         CsrOptions csr, std::string& err) {
-    if (!validate_fresh_install_settings(settings, err)) {
-        settings.wipe_password();
-        return false;
-    }
-    fresh_settings_ = settings;
-    fresh_settings_.wipe_password();
-    csr_options_ = csr;
-    has_fresh_settings_ = true;
-    FreshInstallState state;
-    state.origin = "fresh";
-    state.phase = "prepared";
-    state.settings = fresh_settings_;
-    state.os_kind = "tahoe";
-    std::string state_err;
-    save_fresh_install_state(root_, vm_, state, state_err);
-    settings.wipe_password();
-    return begin(license_accepted, err);
+    return start_setup(license_accepted, true, std::move(settings), csr,
+                       false, err);
 }
 bool Provisioner::begin_additional(const std::string& vm_name, bool license_accepted,
                                    FreshInstallSettings settings, CsrOptions csr,
                                    int ssh_port, std::string& err) {
-    fresh_settings_ = settings;
-    fresh_settings_.wipe_password();
-    csr_options_ = csr;
-    has_fresh_settings_ = true;
-    // csr during install still refused by daemon; adjust via /api/vm/sip
-    if (!license_accepted) { err = "Apple's license must be accepted before macOS can be installed."; return false; }
+    // csr during install still refused by daemon; adjust via /api/vm/sip.
+    // Account fields are optional only for the legacy fixed-account
+    // install; when present they are validated and applied like Linux.
+    const bool has_settings = !settings.username.empty() || !settings.password.empty();
+    auto refuse = [&settings](const std::string& why, std::string& out) {
+        settings.wipe_password();
+        out = why;
+        return false;
+    };
+    if (!license_accepted)
+        return refuse("Apple's license must be accepted before macOS can be installed.", err);
+    if (has_settings && !validate_fresh_install_settings(settings, err)) {
+        settings.wipe_password();
+        return false;
+    }
     bool safe = !vm_name.empty() && vm_name.size() <= 63;
     for (char c : vm_name)
         if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || c == '.'))
             safe = false;
-    if (!safe) { err = "invalid VM name"; return false; }
+    if (!safe) return refuse("invalid VM name", err);
     if (fs::exists(root_ + "\\runtime\\reims-ctl\\vms\\" + vm_name + "\\vm.toml")) {
-        err = "VM '" + vm_name + "' already exists and was not modified; choose another VM name.";
-        return false;
+        return refuse("VM '" + vm_name + "' already exists and was not modified; choose another VM name.", err);
     }
-    if (running_.exchange(true)) { err = "Setup is already running."; return false; }
+    const std::string prev_vm = vm_, prev_dir = vm_dir_;
+    const int prev_port = ssh_port_;
     vm_ = vm_name;
     ssh_port_ = ssh_port > 0 ? ssh_port : 2222;
     vm_dir_ = root_ + "\\runtime\\reims-ctl\\vms\\" + vm_name;
-    { std::lock_guard<std::mutex> l(mu_); snap_ = {}; }
-    if (worker_.joinable()) worker_.join();
-    worker_ = std::thread([this] {
-        SetupLock lock(root_);
-        run();
-        vm_ = "lsm-default";
-        ssh_port_ = 2222;
-        vm_dir_ = root_ + "\\runtime\\reims-ctl\\vms\\lsm-default";
-        running_ = false;
-    });
+    if (!start_setup(license_accepted, has_settings, std::move(settings), csr,
+                     true, err)) {
+        vm_ = prev_vm;
+        ssh_port_ = prev_port;
+        vm_dir_ = prev_dir;
+        return false;
+    }
     return true;
 }
 

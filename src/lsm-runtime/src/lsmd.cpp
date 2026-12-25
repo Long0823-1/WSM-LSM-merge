@@ -3078,9 +3078,25 @@ int main() {
             const bool csr_non_default =
                 (!csr_profile.empty() && csr_profile != "sip") ||
                 !json_string_value(body, "boot_args").empty();
-            // Body may hold a transient password; do not retain it.
-            std::fill(body.begin(), body.end(), '\0');
-            body.clear(); body.shrink_to_fit();
+            // Account/locale fields, when present, are applied exactly
+            // as Linux; absent fields keep the fixed-account install.
+            const bool has_account = !json_string_value(body, "username").empty() ||
+                                     !json_string_value(body, "password").empty() ||
+                                     !json_string_value(body, "display_name").empty() ||
+                                     !json_string_value(body, "language").empty() ||
+                                     !json_string_value(body, "region").empty() ||
+                                     !json_string_value(body, "keyboard").empty() ||
+                                     !json_string_value(body, "timezone").empty();
+            // Body may hold a transient password; destroy this copy on
+            // every path out of the handler (the parsed settings copy
+            // is owned by the provisioner and wiped after payload use).
+            struct BodyWipe {
+                std::string& body;
+                ~BodyWipe() {
+                    std::fill(body.begin(), body.end(), '\0');
+                    body.clear(); body.shrink_to_fit();
+                }
+            } body_wipe{body};
             lsm::runtime::VmOsKind kind;
             if (!lsm::runtime::parse_vm_os_kind(os_text, kind)) {
                 resp = http_response(400, "Bad Request", err_json(
@@ -3119,7 +3135,10 @@ int main() {
                     lsm::runtime::FreshInstallSettings settings;
                     lsm::runtime::CsrOptions csr;
                     std::string err;
-                    if (!provisioner.begin_additional(check.vm_name, accepted, settings,
+                    if (has_account &&
+                        !lsm::runtime::parse_fresh_install_settings_json(body, settings, err)) {
+                        resp = http_response(400, "Bad Request", err_json(err));
+                    } else if (!provisioner.begin_additional(check.vm_name, accepted, std::move(settings),
                                                       csr, allocate_ssh_port(check.vm_name), err)) {
                         resp = http_response(400, "Bad Request", err_json(err));
                     } else {
@@ -3843,20 +3862,23 @@ int main() {
             std::string err = import_running() ? "An import is already running." : "";
             lsm::runtime::FreshInstallSettings settings;
             lsm::runtime::CsrOptions csr;
+            // Any account/locale field means the user chose an account:
+            // parse and apply it exactly as Linux (the password is held
+            // in memory by the provisioner until the offline payload is
+            // written, then wiped; the body copy is destroyed below).
+            // No account fields keeps the historical fixed-account setup.
             const bool has_account = !json_string_value(body, "username").empty() ||
-                                     !json_string_value(body, "password").empty();
+                                     !json_string_value(body, "password").empty() ||
+                                     !json_string_value(body, "display_name").empty() ||
+                                     !json_string_value(body, "language").empty() ||
+                                     !json_string_value(body, "region").empty() ||
+                                     !json_string_value(body, "keyboard").empty() ||
+                                     !json_string_value(body, "timezone").empty();
             if (err.empty() && has_account &&
                 !lsm::runtime::parse_fresh_install_settings_json(body, settings, err)) {
                 // err set by parser
             } else if (err.empty() &&
                        !lsm::runtime::parse_csr_options_json(body, csr, err)) {
-                settings.wipe_password();
-            } else if (err.empty() && has_account &&
-                       (settings.username != "lsm" ||
-                        settings.language != "ja-JP" || settings.region != "JP")) {
-                err = "Custom account/locale during fresh install is not applied on "
-                      "Windows yet; setup creates the fixed LSM account (ja-JP). "
-                      "Start setup without account fields, or rename in macOS after install.";
                 settings.wipe_password();
             } else if (err.empty() &&
                        ((csr.profile != "sip") || csr.boot_args_set)) {

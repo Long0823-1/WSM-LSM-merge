@@ -107,8 +107,8 @@ the LSM standard:
 | `display-mode [window\|desktop]` | ✅ | ✅ 🔬 | added with this inventory (daemon endpoint + CLI) |
 | `display-backend` | ✅ | 🐧 | x11/wayland selection; Windows has one backend (DirectComposition) |
 | `display-scale` | ✅ | ⚠️ | Windows `ui-scale` setting exists (DPI-based); LSM scale semantics/guest density not ported — item 11 |
-| `setup`, `setup-progress` | ✅ | ❌ | fresh-install CLI; Manager setup exists partially — item 13 |
-| `vm install` | ✅ | ❌ | catalog exists; install flow not ported — item 6 |
+| `setup`, `setup-progress` | ✅ | ✅ 🔬 | fresh-install CLI with account/locale options (password prompted, never an argument); no account options keeps the fixed-account setup — item 13 |
+| `vm install` | ✅ | ✅ 🔬 | Tahoe only; account/locale options applied like Linux — items 6, 13 |
 | `vm sip apply\|restore` | ✅ | ✅ 🔬 | state layer extracted verbatim to shared `setup_options_sip.cpp`; same options/output/exit codes as Linux, `--queue` applied by `RuntimeHost` before next start; daemon `/api/vm/sip` endpoint still item 9 |
 | `guest-agent install`, `guest-agent offline-repair` | ✅ | ⚠️ 🔬 | install stages agent ISO (in-guest double-click remains); offline-repair runs first-boot repair via daemon — item 7 |
 | `app-shortcut`, `desktop-shortcut` | ✅ | ⚠️ | shell integration + installer shortcuts exist; per-app shortcut endpoint ❌ — item 3 |
@@ -214,8 +214,10 @@ Linux packaging scripts only.
    installable on Windows (Golden Gate item 15, legacy planned).
    Provisioner VM name parameterised (`begin_additional`), allocated
    SSH port, existing VMs never overwritten, progress via
-   `/api/setup/progress`. Limits: account/locale fields not applied
-   (fixed LSM account, item 13); real additional-VM install 🔬.
+   `/api/setup/progress`. Account/locale fields are applied like
+   Linux (item 13): the chosen account is created offline, SSH is
+   verified as that user, and `guest-ssh-<vm>.conf` records it.
+   Limit: real additional-VM install 🔬.
    CI checks catalog + refusal paths (no real install). Tahoe
    `required_bytes` is 70 GiB on both OSes (measured install peak:
    19.7 GB installer download + ~40 GB sparse disk growth +
@@ -255,13 +257,20 @@ Linux packaging scripts only.
     Still unverified on hardware: IME composition end-to-end,
     mixed-DPI/multi-monitor moves, clipboard/audio, desktop
     raise/park on a booted VM.
-13. ✅ Fresh-install flow parity (honest limits): `lsm setup` +
-    `lsm setup-progress [--watch]`, `/api/setup/begin` parses
-    FreshInstallSettings/csr like Linux and persists non-secret
-    state; fresh_install state layer compiled on Windows. Custom
-    account/locale and csr-during-setup are refused explicitly
-    (fixed LSM account ja-JP), not silently dropped. Real fresh
-    install 🔬.
+13. ✅ Fresh-install flow parity: `lsm setup` (account/locale
+    options, password prompted on the terminal, never an argument) +
+    `lsm setup-progress [--watch]`; `/api/setup/begin` and
+    `/api/vm/install` parse FreshInstallSettings like Linux. The
+    chosen account/locale is applied by the shared offline payload
+    (`prepare_fresh_install_payload` → guest `lsm-offline-setup.sh`),
+    first sign-in is verified over SSH as that user, and the account
+    is recorded per-VM (`guest-ssh-<vm>.conf` + fresh-install state,
+    no password) for the streamer, apps sync and runtime-password
+    change. The password is held in memory only until the payload is
+    written, then wiped with the payload; a resume re-enters the
+    settings. No account fields keeps the historical fixed `lsm`
+    account install. csr-during-setup is still refused explicitly
+    (adjust after install, item 9). Real fresh install 🔬.
 14. ✅ CLI/daemon leftovers: `lsm manager|daemon|runtime` (reims
     alias), `/api/runtime/*` + `/api/reims/*` compat aliases,
     `/api/stream/input-test` over the Windows compositor callback

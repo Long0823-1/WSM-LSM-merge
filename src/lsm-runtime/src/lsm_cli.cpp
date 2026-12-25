@@ -26,6 +26,7 @@
 #include <cstdlib>
 
 #include <windows.h>
+#include <algorithm>
 #include <tlhelp32.h>
 #include <shlobj.h>
 #include <filesystem>
@@ -57,7 +58,10 @@ static void print_usage() {
               << "                          VM folder import/export (same options as Linux)\n"
               << "  lsm vm catalog          List installable macOS versions with support levels\n"
               << "  lsm vm install --os tahoe [--name NAME] [--accept-license]\n"
-              << "                          Install an additional Tahoe VM via the daemon\n"
+              << "                          [--username USER] [--display-name NAME] [--language ja-JP]\n"
+              << "                          [--region JP] [--keyboard ID] [--timezone Asia/Tokyo]\n"
+              << "                          Install an additional Tahoe VM via the daemon;\n"
+              << "                          account password is prompted on the terminal\n"
               << "  lsm vm sip show <name>  Show SIP csr-active-config/boot-args and pending state\n"
               << "  lsm vm sip apply <name> --profile sip|minimal|oclp|custom [--custom 0xFFF]\n"
               << "                          [--temporary|--permanent] [--boot-args TEXT --confirm-boot-args] [--queue]\n"
@@ -67,7 +71,10 @@ static void print_usage() {
               << "                          Guest-agent ISO, Windows native (docs/WINDOWS.md)\n"
               << "  lsm display-mode [window|desktop]  WindowMode rootless app windows or full macOS desktop\n"
               << "  lsm display-scale [auto|0.5-3]  Rootless display scale (auto = Windows display scaling)\n"
-              << "  lsm setup [--accept-license]  Start fresh macOS setup via the daemon (fixed LSM account)\n"
+              << "  lsm setup [--accept-license] [--username USER] [--display-name NAME]\n"
+              << "            [--language ja-JP] [--region JP] [--keyboard ID] [--timezone Asia/Tokyo]\n"
+              << "                          Start fresh macOS setup via the daemon;\n"
+              << "                          account password is prompted on the terminal\n"
               << "  lsm setup-progress [--watch]  Show setup/import progress\n"
               << "  lsm manager [--setup]  Open the WSM Manager\n"
               << "  lsm daemon [args...]  Run lsmd in the foreground\n"
@@ -103,6 +110,72 @@ static bool cli_flag(int argc, char** argv, const char* name) {
     for (int i = 2; i < argc; ++i)
         if (std::string(argv[i]) == name) return true;
     return false;
+}
+// Fresh-install account options, same names/strings as the Linux CLI:
+// the password is prompted on the terminal (echo off), never accepted
+// as an argument, and wiped from this process once the daemon body is
+// built (the daemon wipes its copy after the offline payload is used).
+static std::string cli_json_esc(const std::string& s) {
+    std::string o;
+    for (unsigned char c : s) {
+        if (c == '"' || c == '\\') { o += '\\'; o += static_cast<char>(c); }
+        else if (c == '\n') o += "\\n";
+        else if (c == '\r') o += "\\r";
+        else if (c == '\t') o += "\\t";
+        else if (c < 0x20) { char b[8]; snprintf(b, sizeof(b), "\\u%04x", c); o += b; }
+        else o += static_cast<char>(c);
+    }
+    return o;
+}
+static bool cli_prompt_password(const char* label, std::string& out) {
+    HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
+    DWORD mode = 0;
+    if (in == INVALID_HANDLE_VALUE || !GetConsoleMode(in, &mode)) {
+        std::cerr << "Error: password must be entered on a terminal; it is never accepted as an argument.\n";
+        return false;
+    }
+    std::cerr << label;
+    SetConsoleMode(in, mode & ~ENABLE_ECHO_INPUT);
+    const bool ok = static_cast<bool>(std::getline(std::cin, out));
+    SetConsoleMode(in, mode);
+    std::cerr << "\n";
+    while (!out.empty() && (out.back() == '\r' || out.back() == '\n')) out.pop_back();
+    return ok;
+}
+// Prompt + confirm + validate; 0 on success, else the exit code.
+static int cli_finish_account_settings(lsm::runtime::FreshInstallSettings& settings) {
+    if (settings.display_name.empty()) settings.display_name = settings.username;
+    std::string pw, pw2;
+    auto wipe = [](std::string& s) {
+        std::fill(s.begin(), s.end(), '\0');
+        s.clear(); s.shrink_to_fit();
+    };
+    if (!cli_prompt_password("macOS account password: ", pw)) return 1;
+    if (!cli_prompt_password("Confirm password: ", pw2)) { wipe(pw); return 1; }
+    if (pw != pw2) {
+        std::cerr << "Error: passwords do not match.\n";
+        wipe(pw); wipe(pw2);
+        return 2;
+    }
+    settings.password = pw;
+    wipe(pw); wipe(pw2);
+    std::string err;
+    if (!lsm::runtime::validate_fresh_install_settings(settings, err)) {
+        settings.wipe_password();
+        std::cerr << "Error: " << err << "\n";
+        return 2;
+    }
+    return 0;
+}
+static std::string cli_account_json_fields(
+    const lsm::runtime::FreshInstallSettings& settings) {
+    return ",\"username\":\"" + cli_json_esc(settings.username) +
+           "\",\"display_name\":\"" + cli_json_esc(settings.display_name) +
+           "\",\"password\":\"" + cli_json_esc(settings.password) +
+           "\",\"language\":\"" + cli_json_esc(settings.language) +
+           "\",\"region\":\"" + cli_json_esc(settings.region) +
+           "\",\"keyboard\":\"" + cli_json_esc(settings.keyboard) +
+           "\",\"timezone\":\"" + cli_json_esc(settings.timezone) + "\"";
 }
 static int run_smbios_cli(int argc, char** argv) {
     using namespace lsm::runtime;
@@ -381,7 +454,8 @@ static int run_vm_cli(int argc, char** argv) {
     }
     if (sub == "install") {
         std::string os_text, name;
-        bool accepted = false;
+        FreshInstallSettings settings;
+        bool accepted = false, has_account = false;
         for (int i = 3; i < argc; ++i) {
             std::string a = argv[i];
             auto need = [&](std::string& dst) {
@@ -394,12 +468,15 @@ static int run_vm_cli(int argc, char** argv) {
             };
             if (a == "--os") { if (!need(os_text)) return 2; }
             else if (a == "--name") { if (!need(name)) return 2; }
+            else if (a == "--username") { has_account = true; if (!need(settings.username)) return 2; }
+            else if (a == "--display-name") { has_account = true; if (!need(settings.display_name)) return 2; }
+            else if (a == "--language") { has_account = true; if (!need(settings.language)) return 2; }
+            else if (a == "--region") { has_account = true; if (!need(settings.region)) return 2; }
+            else if (a == "--keyboard") { has_account = true; if (!need(settings.keyboard)) return 2; }
+            else if (a == "--timezone") { has_account = true; if (!need(settings.timezone)) return 2; }
             else if (a == "--accept-license") accepted = true;
-            else if (a == "--password" || a == "--username" ||
-                     a == "--display-name" || a == "--language" ||
-                     a == "--region" || a == "--keyboard" || a == "--timezone") {
-                std::cerr << "Error: " << a << " is not applied on Windows yet; "
-                             "first-boot uses the fixed LSM account (parity item 13).\n";
+            else if (a == "--password") {
+                std::cerr << "Error: --password is not accepted; the password is prompted on the terminal.\n";
                 return 2;
             } else {
                 std::cerr << "Error: unknown vm install argument: " << a << "\n";
@@ -429,18 +506,18 @@ static int run_vm_cli(int argc, char** argv) {
             std::cerr << "Error: Apple's license must be accepted before macOS can be installed.\n";
             return 1;
         }
-        auto esc = [](const std::string& v) {
-            std::string out;
-            for (char c : v) {
-                if (c == '"' || c == '\\') out += '\\';
-                out += c;
-            }
-            return out;
-        };
-        const std::string body = "{\"os\":\"tahoe\",\"vm_name\":\"" + esc(name) +
-                                 "\",\"license_accepted\":true}";
+        if (has_account) {
+            if (int rc = cli_finish_account_settings(settings)) return rc;
+        }
+        std::string body = "{\"os\":\"tahoe\",\"vm_name\":\"" + cli_json_esc(name) +
+                           "\",\"license_accepted\":true" +
+                           (has_account ? cli_account_json_fields(settings) : "") + "}";
+        settings.wipe_password();
         std::string resp;
-        if (!daemon_http("POST", "/api/vm/install", body, resp)) return 1;
+        const bool sent = daemon_http("POST", "/api/vm/install", body, resp);
+        std::fill(body.begin(), body.end(), '\0');
+        body.clear(); body.shrink_to_fit();
+        if (!sent) return 1;
         std::cout << resp << "\n";
         if (resp.find("\"ok\":true") == std::string::npos) return 1;
         std::cout << "Install started in the background. Progress: GET /api/setup/progress\n";
@@ -898,19 +975,28 @@ static int run_display_scale_cli(int argc, char** argv) {
     return 0;
 }
 static int run_setup_cli(int argc, char** argv) {
-    bool accepted = false;
+    using namespace lsm::runtime;
+    FreshInstallSettings settings;
+    bool accepted = false, has_account = false;
     for (int i = 2; i < argc; ++i) {
         std::string a = argv[i];
-        if (a == "--accept-license") accepted = true;
+        auto need = [&](std::string& dst) {
+            if (i + 1 >= argc) {
+                std::cerr << "Error: " << a << " requires a value\n";
+                return false;
+            }
+            dst = argv[++i];
+            return true;
+        };
+        if (a == "--username") { has_account = true; if (!need(settings.username)) return 2; }
+        else if (a == "--display-name") { has_account = true; if (!need(settings.display_name)) return 2; }
+        else if (a == "--language") { has_account = true; if (!need(settings.language)) return 2; }
+        else if (a == "--region") { has_account = true; if (!need(settings.region)) return 2; }
+        else if (a == "--keyboard") { has_account = true; if (!need(settings.keyboard)) return 2; }
+        else if (a == "--timezone") { has_account = true; if (!need(settings.timezone)) return 2; }
+        else if (a == "--accept-license") accepted = true;
         else if (a == "--password") {
-            std::cerr << "Error: --password is not accepted on Windows; setup "
-                         "creates the fixed LSM account.\n";
-            return 2;
-        } else if (a.rfind("--username", 0) == 0 || a.rfind("--language", 0) == 0 ||
-                   a.rfind("--region", 0) == 0 || a.rfind("--keyboard", 0) == 0 ||
-                   a.rfind("--timezone", 0) == 0 || a.rfind("--display-name", 0) == 0) {
-            std::cerr << "Error: custom account/locale is not applied on Windows "
-                         "yet; setup creates the fixed LSM account (ja-JP).\n";
+            std::cerr << "Error: --password is not accepted; the password is prompted on the terminal.\n";
             return 2;
         } else {
             std::cerr << "Error: unknown setup argument: " << a << "\n";
@@ -928,9 +1014,20 @@ static int run_setup_cli(int argc, char** argv) {
         std::cerr << "Error: Apple's license must be accepted before macOS can be installed.\n";
         return 1;
     }
+    // With account options, prompt for the password and send the
+    // chosen account/locale (Linux parity). Without them, the
+    // historical fixed-account setup body is sent unchanged.
+    if (has_account) {
+        if (int rc = cli_finish_account_settings(settings)) return rc;
+    }
+    std::string request = "{\"license_accepted\":true" +
+                          (has_account ? cli_account_json_fields(settings) : "") + "}";
+    settings.wipe_password();
     std::string body;
-    if (!daemon_http("POST", "/api/setup/begin", "{\"license_accepted\":true}", body))
-        return 1;
+    const bool sent = daemon_http("POST", "/api/setup/begin", request, body);
+    std::fill(request.begin(), request.end(), '\0');
+    request.clear(); request.shrink_to_fit();
+    if (!sent) return 1;
     std::cout << body << "\n";
     if (body.find("\"ok\":true") == std::string::npos) return 1;
     std::cout << "Setup started. Progress: lsm setup-progress --watch\n";
@@ -1129,9 +1226,9 @@ static int run_guest_agent_cli(int argc, char** argv) {
 // and is compiled on Windows too; ssh/scp are the Windows OpenSSH
 // client (ssh.exe/scp.exe). The account password is prompted for only
 // inside macOS over the interactive SSH terminal -- never accepted
-// here. Fresh-install automation is not ported to Windows yet, so
-// this is the imported-disk path: WSM_GUEST_SSH_TARGET (LSM_* alias
-// accepted) names the guest SSH route.
+// here. This is the imported-disk path: WSM_GUEST_SSH_TARGET (LSM_*
+// alias accepted) names the guest SSH route. A fresh install sets
+// auto-login up itself with the chosen account.
 static int guest_session_env_port(const char* wsm_name, const char* lsm_name,
                                   int fallback) {
     for (const char* name : {wsm_name, lsm_name}) {
@@ -1431,9 +1528,9 @@ int main(int argc, char** argv) {
         // registry is the single apps.json (per-VM libraries are not
         // wired into the Windows daemon yet), and the SSH route may
         // come from WSM_GUEST_SSH_TARGET/WSM_GUEST_SSH_KEY (LSM_*
-        // aliases accepted) because the fresh-install state layer
-        // that backfills guest-ssh-<vm>.conf on Linux is not ported;
-        // a copied per-VM config file is honoured first, as on Linux.
+        // aliases accepted) for imported disks; a fresh install
+        // records guest-ssh-<vm>.conf with the chosen account, and
+        // that per-VM config file is honoured first, as on Linux.
         std::string root = lsm::core::resolve_lsm_root();
         std::string vm = lsm::core::resolve_vm_name();
         lsm::runtime::AppRegistry reg;
