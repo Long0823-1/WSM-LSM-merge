@@ -59,7 +59,7 @@ static void print_usage() {
               << "  lsm share list|add <folder> [--read-only]|remove <id> [--vm NAME]\n"
               << "                          Shared-folder configuration (daemon sync pending)\n"
               << "  lsm usb list            List Apple/Bluetooth USB devices the daemon can pass through\n"
-              << "  lsm usb attach <vvvv:pppp|bus:address>  Give that USB device to macOS (VM must be running)\n"
+              << "  lsm usb attach <vvvv:pppp|bus:address>  Give that USB device to macOS (remembered; reconnects on VM start/replug)\n"
               << "  lsm usb detach <vvvv:pppp|bus:address>  Return that USB device to Windows\n"
               << "  lsm guest-agent btm-profile [path]  Write a notifications-only profile that suppresses BTM advisories (manual install in macOS, admin password; never staged automatically)\n"
               << "  lsm guest-session status|script  Show auto-login/keep-awake script and SSH route (host only)\n"
@@ -618,11 +618,13 @@ static int run_launch_cli(const std::string& bundle_id) {
     std::cout << body << "\n";
     return body.find("\"ok\":true") != std::string::npos ? 0 : 1;
 }
-// USB passthrough via the daemon's existing /api/usb/* endpoints.
-// Honest limits vs Linux (docs/WINDOWS.md): the Windows daemon only
-// enumerates Apple devices and Bluetooth adapters, attach works only
-// while macOS is running, and there is no remembered selection that
-// reconnects on VM start/replug yet.
+// USB passthrough via the daemon's /api/usb/* endpoints. The
+// selection is remembered (runtime\config\usb-passthrough.txt, same
+// format as Linux) and reconnects on VM start/replug. Honest limits
+// vs Linux (docs/WINDOWS.md): the Windows daemon only enumerates
+// Apple devices and Bluetooth adapters, and identity is
+// vendor:product only (no serial/port), so a duplicate
+// vendor:product is never auto-attached.
 static int run_usb_cli(int argc, char** argv) {
     using namespace lsm::runtime;
     std::string sub = argc >= 3 ? argv[2] : "list";
@@ -667,10 +669,14 @@ static int run_usb_cli(int argc, char** argv) {
         return 1;
     std::cout << resp << "\n";
     if (resp.find("\"ok\":true") == std::string::npos) return 1;
-    std::cout << (sub == "attach"
-        ? "Connected to macOS for this VM run. Windows cannot use it meanwhile; "
-          "the selection is not remembered across VM restarts yet.\n"
-        : "Returned to Windows.\n");
+    if (sub == "attach" && resp.find("\"pending\":true") != std::string::npos)
+        std::cout << "Selected. It will be connected to macOS when the VM starts; "
+                     "the selection is remembered across VM restarts.\n";
+    else
+        std::cout << (sub == "attach"
+            ? "Connected to macOS. Windows cannot use it meanwhile; the selection "
+              "is remembered and reconnects when macOS starts or it is replugged.\n"
+            : "Returned to Windows and forgotten.\n");
     return 0;
 }
 // Only btm-profile is ported: it is a pure file write (shared with

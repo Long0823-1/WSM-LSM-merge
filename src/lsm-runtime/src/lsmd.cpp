@@ -21,6 +21,7 @@
 #include "lsm/diagnostic_output.hpp"
 #include "lsm/reims_registry.hpp"
 #include "lsm/usb_passthrough.hpp"
+#include "lsm/usb_selection.hpp"
 #include "lsm/runtime_storage.hpp"
 #include "lsm/runtime_idle.hpp"
 #include "lsm/updater.hpp"
@@ -43,6 +44,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <mutex>
 #include <set>
 #include <sstream>
@@ -231,6 +233,7 @@ std::string wsm_branding(std::string text) {
         {"folder not found on Linux", "folder not found on Windows"},
         {"Enter a Linux folder path", "Enter a Windows folder path"},
         {"in a Linux terminal", "in a Windows terminal"},
+        {"returns it to Linux", "returns it to Windows"},
     };
     for (const auto& [from, to] : phrases) {
         const std::string f = from, t = to;
@@ -1033,6 +1036,133 @@ int main() {
     lsm::runtime::TrayIcon tray;
     tray.start([&](lsm::runtime::TrayAction action) { tray_request.store(static_cast<int>(action)); });
 
+    // Remembered USB selection (parity with the Linux daemon): attach
+    // persists the device in runtime\config\usb-passthrough.txt (same
+    // file/format as Linux) and a tick re-attaches it when macOS
+    // starts or the device is replugged; detach forgets it. Windows
+    // enumeration has no serial/port, so identity is vendor:product
+    // ("vvvv:pppp:vp", see lsm/usb_selection.hpp) and an ambiguous
+    // duplicate is never auto-attached. Attached state is per-QEMU:
+    // a new qemu.pid means a new VM with no usb-host devices yet.
+    std::mutex usb_mu;
+    const std::string usb_selection_file =
+        lsm_root + "\\runtime\\config\\usb-passthrough.txt";
+    std::map<std::string, std::string> usb_selected =
+        lsm::runtime::usb_selection_parse(read_file_text(usb_selection_file));
+    std::set<std::string> usb_attached;  // selection keys in current QEMU
+    std::string usb_vm_pid;
+    std::map<std::string, std::chrono::steady_clock::time_point> usb_retry_after;
+    auto usb_save_selection = [&] {  // caller holds usb_mu
+        std::error_code ec;
+        std::filesystem::create_directories(lsm_root + "\\runtime\\config", ec);
+        const std::string tmp = usb_selection_file + ".tmp-wsm";
+        {
+            std::ofstream f(tmp, std::ios::trunc);
+            if (!f) return;
+            f << lsm::runtime::usb_selection_serialize(usb_selected);
+            f.close();
+            if (!f) { std::filesystem::remove(tmp, ec); return; }
+        }
+        if (!MoveFileExA(tmp.c_str(), usb_selection_file.c_str(),
+                         MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+            std::filesystem::remove(tmp, ec);
+    };
+    auto usb_sync_vm_pid = [&] {  // caller holds usb_mu
+        std::string pid = read_file_text(
+            lsm_root + "\\runtime\\reims-ctl\\vms\\lsm-default\\qemu.pid");
+        if (pid != usb_vm_pid) {
+            usb_attached.clear();
+            usb_retry_after.clear();
+            usb_vm_pid = pid;
+        }
+        return pid;
+    };
+    auto usb_qmp = [&](const std::string& command, std::string& result) {
+        lsm::core::QmpUnixClient qmp(
+            lsm_root + "\\runtime\\reims-ctl\\vms\\lsm-default\\qmp.sock");
+        return qmp.execute(command, result, 10000) &&
+               result.find("\"return\"") != std::string::npos;
+    };
+    // device_add one present device under its selection key's stable
+    // QEMU id. Caller holds usb_mu and has checked the VM is running.
+    auto usb_attach_one = [&](const lsm::runtime::UsbAppleDevice& d,
+                              const std::vector<lsm::runtime::UsbAppleDevice>& devices) {
+        const std::string key =
+            lsm::runtime::usb_selection_vp_key(d.vendor, d.product);
+        const std::string qid = lsm::runtime::usb_qid_for_key(key);
+        const std::string command =
+            "{\"execute\":\"device_add\",\"arguments\":{\"driver\":\"usb-host\","
+            "\"bus\":\"xhci.0\",\"id\":\"" + qid +
+            "\",\"hostbus\":" + std::to_string(d.bus) +
+            ",\"hostaddr\":" + std::to_string(d.address) +
+            ",\"vendorid\":" + std::to_string(d.vendor) +
+            ",\"productid\":" + std::to_string(d.product) + "}}";
+        std::string result;
+        bool ok = usb_qmp(command, result);
+        if (!ok) {
+            // Bus/address as QEMU's libusb backend sees them may still
+            // differ (a re-plugged phone): the one matching device by
+            // vendor and product id.
+            unsigned same = 0;
+            for (const auto& other : devices)
+                if (other.vendor == d.vendor && other.product == d.product) ++same;
+            if (same == 1) {
+                const std::string by_id =
+                    "{\"execute\":\"device_add\",\"arguments\":{\"driver\":\"usb-host\","
+                    "\"bus\":\"xhci.0\",\"id\":\"" + qid +
+                    "\",\"vendorid\":" + std::to_string(d.vendor) +
+                    ",\"productid\":" + std::to_string(d.product) + "}}";
+                result.clear();
+                ok = usb_qmp(by_id, result);
+            }
+        }
+        if (!ok) std::cerr << "[lsmd] USB attach failed: " << result << "\n";
+        if (ok) usb_attached.insert(key);
+        return ok;
+    };
+    auto usb_detach_key = [&](const std::string& key) {  // caller holds usb_mu
+        const std::string command =
+            "{\"execute\":\"device_del\",\"arguments\":{\"id\":\"" +
+            lsm::runtime::usb_qid_for_key(key) + "\"}}";
+        std::string result;
+        // Already gone from QEMU (unplugged, VM restarted) is the
+        // desired end state, not an error.
+        return usb_qmp(command, result) ||
+               result.find("not found") != std::string::npos;
+    };
+    // Re-attach remembered devices on VM start / replug, and drop the
+    // QEMU device when a remembered device is unplugged so a replug
+    // can re-attach under the same id. Never touches unselected
+    // devices, and never during setup.
+    std::thread([&] {
+        for (;;) {
+            Sleep(5000);
+            std::lock_guard<std::mutex> usb_lock(usb_mu);
+            if (usb_selected.empty()) { usb_sync_vm_pid(); continue; }
+            if (usb_sync_vm_pid().empty() ||
+                std::filesystem::exists(lsm_root + "\\runtime\\config\\setup-running"))
+                continue;
+            std::vector<lsm::runtime::UsbAppleDevice> devices;
+            if (!lsm::runtime::enumerate_apple_usb(lsm_root, devices)) continue;
+            std::vector<lsm::runtime::UsbPresentDevice> present;
+            for (const auto& d : devices)
+                present.push_back({d.bus, d.address, d.vendor, d.product});
+            const auto plan =
+                lsm::runtime::usb_reattach_plan(usb_selected, present, usb_attached);
+            for (const auto& key : plan.detach_gone)
+                if (usb_detach_key(key)) usb_attached.erase(key);
+            const auto now = std::chrono::steady_clock::now();
+            for (const auto& [key, index] : plan.attach) {
+                auto retry = usb_retry_after.find(key);
+                if (retry != usb_retry_after.end() && now < retry->second) continue;
+                if (usb_attach_one(devices[index], devices))
+                    usb_retry_after.erase(key);
+                else
+                    usb_retry_after[key] = now + std::chrono::seconds(30);
+            }
+        }
+    }).detach();
+
     std::mutex api_mutex;
     while (g_running.load()) {
         const auto tray_action = tray_request.exchange(-1);
@@ -1118,62 +1248,132 @@ int main() {
                                 : http_response(200, "OK", wsm_branding(html), "text/html; charset=utf-8");
         } else if ((method == "GET" && path == "/api/usb/devices") ||
                    (method == "POST" && (path == "/api/usb/attach" || path == "/api/usb/detach"))) {
-            // These QMP devices last only for the current QEMU process.
-            static std::string usb_vm_pid;
-            static std::set<std::string> attached_usb;
-            std::string pid = read_file_text(lsm_root + "\\runtime\\reims-ctl\\vms\\lsm-default\\qemu.pid");
-            if (pid != usb_vm_pid) { attached_usb.clear(); usb_vm_pid = pid; }
+            std::lock_guard<std::mutex> usb_lock(usb_mu);
+            const std::string pid = usb_sync_vm_pid();
             std::vector<lsm::runtime::UsbAppleDevice> devices;
             if (!lsm::runtime::enumerate_apple_usb(lsm_root, devices)) {
                 resp = http_response(503, "Service Unavailable", "{\"ok\":false,\"error\":\"USB support is unavailable in this runtime.\"}");
             } else if (method == "GET") {
-                std::ostringstream out; out << "{\"ok\":true,\"devices\":[";
+                // Same fields the shared Manager UI / CLI read from the
+                // Linux daemon; Windows has no device names yet, and
+                // writability is a driver question, not a permission
+                // the daemon can grant, so permission_needed stays off.
+                std::ostringstream out;
+                out << "{\"ok\":true,\"vm_running\":" << (pid.empty() ? "false" : "true")
+                    << ",\"devices\":[";
                 bool first = true;
                 for (const auto& d : devices) {
-                    const std::string id = std::to_string(d.bus) + "-" + std::to_string(d.address) + "-" + std::to_string(d.product);
+                    const std::string key =
+                        lsm::runtime::usb_selection_vp_key(d.vendor, d.product);
                     if (!first) out << ','; first = false;
-                    out << "{\"bus\":" << d.bus << ",\"address\":" << d.address << ",\"product\":" << d.product
-                        << ",\"vendor\":" << d.vendor << ",\"kind\":\"" << (d.bluetooth ? "bluetooth" : "apple") << "\""
-                        << ",\"attached\":" << (attached_usb.count(id) ? "true" : "false") << '}';
+                    out << "{\"bus\":" << d.bus << ",\"address\":" << d.address
+                        << ",\"product\":" << d.product << ",\"vendor\":" << d.vendor
+                        << ",\"kind\":\"" << (d.bluetooth ? "bluetooth" : "apple") << "\""
+                        << ",\"name\":\"\",\"manufacturer\":\"\""
+                        << ",\"key\":\"" << key << "\""
+                        << ",\"writable\":true"
+                        << ",\"selected\":" << (usb_selected.count(key) ? "true" : "false")
+                        << ",\"attached\":" << (usb_attached.count(key) ? "true" : "false")
+                        << ",\"present\":true}";
                 }
-                out << "]}"; resp = http_response(200, "OK", out.str());
+                // Selected devices that are not plugged in right now
+                // stay visible so the user can see (and remove) the
+                // remembered selection, as on Linux.
+                for (const auto& [key, name] : usb_selected) {
+                    if (!lsm::runtime::usb_selection_is_vp_key(key)) continue;
+                    bool present = false;
+                    for (const auto& d : devices)
+                        if (lsm::runtime::usb_selection_vp_key(d.vendor, d.product) == key)
+                            present = true;
+                    if (present) continue;
+                    if (!first) out << ','; first = false;
+                    out << "{\"bus\":0,\"address\":0"
+                        << ",\"product\":" << lsm::runtime::usb_selection_product(key)
+                        << ",\"vendor\":" << lsm::runtime::usb_selection_vendor(key)
+                        << ",\"kind\":\"other\""
+                        << ",\"name\":\"" << json_escape_str(name) << "\""
+                        << ",\"manufacturer\":\"\""
+                        << ",\"key\":\"" << key << "\""
+                        << ",\"writable\":false,\"selected\":true"
+                        << ",\"attached\":false,\"present\":false}";
+                }
+                out << "],\"permission_needed\":false}";
+                resp = http_response(200, "OK", out.str());
             } else {
-                unsigned bus = 0, address = 0, product = 0, vendor = 0x05ac; std::string extra;
-                std::istringstream body(extract_http_body(req));
-                bool valid = bool(body >> bus >> address >> product) && bus <= 255 && address <= 255 && product <= 65535;
-                if (valid && (body >> vendor)) valid = vendor <= 65535 && !(body >> extra);
-                unsigned found = 0;
-                for (const auto& d : devices) if (d.bus == bus && d.address == address && d.product == product && d.vendor == vendor) ++found;
-                const std::string id = std::to_string(bus) + "-" + std::to_string(address) + "-" + std::to_string(product);
-                const std::string qid = "lsmusb_" + std::to_string(bus) + "_" + std::to_string(address) + "_" + std::to_string(product);
-                bool attach = path == "/api/usb/attach";
-                if (!valid || (found != 1 && attach) || pid.empty() ||
-                    std::filesystem::exists(lsm_root + "\\runtime\\config\\setup-running") ||
-                    (attach && attached_usb.count(id)) || (!attach && !attached_usb.count(id))) {
-                    resp = http_response(400, "Bad Request", "{\"ok\":false,\"error\":\"Device unavailable. Refresh the list and start macOS.\"}");
+                // Body: the selection key (Manager) or the legacy
+                // "<bus> <address> <product> [vendor]" form (CLI).
+                std::string body = extract_http_body(req);
+                const size_t body_begin = body.find_first_not_of(" \t\r\n");
+                const size_t body_end = body.find_last_not_of(" \t\r\n");
+                body = body_begin == std::string::npos
+                           ? "" : body.substr(body_begin, body_end - body_begin + 1);
+                const bool attach = path == "/api/usb/attach";
+                std::string key;
+                std::vector<size_t> matches;
+                bool valid = false;
+                if (lsm::runtime::usb_selection_is_vp_key(body) || usb_selected.count(body)) {
+                    key = body;
+                    valid = lsm::runtime::usb_selection_is_vp_key(key);
+                    for (size_t i = 0; i < devices.size(); ++i)
+                        if (lsm::runtime::usb_selection_vp_key(devices[i].vendor,
+                                                               devices[i].product) == key)
+                            matches.push_back(i);
                 } else {
-                    const std::string command = attach ?
-                        "{\"execute\":\"device_add\",\"arguments\":{\"driver\":\"usb-host\",\"bus\":\"xhci.0\",\"id\":\"" + qid + "\",\"hostbus\":" + std::to_string(bus) + ",\"hostaddr\":" + std::to_string(address) + ",\"vendorid\":" + std::to_string(vendor) + ",\"productid\":" + std::to_string(product) + "}}" :
-                        "{\"execute\":\"device_del\",\"arguments\":{\"id\":\"" + qid + "\"}}";
-                    std::string result;
-                    lsm::core::QmpUnixClient qmp(lsm_root + "\\runtime\\reims-ctl\\vms\\lsm-default\\qmp.sock");
-                    bool ok = qmp.execute(command, result, 10000) && result.find("\"return\"") != std::string::npos;
-                    if (!ok && attach) {
-                        // Bus/address as QEMU's libusb backend sees them may still differ (a
-                        // re-plugged phone): the one matching device by vendor and product id.
-                        unsigned same = 0;
-                        for (const auto& d : devices) if (d.vendor == vendor && d.product == product) ++same;
-                        if (same == 1) {
-                            const std::string by_id = "{\"execute\":\"device_add\",\"arguments\":{\"driver\":\"usb-host\",\"bus\":\"xhci.0\",\"id\":\"" + qid +
-                                "\",\"vendorid\":" + std::to_string(vendor) + ",\"productid\":" + std::to_string(product) + "}}";
-                            result.clear();
-                            ok = qmp.execute(by_id, result, 10000) && result.find("\"return\"") != std::string::npos;
+                    unsigned bus = 0, address = 0, product = 0, vendor = 0x05ac;
+                    std::string extra;
+                    std::istringstream in(body);
+                    valid = bool(in >> bus >> address >> product) &&
+                            bus <= 255 && address <= 255 && product <= 65535;
+                    if (valid && (in >> vendor)) valid = vendor <= 65535 && !(in >> extra);
+                    if (valid) {
+                        key = lsm::runtime::usb_selection_vp_key(vendor, product);
+                        for (size_t i = 0; i < devices.size(); ++i)
+                            if (devices[i].bus == bus && devices[i].address == address &&
+                                devices[i].product == product && devices[i].vendor == vendor)
+                                matches.push_back(i);
+                    }
+                }
+                if (attach) {
+                    if (!valid || matches.size() != 1) {
+                        resp = http_response(400, "Bad Request", "{\"ok\":false,\"error\":\"Device unavailable. Refresh the list and start macOS.\"}");
+                    } else {
+                        const auto& d = devices[matches[0]];
+                        usb_selected[key] = d.bluetooth ? "Bluetooth adapter" : "Apple device";
+                        usb_save_selection();
+                        usb_retry_after.erase(key);
+                        if (pid.empty() ||
+                            std::filesystem::exists(lsm_root + "\\runtime\\config\\setup-running")) {
+                            resp = http_response(200, "OK",
+                                "{\"ok\":true,\"selected\":true,\"attached\":false,\"pending\":true,"
+                                "\"message\":\"Selected. It will be connected to macOS when the VM starts.\"}");
+                        } else if (usb_attached.count(key) || usb_attach_one(d, devices)) {
+                            resp = http_response(200, "OK",
+                                "{\"ok\":true,\"selected\":true,\"attached\":true}");
+                        } else {
+                            usb_retry_after[key] =
+                                std::chrono::steady_clock::now() + std::chrono::seconds(30);
+                            resp = http_response(409, "Conflict",
+                                "{\"ok\":false,\"error\":\"Selected, but connecting now failed: "
+                                "Could not connect the device. It may need a compatible WinUSB "
+                                "driver or be in use by Windows. LSM will keep retrying while "
+                                "macOS is running.\"}");
                         }
                     }
-                    if (!ok) std::cerr << "[lsmd] USB " << (attach ? "attach" : "detach") << " failed: " << result << "\n";
-                    if (ok) { if (attach) attached_usb.insert(id); else attached_usb.erase(id); }
-                    resp = http_response(ok ? 200 : 409, ok ? "OK" : "Conflict", ok ? "{\"ok\":true}" :
-                        "{\"ok\":false,\"error\":\"Could not connect the device. It may need a compatible WinUSB driver or be in use by Windows.\"}");
+                } else if (!valid || (!usb_selected.count(key) && matches.size() != 1)) {
+                    resp = http_response(400, "Bad Request", "{\"ok\":false,\"error\":\"Device unavailable. Refresh the list and start macOS.\"}");
+                } else {
+                    usb_selected.erase(key);
+                    usb_save_selection();
+                    usb_retry_after.erase(key);
+                    if (!usb_attached.count(key) || pid.empty() || usb_detach_key(key)) {
+                        usb_attached.erase(key);
+                        resp = http_response(200, "OK",
+                            "{\"ok\":true,\"selected\":false,\"attached\":false}");
+                    } else {
+                        resp = http_response(409, "Conflict",
+                            "{\"ok\":false,\"error\":\"USB disconnect failed: the device is "
+                            "still connected to macOS.\"}");
+                    }
                 }
             }
         } else if (method == "GET" && path == "/api/setup/plan") {
