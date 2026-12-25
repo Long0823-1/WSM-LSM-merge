@@ -130,6 +130,28 @@ std::string guest_session_status_json(const GuestSessionHostStatus& s,
         ",\"note\":\"Enable/disable run interactively inside macOS; the account password is never accepted by this API.\"}";
 }
 
+std::string guest_session_api_refusal(bool enable) {
+#ifdef _WIN32
+    // Fresh-install automation is not ported to Windows yet, so do not
+    // claim it configures auto-login there.
+    return enable
+        ? "Run 'lsm guest-session enable' in a Windows terminal; it "
+          "prompts inside macOS and passwords are not accepted by this API."
+        : "Run 'lsm guest-session disable' in a Windows terminal. It "
+          "restores the settings captured before enable; passwords are "
+          "not accepted by this API.";
+#else
+    return enable
+        ? "Fresh installs configure auto-login automatically. For an "
+          "imported disk, run 'lsm guest-session enable' in a Linux "
+          "terminal; it prompts inside macOS and passwords are not "
+          "accepted by this API."
+        : "Run 'lsm guest-session disable' in a Linux terminal. It "
+          "restores the settings captured before enable; passwords are "
+          "not accepted by this API.";
+#endif
+}
+
 namespace {
 std::vector<std::string> ssh_base(const GuestSessionHostStatus& s, bool interactive) {
     std::vector<std::string> a = {"ssh"};

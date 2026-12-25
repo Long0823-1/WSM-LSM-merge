@@ -9,6 +9,7 @@
 #include "lsm/services.hpp"
 #include "lsm/app_registry.hpp"
 #include "lsm/guest_bridge.hpp"
+#include "lsm/guest_session_policy.hpp"
 #include "lsm/shell_integration.hpp"
 #include "lsm/protocol.hpp"
 #include "lsm/provisioner.hpp"
@@ -228,6 +229,7 @@ std::string wsm_branding(std::string text) {
         {"the Linux host", "the Windows host"},
         {"folder not found on Linux", "folder not found on Windows"},
         {"Enter a Linux folder path", "Enter a Windows folder path"},
+        {"in a Linux terminal", "in a Windows terminal"},
     };
     for (const auto& [from, to] : phrases) {
         const std::string f = from, t = to;
@@ -1264,6 +1266,29 @@ int main() {
             resp = http_response(200, "OK", wsm_branding(read_file_text(ui_dir + "\\app.js")), "application/javascript; charset=utf-8");
         } else if (method == "GET" && path == "/api/health") {
             resp = http_response(200, "OK", "{\"status\":\"ok\",\"version\":\"0.1.0\",\"service\":\"lsmd\"}");
+        } else if (method == "GET" && path == "/api/guest-session/status") {
+            // Same status JSON as the Linux daemon (guest_session_policy
+            // is compiled on Windows); this is what unhides the Manager
+            // auto-login row. Host-only: the guest is not contacted and
+            // no password path exists.
+            auto rt = runtime.status();
+            auto hs = lsm::runtime::guest_session_host_status(
+                lsm_root, lsm::core::resolve_ssh_port());
+            resp = http_response(200, "OK",
+                lsm::runtime::guest_session_status_json(
+                    hs, guest_bridge.is_connected(), rt.pid,
+                    lsm::runtime::rt_state_name(rt.state)));
+        } else if (method == "POST" &&
+                   (path == "/api/guest-session/enable" ||
+                    path == "/api/guest-session/disable")) {
+            // Deliberately no password/body handling here, as on Linux:
+            // enable/disable must run interactively so sudo/account
+            // prompts stay inside macOS.
+            resp = http_response(409, "Conflict",
+                "{\"ok\":false,\"error\":\"" +
+                json_escape_str(lsm::runtime::guest_session_api_refusal(
+                    path.find("enable") != std::string::npos)) +
+                "\"}");
         } else if (method == "GET" && path == "/api/share") {
             resp = http_response(200, "OK", std::string("{\"enabled\":") + (share.enabled() ? "true" : "false") +
                                  ",\"mac_path\":\"~/Windows\"}");
