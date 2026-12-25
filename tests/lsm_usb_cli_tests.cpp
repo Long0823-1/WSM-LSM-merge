@@ -3,8 +3,11 @@
 // Runs on Linux and Windows CI: both headers are OS-free.
 #include "lsm/btm_profile.hpp"
 #include "lsm/usb_cli.hpp"
+#include "lsm/usb_selection.hpp"
 
 #include <iostream>
+#include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -103,6 +106,46 @@ int main() {
     CHECK(profile.find("com.apple.servicemanagement") == std::string::npos);
     CHECK(profile.find("com.lsm.btm-notifications") != std::string::npos);
     CHECK(profile.rfind("<?xml", 0) == 0);
+
+    // Remembered selection (lsm/usb_selection.hpp, shared file format).
+    CHECK(usb_selection_vp_key(1452, 4779) == "05ac:12ab:vp");
+    CHECK(usb_selection_is_vp_key("05ac:12ab:vp"));
+    CHECK(!usb_selection_is_vp_key("05ac:12ab:s:ABC123"));
+    CHECK(!usb_selection_is_vp_key("05ac:ecid:00123456789ABCDE"));
+    CHECK(usb_selection_vendor("05ac:12ab:vp") == 1452);
+    CHECK(usb_selection_product("05ac:12ab:vp") == 4779);
+    CHECK(usb_selection_product("05ac:ecid:00123456789ABCDE") == 0);
+    std::map<std::string, std::string> sel{{"05ac:12ab:vp", "Apple device"},
+                                           {"046d:c52b:p:1-8", "USB Receiver"}};
+    CHECK(usb_selection_parse(usb_selection_serialize(sel)) == sel);
+    CHECK(usb_selection_parse("# comment\n\ngarbage\n").empty());
+    CHECK(usb_qid_for_key("05ac:12ab:vp") == usb_qid_for_key("05ac:12ab:vp"));
+    CHECK(usb_qid_for_key("05ac:12ab:vp") != usb_qid_for_key("05ac:12ac:vp"));
+
+    // Re-attach planning: unique present attaches, attached is left
+    // alone, gone-but-attached is dropped, duplicates never guess,
+    // and a Linux serial/port key is not matched by vendor:product.
+    const std::vector<UsbPresentDevice> present{{1, 7, 1452, 4779}, {2, 15, 2578, 8719}};
+    auto plan = usb_reattach_plan(sel, present, {});
+    CHECK(plan.attach.size() == 1 && plan.attach[0].first == "05ac:12ab:vp" &&
+          plan.attach[0].second == 0);
+    CHECK(plan.detach_gone.empty() && plan.ambiguous.empty());
+    plan = usb_reattach_plan(sel, present, {"05ac:12ab:vp"});
+    CHECK(plan.attach.empty() && plan.detach_gone.empty());
+    plan = usb_reattach_plan(sel, {{2, 15, 2578, 8719}}, {"05ac:12ab:vp"});
+    CHECK(plan.attach.empty());
+    CHECK(plan.detach_gone.size() == 1 && plan.detach_gone[0] == "05ac:12ab:vp");
+    plan = usb_reattach_plan(sel, {{1, 7, 1452, 4779}, {1, 9, 1452, 4779}}, {});
+    CHECK(plan.attach.empty());
+    CHECK(plan.ambiguous.size() == 1 && plan.ambiguous[0] == "05ac:12ab:vp");
+
+    // A selected-but-absent device round-trips through the CLI: the
+    // daemon body is its key, not a meaningless bus/address 0.
+    UsbCliDevice absent;
+    absent.vendor = 1452; absent.product = 4779;
+    absent.key = "05ac:12ab:vp"; absent.selected = true; absent.present = false;
+    CHECK(usb_cli_windows_body(absent) == "05ac:12ab:vp");
+    CHECK(usb_cli_format(absent).find("(not plugged in)") != std::string::npos);
 
     if (failures) {
         std::cerr << failures << " check(s) failed\n";

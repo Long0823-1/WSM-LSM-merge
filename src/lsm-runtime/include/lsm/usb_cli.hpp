@@ -160,8 +160,12 @@ inline std::string usb_cli_format(const UsbCliDevice& d) {
     return out;
 }
 
-// Body for the Windows daemon's POST /api/usb/attach|detach.
+// Body for the Windows daemon's POST /api/usb/attach|detach: the
+// remembered-selection key when the daemon reported one (it also
+// names a selected device that is not plugged in right now), else
+// the legacy numeric form.
 inline std::string usb_cli_windows_body(const UsbCliDevice& d) {
+    if (!d.key.empty()) return d.key;
     return std::to_string(d.bus) + " " + std::to_string(d.address) + " " +
            std::to_string(d.product) + " " + std::to_string(d.vendor);
 }

@@ -25,6 +25,7 @@
 #include <string>
 #include <vector>
 #include <unistd.h>
+#include "lsm/usb_selection.hpp"
 
 namespace lsm::runtime {
 
@@ -101,12 +102,6 @@ inline std::string usb_device_key(unsigned vendor, unsigned product,
         return id + "s:" + s;
     }
     return id + "p:" + sysfs_name;
-}
-inline std::string usb_qid_for_key(const std::string& key) {
-    uint64_t h = 1469598103934665603ull;
-    for (unsigned char c : key) { h ^= c; h *= 1099511628211ull; }
-    char b[32]; std::snprintf(b, sizeof(b), "lsmusb_%016llx", static_cast<unsigned long long>(h));
-    return b;
 }
 // A remembered selection key matches a present device exactly, or by
 // ECID for Apple devices selected under a legacy mode-specific key
@@ -262,29 +257,6 @@ inline bool usb_host_driver_bound(const std::string& sysfs_name,
         if (!lec && target.filename().string() != "usbfs") return true;
     }
     return false;
-}
-
-// Persistent selection file: one "key<TAB>display name" per line.
-// Lines starting with '#' are comments and are preserved by callers
-// only in spirit; the file is owned by LSM.
-inline std::map<std::string, std::string> usb_selection_parse(const std::string& text) {
-    std::map<std::string, std::string> out;
-    std::istringstream in(text);
-    std::string line;
-    while (std::getline(in, line)) {
-        line = usb_trim(line);
-        if (line.empty() || line[0] == '#') continue;
-        auto tab = line.find('\t');
-        std::string key = usb_trim(line.substr(0, tab));
-        std::string name = tab == std::string::npos ? "" : usb_trim(line.substr(tab + 1));
-        if (key.size() >= 11 && key[4] == ':' && key[9] == ':') out[key] = name;
-    }
-    return out;
-}
-inline std::string usb_selection_serialize(const std::map<std::string, std::string>& sel) {
-    std::string out = "# LSM USB passthrough selection (key<TAB>name). Managed by LSM Manager / 'lsm usb'.\n";
-    for (auto& [key, name] : sel) out += key + "\t" + name + "\n";
-    return out;
 }
 
 // udev rules granting the logged-in seat user access to exactly the
