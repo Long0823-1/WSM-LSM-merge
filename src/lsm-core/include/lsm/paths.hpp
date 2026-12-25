@@ -7,7 +7,10 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
+
+#include "lsm/root_resolution.hpp"
 
 namespace lsm::core {
 
@@ -68,37 +71,35 @@ inline std::string find_install_root_from(std::filesystem::path start) {
 inline std::string resolve_lsm_root() {
     namespace fs = std::filesystem;
 
+    // Resolution order is the shared rule in lsm/root_resolution.hpp
+    // (parity item 53); the installed PowerShell entry points mirror
+    // it so a direct script run finds the root the daemon serves.
     // 1. Environment variable override
     const std::string env_root = wsm_env("WSM_ROOT", "LSM_ROOT");
-    if (!env_root.empty()) return env_root;
 
     // 2. Persistent user-chosen storage path (%LOCALAPPDATA%\LSM\root.txt)
     char local_app[MAX_PATH] = {};
+    std::string recorded_root;
     if (SUCCEEDED(SHGetFolderPathA(nullptr, CSIDL_LOCAL_APPDATA, nullptr, 0, local_app))) {
         fs::path cfg = fs::path(local_app) / "LSM" / "root.txt";
         if (fs::exists(cfg)) {
-            std::ifstream f(cfg);
-            std::string line;
-            if (std::getline(f, line) && !line.empty()) {
-                while (!line.empty() && (line.back() == '\r' || line.back() == '\n' || line.back() == ' ')) line.pop_back();
-                if (!line.empty()) return line;
-            }
+            std::ifstream f(cfg, std::ios::binary);
+            recorded_root = parse_recorded_root(std::string(
+                (std::istreambuf_iterator<char>(f)),
+                std::istreambuf_iterator<char>()));
         }
     }
 
     // 3. Portable layout relative to exe (see find_install_root_from).
+    std::string install_root;
     char exe_buf[MAX_PATH] = {};
-    if (GetModuleFileNameA(nullptr, exe_buf, MAX_PATH) > 0) {
-        std::string install_root =
+    if (GetModuleFileNameA(nullptr, exe_buf, MAX_PATH) > 0)
+        install_root =
             find_install_root_from(fs::path(exe_buf).parent_path());
-        if (!install_root.empty()) return install_root;
-    }
 
     // 4. Universal fallback: %LOCALAPPDATA%\LSM
-    if (local_app[0] != '\0') {
-        return (fs::path(local_app) / "LSM").string();
-    }
-    return "C:\\LSM";  // compatibility fallback, see above
+    return resolve_root_from(env_root, recorded_root, install_root,
+                             local_app);
 }
 inline std::string resolve_wsm_root() { return resolve_lsm_root(); }
 

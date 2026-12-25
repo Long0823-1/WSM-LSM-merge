@@ -183,7 +183,15 @@ each piece first and skipping what is already present:
    absent; an existing pin is never overwritten without `-ForceRoot`).
    Default data root is `%LOCALAPPDATA%\LSM` (compatibility name),
    separate from the install folder, holding `runtime\reims-ctl`
-   (QEMU, VMs), logs, and `setup-status.json`.
+   (QEMU, VMs), logs, and `setup-status.json`. The installed
+   PowerShell entry points (`agent-iso.ps1`, `provision-guest.ps1`,
+   `goldengate-install.ps1`, `build-wsm-runtime.ps1`) resolve the
+   root in the daemon/CLI order — explicit parameter,
+   `WSM_ROOT`/`LSM_ROOT`, the `root.txt` pin, an install-tree
+   ancestor holding the Manager UI, then `%LOCALAPPDATA%\LSM` —
+   instead of env-or-default, so a direct script run follows a
+   pinned custom root (parity item 53; CI runs them against a
+   fake `root.txt` pin and the install-ancestor fallback).
 2. **Dependencies**: WebView2 Runtime (official Evergreen
    bootstrapper, silent) for the Manager GUI; Visual C++ 2015-2022
    x64 redistributable (`aka.ms` download, quiet) for the native

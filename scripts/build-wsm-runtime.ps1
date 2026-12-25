@@ -30,11 +30,51 @@ $ErrorActionPreference = "Stop"
 
 function Say($m) { Write-Output "==> $m" }
 
-if ($WsmRoot -eq "") {
-    if ($env:WSM_ROOT) { $WsmRoot = $env:WSM_ROOT }
-    elseif ($env:LSM_ROOT) { $WsmRoot = $env:LSM_ROOT }  # compatibility alias
-    else { $WsmRoot = Join-Path $env:LOCALAPPDATA "LSM" }  # compatibility default
+# Windows environment naming: WSM_* is primary and LSM_* the
+# compatibility alias. Empty counts as unset.
+function Env-First($wsmName, $lsmName) {
+    $v = [Environment]::GetEnvironmentVariable($wsmName)
+    if ($v) { return $v }
+    $v = [Environment]::GetEnvironmentVariable($lsmName)
+    if ($v) { return $v }
+    return ""
 }
+
+# Resolve the data root exactly like the daemon/CLI
+# (resolve_lsm_root, lsm/root_resolution.hpp; parity item 53):
+# explicit parameter, then WSM_ROOT / LSM_ROOT, then the recorded
+# storage root pinned in %LOCALAPPDATA%\LSM\root.txt, then an
+# ancestor of this script holding the Manager UI (portable /
+# build-tree layout), then %LOCALAPPDATA%\LSM. This script used
+# to skip root.txt and the ancestor, so running it directly on a
+# PC whose root was pinned elsewhere operated on the empty
+# default root instead of the root the daemon serves.
+function Resolve-WsmRoot($explicit) {
+    if ($explicit) { return $explicit }
+    $envRoot = Env-First "WSM_ROOT" "LSM_ROOT"
+    if ($envRoot) { return $envRoot }
+    if ($env:LOCALAPPDATA) {
+        $rootTxt = Join-Path $env:LOCALAPPDATA "LSM\root.txt"
+        if (Test-Path $rootTxt) {
+            $recorded = (([IO.File]::ReadAllText($rootTxt) -split "`n")[0] -replace '[ \r]+$', '')
+            if ($recorded) { return $recorded }
+        }
+    }
+    $dir = $PSScriptRoot
+    for ($up = 0; $up -lt 8 -and $dir; $up++) {
+        if ((Test-Path (Join-Path $dir "ui\index.html")) -or
+            (Test-Path (Join-Path $dir "src\lsm-manager\index.html"))) {
+            return $dir
+        }
+        $parent = Split-Path $dir -Parent
+        if (-not $parent -or $parent -eq $dir) { break }
+        $dir = $parent
+    }
+    if ($env:LOCALAPPDATA) { return (Join-Path $env:LOCALAPPDATA "LSM") }
+    return "C:\LSM"
+}
+
+$WsmRoot = Resolve-WsmRoot $WsmRoot
 if ($ReimsCheckout -eq "") {
     $ReimsCheckout = Join-Path $WsmRoot "upstream\reims-vgpu"
 }

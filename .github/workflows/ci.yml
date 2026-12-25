@@ -418,6 +418,67 @@ jobs:
             throw "provision-guest.ps1 -Check explicit values / WSM_RUNTIME_CTL not honoured"
           }
           Write-Host "provision-guest served-VM resolution OK"
+          # Parity item 53: installed ps1 entry points resolve the
+          # data root like the daemon/CLI (explicit, WSM_ROOT/
+          # LSM_ROOT, recorded %LOCALAPPDATA%\LSM\root.txt, install
+          # ancestor holding ui\index.html, %LOCALAPPDATA%\LSM)
+          # instead of env-or-default, so a direct run follows a
+          # pinned storage root. Fake LOCALAPPDATA pins provRoot.
+          $savedLocalAppData = $env:LOCALAPPDATA
+          $fakeLocal = Join-Path $env:RUNNER_TEMP "WSM-fake-localappdata"
+          New-Item -ItemType Directory -Force -Path (Join-Path $fakeLocal "LSM") | Out-Null
+          [IO.File]::WriteAllText((Join-Path $fakeLocal "LSM\root.txt"), $provRoot + "`r`n")
+          $env:LOCALAPPDATA = $fakeLocal
+          Remove-Item Env:WSM_ROOT, Env:LSM_ROOT, Env:WSM_VM_NAME, Env:LSM_VM_NAME, Env:WSM_SSH_PORT, Env:LSM_SSH_PORT -ErrorAction SilentlyContinue
+          $provRootTxt = & powershell.exe -ExecutionPolicy Bypass -File $provPs1 -Check | Out-String
+          Write-Host $provRootTxt
+          if ($LASTEXITCODE -ne 0 -or
+              $provRootTxt -notmatch [regex]::Escape("root: $provRoot") -or
+              $provRootTxt -notmatch "vm: testvm") {
+            throw "provision-guest.ps1 -Check did not follow root.txt"
+          }
+          $isoRootTxt = & powershell.exe -ExecutionPolicy Bypass -File $isoPs1 status | Out-String
+          Write-Host $isoRootTxt
+          if ($LASTEXITCODE -ne 0 -or $isoRootTxt -notmatch "vm: testvm") {
+            throw "agent-iso.ps1 status did not follow root.txt"
+          }
+          $ggRootTxt = & powershell.exe -NoProfile -ExecutionPolicy Bypass `
+            -File (Join-Path $app "scripts\goldengate-install.ps1") `
+            -Check 2>&1 | Out-String
+          if ($ggRootTxt -notmatch [regex]::Escape("root=$provRoot")) {
+            throw "goldengate-install.ps1 -Check did not follow root.txt: $ggRootTxt"
+          }
+          $global:LASTEXITCODE = 0
+          # -DryRun still prints the resolved root before the
+          # capacity pre-check, which may refuse on a full runner;
+          # only the root line is asserted here.
+          $buildRootTxt = & powershell.exe -NoProfile -ExecutionPolicy Bypass `
+            -File (Join-Path $app "scripts\build-wsm-runtime.ps1") `
+            -DryRun 2>&1 | Out-String
+          Write-Host $buildRootTxt
+          if ($buildRootTxt -notmatch [regex]::Escape("WSM root: $provRoot")) {
+            throw "build-wsm-runtime.ps1 -DryRun did not follow root.txt"
+          }
+          $global:LASTEXITCODE = 0
+          # Env still beats the recorded root.
+          $env:WSM_ROOT = $isoRoot
+          $provEnvRoot = & powershell.exe -ExecutionPolicy Bypass -File $provPs1 -Check | Out-String
+          Remove-Item Env:WSM_ROOT -ErrorAction SilentlyContinue
+          if ($LASTEXITCODE -ne 0 -or
+              $provEnvRoot -notmatch [regex]::Escape("root: $isoRoot")) {
+            throw "provision-guest.ps1 -Check env root did not beat root.txt"
+          }
+          # No root.txt: the install ancestor holding ui\index.html
+          # is the root, like the daemon's portable layout.
+          Remove-Item (Join-Path $fakeLocal "LSM\root.txt") -Force
+          $provAncestor = & powershell.exe -ExecutionPolicy Bypass -File $provPs1 -Check | Out-String
+          Write-Host $provAncestor
+          if ($LASTEXITCODE -ne 0 -or
+              $provAncestor -notmatch [regex]::Escape("root: $app")) {
+            throw "provision-guest.ps1 -Check did not follow install ancestor"
+          }
+          $env:LOCALAPPDATA = $savedLocalAppData
+          Write-Host "script root resolution OK"
           # Display-mode endpoint (WindowMode standard): run the
           # installed daemon against a temp root and toggle modes.
           $env:WSM_ROOT = Join-Path $env:RUNNER_TEMP "WSM-daemon-test"

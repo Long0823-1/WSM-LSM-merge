@@ -861,3 +861,30 @@ class WindowsNativeParityContract(unittest.TestCase):
             "52. \u2705 Windows served VM pinned in the running daemon",
             self.parity)
         self.assertIn("parity item 52", self.docs)
+
+    def test_scripts_follow_recorded_data_root(self):
+        # Parity item 53: installed ps1 entry points resolved the
+        # data root as env-or-%LOCALAPPDATA%\LSM, ignoring the
+        # root.txt pin and the install-tree ancestor the daemon/CLI
+        # honour, so a direct run operated on the empty default
+        # root when the data root was pinned elsewhere.
+        for rel in ("scripts/agent-iso.ps1",
+                    "scripts/provision-guest.ps1",
+                    "scripts/goldengate-install.ps1",
+                    "scripts/build-wsm-runtime.ps1"):
+            ps1 = read(rel)
+            self.assertIn("function Resolve-WsmRoot", ps1, rel)
+            self.assertIn('"LSM\\root.txt"', ps1, rel)
+            self.assertIn('"ui\\index.html"', ps1, rel)
+            self.assertIn(
+                '"src\\lsm-manager\\index.html"', ps1, rel)
+            self.assertIn('Env-First "WSM_ROOT" "LSM_ROOT"', ps1, rel)
+        paths = read("src/lsm-core/include/lsm/paths.hpp")
+        self.assertIn("lsm/root_resolution.hpp", paths)
+        self.assertIn("resolve_root_from", paths)
+        self.assertIn("parse_recorded_root", paths)
+        self.assertIn("script root resolution OK", self.ci)
+        self.assertIn(
+            "53. \u2705 Windows installed scripts follow the "
+            "recorded data root", self.parity)
+        self.assertIn("parity item 53", self.docs)
