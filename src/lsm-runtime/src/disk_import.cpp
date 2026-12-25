@@ -1,5 +1,6 @@
 // Disk image inspection and copy-convert import. Source is read-only.
 #include "lsm/disk_import.hpp"
+#include "lsm/qemu_img.hpp"
 #ifdef _WIN32
 #include "lsm/gzip_inflate.hpp"
 #endif
@@ -824,7 +825,7 @@ bool disk_inspect(const std::string& path, DiskImageInfo& out,
 
   // qemu-img is authoritative for format/virtual size when available.
   std::string qout;
-  if (run_capture({"qemu-img", "info", "--output=json", path}, qout) == 0) {
+  if (run_capture({qemu_img_command(), "info", "--output=json", path}, qout) == 0) {
     out.format = json_str_field(qout, "format");
     out.virtual_bytes = json_num_field(qout, "virtual-size");
   }
@@ -1060,13 +1061,18 @@ bool disk_import(const std::string& path, const std::string& dest_dir,
   temps.add(tmp_qcow2);
   std::string qout;
   int rc = run_capture(
-      {"qemu-img", "convert", "-O", "qcow2", convert_src,
+      {qemu_img_command(), "convert", "-O", "qcow2", convert_src,
        tmp_qcow2.string()},
       qout);
   if (rc != 0) {
     error = rc == 127
-                ? "qemu-img is not installed; it is required to import " +
-                      path
+                ? qemu_img_missing_message(
+#ifdef _WIN32
+                      true,
+#else
+                      false,
+#endif
+                      path)
                 : "qemu-img convert failed (rc=" + std::to_string(rc) +
                       "): " + qout;
     return false;  // guard removes every temporary, nothing published
@@ -1109,7 +1115,7 @@ bool disk_resize(const std::string& path, uint64_t new_bytes,
     return false;
   }
   std::string qout;
-  int rc = run_capture({"qemu-img", "resize", path, std::to_string(new_bytes)}, qout);
+  int rc = run_capture({qemu_img_command(), "resize", path, std::to_string(new_bytes)}, qout);
   if (rc != 0) {
     error = "qemu-img resize failed (rc=" + std::to_string(rc) + "): " + qout;
     return false;

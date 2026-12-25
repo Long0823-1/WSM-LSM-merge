@@ -729,9 +729,26 @@ jobs:
                 -not (Test-Path (Join-Path $exportProgress.dest_dir "runtime\reims-ctl\vms\importedvm\vm.toml"))) {
               throw "export did not finish ready: $($exportProgress | ConvertTo-Json -Compress)"
             }
-            $diskInfo = Invoke-RestMethod ("http://127.0.0.1:17499/api/disk/inspect?path=" +
-              [uri]::EscapeDataString((Join-Path $destVm "disk.qcow2")))
-            if ($diskInfo.format -ne "qcow2") { throw "disk inspect failed" }
+            # Bundled qemu-img (parity item 27): disk inspect must use
+            # the runtime copy under the WSM root, not a PATH qemu-img
+            # (a clean Windows install has none). Plant a stub that
+            # reports a distinctive virtual size; inspect must echo it.
+            $qemuBin = Join-Path $env:WSM_ROOT "runtime\reims-ctl\qemu\current\bin"
+            New-Item -ItemType Directory -Force -Path $qemuBin | Out-Null
+            $qemuStub = Join-Path $qemuBin "qemu-img.exe"
+            Add-Type -TypeDefinition 'using System; class QemuImgStub { static void Main() { Console.WriteLine("{\"format\":\"qcow2\",\"virtual-size\":987654321}"); } }' `
+              -OutputAssembly $qemuStub -OutputType ConsoleApplication
+            try {
+              $diskInfo = Invoke-RestMethod ("http://127.0.0.1:17499/api/disk/inspect?path=" +
+                [uri]::EscapeDataString((Join-Path $destVm "disk.qcow2")))
+              if ($diskInfo.format -ne "qcow2") { throw "disk inspect failed" }
+              if ($diskInfo.virtual_bytes -ne 987654321) {
+                throw "bundled qemu-img not used: virtual_bytes=$($diskInfo.virtual_bytes)"
+              }
+              Write-Host "bundled qemu-img OK"
+            } finally {
+              Remove-Item $qemuStub -Force -ErrorAction SilentlyContinue
+            }
             $isoStatus = Invoke-RestMethod "http://127.0.0.1:17499/api/vm/agent-iso?name=importedvm" `
               -Method Post -Body "action=status`n"
             if (-not $isoStatus.ok) { throw "agent-iso status failed" }
