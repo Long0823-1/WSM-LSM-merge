@@ -304,7 +304,12 @@ public static class WsmIsoWriter {
 # mounted | not-mounted | unknown (reims-ctl unavailable / VM not found)
 function Get-MountState {
     if (-not $Reims -or -not (Test-Path $Reims)) { return "unknown" }
-    $show = & $Reims show $Vm 2>$null | Out-String
+    # A present-but-unrunnable reims-ctl.exe (corrupt/partial runtime)
+    # throws ApplicationFailedException under ErrorActionPreference
+    # Stop instead of setting LASTEXITCODE; that is "unknown", and
+    # status must still report the ISO state.
+    try { $show = & $Reims show $Vm 2>$null | Out-String }
+    catch { return "unknown" }
     if ($LASTEXITCODE -ne 0) { return "unknown" }
     if ($show -match "lsm-guest-agent\.iso") { return "mounted" }
     return "not-mounted"
@@ -339,7 +344,7 @@ function Restore-Installer {
         Remove-Item $SavedInstallerFile -Force
         return $true
     }
-    & $Reims insert $Vm $saved
+    try { & $Reims insert $Vm $saved } catch { $LASTEXITCODE = 1 }
     if ($LASTEXITCODE -eq 0) {
         Remove-Item $SavedInstallerFile -Force
         Write-Output "restored previous installer on ${Vm}: $saved (applies at next VM start)"
@@ -361,7 +366,7 @@ function Mount-Iso {
         return
     }
     Remember-Installer
-    & $Reims insert $Vm $Iso
+    try { & $Reims insert $Vm $Iso } catch { $LASTEXITCODE = 1 }
     if ($LASTEXITCODE -ne 0) {
         if ((Get-MountState) -eq "mounted") {
             Write-Output "agent ISO already mounted on $Vm (applies at next VM start)"
@@ -383,7 +388,7 @@ function Unmount-Iso {
         if (-not (Restore-Installer)) { exit 1 }
         return
     }
-    & $Reims eject $Vm
+    try { & $Reims eject $Vm } catch { $LASTEXITCODE = 1 }
     if ($LASTEXITCODE -ne 0) {
         if ((Get-MountState) -eq "not-mounted") {
             Write-Output "agent ISO already ejected from $Vm"
