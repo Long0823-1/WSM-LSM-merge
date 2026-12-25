@@ -56,6 +56,12 @@ int main(){
  CHECK(lsm::core::resolve_agent_port()==14445);
  CHECK(lsm::core::resolve_manager_port()==27421);
  CHECK(lsm::core::resolve_webdav_port()==27422);
+ unsetenv("LSM_WEBDAV_PORT");setenv("WSM_WEBDAV_PORT","27423",1);
+ CHECK(lsm::core::resolve_webdav_port()==27423);
+ unsetenv("WSM_WEBDAV_PORT");setenv("LSM_WEBDAV_PORT","27422",1);
+ unsetenv("LSM_MANAGER_PORT");setenv("WSM_MANAGER_PORT","27424",1);
+ CHECK(lsm::core::resolve_manager_port()==27424);
+ unsetenv("WSM_MANAGER_PORT");setenv("LSM_MANAGER_PORT","27421",1);
  CHECK(lsm::core::resolve_vm_dir(root.string())==
        (root/"runtime"/"reims-ctl"/"vms"/"lsm-verify").string());
  {lsm::core::VmConfig iso;CHECK(iso.name=="lsm-verify");

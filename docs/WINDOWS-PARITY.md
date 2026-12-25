@@ -945,6 +945,32 @@ Linux packaging scripts only.
     strings are unchanged; no host `sh`/WSL2 added. Real
     fresh-install/repair guidance on hardware 🔬.
 
+41. ✅ Windows WebDAV share port (isolation-override audit). Linux
+    resolves the shared-folder/Windows-drives WebDAV port from
+    `LSM_WEBDAV_PORT` (`WSM_WEBDAV_PORT` alias, default 17422,
+    `resolve_webdav_port()`), so a second instance beside the
+    default one moves every port. The Windows daemon hardcoded
+    17422 — the same defect previously fixed for the Manager port —
+    so an isolated Windows instance, or a host already using 17422,
+    could not move the share and the guest mount URL always named
+    17422. Windows now has the same resolver (`WSM_WEBDAV_PORT`
+    first, `LSM_WEBDAV_PORT` compatibility alias, same 1024–65535
+    validation and 17422 default) and the daemon passes it to
+    `WebDavServer`; `guest_url()`/`guest_url_for()` already carry
+    the bound port into the streamer share and the shared-folder
+    guest mount script, like Linux. CI starts the installed daemon
+    with `WSM_WEBDAV_PORT=17522` and requires the share to answer
+    there; a contract test pins the resolver, the daemon wiring,
+    and the CI probe, and the Linux test now also pins the
+    `WSM_WEBDAV_PORT` alias. The Linux test also exposed that
+    Linux's own `WSM_*` port alias was dead (`resolve_env_port`
+    rebuilt the `LSM_*` name and passed it as both primary and
+    alias, for all four ports); it now derives the `WSM_*`
+    spelling, restoring the documented alias with `LSM_*` still
+    primary — the one intentional Linux behaviour change, strings
+    unchanged. No host `sh`/WSL2 added. Real-guest mount on a moved
+    port 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

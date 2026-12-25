@@ -194,6 +194,9 @@ inline uint16_t resolve_ssh_port() {
 inline uint16_t resolve_agent_port() {
     return resolve_env_port_windows("WSM_AGENT_PORT", "LSM_AGENT_PORT", 4445);
 }
+inline uint16_t resolve_webdav_port() {
+    return resolve_env_port_windows("WSM_WEBDAV_PORT", "LSM_WEBDAV_PORT", 17422);
+}
 
 inline bool save_lsm_root(const std::string& new_root) {
     namespace fs = std::filesystem;
@@ -283,8 +286,11 @@ inline std::string resolve_vm_name() {
     return s;
 }
 inline uint16_t resolve_env_port(const char* name, uint16_t fallback) {
-    std::string lsm_name = std::string("LSM") + (name + 3);
-    const char* v = env_alias(lsm_name.c_str(), name);
+    // name is the LSM_* primary; the WSM_* spelling is the
+    // compatibility alias (this used to rebuild the LSM_* name and
+    // pass it as both, so the alias never matched anything).
+    std::string legacy_name = std::string("WSM") + (name + 3);
+    const char* v = env_alias(name, legacy_name.c_str());
     if (!v || !*v) return fallback;
     char* end = nullptr;
     long p = std::strtol(v, &end, 10);

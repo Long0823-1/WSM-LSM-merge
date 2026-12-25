@@ -338,6 +338,7 @@ jobs:
           # installed daemon against a temp root and toggle modes.
           $env:WSM_ROOT = Join-Path $env:RUNNER_TEMP "WSM-daemon-test"
           $env:WSM_MANAGER_PORT = "17499"
+          $env:WSM_WEBDAV_PORT = "17522"
           New-Item -ItemType Directory -Force -Path $env:WSM_ROOT | Out-Null
           # Fake VM folders for /api/vms + /api/vm/settings + select.
           foreach ($vmName in @("lsm-default", "testvm")) {
@@ -400,6 +401,16 @@ jobs:
             Write-Host $cliMode
             if ($LASTEXITCODE -ne 0 -or $cliMode -notmatch '"display_mode":"window"') { throw "lsm display-mode window failed" }
             Write-Host "display-mode endpoint + CLI OK"
+            # WebDAV share port (parity item 41): WSM_WEBDAV_PORT
+            # moves the Windows-drives/shared-folder server like
+            # Linux's LSM_WEBDAV_PORT; it used to hardcode 17422.
+            # An unauthenticated root request answers 404 (enabled,
+            # unknown token path), proving the listener is there.
+            $shareProbe = Invoke-WebRequest "http://127.0.0.1:17522/" -SkipHttpErrorCheck -UseBasicParsing -TimeoutSec 5
+            if ($shareProbe.StatusCode -ne 404) {
+              throw "WebDAV share not listening on WSM_WEBDAV_PORT 17522: $($shareProbe.StatusCode)"
+            }
+            Write-Host "WebDAV WSM_WEBDAV_PORT OK"
             # VM list/settings/select (queue item 2) against fake VMs.
             $list = Invoke-RestMethod "http://127.0.0.1:17499/api/vms"
             if (-not $list.ok -or $list.current -ne "lsm-default" -or $list.vms.Count -ne 2) {
@@ -1334,7 +1345,7 @@ jobs:
             Write-Host "goldengate daemon install (stub) OK"
           } finally {
             if (-not $daemon.HasExited) { Stop-Process -Id $daemon.Id -Force -ErrorAction SilentlyContinue }
-            Remove-Item Env:WSM_ROOT, Env:WSM_MANAGER_PORT -ErrorAction SilentlyContinue
+            Remove-Item Env:WSM_ROOT, Env:WSM_MANAGER_PORT, Env:WSM_WEBDAV_PORT -ErrorAction SilentlyContinue
           }
           # Silent uninstall; the Inno uninstaller relaunches itself
           # from %TEMP%, so poll for the payload to disappear.
