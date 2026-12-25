@@ -26,6 +26,7 @@ class WindowsInstallerContract(unittest.TestCase):
         cls.docs = read("docs/WINDOWS.md")
         cls.parity = read("docs/WINDOWS-PARITY.md")
         cls.agent_iso = read("scripts/agent-iso.ps1")
+        cls.provision_guest = read("scripts/provision-guest.ps1")
         cls.cli = read("src/lsm-runtime/src/lsm_cli.cpp")
         cls.daemon = read("src/lsm-runtime/src/lsmd.cpp")
         cls.ci = read(".github/workflows/ci.yml")
@@ -313,6 +314,7 @@ class WindowsNativeParityContract(unittest.TestCase):
         cls.cli = read("src/lsm-runtime/src/lsm_cli.cpp")
         cls.daemon = read("src/lsm-runtime/src/lsmd.cpp")
         cls.provisioner = read("src/lsm-runtime/src/provisioner.cpp")
+        cls.provision_guest = read("scripts/provision-guest.ps1")
         cls.paths = read("src/lsm-core/include/lsm/paths.hpp")
         cls.ci = read(".github/workflows/ci.yml")
 
@@ -808,3 +810,30 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn("50. \u2705 Windows agent-iso follows the served VM",
                       self.parity)
         self.assertIn("parity item 50", self.docs)
+
+    def test_provision_guest_follows_served_vm(self):
+        # Parity item 51: provision-guest.ps1 hardcoded the VM
+        # (lsm-default), the guest account ("user", which no
+        # install creates), and the SSH port (2222); -DeployAgent
+        # looked for agent sources in a source-checkout layout the
+        # installed payload does not have, ignored scp/ssh exit
+        # codes, and create set no registry isolation. It now
+        # resolves like the daemon/CLI and checks every exit code.
+        ps1 = self.provision_guest
+        self.assertIn('Env-First "WSM_VM_NAME" "LSM_VM_NAME"', ps1)
+        self.assertIn('Env-First "WSM_SSH_PORT" "LSM_SSH_PORT"', ps1)
+        self.assertIn("runtime\\config\\selected-vm", ps1)
+        self.assertIn("guest-ssh-$VmName.conf", ps1)
+        self.assertIn("fresh-install-$safeVm.state", ps1)
+        self.assertIn("share\\lsm\\guest-agent", ps1)
+        self.assertIn('"WSM_RUNTIME_CTL", "LSM_RUNTIME_CTL"', ps1)
+        self.assertIn("REIMS_CTL_CONFIG_DIR", ps1)
+        self.assertNotIn('[string]$VmName = "lsm-default"', ps1)
+        self.assertNotIn('[string]$GuestUser = "user"', ps1)
+        self.assertNotIn("[int]$SshPort = 2222", ps1)
+        self.assertIn("provision-guest served-VM resolution OK",
+                      self.ci)
+        self.assertIn(
+            "51. \u2705 Windows provision-guest follows the served VM",
+            self.parity)
+        self.assertIn("parity item 51", self.docs)

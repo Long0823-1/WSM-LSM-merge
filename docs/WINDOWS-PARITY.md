@@ -1197,6 +1197,44 @@ Linux packaging scripts only.
     `sh`/WSL2 added. Real-hardware mount/eject on a selected
     non-default VM 🔬.
 
+51. ✅ Windows provision-guest follows the served VM
+    (fixed-name/env-alias audit, continuing items 42-50). The
+    installed `scripts/provision-guest.ps1` hardcoded the VM
+    (`lsm-default`), the guest account (`"user"`, which no install
+    creates — the recorded account or the historical `lsm` is
+    correct), and the SSH port (2222, ignoring the served VM's
+    `vm.toml` `ssh_port`); its `-DeployAgent` path looked for the
+    agent sources in a source-checkout layout
+    (`src\lsm-guest-agent`) the installed payload does not have
+    (`share\lsm\guest-agent`), ignored `scp`/`ssh` exit codes and
+    reported success regardless, looked for `reims-ctl` only under
+    `cache\cargo\bin`, and `create` applied no registry isolation
+    (parity item 47), so a VM it created could land in a registry
+    the daemon never looks at. The script now resolves the VM
+    exactly like the daemon/CLI (explicit `-VmName` validated,
+    invalid `WSM_VM_NAME`/`LSM_VM_NAME` falls back to the
+    compatibility default, then a valid `selected-vm`, then
+    `lsm-default`), the account like `resolve_guest_user`
+    (`guest-ssh-<vm>.conf`, legacy unscoped config only when its
+    `vm=` matches, fresh-install state, then `lsm`), and the port
+    like the CLI (explicit, then valid `WSM_SSH_PORT`/`LSM_SSH_PORT`,
+    then `vm.toml` `ssh_port`, then 2222); `-DeployAgent` finds the
+    installed `share\lsm\guest-agent` payload first and fails
+    loudly on a missing OpenSSH client or a failed `scp`/`ssh`;
+    `reims-ctl` lookup takes the `WSM_RUNTIME_CTL`/`WSM_REIMS_CTL`
+    spelling primary (`LSM_*` alias) plus the runtime layouts and
+    PATH; `create` sets `XDG_CONFIG_HOME` and the daemon's exact
+    `REIMS_CTL_CONFIG_DIR` isolation decision. A new `-Check`
+    prints the resolved VM/root/account/port/agent dir/reims-ctl/
+    registry and changes nothing; Windows CI runs it from the
+    installed payload against a fake selected VM with a recorded
+    user and a moved `ssh_port`, an invalid `WSM_VM_NAME`, and
+    explicit values with a fake `WSM_RUNTIME_CTL`; a contract test
+    pins the resolution and forbids the hardcoded defaults
+    returning. Linux behaviour/strings unchanged, no host
+    `sh`/WSL2 added. Real-hardware create/deploy on a selected
+    non-default VM 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
