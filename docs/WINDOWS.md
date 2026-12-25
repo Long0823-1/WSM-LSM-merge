@@ -57,7 +57,7 @@ rows are 🔬 until a Windows machine test happens).
 
 | Feature | Linux | Windows |
 |---|---|---|
-| CLI (`lsm`) | ✅ full command set | ⚠️ upstream commands plus Linux-era `smbios`, `disk`, `agent-iso` (WSL2), `launch`, `help`/`--version`; `setup`, `vm …`, `apps-sync`, `usb`, `display-*`, `guest-*` not yet ported |
+| CLI (`lsm`) | ✅ full command set | ⚠️ upstream commands plus Linux-era `smbios`, `disk`, `vm inspect|import|export|delete`, `agent-iso` (WSL2), `launch`, `help`/`--version`; `setup`, the rest of `vm …` (catalog/install/sip), `apps-sync`, `usb`, `display-*`, `guest-*` not yet ported |
 | Daemon (`lsmd`) | ✅ | ✅ upstream implementation, 🔬 |
 | Manager GUI | ✅ Qt6 | ✅ WebView2 (`LsmManager.exe`), 🔬 |
 | App launcher / shortcuts | ✅ `.desktop` | ✅ `lsmlaunch.exe` + shell integration, 🔬 |
@@ -68,7 +68,7 @@ rows are 🔬 until a Windows machine test happens).
 | Fresh macOS install / setup assistant | ✅ verified | ⚠️ `setup_assistant.cpp` + `provisioner.cpp` present; Linux-era fresh-install flow (`fresh_install_linux.cpp`) not ported |
 | Golden Gate / ARM64 guest support | ✅ (hao-embed etc.) | ❌ Linux-only so far; guest-side pieces are OS-agnostic but host plumbing is not ported |
 | SMBIOS editing | ✅ | ✅ `smbios.cpp` compiled on Windows: generate/validate plus `config.plist` read/apply (with backup). ESP-in-qcow2 access additionally needs `qemu-img` and `mcopy` (mtools) on `PATH`, 🔬 |
-| Disk-image / VM import-export | ✅ | ⚠️ `disk_import.cpp` compiled on Windows: inspect/import/resize, conversion via `qemu-img` on `PATH`. Gzip-compressed images need `gzip.exe` on `PATH` — Windows does not ship gzip (and `tar.exe` only unpacks tar archives, not a bare gzip stream), so without it (e.g. from Git for Windows/MSYS2) they fail with a clear "gzip is not installed" error. `vm_import_linux.cpp` (VM folder import/export) not ported, 🔬 |
+| Disk-image / VM import-export | ✅ | ⚠️ `disk_import.cpp` compiled on Windows: inspect/import/resize, conversion via `qemu-img` on `PATH`. Gzip-compressed images need `gzip.exe` on `PATH` — Windows does not ship gzip (and `tar.exe` only unpacks tar archives, not a bare gzip stream), so without it (e.g. from Git for Windows/MSYS2) they fail with a clear "gzip is not installed" error. `vm_import.cpp` (VM folder import/export/delete) compiled on Windows with `lsm vm inspect|import|export|delete`: disk copied as-is (sparse-aware), runtime assets carried from the source root by copying (directory symlinks need privileges on Windows), running-VM detection via `qemu.pid`/disk lock instead of a `/proc` scan. The Linux daemon's VM import/export HTTP endpoints are not yet wired into the Windows daemon, 🔬 |
 | Shared folders | ✅ | ⚠️ WebDAV server present (`webdav_server.cpp`); Linux shared-folder sync not ported |
 | Guest-agent ISO | ✅ | ⚠️ `lsm agent-iso build\|mount\|unmount\|status` runs `packaging/linux/agent-iso.sh` inside WSL2 on the same machine (paths via `wslpath`, `LSM_ROOT`/`LSM_VM_NAME` (compatibility names the script reads) via `WSLENV`); clear error without WSL2 or the script. Mount still needs the Linux runtime assets (`reims-ctl`) the script drives, 🔬 |
 | App sync / icons | ✅ verified | ⚠️ `app_registry.cpp` present; Linux `guest_app_sync_linux.cpp` not ported |
@@ -77,8 +77,8 @@ rows are 🔬 until a Windows machine test happens).
 
 Parity work remaining, in rough order: the rest of the Linux-era CLI
 (`setup`, `vm …`, `apps-sync`, `usb`, `display-*`, `guest-*`) and daemon
-features, fresh-install and Golden Gate host plumbing, VM folder
-import/export, shared-folder sync wiring in the Windows daemon, then a
+features, fresh-install and Golden Gate host plumbing, VM import/export
+wiring in the Windows daemon, shared-folder sync wiring in the Windows daemon, then a
 Windows installer — each verified on real Windows hardware before it
 is claimed.
 

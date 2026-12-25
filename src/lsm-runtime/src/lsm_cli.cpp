@@ -10,6 +10,7 @@
 #include "lsm/paths.hpp"
 #include "lsm/smbios.hpp"
 #include "lsm/disk_import.hpp"
+#include "lsm/vm_import.hpp"
 #include "lsm/version.hpp"
 #include <cstdlib>
 
@@ -40,13 +41,16 @@ static void print_usage() {
               << "                          SMBIOS identity editing (same options as Linux)\n"
               << "  lsm disk inspect|import|resize <image> ...\n"
               << "                          Disk-image inspect/import/resize (qemu-img on PATH)\n"
+              << "  lsm vm inspect|import|export|delete ...\n"
+              << "                          VM folder import/export (same options as Linux)\n"
               << "  lsm agent-iso build|mount|unmount|status\n"
               << "                          Guest-agent ISO via WSL2 (docs/WINDOWS.md)\n"
               << "  lsm help | --version\n";
 }
 
 // --- Linux-era parity commands (mirror lsm_cli_linux.cpp) -------------------
-// smbios/disk run natively: smbios.cpp and disk_import.cpp are compiled
+// smbios/disk/vm run natively: smbios.cpp, disk_import.cpp and
+// vm_import.cpp are compiled
 // into the Windows lsm-appman library. agent-iso is the documented WSL2
 // exception (docs/WINDOWS.md): the POSIX script runs inside WSL2 on the
 // same machine; paths are converted with wslpath and LSM_ROOT/LSM_VM_NAME
@@ -210,6 +214,133 @@ static int run_disk_cli(int argc, char** argv) {
     std::cerr << "usage: lsm disk inspect|import|resize <image> ...\n";
     return 2;
 }
+
+// VM folder import/export/delete, mirroring lsm_cli_linux.cpp. The
+// guest-agent ISO is not mounted automatically here (that is the WSL2
+// agent-iso command); the import prints the follow-up command instead.
+static int run_vm_cli(int argc, char** argv) {
+    using namespace lsm::runtime;
+    std::string sub = argc >= 3 ? argv[2] : "";
+    std::string err;
+    if ((sub == "inspect" || sub == "import") && argc >= 4) {
+        std::vector<VmImportCandidate> candidates;
+        if (!vm_import_inspect(argv[3], candidates, err)) {
+            std::cerr << "Error: " << err << "\n"; return 1;
+        }
+        if (sub == "inspect") {
+            std::cout << vm_import_candidates_json(candidates) << "\n";
+            return 0;
+        }
+        std::string source_name = cli_opt(argc, argv, "--source-vm");
+        const VmImportCandidate* chosen = nullptr;
+        for (auto& c : candidates)
+            if (source_name.empty() || c.name == source_name) {
+                chosen = &c; break;
+            }
+        if (!chosen) {
+            std::cerr << "Error: no VM named " << source_name << " there\n";
+            return 1;
+        }
+        if (candidates.size() > 1 && source_name.empty()) {
+            std::cerr << "Error: that WSM root contains " << candidates.size()
+                      << " VMs; choose one with --source-vm NAME:\n";
+            for (auto& c : candidates) std::cerr << "  " << c.name << "\n";
+            return 2;
+        }
+        VmImportOptions o;
+        o.dest_name = cli_opt(argc, argv, "--name");
+        if (o.dest_name.empty()) o.dest_name = chosen->name;
+        o.display_mode = cli_opt(argc, argv, "--display-mode");
+        o.ssh_port = lsm::core::resolve_ssh_port();
+        o.progress = [](const std::string& line) {
+            std::cout << line << "\n";
+        };
+        try {
+            if (!cli_opt(argc, argv, "--cpus").empty())
+                o.cpus = std::stoi(cli_opt(argc, argv, "--cpus"));
+            if (!cli_opt(argc, argv, "--memory-mib").empty())
+                o.memory_mib = std::stoi(cli_opt(argc, argv, "--memory-mib"));
+        } catch (...) {
+            std::cerr << "Error: --cpus/--memory-mib must be numbers\n";
+            return 2;
+        }
+        std::string root = lsm::core::resolve_lsm_root();
+        VmImportResult res;
+        if (!vm_import_copy(*chosen, root, o, res, err)) {
+            std::cerr << "Error: " << err << "\n"; return 1;
+        }
+        std::cout << "Imported WSM VM '" << o.dest_name << "' to "
+                  << res.dest_dir << "\n" << res.note << "\n";
+        if (!cli_flag(argc, argv, "--no-agent-iso"))
+            std::cout << "Guest-agent ISO: run 'lsm agent-iso mount' (WSL2) "
+                         "so it is attached on first start.\n";
+        return 0;
+    }
+    if (sub == "export" && argc >= 5) {
+        std::string name = argv[3], dest = argv[4];
+        VmExportOptions opt;
+        for (int i = 5; i < argc; ++i) {
+            std::string a = argv[i];
+            if (a == "--no-runtime") opt.include_runtime = false;
+            else {
+                std::cerr << "Error: unknown vm export argument: " << a << "\n";
+                return 2;
+            }
+        }
+        std::string root = lsm::core::resolve_lsm_root();
+        VmExportInfo info;
+        if (!vm_export_inspect(root, name, dest, opt.include_runtime, info,
+                               err)) {
+            std::cerr << "Error: " << err << "\n"; return 1;
+        }
+        std::cout << "Export: " << name << " -> " << info.dest_dir
+                  << "\nRequired: " << info.required_bytes
+                  << " bytes, free: " << info.free_bytes << " bytes\n";
+        VmExportResult res;
+        if (!vm_export_copy(root, name, dest, opt,
+                [](const std::string& line) { std::cout << line << "\n"; },
+                res, err)) {
+            std::cerr << "Error: " << err << "\n"; return 1;
+        }
+        std::cout << "Exported: " << res.dest_dir << "\n";
+        return 0;
+    }
+    if (sub == "delete" && argc >= 4) {
+        std::string name = argv[3];
+        std::string confirm = cli_opt(argc, argv, "--confirm");
+        std::string root = lsm::core::resolve_lsm_root();
+        VmDeleteInfo info;
+        if (!vm_delete_inspect(root, name, info, err)) {
+            std::cerr << "Error: " << err << "\n"; return 1;
+        }
+        std::cout << "VM: " << name << "\nFolder: " << info.path
+                  << "\nSize on host: " << (info.total_bytes / 1073741824.0)
+                  << " GiB\n";
+        for (auto& w : info.warnings) std::cout << "Preserved: " << w << "\n";
+        if (confirm != name) {
+            std::cerr << "Error: deletion requires --confirm " << name
+                      << "; nothing was deleted.\n";
+            return 2;
+        }
+        if (info.running) {
+            std::cerr << "Error: VM '" << name
+                      << "' is running; stop it first.\n";
+            return 1;
+        }
+        if (!vm_delete(root, name, confirm, info, err)) {
+            std::cerr << "Error: " << err << "\n"; return 1;
+        }
+        std::cout << "Deleted VM '" << name << "'. This cannot be undone.\n";
+        return 0;
+    }
+    std::cerr << "usage: lsm vm inspect|import <path> [--source-vm NAME] "
+                 "[--name NAME] [--cpus N] [--memory-mib N] "
+                 "[--display-mode window|desktop] [--no-agent-iso]\n"
+              << "       lsm vm export <name> <dest-folder> [--no-runtime]\n"
+              << "       lsm vm delete <name> --confirm <name>\n";
+    return 2;
+}
+
 // Quote one argument for a Windows command line (CreateProcess rules).
 static std::string quote_arg(const std::string& a) {
     if (!a.empty() && a.find_first_of(" \t\"") == std::string::npos) return a;
@@ -681,6 +812,7 @@ int main(int argc, char** argv) {
     if (cmd == "--version" || cmd == "version") { std::cout << lsm::kLsmVersion << "\n"; return 0; }
     if (cmd == "smbios") return run_smbios_cli(argc, argv);
     if (cmd == "disk") return run_disk_cli(argc, argv);
+    if (cmd == "vm") return run_vm_cli(argc, argv);
     if (cmd == "agent-iso") return run_agent_iso_cli(argc, argv);
     if (cmd == "launch" && argc >= 3) return run_launch_cli(argv[2]);
 

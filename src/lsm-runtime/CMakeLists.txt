@@ -14,6 +14,7 @@ add_library(lsm-appman STATIC
     src/updater.cpp
     src/smbios.cpp
     src/disk_import.cpp
+    src/vm_import.cpp
 )
 target_include_directories(lsm-appman PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
@@ -127,7 +128,7 @@ add_library(lsm-appman STATIC
     src/smbios.cpp
     src/tcc_grant_linux.cpp
     src/disk_import.cpp
-    src/vm_import_linux.cpp
+    src/vm_import.cpp
     src/vm_install.cpp
     src/guest_session_policy_linux.cpp
     src/guest_app_sync_linux.cpp

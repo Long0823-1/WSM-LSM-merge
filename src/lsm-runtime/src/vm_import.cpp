@@ -7,9 +7,21 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
+#include <utility>
 #include <map>
 #include <set>
 #include <sstream>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <winioctl.h>  // FSCTL_SET_SPARSE / FSCTL_QUERY_ALLOCATED_RANGES
+#else
 #include <unistd.h>
 #include <fcntl.h>
 #include <sys/ioctl.h>
@@ -17,16 +29,69 @@
 #ifndef FICLONE
 #define FICLONE 0x40049409
 #endif
+#endif
 namespace fs=std::filesystem;
 namespace lsm::runtime {
 namespace {
 std::string esc(const std::string&s){std::string o;for(unsigned char c:s){if(c=='"'||c=='\\'){o+='\\';o+=c;}else if(c=='\n')o+="\\n";else if(c<0x20){char b[8];snprintf(b,sizeof b,"\\u%04x",c);o+=b;}else o+=c;}return o;}
+long current_pid(){
+#ifdef _WIN32
+ return static_cast<long>(GetCurrentProcessId());
+#else
+ return static_cast<long>(getpid());
+#endif
+}
+#ifdef _WIN32
+// Paths arrive as UTF-8 (or, from older callers, the ANSI code page).
+// Absolute paths get the \\?\ prefix so VM folders deep under a long
+// storage root keep working past MAX_PATH.
+std::wstring widen_path(const fs::path&p){
+ std::string s=p.string();
+ for(UINT cp:{CP_UTF8,CP_ACP}){
+  const DWORD flags=cp==CP_UTF8?MB_ERR_INVALID_CHARS:0;
+  int n=MultiByteToWideChar(cp,flags,s.data(),static_cast<int>(s.size()),nullptr,0);
+  if(n<=0)continue;
+  std::wstring w(static_cast<size_t>(n),L'\0');
+  if(MultiByteToWideChar(cp,flags,s.data(),static_cast<int>(s.size()),w.data(),n)!=n)continue;
+  for(auto&c:w)if(c==L'/')c=L'\\';
+  if(w.size()>=3&&w[1]==L':'&&w[2]==L'\\')return L"\\\\?\\"+w;
+  if(w.rfind(L"\\\\",0)==0&&w.rfind(L"\\\\?\\",0)!=0)return L"\\\\?\\UNC\\"+w.substr(2);
+  return w;
+ }
+ return {};
+}
+std::string win_error(DWORD e){
+ char*msg=nullptr;
+ DWORD n=FormatMessageA(FORMAT_MESSAGE_ALLOCATE_BUFFER|FORMAT_MESSAGE_FROM_SYSTEM|
+   FORMAT_MESSAGE_IGNORE_INSERTS,nullptr,e,0,reinterpret_cast<char*>(&msg),0,nullptr);
+ std::string out=n&&msg?msg:("Windows error "+std::to_string(e));
+ if(msg)LocalFree(msg);
+ while(!out.empty()&&(out.back()=='\n'||out.back()=='\r'||out.back()==' '))out.pop_back();
+ return out;
+}
+#endif
 std::string read_file(const fs::path&p){std::ifstream f(p);return {std::istreambuf_iterator<char>(f),std::istreambuf_iterator<char>()};}
 std::string trim(std::string s){size_t a=s.find_first_not_of(" \t\r\n"),b=s.find_last_not_of(" \t\r\n");return a==std::string::npos?"":s.substr(a,b-a+1);}
-fs::path expand(const std::string&s){if(s=="~"||s.rfind("~/",0)==0){const char*h=getenv("HOME");if(h)return fs::path(h)/s.substr(s.size()>1?2:1);}return s;}
+fs::path expand(const std::string&s){
+ if(s=="~"||s.rfind("~/",0)==0||s.rfind("~\\",0)==0){
+  const char*h=getenv("HOME");
+#ifdef _WIN32
+  if(!h||!*h)h=getenv("USERPROFILE");
+#endif
+  if(h&&*h)return fs::path(h)/s.substr(s.size()>1?2:1);
+ }
+ return s;
+}
 fs::path canon(const fs::path&p){std::error_code ec;auto c=fs::weakly_canonical(fs::absolute(p,ec),ec);return ec?p:c;}
-bool inside(const fs::path&p,const fs::path&base){auto a=canon(p).string(),b=canon(base).string();return a==b||a.rfind(b+"/",0)==0;}
-std::map<std::string,std::string> toml(const fs::path&p){std::map<std::string,std::string>m;std::istringstream is(read_file(p));std::string l;while(std::getline(is,l)){auto e=l.find('=');if(e==std::string::npos)continue;auto k=trim(l.substr(0,e)),v=trim(l.substr(e+1));if(v.size()>=2&&v.front()=='"'&&v.back()=='"')v=v.substr(1,v.size()-2);if(!k.empty()&&k[0]!='#'&&k[0]!='[')m[k]=v;}return m;}
+bool inside(const fs::path&p,const fs::path&base){
+ auto a=canon(p).generic_string(),b=canon(base).generic_string();
+#ifdef _WIN32
+ for(auto&c:a)c=static_cast<char>(tolower((unsigned char)c));
+ for(auto&c:b)c=static_cast<char>(tolower((unsigned char)c));
+#endif
+ return a==b||a.rfind(b+"/",0)==0;
+}
+std::map<std::string,std::string> toml(const fs::path&p){std::map<std::string,std::string>m;std::istringstream is(read_file(p));std::string l;while(std::getline(is,l)){auto e=l.find('=');if(e==std::string::npos)continue;auto k=trim(l.substr(0,e)),v=trim(l.substr(e+1));if(v.size()>=2&&v.front()=='"'&&v.back()=='"'){v=v.substr(1,v.size()-2);std::string u;for(size_t i=0;i<v.size();++i){if(v[i]=='\\'&&i+1<v.size()&&(v[i+1]=='\\'||v[i+1]=='"')){u+=v[++i];}else u+=v[i];}v=u;}if(!k.empty()&&k[0]!='#'&&k[0]!='[')m[k]=v;}return m;}
 int toint(const std::map<std::string,std::string>&m,const char*k){auto i=m.find(k);if(i==m.end())return 0;try{return std::stoi(i->second);}catch(...){return 0;}}
 std::string get(const std::map<std::string,std::string>&m,const char*k,const std::string&d=""){auto i=m.find(k);return i==m.end()?d:i->second;}
 fs::path resolve_ref(const fs::path&dir,const std::string&v){if(v.empty())return {};fs::path p=expand(v);return p.is_absolute()?canon(p):canon(dir/p);}
@@ -36,7 +101,7 @@ fs::path resolve_ref(const fs::path&dir,const std::string&v){if(v.empty())return
 // VM folder instead of reporting the disk as missing.
 fs::path rebase_missing(const fs::path&dir,const fs::path&root,const fs::path&ref){
  std::error_code ec;if(ref.empty()||fs::exists(ref,ec))return ref;
- std::string s=ref.string();std::vector<fs::path>cands;
+ std::string s=ref.generic_string();std::vector<fs::path>cands;
  auto suffix=[&](const char*marker)->std::string{auto i=s.find(marker);return i==std::string::npos?"":s.substr(i+1);};
  if(auto suf=suffix("/runtime/reims-ctl/vms/");!suf.empty()){
    cands.push_back(root/suf);
@@ -54,11 +119,53 @@ fs::path rebase_missing(const fs::path&dir,const fs::path&root,const fs::path&re
 fs::path resolve_ref(const fs::path&dir,const fs::path&root,const std::string&v){
  return rebase_missing(dir,root,resolve_ref(dir,v));
 }
-bool valid_name(const std::string&s){if(s.empty()||s.size()>63||s[0]=='-'||s[0]=='.'||s.find("..")!=std::string::npos)return false;for(unsigned char c:s)if(!(isalnum(c)||c=='-'||c=='_'||c=='.'))return false;return true;}
+bool valid_name(const std::string&s){
+ if(s.empty()||s.size()>63||s[0]=='-'||s[0]=='.'||s.back()=='.'||s.find("..")!=std::string::npos)return false;
+ for(unsigned char c:s)if(!(isalnum(c)||c=='-'||c=='_'||c=='.'))return false;
+#ifdef _WIN32
+ // Reserved DOS device names cannot be folder names on Windows.
+ std::string stem=s.substr(0,s.find('.'));
+ for(auto&c:stem)c=static_cast<char>(toupper((unsigned char)c));
+ static const char*reserved[]={"CON","PRN","AUX","NUL","COM1","COM2","COM3","COM4","COM5","COM6","COM7","COM8","COM9","LPT1","LPT2","LPT3","LPT4","LPT5","LPT6","LPT7","LPT8","LPT9"};
+ for(auto*r:reserved)if(stem==r)return false;
+#endif
+ return true;
+}
 bool running_source(const fs::path&dir,const fs::path&disk){
+#ifdef _WIN32
+ // No /proc cmdline scan on Windows: a live qemu.pid in the VM folder
+ // (the same marker the SMBIOS ESP code checks) or a system disk that
+ // cannot be opened exclusively (QEMU holds it while running) both
+ // mean the VM must be treated as running.
+ std::error_code ec;
+ for(const char*pidname:{"qemu.pid","reims.pid"}){
+  std::ifstream f(dir/pidname);long pid=0;
+  if(!(f>>pid)||pid<=0||pid==current_pid())continue;
+  HANDLE proc=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,
+                          static_cast<DWORD>(pid));
+  if(!proc){
+   if(GetLastError()==ERROR_ACCESS_DENIED)return true;
+   continue;
+  }
+  DWORD code=0;
+  bool alive=GetExitCodeProcess(proc,&code)&&code==STILL_ACTIVE;
+  CloseHandle(proc);
+  if(alive)return true;
+ }
+ if(!disk.empty()&&fs::is_regular_file(disk,ec)){
+  HANDLE h=CreateFileW(widen_path(disk).c_str(),GENERIC_READ,0,nullptr,
+                       OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+  if(h==INVALID_HANDLE_VALUE){
+   DWORD e=GetLastError();
+   if(e==ERROR_SHARING_VIOLATION||e==ERROR_LOCK_VIOLATION)return true;
+  }else CloseHandle(h);
+ }
+ return false;
+#else
  std::error_code ec;
  for(auto&e:fs::directory_iterator("/proc",ec)){auto n=e.path().filename().string();if(n.empty()||!isdigit((unsigned char)n[0]))continue;if(std::stoi(n)==getpid())continue;std::ifstream f(e.path()/"cmdline",std::ios::binary);std::string c((std::istreambuf_iterator<char>(f)),std::istreambuf_iterator<char>());if(c.find("qemu")!=std::string::npos&&(c.find(dir.string())!=std::string::npos||(!disk.empty()&&c.find(disk.string())!=std::string::npos)))return true;}
  return false;
+#endif
 }
 bool skip_file(const fs::path&rel){
  auto n=rel.filename().string();
@@ -67,10 +174,19 @@ bool skip_file(const fs::path&rel){
  return ends(".sock")||ends(".pid")||ends(".log")||n.rfind(".lsm-import-",0)==0;
 }
 uint64_t allocated_bytes(const fs::path&p){
- struct stat st{};std::error_code ec;
+ std::error_code ec;
+#ifdef _WIN32
+ DWORD high=0;
+ DWORD low=GetCompressedFileSizeW(widen_path(p).c_str(),&high);
+ if(low!=INVALID_FILE_SIZE||GetLastError()==NO_ERROR)
+   return (static_cast<uint64_t>(high)<<32)|low;
+ return fs::file_size(p,ec);
+#else
+ struct stat st{};
  if(::stat(p.c_str(),&st)==0&&st.st_blocks>0)
    return static_cast<uint64_t>(st.st_blocks)*512;
  return fs::file_size(p,ec);
+#endif
 }
 bool disk_like(const fs::path&rel){
  std::string n=rel.filename().string();
@@ -80,6 +196,7 @@ bool disk_like(const fs::path&rel){
         ends(".vmdk")||ends(".vdi")||ends(".vhd")||ends(".vhdx")||
         ends(".iso")||ends(".dmg");
 }
+uint64_t runtime_allocated(const fs::path&root);
 VmImportCandidate inspect_one(const fs::path&dir,const fs::path&root){
  VmImportCandidate c;c.path=canon(dir).string();auto t=toml(dir/"vm.toml");
  {
@@ -134,7 +251,7 @@ VmImportCandidate inspect_one(const fs::path&dir,const fs::path&root){
      c.excluded_files++;c.excluded_bytes+=fs::file_size(e.path(),ec);
      continue;
    }
-   c.files.push_back(rel.string());
+   c.files.push_back(rel.generic_string());
    if(counted.insert(key).second)c.total_bytes+=allocated_bytes(e.path());
  }
  std::sort(c.files.begin(),c.files.end());
@@ -146,6 +263,79 @@ VmImportCandidate inspect_one(const fs::path&dir,const fs::path&root){
  if(!valid_name(c.name)&&c.error.empty())c.error="VM name in vm.toml is not a valid LSM VM name: "+c.name;
  return c;
 }
+#ifdef _WIN32
+bool copy_one(const fs::path&src,const fs::path&dst,std::string&error){
+ std::error_code ec;fs::create_directories(dst.parent_path(),ec);
+ HANDLE in=CreateFileW(widen_path(src).c_str(),GENERIC_READ,FILE_SHARE_READ,
+   nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+ if(in==INVALID_HANDLE_VALUE){error="copy failed: cannot open "+src.string()+": "+win_error(GetLastError());return false;}
+ LARGE_INTEGER size{};GetFileSizeEx(in,&size);
+ BY_HANDLE_FILE_INFORMATION info{};GetFileInformationByHandle(in,&info);
+ HANDLE out=CreateFileW(widen_path(dst).c_str(),GENERIC_WRITE,0,nullptr,
+   CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
+ if(out==INVALID_HANDLE_VALUE){error="copy failed: cannot create "+dst.string()+": "+win_error(GetLastError());CloseHandle(in);return false;}
+ auto fail=[&](const std::string&why){error="copy failed: "+src.string()+" -> "+dst.string()+": "+why;CloseHandle(in);CloseHandle(out);std::error_code x;fs::remove(dst,x);return false;};
+ // Sparse-aware copy: mark the destination sparse and copy only the
+ // allocated ranges of the source (no hardlink: the copy never shares
+ // writable storage with the source VM). Filesystems without sparse
+ // support fall back to a full copy.
+ DWORD returned=0;
+ bool sparse=DeviceIoControl(out,FSCTL_SET_SPARSE,nullptr,0,nullptr,0,
+                             &returned,nullptr)!=0;
+ std::vector<std::pair<int64_t,int64_t>> ranges;
+ if(sparse){
+  FILE_ALLOCATED_RANGE_BUFFER query{};query.FileOffset.QuadPart=0;
+  query.Length.QuadPart=size.QuadPart;
+  std::vector<FILE_ALLOCATED_RANGE_BUFFER> buf(1024);
+  for(;;){
+   BOOL ok=DeviceIoControl(in,FSCTL_QUERY_ALLOCATED_RANGES,&query,sizeof query,
+     buf.data(),static_cast<DWORD>(buf.size()*sizeof buf[0]),&returned,nullptr);
+   DWORD e=GetLastError();
+   size_t count=returned/sizeof buf[0];
+   for(size_t i=0;i<count;++i)
+     ranges.emplace_back(buf[i].FileOffset.QuadPart,buf[i].Length.QuadPart);
+   if(ok)break;
+   if(e!=ERROR_MORE_DATA||count==0){ranges.clear();break;}
+   int64_t next=buf[count-1].FileOffset.QuadPart+buf[count-1].Length.QuadPart;
+   query.FileOffset.QuadPart=next;
+   query.Length.QuadPart=size.QuadPart-next;
+  }
+ }
+ if(ranges.empty()&&size.QuadPart>0)ranges.emplace_back(0,size.QuadPart);
+ std::vector<char> buf(1<<20);
+ for(auto&range:ranges){
+  int64_t pos=range.first,end=range.first+range.second;
+  while(pos<end){
+   DWORD want=static_cast<DWORD>(std::min<int64_t>(end-pos,buf.size()));
+   LARGE_INTEGER at;at.QuadPart=pos;
+   if(!SetFilePointerEx(in,at,nullptr,FILE_BEGIN)||
+      !SetFilePointerEx(out,at,nullptr,FILE_BEGIN))
+     return fail(win_error(GetLastError()));
+   DWORD got=0;
+   if(!ReadFile(in,buf.data(),want,&got,nullptr)||got==0)
+     return fail(win_error(GetLastError()));
+   DWORD done=0;
+   while(done<got){
+    DWORD w=0;
+    if(!WriteFile(out,buf.data()+done,got-done,&w,nullptr)||w==0)
+      return fail(win_error(GetLastError()));
+    done+=w;
+   }
+   pos+=got;
+  }
+ }
+ LARGE_INTEGER eof;eof.QuadPart=size.QuadPart;
+ if(!SetFilePointerEx(out,eof,nullptr,FILE_BEGIN)||!SetEndOfFile(out))
+   return fail(win_error(GetLastError()));
+ SetFileTime(out,&info.ftCreationTime,&info.ftLastAccessTime,
+             &info.ftLastWriteTime);
+ if(!CloseHandle(out)){CloseHandle(in);error="copy failed: "+dst.string()+": "+win_error(GetLastError());return false;}
+ CloseHandle(in);
+ SetFileAttributesW(widen_path(dst).c_str(),
+   info.dwFileAttributes&~(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT));
+ return true;
+}
+#else
 bool copy_one(const fs::path&src,const fs::path&dst,std::string&error){
  std::error_code ec;fs::create_directories(dst.parent_path(),ec);
  int in=::open(src.c_str(),O_RDONLY|O_CLOEXEC);
@@ -185,6 +375,7 @@ bool copy_one(const fs::path&src,const fs::path&dst,std::string&error){
  if(::close(out)!=0){::close(in);error="copy failed: "+dst.string()+": "+std::strerror(errno);return false;}
  ::close(in);return true;
 }
+#endif
 std::string toml_quote(const std::string&s){return "\""+esc(s)+"\"";}
 bool rewrite_toml(const fs::path&p,const std::map<std::string,std::string>&set,std::string&error){
  std::istringstream is(read_file(p));std::string l,out;std::set<std::string>done;
@@ -255,13 +446,22 @@ bool vm_import_copy(const VmImportCandidate&candidate,const std::string&dest_roo
  // existing destination entries win) before copying the VM, otherwise
  // the import would register a VM that cannot start.
  {
+   uint64_t need=candidate.total_bytes+(64ull<<20);
+#ifdef _WIN32
+   // Carrying runtime assets on Windows copies them (directory
+   // symlinks need privileges), so their size counts against the
+   // destination free space up front.
+   if(!candidate.source_root.empty()&&
+      !missing_reims_runtime_assets(dest_root).empty())
+     need+=runtime_allocated(fs::path(candidate.source_root));
+#endif
+   if(!disk_check_free_space(vms.string(),need,error))return false;
    RuntimeAssetsStatus assets;
    if(!ensure_reims_runtime_assets(dest_root,candidate.source_root,opt.progress,
                                    assets,error))
      return false;
  }
- if(!disk_check_free_space(vms.string(),candidate.total_bytes+(64ull<<20),error))return false;
- fs::path tmp=vms/("."+opt.dest_name+".importing."+std::to_string(getpid()));
+ fs::path tmp=vms/("."+opt.dest_name+".importing."+std::to_string(current_pid()));
  fs::remove_all(tmp,ec);fs::create_directories(tmp,ec);
  auto fail=[&](const std::string&e){error=e;std::error_code x;fs::remove_all(tmp,x);return false;};
  auto t=toml(src/"vm.toml");
@@ -349,8 +549,11 @@ uint64_t runtime_allocated(const fs::path& root) {
       fs::path("runtime/reims-ctl/ambrosia"),
       fs::path("runtime/reims-ctl/install.toml"),
       fs::path("cache/cargo/bin/reims-ctl"),
+      fs::path("cache/cargo/bin/reims-ctl.exe"),
       fs::path("cache/cargo/bin/reims-util"),
+      fs::path("cache/cargo/bin/reims-util.exe"),
       fs::path("cache/cargo/bin/reims-restore"),
+      fs::path("cache/cargo/bin/reims-restore.exe"),
   };
   for (auto& rel : assets) total += tree_allocated(root / rel, seen);
   return total;
@@ -482,7 +685,7 @@ bool vm_export_copy(const std::string& root, const std::string& name,
   fs::path parent = info.dest_parent;
   fs::path dest = info.dest_dir;
   fs::path tmp = parent / ("." + name + ".exporting." +
-                           std::to_string(getpid()));
+                           std::to_string(current_pid()));
   std::error_code ec;
   fs::create_directories(parent, ec);
   fs::remove_all(tmp, ec);
@@ -556,8 +759,11 @@ bool vm_export_copy(const std::string& root, const std::string& name,
         fs::path("runtime/reims-ctl/ambrosia"),
         fs::path("runtime/reims-ctl/install.toml"),
         fs::path("cache/cargo/bin/reims-ctl"),
+        fs::path("cache/cargo/bin/reims-ctl.exe"),
         fs::path("cache/cargo/bin/reims-util"),
+        fs::path("cache/cargo/bin/reims-util.exe"),
         fs::path("cache/cargo/bin/reims-restore"),
+        fs::path("cache/cargo/bin/reims-restore.exe"),
     };
     for (auto& rel : assets) {
       std::set<std::string> seen;
@@ -628,11 +834,14 @@ bool vm_delete_inspect(const std::string&root,const std::string&name,
  // without follow_directory_symlink), and symlink entries count only
  // their own lstat size, never their target's.
  auto add_allocated=[&](const fs::path&path){
-   struct stat lst{};
-   if(::lstat(path.c_str(),&lst)!=0)return;
-   if(lst.st_blocks>0)out.total_bytes+=static_cast<uint64_t>(lst.st_blocks)*512;
-   else if(S_ISREG(lst.st_mode)||S_ISLNK(lst.st_mode))
-     out.total_bytes+=static_cast<uint64_t>(lst.st_size);
+   std::error_code x;
+   auto st=fs::symlink_status(path,x);
+   if(x)return;
+   if(fs::is_regular_file(st))out.total_bytes+=allocated_bytes(path);
+   else if(fs::is_symlink(st)){
+     auto target=fs::read_symlink(path,x);
+     if(!x)out.total_bytes+=target.string().size();
+   }
  };
  add_allocated(canon_dir);
  for(auto&e:fs::recursive_directory_iterator(canon_dir,ec)){
@@ -662,7 +871,7 @@ bool vm_delete(const std::string&root,const std::string&name,
  fs::path dir=out.path;
  fs::path trash=dir.parent_path()/("."+name+".deleting."+
    std::to_string(static_cast<long long>(std::time(nullptr)))+"."+
-   std::to_string(getpid()));
+   std::to_string(current_pid()));
  std::error_code ec;
  if(fs::exists(fs::symlink_status(trash,ec))){
    error="Could not delete VM '"+name+"': temporary path already exists: "+trash.string();
@@ -692,4 +901,158 @@ bool vm_delete(const std::string&root,const std::string&name,
  }
  return true;
 }
+
+#ifdef _WIN32
+// Windows runtime-asset repair (setup_options_linux.cpp provides the
+// Linux version). The layout is the same root tree with .exe binaries:
+// cache/cargo/bin/reims-ctl.exe, runtime/reims-ctl/qemu/current/bin/
+// qemu-system-x86_64.exe, ambrosia/, install.toml. Assets are carried
+// from another WSM root by copying (existing destination entries win);
+// there is no shell installer to fetch/build them on Windows yet, so a
+// root that cannot be repaired from a sibling root fails clearly.
+std::vector<std::string> missing_reims_runtime_assets(
+    const std::string& root) {
+  fs::path r = expand(root);
+  std::vector<std::string> missing;
+  auto any_file = [&r](std::initializer_list<const char*> rels) {
+    std::error_code ec;
+    for (auto* rel : rels)
+      if (fs::is_regular_file(r / rel, ec)) return true;
+    return false;
+  };
+  if (!any_file({"cache/cargo/bin/reims-ctl.exe",
+                 "cache/cargo/bin/reims-ctl",
+                 "runtime/reims-ctl/bin/reims-ctl.exe",
+                 "runtime/reims-ctl/bin/reims-ctl", "bin/reims-ctl.exe",
+                 "bin/reims-ctl"}))
+    missing.push_back("WSM runtime control");
+  if (!any_file({"runtime/reims-ctl/qemu/current/bin/qemu-system-x86_64.exe",
+                 "runtime/reims-ctl/qemu/current/bin/qemu-system-x86_64"}))
+    missing.push_back("QEMU");
+  std::error_code ec;
+  if (!fs::is_directory(r / "runtime/reims-ctl/ambrosia", ec))
+    missing.push_back("ambrosia firmware");
+  if (!fs::is_regular_file(r / "runtime/reims-ctl/install.toml", ec))
+    missing.push_back("runtime install record");
+  return missing;
+}
+
+namespace {
+bool carry_asset(const fs::path& src, const fs::path& dst,
+                 std::string& error) {
+  std::error_code ec;
+  if (!fs::exists(src, ec)) return true;
+  if (fs::is_regular_file(src, ec)) {
+    if (fs::exists(dst, ec) && fs::file_size(dst, ec) > 0) return true;
+    return copy_one(src, dst, error);
+  }
+  if (!fs::is_directory(src, ec)) return true;
+  fs::create_directories(dst, ec);
+  for (auto& e : fs::directory_iterator(src, ec)) {
+    if (e.is_symlink(ec)) {
+      // Dereference links from a Linux-carried root; broken links are
+      // skipped so the missing check below reports what is absent.
+      auto target = canon(e.path());
+      if (!fs::exists(target, ec)) continue;
+      if (!carry_asset(target, dst / e.path().filename(), error))
+        return false;
+      continue;
+    }
+    if (!carry_asset(e.path(), dst / e.path().filename(), error))
+      return false;
+  }
+  return true;
+}
+std::string join_missing(const std::vector<std::string>& missing) {
+  std::string out;
+  for (size_t i = 0; i < missing.size(); ++i) {
+    if (i) out += ", ";
+    out += missing[i];
+  }
+  return out;
+}
+}  // namespace
+
+bool ensure_reims_runtime_assets(
+    const std::string& dest_root, const std::string& preferred_source,
+    const std::function<void(const std::string&)>& progress,
+    RuntimeAssetsStatus& status, std::string& error) {
+  status = {};
+  error.clear();
+  fs::path dest = expand(dest_root);
+  status.missing = missing_reims_runtime_assets(dest.string());
+  if (status.missing.empty()) {
+    status.ready = true;
+    status.detail = "WSM runtime assets are ready in " + dest.string();
+    return true;
+  }
+  auto report = [&progress](const std::string& line) {
+    if (progress) progress(line);
+  };
+  report("Repairing missing WSM runtime components: " +
+         join_missing(status.missing));
+  std::vector<fs::path> candidates;
+  std::set<std::string> seen;
+  auto add_candidate = [&candidates, &seen](const fs::path& p) {
+    if (p.empty()) return;
+    auto key = canon(p).generic_string();
+    for (auto& c : key) c = static_cast<char>(tolower((unsigned char)c));
+    if (seen.insert(key).second) candidates.push_back(p);
+  };
+  if (!preferred_source.empty()) add_candidate(expand(preferred_source));
+  for (const char* env : {"WSM_RUNTIME_SOURCE_ROOT",
+                          "LSM_RUNTIME_SOURCE_ROOT"})
+    if (const char* v = std::getenv(env); v && *v) add_candidate(expand(v));
+  if (const char* local = std::getenv("LOCALAPPDATA"); local && *local)
+    add_candidate(fs::path(local) / "LSM");
+  const fs::path assets[] = {
+      fs::path("runtime/reims-ctl/qemu"),
+      fs::path("runtime/reims-ctl/prebuilt"),
+      fs::path("runtime/reims-ctl/ambrosia"),
+      fs::path("runtime/reims-ctl/install.toml"),
+      fs::path("cache/cargo/bin/reims-ctl"),
+      fs::path("cache/cargo/bin/reims-ctl.exe"),
+      fs::path("cache/cargo/bin/reims-util"),
+      fs::path("cache/cargo/bin/reims-util.exe"),
+      fs::path("cache/cargo/bin/reims-restore"),
+      fs::path("cache/cargo/bin/reims-restore.exe"),
+  };
+  for (auto& source : candidates) {
+    if (canon(source) == canon(dest)) continue;
+    if (missing_reims_runtime_assets(source.string()).size() >=
+        status.missing.size())
+      continue;
+    report("Carrying WSM runtime assets from " + source.string());
+    std::string carry_error;
+    bool carried = true;
+    for (auto& rel : assets)
+      if (!carry_asset(source / rel, dest / rel, carry_error)) {
+        carried = false;
+        break;
+      }
+    if (!carried) {
+      report("Could not carry runtime assets from " + source.string() +
+             ": " + carry_error);
+      continue;
+    }
+    status.missing = missing_reims_runtime_assets(dest.string());
+    if (status.missing.empty()) {
+      status.ready = true;
+      status.source_root = source.string();
+      status.detail =
+          "Repaired WSM runtime components from " + source.string();
+      report(status.detail);
+      return true;
+    }
+  }
+  error = "Missing WSM runtime components (" + join_missing(status.missing) +
+          ") in " + dest.string() +
+          ", and no other WSM root was found to repair them from. "
+          "Build the Windows runtime first (scripts/build-lsm-runtime.ps1) "
+          "or set WSM_RUNTIME_SOURCE_ROOT to a complete WSM root, then "
+          "try again.";
+  status.detail = error;
+  return false;
+}
+#endif
 } // namespace lsm::runtime
