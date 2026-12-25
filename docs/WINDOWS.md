@@ -12,11 +12,15 @@ Linux machine.
 - The Windows native targets build in CI on `windows-latest`
   (MSVC x64): `lsm.exe`, `lsmd.exe`, `LsmManager.exe` (WebView2),
   `lsmlaunch.exe`, plus the Windows unit tests via `ctest`.
-- **Not yet verified on real Windows hardware.** No Windows machine
-  was reachable when this port was revived, so WHPX boot, the
-  WebView2 Manager GUI, rootless window streaming, and end-to-end
+- **Not yet verified end-to-end on real Windows hardware.** WHPX boot,
+  the WebView2 Manager GUI, rootless window streaming, and end-to-end
   macOS install on Windows are all **unverified**. CI success means
-  "compiles and unit tests pass", nothing more.
+  "compiles and unit tests pass", nothing more. One measured exception
+  (2026-12-25, dynabook G83/FP, Windows 11): the WSL2 agent-iso path —
+  `wslpath` conversion plus `WSLENV` forwarding of the root/VM name —
+  ran `agent-iso.sh status` successfully inside WSL2 Ubuntu. That
+  machine has no Visual Studio, so no local native build was done
+  there; `build`/`mount` of the ISO remain unverified.
 - No Windows installer, winget package, or release exists yet, and
   none is produced by CI.
 
@@ -69,7 +73,7 @@ rows are 🔬 until a Windows machine test happens).
 | Golden Gate / ARM64 guest support | ✅ (hao-embed etc.) | ❌ Linux-only so far; guest-side pieces are OS-agnostic but host plumbing is not ported |
 | SMBIOS editing | ✅ | ✅ `smbios.cpp` compiled on Windows: generate/validate plus `config.plist` read/apply (with backup). ESP-in-qcow2 access additionally needs `qemu-img` and `mcopy` (mtools) on `PATH`, 🔬 |
 | Disk-image / VM import-export | ✅ | ⚠️ `disk_import.cpp` compiled on Windows: inspect/import/resize, conversion via `qemu-img` on `PATH`. Gzip-compressed images need `gzip.exe` on `PATH` — Windows does not ship gzip (and `tar.exe` only unpacks tar archives, not a bare gzip stream), so without it (e.g. from Git for Windows/MSYS2) they fail with a clear "gzip is not installed" error. `vm_import_linux.cpp` (VM folder import/export) not ported, 🔬 |
-| Shared folders | ✅ | ⚠️ WebDAV server present (`webdav_server.cpp`); Linux shared-folder sync not ported |
+| Shared folders | ✅ | ⚠️ WebDAV server present (`webdav_server.cpp`) and the per-VM shared-folder configuration layer is compiled on Windows with `lsm share list\|add\|remove` (same config format as Linux); the Windows daemon does not yet serve these folders or sync the guest mount, and the CLI says so on every change |
 | Guest-agent ISO | ✅ | ⚠️ `lsm agent-iso build\|mount\|unmount\|status` runs `packaging/linux/agent-iso.sh` inside WSL2 on the same machine (paths via `wslpath`, `LSM_ROOT`/`LSM_VM_NAME` (compatibility names the script reads) via `WSLENV`); clear error without WSL2 or the script. Mount still needs the Linux runtime assets (`reims-ctl`) the script drives, 🔬 |
 | App sync / icons | ✅ verified | ⚠️ `app_registry.cpp` present; Linux `guest_app_sync_linux.cpp` not ported |
 | Updater | ✅ | ⚠️ `updater.cpp` present, 🔬 |

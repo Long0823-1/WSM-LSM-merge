@@ -4,14 +4,15 @@
 
 namespace lsm::runtime {
 
-// One Linux folder exposed to one macOS VM over the LSM WebDAV share.
-// The guest sees it at ~/Linux/<name>. Configuration is stored per VM
+// One host folder exposed to one macOS VM over the WSM WebDAV share.
+// The guest sees it at ~/Linux/<name> (mount name retained for
+// compatibility with existing guest LaunchAgents). Configuration is stored per VM
 // (runtime/config/shared-folders-<vm>.conf) so switching VMs never
 // mixes another VM's folders into the share.
 struct SharedFolder {
   std::string id;        // stable slug, unique within the VM
   std::string name;      // guest-visible folder name under ~/Linux
-  std::string host_path; // absolute Linux path
+  std::string host_path; // absolute host path
   bool read_only = false;
   bool exists = false;   // filled in on load/list, not persisted
 };

@@ -10,6 +10,7 @@
 #include "lsm/paths.hpp"
 #include "lsm/smbios.hpp"
 #include "lsm/disk_import.hpp"
+#include "lsm/shared_folders_linux.hpp"
 #include "lsm/version.hpp"
 #include <cstdlib>
 
@@ -42,6 +43,8 @@ static void print_usage() {
               << "                          Disk-image inspect/import/resize (qemu-img on PATH)\n"
               << "  lsm agent-iso build|mount|unmount|status\n"
               << "                          Guest-agent ISO via WSL2 (docs/WINDOWS.md)\n"
+              << "  lsm share list|add <folder> [--read-only]|remove <id> [--vm NAME]\n"
+              << "                          Shared-folder configuration (daemon sync pending)\n"
               << "  lsm help | --version\n";
 }
 
@@ -315,6 +318,54 @@ static int run_agent_iso_cli(int argc, char** argv) {
         return 1;
     }
     return rc;
+}
+// Shared-folder configuration (same per-VM config file and format as
+// Linux). The Windows daemon does not yet serve these folders or sync
+// the guest mount, so every mutation says so instead of implying the
+// guest can already see the folder.
+static int run_share_cli(int argc, char** argv) {
+    using namespace lsm::runtime;
+    std::string sub = argc >= 3 ? argv[2] : "list";
+    std::string root = lsm::core::resolve_lsm_root();
+    std::string vm = cli_opt(argc, argv, "--vm");
+    if (vm.empty()) vm = lsm::core::resolve_vm_name();
+    auto folders = load_shared_folders(root, vm);
+    auto print_all = [&] {
+        if (folders.empty()) std::cout << "(no shared folders for " << vm << ")\n";
+        for (auto& f : folders)
+            std::cout << f.id << "\t" << f.host_path
+                      << (f.read_only ? "\tread-only" : "\tread-write")
+                      << (f.exists ? "" : "\t(missing)") << "\n";
+    };
+    const char* pending =
+        "Note: saved to the shared-folder configuration, but the Windows "
+        "daemon does not serve/sync shared folders yet, so macOS cannot "
+        "see this folder until that parity work lands.\n";
+    std::string err;
+    if (sub == "list") { print_all(); return 0; }
+    if (sub == "add" && argc >= 4) {
+        SharedFolder added;
+        if (!add_shared_folder(folders, root, argv[3],
+                               cli_flag(argc, argv, "--read-only"), added, err) ||
+            !save_shared_folders(root, vm, folders, err)) {
+            std::cerr << "Error: " << err << "\n"; return 1;
+        }
+        std::cout << "Shared folder " << added.id << ": " << added.host_path << "\n" << pending;
+        return 0;
+    }
+    if (sub == "remove" && argc >= 4) {
+        if (!remove_shared_folder(folders, argv[3])) {
+            std::cerr << "Error: no shared folder with id " << argv[3] << " for " << vm << "\n";
+            return 1;
+        }
+        if (!save_shared_folders(root, vm, folders, err)) {
+            std::cerr << "Error: " << err << "\n"; return 1;
+        }
+        std::cout << "Removed shared folder " << argv[3] << " for " << vm << "\n" << pending;
+        return 0;
+    }
+    std::cerr << "usage: lsm share list|add <folder> [--read-only]|remove <id> [--vm NAME]\n";
+    return 2;
 }
 // POST to the running lsmd (same endpoint the Linux CLI uses). The daemon
 // is not auto-started here: on Windows the Manager owns its lifecycle.
@@ -682,6 +733,7 @@ int main(int argc, char** argv) {
     if (cmd == "smbios") return run_smbios_cli(argc, argv);
     if (cmd == "disk") return run_disk_cli(argc, argv);
     if (cmd == "agent-iso") return run_agent_iso_cli(argc, argv);
+    if (cmd == "share") return run_share_cli(argc, argv);
     if (cmd == "launch" && argc >= 3) return run_launch_cli(argv[2]);
 
     print_usage();
