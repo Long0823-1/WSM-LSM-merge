@@ -736,8 +736,11 @@ jobs:
             $qemuBin = Join-Path $env:WSM_ROOT "runtime\reims-ctl\qemu\current\bin"
             New-Item -ItemType Directory -Force -Path $qemuBin | Out-Null
             $qemuStub = Join-Path $qemuBin "qemu-img.exe"
-            Add-Type -TypeDefinition 'using System; class QemuImgStub { static void Main() { Console.WriteLine("{\"format\":\"qcow2\",\"virtual-size\":987654321}"); } }' `
-              -OutputAssembly $qemuStub -OutputType ConsoleApplication
+            $qemuStubSrc = Join-Path $qemuBin "qemu-img-stub.cs"
+            Set-Content -Path $qemuStubSrc -Value 'using System; class QemuImgStub { static void Main() { Console.WriteLine("{\"format\":\"qcow2\",\"virtual-size\":987654321}"); } }'
+            $csc = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+            & $csc /nologo /target:exe "/out:$qemuStub" $qemuStubSrc
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path $qemuStub)) { throw "qemu-img stub build failed" }
             try {
               $diskInfo = Invoke-RestMethod ("http://127.0.0.1:17499/api/disk/inspect?path=" +
                 [uri]::EscapeDataString((Join-Path $destVm "disk.qcow2")))
@@ -747,7 +750,7 @@ jobs:
               }
               Write-Host "bundled qemu-img OK"
             } finally {
-              Remove-Item $qemuStub -Force -ErrorAction SilentlyContinue
+              Remove-Item $qemuStub, $qemuStubSrc -Force -ErrorAction SilentlyContinue
             }
             $isoStatus = Invoke-RestMethod "http://127.0.0.1:17499/api/vm/agent-iso?name=importedvm" `
               -Method Post -Body "action=status`n"
