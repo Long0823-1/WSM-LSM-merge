@@ -197,6 +197,12 @@ each piece first and skipping what is already present:
    instead of env-or-default, so a direct script run follows a
    pinned custom root (parity item 53; CI runs them against a
    fake `root.txt` pin and the install-ancestor fallback).
+   The guest agent scripts the daemon copies into macOS
+   (`lsm-install.sh`, `lsm-trim.sh`, `lsm-shrink.sh`) likewise
+   resolve from the installed `share\lsm\guest` payload, not a
+   source-checkout `src\lsm-guest\agent` tree under the data
+   root (parity item 55; CI asserts the three scripts in the
+   installed payload).
 2. **Dependencies**: WebView2 Runtime (official Evergreen
    bootstrapper, silent) for the Manager GUI; Visual C++ 2015-2022
    x64 redistributable (`aka.ms` download, quiet) for the native

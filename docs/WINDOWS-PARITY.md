@@ -1319,6 +1319,33 @@ Linux packaging scripts only.
     Linux behaviour/strings unchanged, no host `sh`/WSL2 added.
     Real-hardware setup against a pinned custom root 🔬.
 
+55. ✅ Windows guest agent scripts resolve from the installed
+    payload (fixed-name audit, continuing items 42-54). The guest
+    agent scripts (`lsm-install.sh`, `lsm-trim.sh`,
+    `lsm-shrink.sh`) ship in the installed payload under
+    `share\lsm\guest` beside the provisioning scripts, and the
+    provisioner already resolves its scripts from that tree
+    (`lsm/guest_script_lookup.hpp`). The app installer, the
+    WindowMode streamer and the daemon's idle-compact path still
+    read only `<root>\src\lsm-guest\agent\...`, the
+    source-checkout layout: on an installed PC (data root
+    separate from the install folder, no `src` tree) app installs
+    failed with "The installer couldn't be copied into the macOS
+    runtime", and the post-setup leftover cleanup and trim/shrink
+    silently never ran. All three now resolve through the shared
+    lookup (installed `share\lsm\guest` first, source
+    `src\lsm-guest\agent` as the checkout fallback), with the
+    Windows search construction shared in
+    `lsm/guest_script_windows.hpp` so the four callers cannot
+    drift apart again. Both-OS `lsm_guest_script_lookup_tests`
+    pin the agent candidate order and the installed-layout
+    resolution; Windows CI asserts the three scripts in the
+    installed payload, and the installer staging anchors require
+    them. Linux behaviour/strings unchanged (provisioning
+    candidate order identical), no host `sh`/WSL2 added.
+    Real-hardware app install / post-setup cleanup from an
+    installed payload 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

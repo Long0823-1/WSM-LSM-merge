@@ -12,6 +12,7 @@
 #include "lsm/runtime_ready.hpp"
 #include "lsm/guest_user.hpp"
 #include "lsm/served_vm.hpp"
+#include "lsm/guest_script_windows.hpp"
 #include "lsm/paths.hpp"
 
 #include <winsock2.h>
@@ -762,7 +763,8 @@ void WindowStreamer::watch_loop() {
                             if (!running_.load()) return;
                             // scp doesn't create folders, and cache cleanup inside macOS can remove it.
                             quick("mkdir -p ~/Library/Caches/LSM/icons ~/Library/Caches/LSM/inbox", nullptr, 15000);
-                            if (copy_to_guest(root_ + "\\src\\lsm-guest\\agent\\lsm-trim.sh", "Library/Caches/LSM/lsm-trim.sh")) {
+                            if (copy_to_guest(find_guest_agent_script_windows(root_, "lsm-trim.sh"),
+                                              "Library/Caches/LSM/lsm-trim.sh")) {
                                 std::string out;
                                 int trc = guest_exec("zsh ~/Library/Caches/LSM/lsm-trim.sh", &out, 120000);
                                 trim_report_ = out;
@@ -883,7 +885,8 @@ void WindowStreamer::post_setup_cleanup() {
     // Confirmed working: we got here because macOS booted, logged in, answers over SSH and its
     // window watcher runs. Inside macOS: the installer's own 17 GB copy ("Previous Content").
     std::string out;
-    if (!copy_to_guest(root_ + "\\src\\lsm-guest\\agent\\lsm-shrink.sh", "Library/Caches/LSM/lsm-shrink.sh") ||
+    if (!copy_to_guest(find_guest_agent_script_windows(root_, "lsm-shrink.sh"),
+                       "Library/Caches/LSM/lsm-shrink.sh") ||
         guest_exec("taskpolicy -b zsh ~/Library/Caches/LSM/lsm-shrink.sh --leftovers-only", &out, 15 * 60 * 1000) != 0)
         return;  // try again next start
     // On Windows: the downloaded installer / recovery images. Only finished ones: a .part is a

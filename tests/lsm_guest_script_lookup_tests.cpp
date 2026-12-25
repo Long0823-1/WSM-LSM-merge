@@ -105,6 +105,58 @@ int main() {
             .find("share/lsm/guest") != std::string::npos);
   fs::remove_all(tmp, ec);
 
+  // Guest agent scripts (parity item 55): same installed
+  // share/lsm/guest candidates, but the source-checkout fallback
+  // is src/lsm-guest/agent, not provision. The Windows
+  // daemon/streamer/app installer read only
+  // <root>/src/lsm-guest/agent, so an installed payload (no src
+  // tree) could not copy lsm-install.sh into the guest and the
+  // trim/shrink cleanup silently never ran.
+  auto agent_cand = guest_agent_script_candidates(s, "lsm-install.sh");
+  std::vector<std::string> agent_got;
+  for (auto& c : agent_cand) agent_got.push_back(generic(c));
+  const std::vector<std::string> agent_want = {
+      "/assets/guest/lsm-install.sh",
+      "/opt/wsm/bin/../share/lsm/guest/lsm-install.sh",
+      "/opt/wsm/bin/../share/wsm/guest/lsm-install.sh",
+      "/data/root/share/lsm/guest/lsm-install.sh",
+      "/data/root/share/wsm/guest/lsm-install.sh",
+      "/home/user/.local/share/lsm/guest/lsm-install.sh",
+      "/home/user/.local/share/wsm/guest/lsm-install.sh",
+      "/data/root/src/lsm-guest/agent/lsm-install.sh",
+      "/opt/wsm/bin/../../src/lsm-guest/agent/lsm-install.sh",
+      "/work/checkout/src/lsm-guest/agent/lsm-install.sh",
+  };
+  CHECK(agent_got == agent_want);
+
+  GuestScriptSearch a;
+  a.exe_dir = tmp / "bin";
+  a.root = tmp / "root";
+  a.current_path = tmp / "cwd";
+  CHECK(find_guest_agent_script(a, "lsm-install.sh").empty());
+  // Installed payload layout (share/lsm/guest beside bin, data
+  // root elsewhere, no src tree) is found for all three scripts.
+  for (const char* name : {"lsm-install.sh", "lsm-trim.sh",
+                           "lsm-shrink.sh"})
+    touch(tmp / "share" / "lsm" / "guest" / name);
+  for (const char* name : {"lsm-install.sh", "lsm-trim.sh",
+                           "lsm-shrink.sh"})
+    CHECK(generic(find_guest_agent_script(a, name))
+              .find("share/lsm/guest") != std::string::npos);
+  // Source-checkout agent copy is the fallback and does not
+  // shadow the installed payload; the provision tree is not
+  // searched for agent scripts.
+  touch(a.root / "src" / "lsm-guest" / "agent" / "lsm-install.sh");
+  CHECK(generic(find_guest_agent_script(a, "lsm-install.sh"))
+            .find("share/lsm/guest") != std::string::npos);
+  touch(a.root / "src" / "lsm-guest" / "provision" / "lsm-trim.sh");
+  fs::remove(tmp / "share" / "lsm" / "guest" / "lsm-trim.sh", ec);
+  CHECK(find_guest_agent_script(a, "lsm-trim.sh").empty());
+  touch(a.root / "src" / "lsm-guest" / "agent" / "lsm-trim.sh");
+  CHECK(generic(find_guest_agent_script(a, "lsm-trim.sh"))
+            .find("src/lsm-guest/agent") != std::string::npos);
+  fs::remove_all(tmp, ec);
+
   // Wake rule: dark screen wakes at the interval, lit screen and
   // failed dumps never do.
   CHECK(recovery_wake_due(0.0, 0, -60));        // resumed onto a slept display

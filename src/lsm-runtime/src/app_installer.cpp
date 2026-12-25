@@ -1,6 +1,7 @@
 #include "lsm/app_installer.hpp"
 #include "lsm/guest_app_path.hpp"
 #include "lsm/shell_integration.hpp"
+#include "lsm/guest_script_windows.hpp"
 
 #include <windows.h>
 
@@ -241,7 +242,8 @@ void AppInstaller::run(uint64_t, std::string path, bool open_after, bool builtin
 
     const std::string inbox = "Library/Caches/LSM/inbox";
     streamer_.guest_exec("mkdir -p ~/" + inbox + " ~/Library/Caches/LSM/icons", nullptr, 20000);
-    if (!streamer_.copy_to_guest(root_ + "\\src\\lsm-guest\\agent\\lsm-install.sh", "Library/Caches/LSM/lsm-install.sh")) {
+    if (!streamer_.copy_to_guest(find_guest_agent_script_windows(root_, "lsm-install.sh"),
+                                 "Library/Caches/LSM/lsm-install.sh")) {
         fail("The installer couldn't be copied into the macOS runtime."); return;
     }
     std::string install_cmd;
