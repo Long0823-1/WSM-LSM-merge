@@ -559,6 +559,18 @@ jobs:
               throw "vm delete failed: $($deleted | ConvertTo-Json -Compress)"
             }
             Write-Host "vm export/delete/action/disk/agent-iso OK"
+            # SIP endpoints (queue item 9): status shape + csr restore no-op.
+            $sip = Invoke-RestMethod "http://127.0.0.1:17499/api/vm/sip?name=importedvm"
+            if (-not $sip.ok -or $null -eq $sip.sip -or $sip.sip.applies -ne "next-start") {
+              throw "sip status failed: $($sip | ConvertTo-Json -Compress)"
+            }
+            $badSip = Invoke-WebRequest "http://127.0.0.1:17499/api/vm/sip?name=importedvm" `
+              -Method Post -ContentType "application/json" `
+              -Body '{"csr_profile":"bogus"}' -SkipHttpErrorCheck -UseBasicParsing
+            if ($badSip.StatusCode -ne 400) { throw "bogus csr profile should 400" }
+            $csrRestore = Invoke-RestMethod "http://127.0.0.1:17499/api/setup/csr/restore" -Method Post
+            if (-not $csrRestore.ok) { throw "csr restore failed" }
+            Write-Host "vm sip endpoints OK"
           } finally {
             if (-not $daemon.HasExited) { Stop-Process -Id $daemon.Id -Force -ErrorAction SilentlyContinue }
             Remove-Item Env:WSM_ROOT, Env:WSM_MANAGER_PORT -ErrorAction SilentlyContinue

@@ -218,6 +218,14 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn("/api/vm/export", self.ci)
         self.assertIn("/api/vm/delete", self.ci)
 
+    def test_vm_sip_endpoints(self):
+        for needle in ('"/api/vm/sip"', '"/api/vm/sip/restore"',
+                       '"/api/setup/csr/restore"', "sip_status_json",
+                       "queue_temporary_csr", "restore_recorded_csr"):
+            self.assertIn(needle, self.daemon)
+        self.assertNotIn("SIP state layer is not ported", self.daemon)
+        self.assertIn("/api/vm/sip", self.ci)
+
     def test_parity_inventory_and_policy(self):
         self.assertIn("WindowMode audit", self.parity)
         self.assertIn("one at a time", self.parity)
