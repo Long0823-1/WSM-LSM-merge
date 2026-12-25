@@ -14,6 +14,7 @@
 #include "lsm/vm_import.hpp"
 #include "lsm/vm_sip_cli.hpp"
 #include "lsm/setup_options.hpp"
+#include "lsm/fresh_install.hpp"
 #include "lsm/shared_folders_linux.hpp"
 #include "lsm/usb_cli.hpp"
 #include "lsm/btm_profile.hpp"
@@ -66,6 +67,8 @@ static void print_usage() {
               << "                          Guest-agent ISO, Windows native (docs/WINDOWS.md)\n"
               << "  lsm display-mode [window|desktop]  WindowMode rootless app windows or full macOS desktop\n"
               << "  lsm display-scale [auto|0.5-3]  Rootless display scale (auto = Windows display scaling)\n"
+              << "  lsm setup [--accept-license]  Start fresh macOS setup via the daemon (fixed LSM account)\n"
+              << "  lsm setup-progress [--watch]  Show setup/import progress\n"
               << "  lsm share list|add <folder> [--read-only]|remove <id> [--vm NAME]\n"
               << "                          Shared folders (served by the daemon at ~/Linux in macOS)\n"
               << "  lsm usb list            List Apple/Bluetooth USB devices the daemon can pass through\n"
@@ -891,6 +894,58 @@ static int run_display_scale_cli(int argc, char** argv) {
     std::cout << body << "\n";
     return 0;
 }
+static int run_setup_cli(int argc, char** argv) {
+    bool accepted = false;
+    for (int i = 2; i < argc; ++i) {
+        std::string a = argv[i];
+        if (a == "--accept-license") accepted = true;
+        else if (a == "--password") {
+            std::cerr << "Error: --password is not accepted on Windows; setup "
+                         "creates the fixed LSM account.\n";
+            return 2;
+        } else if (a.rfind("--username", 0) == 0 || a.rfind("--language", 0) == 0 ||
+                   a.rfind("--region", 0) == 0 || a.rfind("--keyboard", 0) == 0 ||
+                   a.rfind("--timezone", 0) == 0 || a.rfind("--display-name", 0) == 0) {
+            std::cerr << "Error: custom account/locale is not applied on Windows "
+                         "yet; setup creates the fixed LSM account (ja-JP).\n";
+            return 2;
+        } else {
+            std::cerr << "Error: unknown setup argument: " << a << "\n";
+            return 2;
+        }
+    }
+    if (!accepted) {
+        std::cout << "By continuing you agree to Apple's macOS Software License "
+                     "Agreement (https://www.apple.com/legal/sla/).\nType yes to accept: ";
+        std::string answer;
+        std::getline(std::cin, answer);
+        accepted = answer == "yes";
+    }
+    if (!accepted) {
+        std::cerr << "Error: Apple's license must be accepted before macOS can be installed.\n";
+        return 1;
+    }
+    std::string body;
+    if (!daemon_http("POST", "/api/setup/begin", "{\"license_accepted\":true}", body))
+        return 1;
+    std::cout << body << "\n";
+    if (body.find("\"ok\":true") == std::string::npos) return 1;
+    std::cout << "Setup started. Progress: lsm setup-progress --watch\n";
+    return 0;
+}
+static int run_setup_progress_cli(int argc, char** argv) {
+    const bool watch = argc >= 3 && std::string(argv[2]) == "--watch";
+    for (;;) {
+        std::string body;
+        if (!daemon_http("GET", "/api/setup/progress", "", body)) return 1;
+        std::cout << body << "\n" << std::flush;
+        if (!watch) return 0;
+        if (body.find("\"running\":true") == std::string::npos &&
+            body.find("\"busy\":true") == std::string::npos)
+            return body.find("\"failed\":true") == std::string::npos ? 0 : 1;
+        Sleep(2000);
+    }
+}
 static int run_usb_cli(int argc, char** argv) {
     using namespace lsm::runtime;
     std::string sub = argc >= 3 ? argv[2] : "list";
@@ -1520,6 +1575,8 @@ int main(int argc, char** argv) {
     if (cmd == "agent-iso") return run_agent_iso_cli(argc, argv);
     if (cmd == "display-mode") return run_display_mode_cli(argc, argv);
     if (cmd == "display-scale") return run_display_scale_cli(argc, argv);
+    if (cmd == "setup") return run_setup_cli(argc, argv);
+    if (cmd == "setup-progress") return run_setup_progress_cli(argc, argv);
     if (cmd == "share") return run_share_cli(argc, argv);
     if (cmd == "launch" && argc >= 3) return run_launch_cli(argv[2]);
     if (cmd == "usb") return run_usb_cli(argc, argv);

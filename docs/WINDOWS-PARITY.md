@@ -251,7 +251,13 @@ Linux packaging scripts only.
     Still unverified on hardware: IME composition end-to-end,
     mixed-DPI/multi-monitor moves, clipboard/audio, desktop
     raise/park on a booted VM.
-13. Fresh-install flow (`lsm setup`, setup-progress) parity.
+13. ✅ Fresh-install flow parity (honest limits): `lsm setup` +
+    `lsm setup-progress [--watch]`, `/api/setup/begin` parses
+    FreshInstallSettings/csr like Linux and persists non-secret
+    state; fresh_install state layer compiled on Windows. Custom
+    account/locale and csr-during-setup are refused explicitly
+    (fixed LSM account ja-JP), not silently dropped. Real fresh
+    install 🔬.
 14. CLI/daemon leftovers: `manager`, `daemon`, `qmp*`, `runtime`
     passthrough, `/api/stream/input-test`, `/api/reims/*`,
     `/api/runtime/*`.
