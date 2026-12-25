@@ -1,5 +1,6 @@
 #include "lsm/vm_import.hpp"
 #include "lsm/disk_import.hpp"
+#include "lsm/runtime_asset_carry.hpp"
 #include "lsm/setup_options.hpp"
 #include <algorithm>
 #include <cctype>
@@ -447,14 +448,11 @@ bool vm_import_copy(const VmImportCandidate&candidate,const std::string&dest_roo
  // the import would register a VM that cannot start.
  {
    uint64_t need=candidate.total_bytes+(64ull<<20);
-#ifdef _WIN32
-   // Carrying runtime assets on Windows copies them (directory
-   // symlinks need privileges), so their size counts against the
-   // destination free space up front.
-   if(!candidate.source_root.empty()&&
-      !missing_reims_runtime_assets(dest_root).empty())
-     need+=runtime_allocated(fs::path(candidate.source_root));
-#endif
+   // Carried runtime assets are linked, not copied (symlinks on
+   // Linux, directory junctions on Windows; parity item 36), so
+   // their size does not count against the destination free space.
+   // The copy fallback for a destination that already holds files
+   // reports a short disk as an explicit carry error instead.
    if(!disk_check_free_space(vms.string(),need,error))return false;
    RuntimeAssetsStatus assets;
    if(!ensure_reims_runtime_assets(dest_root,candidate.source_root,opt.progress,
@@ -907,9 +905,12 @@ bool vm_delete(const std::string&root,const std::string&name,
 // Linux version). The layout is the same root tree with .exe binaries:
 // cache/cargo/bin/reims-ctl.exe, runtime/reims-ctl/qemu/current/bin/
 // qemu-system-x86_64.exe, ambrosia/, install.toml. Assets are carried
-// from another WSM root by copying (existing destination entries win);
-// there is no shell installer to fetch/build them on Windows yet, so a
-// root that cannot be repaired from a sibling root fails clearly.
+// from another WSM root like Linux carries them: directory trees are
+// linked (a junction here, a symlink on Linux; parity item 36) so the
+// multi-GB QEMU tree is not duplicated, files are copied, and existing
+// destination entries win. There is no shell installer to fetch/build
+// them on Windows yet, so a root that cannot be repaired from a sibling
+// root fails clearly.
 std::vector<std::string> missing_reims_runtime_assets(
     const std::string& root) {
   fs::path r = expand(root);
@@ -938,28 +939,105 @@ std::vector<std::string> missing_reims_runtime_assets(
 }
 
 namespace {
+// Directory junction: the Windows counterpart of the Linux symlink
+// carry. Needs no privilege (unlike a directory symlink) and works
+// across local volumes. Same construction as runtime_storage.cpp.
+bool make_junction(const fs::path& link, const fs::path& target) {
+  std::error_code ec;
+  fs::path abs_target = fs::absolute(target, ec);
+  if (ec) return false;
+  const std::wstring substitute = L"\\??\\" + abs_target.wstring();
+  const std::wstring print = abs_target.wstring();
+  const size_t substitute_bytes = substitute.size() * sizeof(wchar_t);
+  const size_t print_bytes = print.size() * sizeof(wchar_t);
+  const size_t path_bytes = substitute_bytes + print_bytes + 4;
+  if (path_bytes + 16 > MAXIMUM_REPARSE_DATA_BUFFER_SIZE) return false;
+  std::vector<unsigned char> buffer(16 + path_bytes, 0);
+  const DWORD tag = IO_REPARSE_TAG_MOUNT_POINT;
+  const WORD fields[] = {static_cast<WORD>(8 + path_bytes), 0, 0,
+                         static_cast<WORD>(substitute_bytes),
+                         static_cast<WORD>(substitute_bytes + 2),
+                         static_cast<WORD>(print_bytes)};
+  std::memcpy(buffer.data(), &tag, 4);
+  std::memcpy(buffer.data() + 4, fields, sizeof(fields));
+  std::memcpy(buffer.data() + 16, substitute.c_str(), substitute_bytes + 2);
+  std::memcpy(buffer.data() + 18 + substitute_bytes, print.c_str(),
+              print_bytes + 2);
+  fs::create_directories(link.parent_path(), ec);
+  fs::create_directories(link, ec);
+  HANDLE h = CreateFileW(link.c_str(), GENERIC_WRITE, 0, nullptr,
+                         OPEN_EXISTING,
+                         FILE_FLAG_OPEN_REPARSE_POINT |
+                             FILE_FLAG_BACKUP_SEMANTICS,
+                         nullptr);
+  if (h == INVALID_HANDLE_VALUE) return false;
+  DWORD returned = 0;
+  const bool ok = DeviceIoControl(h, FSCTL_SET_REPARSE_POINT, buffer.data(),
+                                  static_cast<DWORD>(buffer.size()), nullptr,
+                                  0, &returned, nullptr) != FALSE;
+  CloseHandle(h);
+  return ok;
+}
+
+CarryDestState carry_dest_state(const fs::path& dst) {
+  std::error_code ec;
+  auto st = fs::symlink_status(dst, ec);
+  if (ec || !fs::exists(st)) return CarryDestState::Absent;
+  if (fs::is_symlink(st)) {
+    // A live link already points somewhere; keep it. A dangling one
+    // is a broken earlier carry and gets replaced (Linux rule).
+    return fs::exists(dst, ec) ? CarryDestState::Other
+                               : CarryDestState::DanglingLink;
+  }
+  if (fs::is_directory(st))
+    return fs::is_empty(dst, ec) ? CarryDestState::EmptyDir
+                                 : CarryDestState::NonEmptyDir;
+  if (fs::is_regular_file(st)) return CarryDestState::File;
+  return CarryDestState::Other;
+}
+
 bool carry_asset(const fs::path& src, const fs::path& dst,
                  std::string& error) {
   std::error_code ec;
-  if (!fs::exists(src, ec)) return true;
-  if (fs::is_regular_file(src, ec)) {
-    if (fs::exists(dst, ec) && fs::file_size(dst, ec) > 0) return true;
-    return copy_one(src, dst, error);
-  }
-  if (!fs::is_directory(src, ec)) return true;
-  fs::create_directories(dst, ec);
-  for (auto& e : fs::directory_iterator(src, ec)) {
-    if (e.is_symlink(ec)) {
-      // Dereference links from a Linux-carried root; broken links are
-      // skipped so the missing check below reports what is absent.
-      auto target = canon(e.path());
-      if (!fs::exists(target, ec)) continue;
-      if (!carry_asset(target, dst / e.path().filename(), error))
-        return false;
-      continue;
+  // Dereference links from a Linux-carried root; a broken link is
+  // skipped so the missing check below reports what is absent.
+  fs::path from = canon(src);
+  if (!fs::exists(from, ec)) return true;
+  const bool src_is_dir = fs::is_directory(from, ec);
+  if (!src_is_dir && !fs::is_regular_file(from, ec)) return true;
+  CarryDestState state = carry_dest_state(dst);
+  if (state == CarryDestState::File && !src_is_dir &&
+      fs::file_size(dst, ec) == 0)
+    state = CarryDestState::Absent;  // empty placeholder file: replace
+  switch (runtime_asset_carry_action(src_is_dir, state)) {
+    case CarryAction::Skip:
+      return true;
+    case CarryAction::CopyFile:
+      if (state == CarryDestState::DanglingLink ||
+          state == CarryDestState::File)
+        fs::remove(dst, ec);  // link itself / empty placeholder only
+      return copy_one(from, dst, error);
+    case CarryAction::LinkDir: {
+      if (state == CarryDestState::DanglingLink) {
+        // Remove only the link itself, never its (gone) target.
+        if (!RemoveDirectoryW(dst.c_str())) fs::remove(dst, ec);
+      }
+      // Link to the canonical target so a source asset that is
+      // itself a link does not dangle if the source root moves
+      // (the Linux carry rule).
+      if (make_junction(dst, from)) return true;
+      // Junction refused (e.g. a network destination): fall back
+      // to the old merge-copy instead of failing the carry.
+      [[fallthrough]];
     }
-    if (!carry_asset(e.path(), dst / e.path().filename(), error))
-      return false;
+    case CarryAction::CopyTree: {
+      fs::create_directories(dst, ec);
+      for (auto& e : fs::directory_iterator(from, ec)) {
+        if (!carry_asset(e.path(), dst / e.path().filename(), error))
+          return false;
+      }
+      return true;
+    }
   }
   return true;
 }
@@ -1027,18 +1105,7 @@ bool ensure_reims_runtime_assets(
               e.path() / "runtime/reims-ctl/install.toml", ec))
         add_candidate(e.path());
   }
-  const fs::path assets[] = {
-      fs::path("runtime/reims-ctl/qemu"),
-      fs::path("runtime/reims-ctl/prebuilt"),
-      fs::path("runtime/reims-ctl/ambrosia"),
-      fs::path("runtime/reims-ctl/install.toml"),
-      fs::path("cache/cargo/bin/reims-ctl"),
-      fs::path("cache/cargo/bin/reims-ctl.exe"),
-      fs::path("cache/cargo/bin/reims-util"),
-      fs::path("cache/cargo/bin/reims-util.exe"),
-      fs::path("cache/cargo/bin/reims-restore"),
-      fs::path("cache/cargo/bin/reims-restore.exe"),
-  };
+  const std::vector<fs::path> assets = windows_runtime_asset_paths();
   for (auto& source : candidates) {
     if (canon(source) == canon(dest)) continue;
     if (missing_reims_runtime_assets(source.string()).size() >=

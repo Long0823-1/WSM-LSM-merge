@@ -406,6 +406,114 @@ int main() {
 #endif
   }
 
+  // Linked carry (parity item 36): repairing an empty root links
+  // the directory trees instead of copying them (symlink on Linux,
+  // junction on Windows), so the QEMU tree is not duplicated.
+  {
+    fs::path linked_root = root / "linked-root";
+    fs::create_directories(linked_root);
+    RuntimeAssetsStatus status;
+    CHECK(ensure_reims_runtime_assets(linked_root.string(),
+                                      src_root.string(), nullptr, status,
+                                      e));
+    if (!e.empty()) std::cerr << "linked carry error: " << e << "\n";
+    CHECK(status.ready);
+    CHECK(missing_reims_runtime_assets(linked_root.string()).empty());
+    for (const char* rel :
+         {"runtime/reims-ctl/qemu", "runtime/reims-ctl/prebuilt",
+          "runtime/reims-ctl/ambrosia"}) {
+      std::error_code lec;
+      CHECK(fs::is_symlink(linked_root / rel, lec));
+    }
+#ifdef _WIN32
+    CHECK(read_text(linked_root /
+                    "runtime/reims-ctl/qemu/current/bin/"
+                    "qemu-system-x86_64.exe") == "qemu");
+#else
+    CHECK(read_text(linked_root /
+                    "runtime/reims-ctl/qemu/current/bin/"
+                    "qemu-system-x86_64") == "qemu");
+#endif
+    // A destination tree that already holds files merges by
+    // copying and keeps its own entries (existing entries win).
+    fs::path merge_root = root / "merge-root";
+    fs::create_directories(merge_root / "runtime/reims-ctl/qemu");
+    { std::ofstream(merge_root / "runtime/reims-ctl/qemu/keep.txt")
+          << "keep"; }
+    CHECK(ensure_reims_runtime_assets(merge_root.string(),
+                                      src_root.string(), nullptr, status,
+                                      e));
+    CHECK(status.ready);
+    CHECK(read_text(merge_root / "runtime/reims-ctl/qemu/keep.txt") ==
+          "keep");
+#ifdef _WIN32
+    CHECK(fs::exists(merge_root /
+                     "runtime/reims-ctl/qemu/current/bin/"
+                     "qemu-system-x86_64.exe"));
+#else
+    CHECK(fs::exists(merge_root /
+                     "runtime/reims-ctl/qemu/current/bin/"
+                     "qemu-system-x86_64"));
+#endif
+  }
+
+  // A source root complete only via bin/reims-ctl(.exe) (no
+  // cache/cargo/bin) still repairs a destination: the carry list
+  // covers every location the completeness check accepts.
+  {
+    fs::path bin_src = root / "bin-only-src";
+    fs::create_directories(bin_src / "bin");
+    fs::create_directories(bin_src / "runtime/reims-ctl/qemu/current/bin");
+    fs::create_directories(bin_src / "runtime/reims-ctl/ambrosia");
+#ifdef _WIN32
+    { std::ofstream(bin_src / "bin/reims-ctl.exe") << "reims"; }
+    { std::ofstream(bin_src /
+                    "runtime/reims-ctl/qemu/current/bin/"
+                    "qemu-system-x86_64.exe")
+          << "qemu"; }
+#else
+    { std::ofstream(bin_src / "bin/reims-ctl") << "reims"; }
+    { std::ofstream(bin_src /
+                    "runtime/reims-ctl/qemu/current/bin/qemu-system-x86_64")
+          << "qemu"; }
+    fs::permissions(bin_src / "bin/reims-ctl", fs::perms::owner_all);
+    fs::permissions(bin_src /
+                        "runtime/reims-ctl/qemu/current/bin/"
+                        "qemu-system-x86_64",
+                    fs::perms::owner_all);
+#endif
+    { std::ofstream(bin_src / "runtime/reims-ctl/install.toml") << "x"; }
+    CHECK(missing_reims_runtime_assets(bin_src.string()).empty());
+    fs::path bin_dest = root / "bin-only-dest";
+    fs::create_directories(bin_dest);
+    RuntimeAssetsStatus status;
+    CHECK(ensure_reims_runtime_assets(bin_dest.string(), bin_src.string(),
+                                      nullptr, status, e));
+    if (!e.empty()) std::cerr << "bin-only carry error: " << e << "\n";
+    CHECK(status.ready);
+    CHECK(missing_reims_runtime_assets(bin_dest.string()).empty());
+  }
+
+#ifndef _WIN32
+  // A dangling link at the destination is a broken earlier carry,
+  // not user data: it is replaced (Linux symlink rule; the Windows
+  // junction path follows the same decision table).
+  {
+    fs::path dangling_root = root / "dangling-root";
+    fs::create_directories(dangling_root / "runtime/reims-ctl");
+    fs::create_directory_symlink(root / "gone-qemu",
+                                 dangling_root / "runtime/reims-ctl/qemu");
+    RuntimeAssetsStatus status;
+    CHECK(ensure_reims_runtime_assets(dangling_root.string(),
+                                      src_root.string(), nullptr, status,
+                                      e));
+    CHECK(status.ready);
+    CHECK(read_text(dangling_root /
+                    "runtime/reims-ctl/qemu/current/bin/qemu-system-x86_64") ==
+          "qemu");
+  }
+#endif
+
   fs::remove_all(root, ec);
   if (failures) {
     std::cerr << failures << " failure(s)\n";
