@@ -1235,6 +1235,32 @@ Linux packaging scripts only.
     `sh`/WSL2 added. Real-hardware create/deploy on a selected
     non-default VM 🔬.
 
+52. ✅ Windows served VM pinned in the running daemon
+    (fixed-name audit, continuing items 42-51). Selecting another
+    VM persists `selected-vm` for the next daemon start and answers
+    409 `restart_required` (live switching is not wired; the daemon
+    serves one VM at a time, captured as `current_vm` at startup),
+    but daemon-owned components re-resolved the selection: the
+    WindowMode streamer resolved it for every SSH/scp call (guest
+    account + `vm.toml` `ssh_port`, so app launch, clipboard, share
+    mount and shutdown dialled the newly selected VM) and at
+    input/capture/Setup-Assistant loop start (QMP socket), and the
+    provisioner re-resolved it when a repair/additional job
+    finished (item 48's restore point). After a selection the
+    streamer/provisioner therefore silently drove the newly
+    selected VM while the runtime, app registry and API still
+    served the old one. The daemon now passes `current_vm` to the
+    streamer constructor (pinned `vm_`; account lookup stays
+    per-call so a just-finished install is seen), `set_vm_name`
+    records the pinned served VM and `restore_served_target`
+    returns to it, and the shared-folder mount uses `current_vm`
+    instead of re-resolving. Pure pin arithmetic is the shared
+    header-only `lsm/served_vm.hpp`; both-OS `lsm_served_vm_tests`
+    pin it and a contract test forbids `resolve_vm_name` returning
+    to the streamer/provisioner. Linux behaviour/strings unchanged,
+    no host `sh`/WSL2 added. Real-hardware selection-then-use
+    🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

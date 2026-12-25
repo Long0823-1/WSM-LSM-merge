@@ -11,6 +11,7 @@
 #include "lsm/ssh_port.hpp"
 #include "lsm/runtime_ready.hpp"
 #include "lsm/guest_user.hpp"
+#include "lsm/served_vm.hpp"
 #include "lsm/paths.hpp"
 
 #include <winsock2.h>
@@ -73,12 +74,13 @@ int64_t now_ms() {
         std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-// Account the streamer logs in to for the served VM: the one chosen
-// at fresh install (recorded in guest-ssh-<vm>.conf / fresh-install
-// state), else the historical fixed "lsm" account. Resolved per call
-// so a VM switch (daemon restart) or a just-finished install is seen.
-std::string streamer_guest_user(const std::string& root) {
-    return resolve_guest_user(root, lsm::core::resolve_vm_name());
+// Account the streamer logs in to for the pinned served VM: the one
+// chosen at fresh install (recorded in guest-ssh-<vm>.conf /
+// fresh-install state), else the historical fixed "lsm" account.
+// The account lookup is per call so a just-finished install is seen;
+// the VM itself is pinned at daemon start (parity item 52).
+std::string streamer_guest_user(const std::string& root, const std::string& vm) {
+    return resolve_guest_user(root, vm);
 }
 
 // Runtime-side window reporter. Prints "S <w> <h>" once, then "W <list>" whenever the set of
@@ -248,8 +250,10 @@ uint64_t fnv1a(const uint8_t* d, size_t n, uint64_t h = 1469598103934665603ull) 
 
 } // namespace
 
-WindowStreamer::WindowStreamer(compositor::RootlessCompositor& compositor, std::string lsm_root)
-    : compositor_(compositor), root_(std::move(lsm_root)) {
+WindowStreamer::WindowStreamer(compositor::RootlessCompositor& compositor, std::string lsm_root,
+                               std::string vm)
+    : compositor_(compositor), root_(std::move(lsm_root)),
+      vm_(served_vm_or_default(vm)) {
     // The per-frame screendump goes to %TEMP% (normally the system SSD), never to the drive
     // holding the runtime, so frame captures don't compete with macOS's own disk reads.
     char tmp[MAX_PATH] = {};
@@ -260,7 +264,7 @@ WindowStreamer::WindowStreamer(compositor::RootlessCompositor& compositor, std::
 WindowStreamer::~WindowStreamer() { stop(); }
 
 std::string WindowStreamer::ssh_base() const {
-    const std::string vm = lsm::core::resolve_vm_name();
+    const std::string& vm = vm_;
     return ssh_tool_command("ssh") + " -i " + quote_arg(ssh_private_key_path(root_)) +
            " -p " + std::to_string(runtime_ssh_port(root_, vm)) + " -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o LogLevel=ERROR"
            " -o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 " +
@@ -315,7 +319,7 @@ int WindowStreamer::guest_exec(const std::string& command, std::string* out, uin
 int WindowStreamer::scp(const std::string& from, const std::string& to, uint32_t timeout_ms) const {
     std::string cmd = ssh_tool_command("scp") + " -q -i " +
                       quote_arg(ssh_private_key_path(root_)) +
-                      " -P " + std::to_string(runtime_ssh_port(root_, lsm::core::resolve_vm_name())) + " -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL"
+                      " -P " + std::to_string(runtime_ssh_port(root_, vm_)) + " -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL"
                       " -o LogLevel=ERROR -o ConnectTimeout=10 " + quote_arg(from) + " " + quote_arg(to);
     Proc p;
     if (!spawn(cmd, p)) return -1;
@@ -334,11 +338,11 @@ int WindowStreamer::scp(const std::string& from, const std::string& to, uint32_t
 }
 
 bool WindowStreamer::copy_to_guest(const std::string& local, const std::string& remote_rel) const {
-    return scp(local, streamer_guest_user(root_) + "@127.0.0.1:" + remote_rel, 120 * 60 * 1000) == 0;   // a 12 GB Xcode archive on a slow disk
+    return scp(local, streamer_guest_user(root_, vm_) + "@127.0.0.1:" + remote_rel, 120 * 60 * 1000) == 0;   // a 12 GB Xcode archive on a slow disk
 }
 
 bool WindowStreamer::copy_from_guest(const std::string& remote, const std::string& local) const {
-    return scp(streamer_guest_user(root_) + "@127.0.0.1:" + remote, local, 120000) == 0;
+    return scp(streamer_guest_user(root_, vm_) + "@127.0.0.1:" + remote, local, 120000) == 0;
 }
 
 void WindowStreamer::kick() {
@@ -678,7 +682,7 @@ void WindowStreamer::watch_loop() {
         }
         setup_detection_known_.store(false);
         std::string desktop;
-        if (guest_exec(desktop_probe_command(streamer_guest_user(root_)), &desktop, 15000) != 0) { Sleep(2000); continue; }
+        if (guest_exec(desktop_probe_command(streamer_guest_user(root_, vm_)), &desktop, 15000) != 0) { Sleep(2000); continue; }
         if (desktop.rfind("UAU ", 0) == 0) {
             std::istringstream probe(desktop.substr(4));
             uint32_t pid = 0; std::string elapsed;
@@ -711,7 +715,7 @@ void WindowStreamer::watch_loop() {
         Proc p;
         // SSH can answer during boot, before a GUI session exists. AppKit calls
         // can block indefinitely there; wait for this runtime user's console.
-        if (!spawn(ssh_base() + quote_arg("test \"$(stat -f %Su /dev/console)\" = " + streamer_guest_user(root_) + " && exec osascript -l JavaScript -"), p)) { Sleep(2000); continue; }
+        if (!spawn(ssh_base() + quote_arg("test \"$(stat -f %Su /dev/console)\" = " + streamer_guest_user(root_, vm_) + " && exec osascript -l JavaScript -"), p)) { Sleep(2000); continue; }
         watch_proc_ = p.process;
         DWORD wr = 0;
         WriteFile(p.in_w, kWindowScript, static_cast<DWORD>(std::strlen(kWindowScript)), &wr, nullptr);
@@ -816,11 +820,10 @@ void WindowStreamer::setup_assistant_loop() {
     int matching_frames = 0;
     int64_t unknown_since = 0;
     const std::string ppm = root_ + "\\cache\\tmp\\lsm-setup-guard.ppm";
-    // The served VM (env / persisted selection), not a hardcoded
-    // lsm-default: after selecting another VM and restarting the
-    // daemon, WindowMode input/capture must drive that VM.
+    // The pinned served VM (parity item 52), not a hardcoded
+    // lsm-default and not a fresh selected-vm resolution.
     lsm::core::QmpUnixClient q(root_ + "\\runtime\\reims-ctl\\vms\\" +
-                               lsm::core::resolve_vm_name() + "\\qmp.sock");
+                               vm_ + "\\qmp.sock");
     while (running_.load()) {
         if (!watching_ || !setup_active_) {
             previous = SetupAssistantStep::Unknown; matching_frames = 0; unknown_since = 0;
@@ -1554,7 +1557,7 @@ void WindowStreamer::queue_abs(int gx, int gy, bool urgent) {
 void WindowStreamer::input_loop() {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
     // Its own QMP connection, kept open: every key and click paid a connect and handshake.
-    const std::string vmd = root_ + "\\runtime\\reims-ctl\\vms\\" + lsm::core::resolve_vm_name();
+    const std::string vmd = root_ + "\\runtime\\reims-ctl\\vms\\" + vm_;
     lsm::core::QmpSession qmp(vmd + "\\lsm-in.sock", vmd + "\\qmp.sock");
     std::set<std::string> held_keys;
     InputCadence cadence;
@@ -1807,7 +1810,7 @@ int WindowStreamer::hit_caption(uint64_t window_id, int x, int y) {
 void WindowStreamer::dump_loop() {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
     // Its own QMP connection, kept open (a new one per screendump cost a handshake per frame).
-    const std::string vmd = root_ + "\\runtime\\reims-ctl\\vms\\" + lsm::core::resolve_vm_name();
+    const std::string vmd = root_ + "\\runtime\\reims-ctl\\vms\\" + vm_;
     lsm::core::QmpSession qmp(vmd + "\\lsm-cap.sock", vmd + "\\qmp.sock");
     std::vector<uint8_t> px;
     while (running_.load()) {

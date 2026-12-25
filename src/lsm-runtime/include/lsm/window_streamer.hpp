@@ -30,7 +30,11 @@ namespace lsm::runtime {
 
 class WindowStreamer {
 public:
-    WindowStreamer(compositor::RootlessCompositor& compositor, std::string lsm_root);
+    // vm is the daemon's pinned served VM (parity item 52): the
+    // streamer never re-resolves selected-vm, so selecting another
+    // VM for the next start cannot retarget SSH/QMP mid-run.
+    WindowStreamer(compositor::RootlessCompositor& compositor, std::string lsm_root,
+                   std::string vm);
     ~WindowStreamer();
 
     void start();
@@ -168,6 +172,7 @@ private:
 
     compositor::RootlessCompositor& compositor_;
     std::string root_;
+    std::string vm_;  // pinned served VM (parity item 52)
     std::string ppm_path_;
 
     std::atomic<bool> running_{false};
