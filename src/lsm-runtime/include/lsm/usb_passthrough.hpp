@@ -36,10 +36,11 @@ inline bool enumerate_usb_windows(const std::string& root,
     struct InterfaceDescriptor { uint8_t len, type, number, alt, endpoints;
         uint8_t cls, sub, protocol, name; const void* endpoint; const uint8_t* extra;
         int extra_length; };
-    struct Interface { const InterfaceDescriptor* altsetting; int num_altsetting; };
+    struct UsbInterface { const InterfaceDescriptor* altsetting; int num_altsetting; };
     struct ConfigDescriptor { uint8_t len, type; uint16_t total_length;
         uint8_t num_interfaces, value, name, attributes, max_power;
-        const Interface* interfaces;  // libusb: interface (MSVC keyword) const uint8_t* extra; int extra_length; };
+        const UsbInterface* interfaces;  // libusb field name is an MSVC keyword
+        const uint8_t* extra; int extra_length; };
     using Init = int (*)(void**); using Exit = void (*)(void*);
     using List = intptr_t (*)(void*, void***); using Free = void (*)(void**, int);
     using Desc = int (*)(void*, Descriptor*); using Number = uint8_t (*)(void*);
@@ -81,7 +82,7 @@ inline bool enumerate_usb_windows(const std::string& root,
             ConfigDescriptor* cfg = nullptr;
             if (config && free_config && config(devices[i], &cfg) == 0 && cfg) {
                 for (int n = 0; n < cfg->num_interfaces; ++n) {
-                    const Interface& iface = cfg->interfaces[n];
+                    const UsbInterface& iface = cfg->interfaces[n];
                     if (iface.num_altsetting < 1 || !iface.altsetting) continue;
                     const InterfaceDescriptor& a = iface.altsetting[0];
                     interfaces.push_back({a.cls, a.sub, a.protocol});
