@@ -839,6 +839,25 @@ void RootlessCompositor::set_ui_scale(float scale) {
 }
 float RootlessCompositor::ui_scale() const { return impl_->drawn_scale.load(); }
 
+// Backend/scale API (Linux Wayland/X11 concepts mapped to Win32):
+// there is a single backend, and the effective scale is ui_scale.
+void RootlessCompositor::set_backend_pref(const std::string& /*pref*/) {}
+std::string RootlessCompositor::backend_pref() const { return "win32"; }
+std::string RootlessCompositor::active_backend() const {
+    return impl_->running.load() ? "win32" : "";
+}
+std::string RootlessCompositor::started_pref() const { return "win32"; }
+std::string RootlessCompositor::backend_note() const { return ""; }
+void RootlessCompositor::set_scale_pref(const std::string& pref) {
+    if (pref.empty() || pref == "auto") return;
+    try { set_ui_scale(std::stof(pref)); } catch (...) {}
+}
+std::string RootlessCompositor::scale_pref() const { return "auto"; }
+double RootlessCompositor::host_scale() const { return impl_->drawn_scale.load(); }
+double RootlessCompositor::effective_scale() const { return impl_->drawn_scale.load(); }
+double RootlessCompositor::guest_density() const { return impl_->drawn_scale.load(); }
+uint64_t RootlessCompositor::wl_buffer_busy_drops_total() const { return 0; }
+
 void RootlessCompositor::set_frame_density(float pixels_per_point) {
     if (pixels_per_point > 0.1f && pixels_per_point < 8.0f) impl_->frame_density.store(pixels_per_point);
 }
@@ -949,7 +968,10 @@ bool RootlessCompositor::present_bgra_frame(uint64_t window_id, uint32_t width, 
                                             uint32_t stride, const uint8_t* bgra_pixels,
                                             uint32_t dirty_x, uint32_t dirty_y,
                                             uint32_t dirty_w, uint32_t dirty_h,
-                                            bool /*dirty_payload*/) {
+                                            bool /*dirty_payload*/,
+                                            bool count_frame,
+                                            bool /*defer_present*/,
+                                            bool full_frame) {
     if (!bgra_pixels || width == 0 || height == 0) return false;
     std::lock_guard<std::recursive_mutex> lock(impl_->mutex);
     auto it = impl_->windows.find(window_id);
@@ -961,7 +983,7 @@ bool RootlessCompositor::present_bgra_frame(uint64_t window_id, uint32_t width, 
     ComPtr<ID3D11Texture2D> backbuffer;
     if (FAILED(entry.swap_chain->GetBuffer(0, IID_PPV_ARGS(&backbuffer)))) return false;
 
-    bool partial = (dirty_w > 0 && dirty_h > 0 &&
+    bool partial = (!full_frame && dirty_w > 0 && dirty_h > 0 &&
                     dirty_x + dirty_w <= width && dirty_y + dirty_h <= height &&
                     entry.frames_presented > 0);
 
@@ -979,7 +1001,7 @@ bool RootlessCompositor::present_bgra_frame(uint64_t window_id, uint32_t width, 
         params.pDirtyRects = &dirty_rect;
         HRESULT hr = entry.swap_chain->Present1(0, 0, &params);
         if (SUCCEEDED(hr)) {
-            entry.frames_presented++;
+            if (count_frame) entry.frames_presented++;
             return true;
         }
         return false;
@@ -989,7 +1011,7 @@ bool RootlessCompositor::present_bgra_frame(uint64_t window_id, uint32_t width, 
     impl_->d3d_context->UpdateSubresource(backbuffer.Get(), 0, &box, bgra_pixels, stride, 0);
     HRESULT hr = entry.swap_chain->Present(0, 0);
     if (SUCCEEDED(hr)) {
-        entry.frames_presented++;
+        if (count_frame) entry.frames_presented++;
         return true;
     }
     return false;
