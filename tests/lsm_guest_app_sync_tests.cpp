@@ -136,6 +136,266 @@ int main() {
     CHECK(err.find("LSM_GUEST_SSH_TARGET") != std::string::npos);
 #endif
 
+
+    // Daemon endpoints (POST /api/apps/sync-guest, GET
+    // /api/apps/status): shared JSON/routing for both daemons. The
+    // Linux strings below are byte-identical to what lsmd_linux
+    // returned before the helpers were shared; only the not-connected
+    // guidance and environment naming differ per platform.
+    CHECK(apps_sync_valid_vm_name("lsm-default"));
+    CHECK(apps_sync_valid_vm_name("Tahoe.1_x"));
+    CHECK(!apps_sync_valid_vm_name(""));
+    CHECK(!apps_sync_valid_vm_name("-x"));
+    CHECK(!apps_sync_valid_vm_name(".x"));
+    CHECK(!apps_sync_valid_vm_name("a..b"));
+    CHECK(!apps_sync_valid_vm_name("a/b"));
+    CHECK(!apps_sync_valid_vm_name("a b"));
+    CHECK(!apps_sync_valid_vm_name(std::string(64, 'a')));
+    CHECK(apps_sync_vm_from_query("vm=Tahoe&name=Other", "lsm-default") ==
+          "Tahoe");
+    CHECK(apps_sync_vm_from_query("name=Tahoe", "lsm-default") == "Tahoe");
+    CHECK(apps_sync_vm_from_query("vm=&name=Tahoe", "lsm-default") ==
+          "Tahoe");
+    CHECK(apps_sync_vm_from_query("", "lsm-default") == "lsm-default");
+    CHECK(apps_sync_vm_from_query("vm=My%2DVM", "lsm-default") == "My-VM");
+    CHECK(!apps_sync_valid_vm_name(
+        apps_sync_vm_from_query("vm=a+b", "lsm-default")));
+
+    {
+        AppRegistry lib((root / "lib" / "apps.json").string());
+        AppBundleInfo a;
+        a.id = "com.example.Alpha";
+        a.name = "Alpha";
+        a.icon_path = (staging / "com.example.Alpha.png").string();
+        a.last_synced_at = "2026-01-01T00:00:00Z";
+        AppBundleInfo b;
+        b.id = "com.example.Beta";
+        b.name = "Beta";
+        b.icon_path = (root / "missing.png").string();
+        b.last_synced_at = "2026-02-02T00:00:00Z";
+        lib.upsert(a);
+        lib.upsert(b);
+        CHECK(apps_library_status_json(lib, "lsm-default", true, false) ==
+              "{\"ok\":true,\"vm_name\":\"lsm-default\",\"current\":true,"
+              "\"count\":2,\"icon_count\":1,"
+              "\"last_synced_at\":\"2026-02-02T00:00:00Z\","
+              "\"guest_connected\":false,\"cache_available\":true}");
+        AppRegistry empty_lib((root / "empty" / "apps.json").string());
+        CHECK(apps_library_status_json(empty_lib, "Tahoe", false, true) ==
+              "{\"ok\":true,\"vm_name\":\"Tahoe\",\"current\":false,"
+              "\"count\":0,\"icon_count\":0,\"last_synced_at\":\"\","
+              "\"guest_connected\":true,\"cache_available\":false}");
+    }
+    CHECK(apps_sync_error_json("invalid VM name") ==
+          "{\"ok\":false,\"error\":\"invalid VM name\"}");
+    CHECK(apps_sync_error_json("a\"b\\c\nd") ==
+          "{\"ok\":false,\"error\":\"a\\\"b\\\\c\\nd\"}");
+    CHECK(apps_sync_success_json("lsm-default", 3, "{\"ok\":true}") ==
+          "{\"ok\":true,\"vm_name\":\"lsm-default\",\"synced\":3,"
+          "\"status\":{\"ok\":true}}");
+#ifdef _WIN32
+    CHECK(apps_sync_not_connected_error("lsm-default") ==
+          "App sync is not connected for lsm-default yet. Enable "
+          "Remote Login in macOS and set "
+          "WSM_GUEST_SSH_TARGET=user@127.0.0.1 (and WSM_GUEST_SSH_KEY "
+          "if needed; the LSM_* names are also accepted), then retry. "
+          "Cached apps for lsm-default remain available.");
+#else
+    CHECK(apps_sync_not_connected_error("lsm-default") ==
+          "App sync is not connected for lsm-default yet. Start that "
+          "VM and use Repair guest integration, or enable Remote Login "
+          "in it. Cached apps for lsm-default remain available.");
+#endif
+
+    // Route resolution + single-library endpoint responses, with an
+    // injected sync so no guest is contacted.
+    {
+        fs::path droot = root / "daemon-root";
+        fs::path vm_dir =
+            droot / "runtime" / "reims-ctl" / "vms" / "lsm-default";
+        fs::create_directories(vm_dir, ec);
+        auto write_toml = [&](const std::string& text) {
+            std::ofstream f(vm_dir / "vm.toml", std::ios::trunc);
+            f << text;
+        };
+        auto clear_route_env = [&] {
+            set_env("WSM_GUEST_SSH_TARGET", "");
+            set_env("LSM_GUEST_SSH_TARGET", "");
+            set_env("WSM_GUEST_SSH_KEY", "");
+            set_env("LSM_GUEST_SSH_KEY", "");
+            set_env("WSM_SSH_PORT", "");
+            set_env("LSM_SSH_PORT", "");
+        };
+        clear_route_env();
+        write_toml("ssh_port = 22022\n");
+        auto route = resolve_guest_apps_sync_route(droot.string(),
+                                                   "lsm-default");
+        CHECK(route.ssh_port == 22022);
+        CHECK(route.target.empty());
+        CHECK(route.key.empty());
+
+        // Environment route: platform naming order wins, and a valid
+        // vm.toml ssh_port still overrides the environment port.
+        set_env("WSM_GUEST_SSH_TARGET", "wsm@127.0.0.1");
+        set_env("LSM_GUEST_SSH_TARGET", "lsm@127.0.0.1");
+        set_env("WSM_GUEST_SSH_KEY", "wsm-key");
+        set_env("LSM_GUEST_SSH_KEY", "lsm-key");
+        set_env("WSM_SSH_PORT", "23001");
+        set_env("LSM_SSH_PORT", "23002");
+        route = resolve_guest_apps_sync_route(droot.string(), "lsm-default");
+#ifdef _WIN32
+        CHECK(route.target == "wsm@127.0.0.1");
+        CHECK(route.key == "wsm-key");
+#else
+        CHECK(route.target == "lsm@127.0.0.1");
+        CHECK(route.key == "lsm-key");
+#endif
+        CHECK(route.ssh_port == 22022);
+        // An out-of-range vm.toml port is ignored, as on Linux.
+        write_toml("ssh_port = 99999\n");
+        route = resolve_guest_apps_sync_route(droot.string(), "lsm-default");
+#ifdef _WIN32
+        CHECK(route.ssh_port == 23001);
+#else
+        CHECK(route.ssh_port == 23002);
+#endif
+        write_toml("ssh_port = 0\n");
+        route = resolve_guest_apps_sync_route(droot.string(), "lsm-default");
+#ifdef _WIN32
+        CHECK(route.ssh_port == 23001);
+#else
+        CHECK(route.ssh_port == 23002);
+#endif
+
+        // A copied per-VM config file is honoured before the
+        // environment, exactly like the Windows CLI.
+        CHECK(save_guest_ssh_config(droot.string(), "lsm-default",
+                                    "cfg@127.0.0.1", "cfg-key", "alice"));
+        route = resolve_guest_apps_sync_route(droot.string(), "lsm-default");
+        CHECK(route.target == "cfg@127.0.0.1");
+        CHECK(route.key == "cfg-key");
+        CHECK(remove_guest_ssh_config(droot.string(), "lsm-default"));
+
+        AppRegistry daemon_reg(
+            (droot / "runtime" / "config" / "apps.json").string());
+        AppBundleInfo cached;
+        cached.id = "com.example.Cached";
+        cached.name = "Cached";
+        cached.last_synced_at = "2026-03-03T00:00:00Z";
+        daemon_reg.upsert(cached);
+        CHECK(daemon_reg.save());
+
+        int code = 0;
+        CHECK(apps_library_status_response(daemon_reg, "", "lsm-default",
+                                           false, code) ==
+              "{\"ok\":true,\"vm_name\":\"lsm-default\",\"current\":true,"
+              "\"count\":1,\"icon_count\":0,"
+              "\"last_synced_at\":\"2026-03-03T00:00:00Z\","
+              "\"guest_connected\":false,\"cache_available\":true}");
+        CHECK(code == 200);
+        // Another VM is refused explicitly, never served this
+        // library as if it were its own.
+        CHECK(apps_library_status_response(daemon_reg, "vm=Other",
+                                           "lsm-default", false, code) ==
+              "{\"ok\":false,\"error\":\"Per-VM app libraries are not "
+              "wired into this daemon yet; it serves lsm-default only, "
+              "not Other. Cached apps for lsm-default remain "
+              "available.\"}");
+        CHECK(code == 409);
+        CHECK(apps_library_status_response(daemon_reg, "vm=bad%2Fname",
+                                           "lsm-default", false, code) ==
+              "{\"ok\":false,\"error\":\"invalid VM name\"}");
+        CHECK(code == 400);
+
+        int sync_calls = 0;
+        int seen_port = 0;
+        std::string seen_target, seen_key;
+        auto fake_ok = [&](AppRegistry& reg, int port,
+                           const std::string& target,
+                           const std::string& key, int& synced,
+                           std::string&) {
+            ++sync_calls;
+            seen_port = port;
+            seen_target = target;
+            seen_key = key;
+            AppBundleInfo fresh;
+            fresh.id = "com.example.Fresh";
+            fresh.name = "Fresh";
+            fresh.last_synced_at = "2026-04-04T00:00:00Z";
+            reg.load();
+            reg.upsert(fresh);
+            synced = 2;
+            return reg.save();
+        };
+
+        // Not connected: 409 with the platform guidance, sync not run.
+        clear_route_env();
+        fs::remove(vm_dir / "vm.toml", ec);
+        std::string body = apps_sync_guest_response(
+            daemon_reg, droot.string(), "", "lsm-default", false, fake_ok,
+            code);
+        CHECK(code == 409);
+        CHECK(sync_calls == 0);
+        CHECK(body == apps_sync_error_json(
+                          apps_sync_not_connected_error("lsm-default")));
+        // Invalid / other VM names are refused before any sync.
+        body = apps_sync_guest_response(daemon_reg, droot.string(),
+                                        "vm=bad%2Fname", "lsm-default",
+                                        false, fake_ok, code);
+        CHECK(code == 400);
+        CHECK(body == "{\"ok\":false,\"error\":\"invalid VM name\"}");
+        body = apps_sync_guest_response(daemon_reg, droot.string(),
+                                        "vm=Other", "lsm-default", false,
+                                        fake_ok, code);
+        CHECK(code == 409);
+        CHECK(sync_calls == 0);
+
+        // Connected via the environment: the resolved route reaches
+        // the sync core and the success body carries the status.
+        set_env("WSM_GUEST_SSH_TARGET", "alice@127.0.0.1");
+        set_env("LSM_GUEST_SSH_TARGET", "alice@127.0.0.1");
+        set_env("WSM_GUEST_SSH_KEY", "/tmp/id_test");
+        set_env("LSM_GUEST_SSH_KEY", "/tmp/id_test");
+        set_env("WSM_SSH_PORT", "22444");
+        set_env("LSM_SSH_PORT", "22444");
+        body = apps_sync_guest_response(daemon_reg, droot.string(),
+                                        "vm=lsm-default", "lsm-default",
+                                        true, fake_ok, code);
+        CHECK(code == 200);
+        CHECK(sync_calls == 1);
+        CHECK(seen_port == 22444);
+        CHECK(seen_target == "alice@127.0.0.1");
+        CHECK(seen_key == "/tmp/id_test");
+        CHECK(body ==
+              "{\"ok\":true,\"vm_name\":\"lsm-default\",\"synced\":2,"
+              "\"status\":{\"ok\":true,\"vm_name\":\"lsm-default\","
+              "\"current\":true,\"count\":2,\"icon_count\":0,"
+              "\"last_synced_at\":\"2026-04-04T00:00:00Z\","
+              "\"guest_connected\":true,\"cache_available\":true}}");
+        // The daemon registry was reloaded from what the sync saved.
+        CHECK(daemon_reg.list().size() == 2);
+
+        // Sync failure: 409 with the sync error verbatim (escaped).
+        auto fake_fail = [&](AppRegistry&, int, const std::string&,
+                             const std::string&, int& synced,
+                             std::string& err) {
+            ++sync_calls;
+            synced = 0;
+            err = "guest app discovery over SSH failed: boom\n Cached "
+                  "apps and icons remain available.";
+            return false;
+        };
+        body = apps_sync_guest_response(daemon_reg, droot.string(), "",
+                                        "lsm-default", true, fake_fail,
+                                        code);
+        CHECK(code == 409);
+        CHECK(body ==
+              "{\"ok\":false,\"error\":\"guest app discovery over SSH "
+              "failed: boom\\n Cached apps and icons remain "
+              "available.\"}");
+        clear_route_env();
+    }
+
     fs::remove_all(root, ec);
     if (failures) {
         std::printf("%d check(s) failed\n", failures);

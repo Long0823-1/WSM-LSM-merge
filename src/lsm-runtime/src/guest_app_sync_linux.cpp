@@ -507,4 +507,248 @@ bool sync_guest_apps(AppRegistry& registry, int ssh_port,
   return true;
 }
 
+
+namespace {
+// The Linux daemon's esc(): quote/backslash escaped, newline and
+// carriage return as \n / \r, everything else verbatim.
+std::string apps_json_escape(const std::string& s) {
+  std::string o;
+  for (char c : s) {
+    if (c == '"' || c == '\\') o += '\\';
+    if (c == '\n') o += "\\n";
+    else if (c == '\r') o += "\\r";
+    else o += c;
+  }
+  return o;
+}
+
+std::string apps_url_decode(const std::string& s) {
+  std::string o;
+  for (size_t i = 0; i < s.size(); ++i) {
+    if (s[i] == '%' && i + 2 < s.size() &&
+        std::isxdigit(static_cast<unsigned char>(s[i + 1])) &&
+        std::isxdigit(static_cast<unsigned char>(s[i + 2]))) {
+      o += static_cast<char>(std::stoi(s.substr(i + 1, 2), nullptr, 16));
+      i += 2;
+    } else if (s[i] == '+') o += ' ';
+    else o += s[i];
+  }
+  return o;
+}
+
+std::string apps_query_get(const std::string& q, const std::string& key) {
+  for (size_t s = 0; s <= q.size();) {
+    auto e = q.find('&', s);
+    std::string part =
+        q.substr(s, e == std::string::npos ? std::string::npos : e - s);
+    auto eq = part.find('=');
+    if (eq != std::string::npos && part.substr(0, eq) == key)
+      return apps_url_decode(part.substr(eq + 1));
+    if (e == std::string::npos) break;
+    s = e + 1;
+  }
+  return {};
+}
+
+// Platform environment naming: WSM_* first on Windows, LSM_* first on
+// Linux, the other name stays as the alias. Empty counts as unset.
+std::string apps_env_first(const char* wsm_name, const char* lsm_name) {
+#ifdef _WIN32
+  const char* names[2] = {wsm_name, lsm_name};
+#else
+  const char* names[2] = {lsm_name, wsm_name};
+#endif
+  for (const char* name : names) {
+    const char* v = std::getenv(name);
+    if (v && *v) return v;
+  }
+  return {};
+}
+
+int apps_env_port() {
+  std::string v = apps_env_first("WSM_SSH_PORT", "LSM_SSH_PORT");
+  if (!v.empty()) {
+    char* end = nullptr;
+    long port = std::strtol(v.c_str(), &end, 10);
+    if (end && !*end && port >= 1024 && port <= 65535)
+      return static_cast<int>(port);
+  }
+  return 2222;
+}
+
+std::string apps_other_vm_error(const std::string& name,
+                                const std::string& current_vm) {
+  return "Per-VM app libraries are not wired into this daemon yet; it "
+         "serves " +
+         current_vm + " only, not " + name + ". Cached apps for " +
+         current_vm + " remain available.";
+}
+} // namespace
+
+bool apps_sync_valid_vm_name(const std::string& name) {
+  if (name.empty() || name.size() > 63 || name.front() == '-' ||
+      name.front() == '.' || name.find("..") != std::string::npos)
+    return false;
+  for (unsigned char c : name)
+    if (!(std::isalnum(c) || c == '-' || c == '_' || c == '.'))
+      return false;
+  return true;
+}
+
+std::string apps_sync_vm_from_query(const std::string& query,
+                                    const std::string& fallback) {
+  std::string name = apps_query_get(query, "vm");
+  if (name.empty()) name = apps_query_get(query, "name");
+  if (name.empty()) name = fallback;
+  return name;
+}
+
+std::string apps_library_status_json(const AppRegistry& registry,
+                                     const std::string& vm_name,
+                                     bool current, bool guest_connected) {
+  std::string last;
+  int icons = 0;
+  for (const auto& app : registry.list()) {
+    if (app.last_synced_at > last) last = app.last_synced_at;
+    if (!app.icon_path.empty() && fs::exists(app.icon_path)) ++icons;
+  }
+  std::ostringstream o;
+  o << "{\"ok\":true,\"vm_name\":\"" << apps_json_escape(vm_name) << "\""
+    << ",\"current\":" << (current ? "true" : "false")
+    << ",\"count\":" << registry.list().size()
+    << ",\"icon_count\":" << icons
+    << ",\"last_synced_at\":\"" << apps_json_escape(last) << "\""
+    << ",\"guest_connected\":" << (guest_connected ? "true" : "false")
+    << ",\"cache_available\":"
+    << (registry.list().empty() ? "false" : "true") << "}";
+  return o.str();
+}
+
+std::string apps_sync_error_json(const std::string& error) {
+  return "{\"ok\":false,\"error\":\"" + apps_json_escape(error) + "\"}";
+}
+
+std::string apps_sync_success_json(const std::string& vm_name, int synced,
+                                   const std::string& status_json) {
+  return "{\"ok\":true,\"vm_name\":\"" + apps_json_escape(vm_name) +
+         "\",\"synced\":" + std::to_string(synced) +
+         ",\"status\":" + status_json + "}";
+}
+
+std::string apps_sync_not_connected_error(const std::string& vm_name) {
+#ifdef _WIN32
+  // Fresh-install automation (and its Repair guest integration) is
+  // not ported to Windows yet, so name the imported-disk route the
+  // Windows CLI uses instead.
+  return "App sync is not connected for " + vm_name +
+         " yet. Enable Remote Login in macOS and set "
+         "WSM_GUEST_SSH_TARGET=user@127.0.0.1 (and WSM_GUEST_SSH_KEY "
+         "if needed; the LSM_* names are also accepted), then retry. "
+         "Cached apps for " +
+         vm_name + " remain available.";
+#else
+  return "App sync is not connected for " + vm_name +
+         " yet. Start that VM and use Repair guest integration, or "
+         "enable Remote Login in it. Cached apps for " +
+         vm_name + " remain available.";
+#endif
+}
+
+GuestAppsSyncRoute resolve_guest_apps_sync_route(const std::string& root,
+                                                 const std::string& vm_name) {
+  GuestAppsSyncRoute route;
+  route.ssh_port = apps_env_port();
+  {
+    std::ifstream toml(fs::path(root) / "runtime" / "reims-ctl" / "vms" /
+                       vm_name / "vm.toml");
+    std::string line;
+    while (std::getline(toml, line)) {
+      auto eq = line.find('=');
+      if (eq == std::string::npos) continue;
+      std::string k = line.substr(0, eq);
+      while (!k.empty() && (k.back() == ' ' || k.back() == '\t'))
+        k.pop_back();
+      if (k == "ssh_port") {
+        // Only a valid port overrides; the Linux daemon likewise
+        // ignores an out-of-range vm.toml ssh_port.
+        char* end = nullptr;
+        long port = std::strtol(line.c_str() + eq + 1, &end, 10);
+        if (end != line.c_str() + eq + 1 && port > 0 && port < 65536)
+          route.ssh_port = static_cast<int>(port);
+      }
+    }
+  }
+  {
+    GuestSshConfig cfg;
+    if (load_guest_ssh_config(root, vm_name, cfg)) {
+      route.target = cfg.target;
+      route.key = cfg.key;
+    }
+  }
+  if (route.target.empty()) {
+    route.target = apps_env_first("WSM_GUEST_SSH_TARGET",
+                                  "LSM_GUEST_SSH_TARGET");
+    std::string key =
+        apps_env_first("WSM_GUEST_SSH_KEY", "LSM_GUEST_SSH_KEY");
+    if (!key.empty()) route.key = key;
+  }
+  return route;
+}
+
+std::string apps_library_status_response(AppRegistry& registry,
+                                         const std::string& query,
+                                         const std::string& current_vm,
+                                         bool guest_connected,
+                                         int& http_code) {
+  std::string name = apps_sync_vm_from_query(query, current_vm);
+  if (!apps_sync_valid_vm_name(name)) {
+    http_code = 400;
+    return apps_sync_error_json("invalid VM name");
+  }
+  if (name != current_vm) {
+    http_code = 409;
+    return apps_sync_error_json(apps_other_vm_error(name, current_vm));
+  }
+  registry.load();
+  http_code = 200;
+  return apps_library_status_json(registry, name, true, guest_connected);
+}
+
+std::string apps_sync_guest_response(AppRegistry& registry,
+                                     const std::string& root,
+                                     const std::string& query,
+                                     const std::string& current_vm,
+                                     bool guest_connected,
+                                     const GuestAppsSyncFn& sync_fn,
+                                     int& http_code) {
+  std::string name = apps_sync_vm_from_query(query, current_vm);
+  if (!apps_sync_valid_vm_name(name)) {
+    http_code = 400;
+    return apps_sync_error_json("invalid VM name");
+  }
+  if (name != current_vm) {
+    http_code = 409;
+    return apps_sync_error_json(apps_other_vm_error(name, current_vm));
+  }
+  GuestAppsSyncRoute route = resolve_guest_apps_sync_route(root, name);
+  if (route.ssh_port <= 0 || route.target.empty()) {
+    http_code = 409;
+    return apps_sync_error_json(apps_sync_not_connected_error(name));
+  }
+  int synced = 0;
+  std::string err;
+  if (!sync_fn(registry, route.ssh_port, route.target, route.key, synced,
+               err)) {
+    http_code = 409;
+    return apps_sync_error_json(err);
+  }
+  // The sync saved the registry; reload so the daemon's in-memory
+  // library (and the status counts) match what is on disk.
+  registry.load();
+  http_code = 200;
+  return apps_sync_success_json(
+      name, synced,
+      apps_library_status_json(registry, name, true, guest_connected));
+}
+
 } // namespace lsm::runtime
