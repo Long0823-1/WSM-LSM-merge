@@ -3,6 +3,8 @@
 #include "lsm/guest_app_sync.hpp"
 #include "lsm/install_progress.hpp"
 #include "lsm/host_probe.hpp"
+#include "lsm/guest_script_lookup.hpp"
+#include "lsm/recovery_screen_wake.hpp"
 #include "lsm/qemu_extra_args.hpp"
 #include "lsm/qmp_unix.hpp"
 #include "lsm/recovery_script.hpp"
@@ -123,17 +125,29 @@ bool tcp_open(uint16_t port){
 void sleep_s(int s){std::this_thread::sleep_for(std::chrono::seconds(s));}
 std::string read_all(const fs::path& p){std::ifstream f(p,std::ios::binary);return std::string((std::istreambuf_iterator<char>(f)),std::istreambuf_iterator<char>());}
 fs::path exe_dir(){char buf[4096]{};ssize_t n=::readlink("/proc/self/exe",buf,sizeof(buf)-1);if(n<=0)return fs::current_path();return fs::path(std::string(buf,static_cast<size_t>(n))).parent_path();}
+std::string env_or_empty(const char* name){
+ const char* v=std::getenv(name);return v&&*v?v:"";
+}
 std::string find_stage_script(const std::string& root){
- std::vector<fs::path> cand;
- if(const char* e=(std::getenv("LSM_FRESH_INSTALL_ASSET_DIR")?std::getenv("LSM_FRESH_INSTALL_ASSET_DIR"):std::getenv("WSM_FRESH_INSTALL_ASSET_DIR"));e&&*e)cand.push_back(fs::path(e)/"guest/lsm-stage-installer.sh");
- cand.push_back(exe_dir()/".."/"share"/"lsm"/"guest"/"lsm-stage-installer.sh");
- cand.push_back(fs::path(root)/"share"/"lsm"/"guest"/"lsm-stage-installer.sh");
- if(const char* h=std::getenv("HOME");h&&*h)cand.push_back(fs::path(h)/".local"/"share"/"lsm"/"guest"/"lsm-stage-installer.sh");
- cand.push_back(fs::path(root)/"src"/"lsm-guest"/"provision"/"lsm-stage-installer.sh");
- cand.push_back(exe_dir()/".."/".."/"src"/"lsm-guest"/"provision"/"lsm-stage-installer.sh");
- cand.push_back(fs::current_path()/"src"/"lsm-guest"/"provision"/"lsm-stage-installer.sh");
- for(auto&c:cand){std::error_code ec;auto n=fs::weakly_canonical(c,ec);if(fs::is_regular_file(n,ec))return n.string();}
- return {};
+ GuestScriptSearch search;
+ search.asset_dir=guest_script_asset_dir(
+   env_or_empty("LSM_FRESH_INSTALL_ASSET_DIR"),
+   env_or_empty("WSM_FRESH_INSTALL_ASSET_DIR"));
+ search.exe_dir=exe_dir();
+ search.root=root;
+ search.home=env_or_empty("HOME");
+ std::error_code ec;search.current_path=fs::current_path(ec);
+ return find_guest_script(search,"lsm-stage-installer.sh").string();
+}
+// Wake a slept Recovery display: pointer move (no click), then
+// Shift (types nothing). Recovery sleeps its display after ~10
+// idle minutes; a wait that only watches for a lit screen then
+// times out on black (Windows G83 fresh install, 2026-12-25).
+void wake_recovery_screen(const std::string& vm_dir){
+ core::QmpUnixClient q(qmp_socket_for(vm_dir));
+ std::string response;
+ q.execute(recovery_wake_pointer_event_cmd(),response);
+ q.send_key_qcode("shift");
 }
 enum class Verdict{None,Green,Red};
 Verdict read_verdict(const std::vector<uint8_t>& px){
@@ -561,10 +575,23 @@ bool Provisioner::guest_shell(const std::string& cmd,const std::string& failure_
  return q.type_ascii_text(line+"\n");
 }
 namespace {
-Verdict wait_verdict(const std::function<bool(std::vector<uint8_t>&,int&,int&)>& dump,int timeout_s){
+Verdict wait_verdict(const std::function<bool(std::vector<uint8_t>&,int&,int&)>& dump,int timeout_s,const std::string& vm_dir){
+ int last_wake=-60;
  for(int t=0;t<timeout_s;t+=3){
    std::vector<uint8_t> px;int w=0,h=0;
-   if(dump(px,w,h)){auto v=read_verdict(px);if(v!=Verdict::None)return v;}
+   if(dump(px,w,h)){
+     auto v=read_verdict(px);if(v!=Verdict::None)return v;
+     // A long command (installer copy) outlasts Recovery's ~10
+     // idle minutes and its verdict hides behind a slept display.
+     size_t lit=0,n=0;
+     for(int y=0;y<h;y+=8)for(int x=0;x<w;x+=8,++n){
+       const uint8_t* p=&px[(static_cast<size_t>(y)*w+x)*3];
+       if(p[0]>16||p[1]>16||p[2]>16)++lit;
+     }
+     if(n&&recovery_wake_due(static_cast<double>(lit)/n,t,last_wake)){
+       last_wake=t;wake_recovery_screen(vm_dir);sleep_s(2);continue;
+     }
+   }
    sleep_s(3);
  }
  return Verdict::None;
@@ -583,7 +610,7 @@ bool Provisioner::open_recovery_terminal(){
    }
    if(terminal_visible()){
      q.send_key_combo({"ctrl","c"},100);sleep_s(3);
-     if(guest_shell("true")&&wait_verdict([this](std::vector<uint8_t>&px,int&w,int&h){return screen_dump(px,w,h);},30)==Verdict::Green)return true;
+     if(guest_shell("true")&&wait_verdict([this](std::vector<uint8_t>&px,int&w,int&h){return screen_dump(px,w,h);},30,vm_dir_)==Verdict::Green)return true;
    }
    log("Recovery Terminal not confirmed, retrying");
    q.send_key_qcode("esc");sleep_s(5);
@@ -772,7 +799,7 @@ bool Provisioner::boot_into_recovery(){
    // picker is still up (selection never landed, Timeout=0), fail
    // this attempt fast instead of waiting out the full settle window
    // on a screen that will never change.
-   uint64_t prev=0;int settled=0;bool picker_stuck=false;
+   uint64_t prev=0;int settled=0;bool picker_stuck=false;int last_wake=-60;
    for(int t=0;t<300;t+=5){
      sleep_s(5);
      double pcx=0;
@@ -785,7 +812,14 @@ bool Provisioner::boot_into_recovery(){
        sig=(sig^(p[0]>>3)^((p[1]>>3)<<5)^((p[2]>>3)<<10))*1099511628211ull;
        if(p[0]+p[1]+p[2]>60)++lit;
      }
-     if(!n||lit*20<=n){settled=0;prev=0;continue;}
+     if(!n||lit*20<=n){
+       // Dark may be a slept display, not a booting one: wake it
+       // periodically instead of waiting out the settle window.
+       if(n&&recovery_wake_due(static_cast<double>(lit)/n,t,last_wake)){
+         last_wake=t;wake_recovery_screen(vm_dir_);
+       }
+       settled=0;prev=0;continue;
+     }
      settled=(sig==prev)?settled+1:0;prev=sig;
      if(settled>=3)break;
      if(t>=295)sig=0;
@@ -1007,7 +1041,7 @@ void Provisioner::run(){
      set(ProvState::BootingRecovery,42,"Starting the macOS installer");
      if(!vm_running()&&start_visible_vm()!=0){finish_fail("The macOS installer didn't start.","needs-password");return;}
      // Wait for Recovery UI, then Terminal.
-     bool terminal=false;
+     bool terminal=false;int last_wake=-60;
      for(int t=0;t<600&&!terminal;t+=2){
        std::vector<uint8_t> px;int w=0,h=0;
        if(screen_dump(px,w,h)){
@@ -1018,6 +1052,11 @@ void Provisioner::run(){
          // (was 5%, which could wait out the full 600s) and poll
          // every 2s, then give the UI 6s to settle before Terminal.
          if(n&&lit*200>n){sleep_s(6);terminal=open_recovery_terminal();break;}
+         // Resumed onto a slept Recovery display: wake it instead
+         // of watching black for the full 600 s.
+         if(n&&recovery_wake_due(static_cast<double>(lit)/n,t,last_wake)){
+           last_wake=t;wake_recovery_screen(vm_dir_);
+         }
        }
        sleep_s(2);
      }
@@ -1035,7 +1074,7 @@ void Provisioner::run(){
            "T=; for d in $(diskutil list internal physical | grep '^/dev/disk' | cut -d' ' -f1); do "
            "diskutil list $d | grep -qE 'OPENCORE|Installer|RECOVERY' || T=$d; done; "
            "[ -n \"$T\" ] && diskutil eraseDisk APFS 'Macintosh HD' GPT $T; fi")||
-          wait_verdict([this](std::vector<uint8_t>&px,int&w,int&h){return screen_dump(px,w,h);},180)!=Verdict::Green){
+          wait_verdict([this](std::vector<uint8_t>&px,int&w,int&h){return screen_dump(px,w,h);},180,vm_dir_)!=Verdict::Green){
          finish_fail("The disk for macOS couldn't be prepared.","needs-password");return;
        }
        std::string stage_path=find_stage_script(root_);
@@ -1045,7 +1084,7 @@ void Provisioner::run(){
        set(ProvState::CopyingInstaller,50,"Copying the installer","This takes a few minutes");
        if(!guest_shell("(\n"+pick_target+" &&\n"+recovery_script_transfer(stage,"/tmp/lsm-stage-installer.sh")+
              " &&\nsh /tmp/lsm-stage-installer.sh \"$V\"\n) > /tmp/lsm-copy.log 2>&1","/tmp/lsm-copy.log")||
-          wait_verdict([this](std::vector<uint8_t>&px,int&w,int&h){return screen_dump(px,w,h);},7200)!=Verdict::Green){
+          wait_verdict([this](std::vector<uint8_t>&px,int&w,int&h){return screen_dump(px,w,h);},7200,vm_dir_)!=Verdict::Green){
          finish_fail("The macOS installer couldn't be copied to the disk.","needs-password");return;
        }
        {
@@ -1119,7 +1158,7 @@ void Provisioner::run(){
    offline_ok=guest_shell("P=$(dirname \"$(ls /Volumes/*/lsm-offline-setup.sh | head -1)\") && "
        "{ sh \"$P/lsm-offline-setup.sh\" \"$P\" > /tmp/lsm-offline.log 2>&1 || "
        "{ tail -n 16 /tmp/lsm-offline.log; sleep 15; false; }; }")&&
-     wait_verdict([this](std::vector<uint8_t>&px,int&w,int&h){return screen_dump(px,w,h);},300)==Verdict::Green;
+     wait_verdict([this](std::vector<uint8_t>&px,int&w,int&h){return screen_dump(px,w,h);},300,vm_dir_)==Verdict::Green;
  }
  if(offline_ok){
    guest_shell("sync; sync");sleep_s(10);
@@ -1631,7 +1670,7 @@ bool Provisioner::offline_agent_repair(const std::string& vm,int ssh_port,
     cmd+=" >> /tmp/lsm-repair.log 2>&1; rc=$?; tail -n 20 /tmp/lsm-repair.log; "
          "cp /tmp/lsm-repair.log \"$P/lsm-repair.log\" 2>/dev/null; sleep 5; [ $rc -eq 0 ]; }";
     ok=guest_shell(cmd,"/tmp/lsm-repair.log")&&
-       wait_verdict([this](std::vector<uint8_t>&px,int&w,int&h){return screen_dump(px,w,h);},300)==Verdict::Green;
+       wait_verdict([this](std::vector<uint8_t>&px,int&w,int&h){return screen_dump(px,w,h);},300,vm_dir_)==Verdict::Green;
   }
   if(!ok){
     // Keep the Recovery Terminal output for diagnosis: the tail of the

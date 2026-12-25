@@ -281,6 +281,21 @@ Linux packaging scripts only.
     settings. No account fields keeps the historical fixed `lsm`
     account install. csr-during-setup is still refused explicitly
     (adjust after install, item 9). Real fresh install 🔬.
+    G83 fresh-install fixes (2026-12-25): the boot-recovery wait
+    now wakes a slept Recovery display (pointer move + Shift
+    every 30 s while dark, shared `lsm/recovery_screen_wake.hpp`;
+    Linux `wait_verdict`/settle/booting waits got the same wake),
+    and the guest scripts (`lsm-stage-installer.sh`,
+    `lsm-offline-setup.sh`) are searched with the Linux candidate
+    list (shared `lsm/guest_script_lookup.hpp`:
+    `LSM_`/`WSM_FRESH_INSTALL_ASSET_DIR`, `share\lsm\guest` then
+    compat `share\wsm\guest` beside the exe/root/home, then the
+    source-checkout `src\lsm-guest\provision`) instead of only
+    `<root>\src\...`, which an installed payload does not have.
+    Script file names and the `share\lsm` tree stay as
+    compatibility names; the missing-script failures now say WSM.
+    Both-OS `lsm_guest_script_lookup_tests` pin the candidate
+    order and the wake rule. Resume on G83 🔬.
 14. ✅ CLI/daemon leftovers: `lsm manager|daemon|runtime` (reims
     alias), `/api/runtime/*` + `/api/reims/*` compat aliases,
     `/api/stream/input-test` over the Windows compositor callback
