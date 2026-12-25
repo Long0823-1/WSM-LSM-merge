@@ -96,14 +96,14 @@ the LSM standard:
 | Command | Linux | Windows | Notes / queue |
 |---|---|---|---|
 | `doctor`, `vm-cmd`, `inspect`, `apps`, `apps-sync`, `import`, `open`, `launch`, `register-shell`, `bench`, `compositor-verify`, `audio-verify`, `qmp-reset-hold` | ✅ | ✅ 🔬 | upstream Windows commands |
-| `smbios …`, `disk inspect\|import\|resize`, `vm inspect\|import\|export\|delete`, `vm catalog`, `vm sip show`, `share …`, `usb list\|attach\|detach`, `guest-agent btm-profile`, `guest-session …` | ✅ | ✅/⚠️ 🔬 | ported; limits in `docs/WINDOWS.md` table (shared-folder daemon sync, SIP apply/restore, gzip dependency) |
+| `smbios …`, `disk inspect\|import\|resize`, `vm inspect\|import\|export\|delete`, `vm catalog`, `vm sip show`, `share …`, `usb list\|attach\|detach`, `guest-agent btm-profile`, `guest-session …` | ✅ | ✅/⚠️ 🔬 | ported; limits in `docs/WINDOWS.md` table (shared-folder daemon sync, gzip dependency) |
 | `agent-iso build\|mount\|unmount\|status` | ✅ sh | ✅ 🔬 | **ported to `scripts/agent-iso.ps1`** (IMAPI2FS, no WSL2); `.sh`+WSL2 is fallback only for pre-native installs. Joliet has no Unix exec bit: `install.command` double-click 🔬, SSH route unaffected |
 | `display-mode [window\|desktop]` | ✅ | ✅ 🔬 | added with this inventory (daemon endpoint + CLI) |
 | `display-backend` | ✅ | 🐧 | x11/wayland selection; Windows has one backend (DirectComposition) |
 | `display-scale` | ✅ | ⚠️ | Windows `ui-scale` setting exists (DPI-based); LSM scale semantics/guest density not ported — item 11 |
 | `setup`, `setup-progress` | ✅ | ❌ | fresh-install CLI; Manager setup exists partially — item 13 |
 | `vm install` | ✅ | ❌ | catalog exists; install flow not ported — item 6 |
-| `vm sip apply\|restore` | ✅ | ❌ | temporary-CSR state layer is Linux-only — item 9 |
+| `vm sip apply\|restore` | ✅ | ✅ 🔬 | state layer extracted verbatim to shared `setup_options_sip.cpp`; same options/output/exit codes as Linux, `--queue` applied by `RuntimeHost` before next start; daemon `/api/vm/sip` endpoint still item 9 |
 | `guest-agent install`, `guest-agent offline-repair` | ✅ | ❌ | SSH agent install + Recovery repair — item 7 |
 | `app-shortcut`, `desktop-shortcut` | ✅ | ⚠️ | shell integration + installer shortcuts exist; per-app shortcut endpoint ❌ — item 3 |
 | `manager`, `daemon` | ✅ | ⚠️ | Manager exe + daemon exist; CLI launchers not ported — item 14 |
@@ -186,7 +186,7 @@ Linux packaging scripts only.
    `lsm guest-agent install|offline-repair`.
 8. `/api/vm/export|import|delete` (+info/progress), `/api/disk/*`,
    `/api/vm/action`, `/api/vm/agent-iso`.
-9. SIP apply/restore state layer; `/api/vm/sip` (+restore),
+9. ✅ SIP apply/restore state layer + CLI (daemon endpoint remains); `/api/vm/sip` (+restore),
    `/api/setup/csr/restore`.
 10. ✅ Shared-folder daemon serving + guest mount sync;
     `/api/vm/shared-folders*` (single VM; real-hardware 🔬).

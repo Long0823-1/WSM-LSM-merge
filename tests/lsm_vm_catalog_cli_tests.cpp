@@ -3,7 +3,9 @@
 // of the Linux and Windows CLIs.
 #include "lsm/vm_catalog_cli.hpp"
 #include "lsm/vm_sip_cli.hpp"
+#include "lsm/setup_options.hpp"
 #include <cstdio>
+#include <filesystem>
 #include <string>
 
 static int failures = 0;
@@ -66,6 +68,71 @@ int main() {
     CHECK(!vm_sip_cli_valid_name("a/b"));
     CHECK(!vm_sip_cli_valid_name("a\\b"));
     CHECK(!vm_sip_cli_valid_name("a..b"));
+
+    // SIP apply/restore state layer (setup_options_sip.cpp, shared by
+    // both platforms): profile parsing matches the Linux CLI exactly.
+    {
+        CsrOptions o;
+        std::string e;
+        CHECK(parse_csr_options_json(
+            "{\"csr_profile\":\"minimal\",\"csr_custom\":\"\","
+            "\"csr_temporary\":true,\"boot_args\":\"\","
+            "\"boot_args_set\":false,\"boot_args_confirmed\":false}", o, e));
+        CHECK(o.profile == "minimal" && o.value == 0x2 && o.temporary);
+        CHECK(parse_csr_options_json(
+            "{\"csr_profile\":\"custom\",\"csr_custom\":\"0x867\"}", o, e));
+        CHECK(o.value == 0x867);
+        CHECK(parse_csr_options_json(
+            "{\"csr_profile\":\"oclp\",\"csr_temporary\":false}", o, e));
+        CHECK(o.value == 0xFFF && !o.temporary);
+        CHECK(!parse_csr_options_json("{\"csr_profile\":\"bogus\"}", o, e));
+        CHECK(e == "csr_profile must be one of: sip, minimal, oclp, custom");
+        CHECK(!parse_csr_options_json(
+            "{\"csr_profile\":\"custom\",\"csr_custom\":\"867\"}", o, e));
+    }
+    // State file round-trip, including saving over an existing file
+    // (std::filesystem::rename does not replace on Windows).
+    {
+        namespace fs = std::filesystem;
+        fs::path root = fs::temp_directory_path() / "lsm-sip-cli-tests";
+        std::error_code ec;
+        fs::remove_all(root, ec);
+        fs::create_directories(root, ec);
+        TemporaryCsrState st;
+        st.vm_name = "Tahoe";
+        st.opencore_qcow2 =
+            (root / "runtime/reims-ctl/vms/Tahoe/opencore.qcow2").string();
+        st.original_csr = 0;
+        st.original_present = true;
+        st.applied_csr = 0x2;
+        st.temporary = true;
+        st.pending_apply = true;
+        st.pending_profile = "minimal";
+        st.pending_csr = 0x2;
+        std::string e;
+        CHECK(save_temporary_csr_state(root.string(), st, e));
+        st.pending_csr = 0xFFF;
+        st.pending_profile = "oclp";
+        CHECK(save_temporary_csr_state(root.string(), st, e));
+        TemporaryCsrState back;
+        CHECK(load_temporary_csr_state(root.string(), "Tahoe", back));
+        CHECK(back.pending_apply && back.pending_csr == 0xFFF &&
+              back.pending_profile == "oclp" && back.original_present);
+        CHECK(!load_temporary_csr_state(root.string(), "Other", back));
+        // Invalid names never reach the filesystem.
+        st.vm_name = "../evil";
+        CHECK(!save_temporary_csr_state(root.string(), st, e));
+        clear_temporary_csr_state(root.string(), "Tahoe");
+        CHECK(!load_temporary_csr_state(root.string(), "Tahoe", back));
+        // No recorded state: restore/pending are no-op successes, the
+        // CLI prints "No recorded SIP setting to restore ...".
+        bool restored = true, applied = true;
+        CHECK(restore_recorded_csr(root.string(), "Tahoe", e, restored));
+        CHECK(!restored);
+        CHECK(apply_pending_csr(root.string(), "Tahoe", e, applied));
+        CHECK(!applied);
+        fs::remove_all(root, ec);
+    }
 
     if (failures) {
         std::printf("%d failure(s)\n", failures);

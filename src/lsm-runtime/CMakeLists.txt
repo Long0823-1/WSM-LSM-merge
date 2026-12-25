@@ -16,6 +16,7 @@ add_library(lsm-appman STATIC
     src/disk_import.cpp
     src/vm_import.cpp
     src/vm_install.cpp
+    src/setup_options_sip.cpp
     src/shared_folders_linux.cpp
     src/guest_session_policy_linux.cpp
     src/guest_app_sync_linux.cpp
@@ -130,6 +131,7 @@ add_library(lsm-appman STATIC
     src/fresh_install_linux.cpp
     src/setup_assistant.cpp
     src/setup_options_linux.cpp
+    src/setup_options_sip.cpp
     src/smbios.cpp
     src/tcc_grant_linux.cpp
     src/disk_import.cpp
