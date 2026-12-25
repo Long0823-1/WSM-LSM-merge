@@ -2405,8 +2405,8 @@ int main() {
     };
     // device_add one present device under its selection key's stable
     // QEMU id. Caller holds usb_mu and has checked the VM is running.
-    auto usb_attach_one = [&](const lsm::runtime::UsbAppleDevice& d,
-                              const std::vector<lsm::runtime::UsbAppleDevice>& devices) {
+    auto usb_attach_one = [&](const lsm::runtime::UsbWindowsDevice& d,
+                              const std::vector<lsm::runtime::UsbWindowsDevice>& devices) {
         const std::string key =
             lsm::runtime::usb_selection_vp_key(d.vendor, d.product);
         const std::string qid = lsm::runtime::usb_qid_for_key(key);
@@ -2462,8 +2462,8 @@ int main() {
             if (usb_sync_vm_pid().empty() ||
                 std::filesystem::exists(lsm_root + "\\runtime\\config\\setup-running"))
                 continue;
-            std::vector<lsm::runtime::UsbAppleDevice> devices;
-            if (!lsm::runtime::enumerate_apple_usb(lsm_root, devices)) continue;
+            std::vector<lsm::runtime::UsbWindowsDevice> devices;
+            if (!lsm::runtime::enumerate_usb_windows(lsm_root, devices)) continue;
             std::vector<lsm::runtime::UsbPresentDevice> present;
             for (const auto& d : devices)
                 present.push_back({d.bus, d.address, d.vendor, d.product});
@@ -2686,12 +2686,13 @@ int main() {
                    (method == "POST" && (path == "/api/usb/attach" || path == "/api/usb/detach"))) {
             std::lock_guard<std::mutex> usb_lock(usb_mu);
             const std::string pid = usb_sync_vm_pid();
-            std::vector<lsm::runtime::UsbAppleDevice> devices;
-            if (!lsm::runtime::enumerate_apple_usb(lsm_root, devices)) {
+            std::vector<lsm::runtime::UsbWindowsDevice> devices;
+            if (!lsm::runtime::enumerate_usb_windows(lsm_root, devices)) {
                 resp = http_response(503, "Service Unavailable", "{\"ok\":false,\"error\":\"USB support is unavailable in this runtime.\"}");
             } else if (method == "GET") {
                 // Same fields the shared Manager UI / CLI read from the
-                // Linux daemon; Windows has no device names yet, and
+                // Linux daemon; Windows has no device names yet (kind
+                // is classified from descriptors, as on Linux), and
                 // writability is a driver question, not a permission
                 // the daemon can grant, so permission_needed stays off.
                 std::ostringstream out;
@@ -2704,7 +2705,7 @@ int main() {
                     if (!first) out << ','; first = false;
                     out << "{\"bus\":" << d.bus << ",\"address\":" << d.address
                         << ",\"product\":" << d.product << ",\"vendor\":" << d.vendor
-                        << ",\"kind\":\"" << (d.bluetooth ? "bluetooth" : "apple") << "\""
+                        << ",\"kind\":\"" << d.kind << "\""
                         << ",\"name\":\"\",\"manufacturer\":\"\""
                         << ",\"key\":\"" << key << "\""
                         << ",\"writable\":true"
@@ -2774,7 +2775,7 @@ int main() {
                         resp = http_response(400, "Bad Request", "{\"ok\":false,\"error\":\"Device unavailable. Refresh the list and start macOS.\"}");
                     } else {
                         const auto& d = devices[matches[0]];
-                        usb_selected[key] = d.bluetooth ? "Bluetooth adapter" : "Apple device";
+                        usb_selected[key] = lsm::runtime::usb_kind_label(d.kind);
                         usb_save_selection();
                         usb_retry_after.erase(key);
                         if (pid.empty() ||
