@@ -34,7 +34,7 @@ enum class CarryAction {
     Skip,      // destination entry wins / nothing to do
     LinkDir,   // junction (Windows) / symlink (Linux) the directory
     CopyTree,  // merge-copy the directory tree
-    CopyFile,  // copy the file
+    CopyOneFile,  // copy the file
 };
 
 inline CarryAction runtime_asset_carry_action(bool src_is_dir,
@@ -59,7 +59,7 @@ inline CarryAction runtime_asset_carry_action(bool src_is_dir,
     if (dst == CarryDestState::NonEmptyDir ||
         dst == CarryDestState::EmptyDir)
         return CarryAction::Skip;
-    return CarryAction::CopyFile;
+    return CarryAction::CopyOneFile;
 }
 
 // Asset paths carried from a complete source root, relative to the

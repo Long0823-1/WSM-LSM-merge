@@ -1012,7 +1012,7 @@ bool carry_asset(const fs::path& src, const fs::path& dst,
   switch (runtime_asset_carry_action(src_is_dir, state)) {
     case CarryAction::Skip:
       return true;
-    case CarryAction::CopyFile:
+    case CarryAction::CopyOneFile:
       if (state == CarryDestState::DanglingLink ||
           state == CarryDestState::File)
         fs::remove(dst, ec);  // link itself / empty placeholder only

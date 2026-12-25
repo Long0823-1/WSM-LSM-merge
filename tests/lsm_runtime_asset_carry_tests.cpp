@@ -41,8 +41,8 @@ int main() {
   CHECK(runtime_asset_carry_action(true, S::Other) == A::Skip);
   // Files copy when absent or dangling; an existing destination
   // file (or directory in the way) wins.
-  CHECK(runtime_asset_carry_action(false, S::Absent) == A::CopyFile);
-  CHECK(runtime_asset_carry_action(false, S::DanglingLink) == A::CopyFile);
+  CHECK(runtime_asset_carry_action(false, S::Absent) == A::CopyOneFile);
+  CHECK(runtime_asset_carry_action(false, S::DanglingLink) == A::CopyOneFile);
   CHECK(runtime_asset_carry_action(false, S::File) == A::Skip);
   CHECK(runtime_asset_carry_action(false, S::EmptyDir) == A::Skip);
   CHECK(runtime_asset_carry_action(false, S::NonEmptyDir) == A::Skip);
