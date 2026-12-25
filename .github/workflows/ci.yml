@@ -605,6 +605,15 @@ jobs:
               -SkipHttpErrorCheck -UseBasicParsing
             if ($inputTest.StatusCode -ne 409) { throw "input-test unknown window should 409" }
             Write-Host "cli/daemon leftovers OK"
+            # GoldenGate PowerShell plumbing (queue item 15): check mode
+            # reports missing inputs with exit 3 and creates nothing.
+            $ggCheck = & powershell.exe -NoProfile -ExecutionPolicy Bypass `
+              -File (Join-Path $app "scripts\goldengate-install.ps1") `
+              -Check -Root $env:WSM_ROOT 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 3 -or $ggCheck -notmatch "Missing inputs") {
+              throw "goldengate check should exit 3 with missing inputs: $ggCheck"
+            }
+            Write-Host "goldengate powershell plumbing OK"
           } finally {
             if (-not $daemon.HasExited) { Stop-Process -Id $daemon.Id -Force -ErrorAction SilentlyContinue }
             Remove-Item Env:WSM_ROOT, Env:WSM_MANAGER_PORT -ErrorAction SilentlyContinue

@@ -262,7 +262,12 @@ Linux packaging scripts only.
     alias), `/api/runtime/*` + `/api/reims/*` compat aliases,
     `/api/stream/input-test` over the Windows compositor callback
     path (text via guest clipboard). `qmp*` already existed.
-15. GoldenGate/ARM64 host plumbing (PowerShell-first where host-side).
+15. ⚠️ GoldenGate/ARM64 host plumbing: `scripts/goldengate-install.ps1`
+    (PowerShell port of `goldengate-install.sh`: same inputs, progress
+    lines, exit 3 on missing inputs, never overwrites an existing
+    disk), shipped in the installer beside the bundled Python boot
+    driver. Daemon `/api/vm/install` still refuses Golden Gate and a
+    real assembly on Windows is 🔬.
 
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not

@@ -253,6 +253,13 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.assertIn(needle, self.cli)
         self.assertIn("/api/runtime/list", self.ci)
 
+    def test_goldengate_powershell_plumbing(self):
+        ps1 = (ROOT / "scripts/goldengate-install.ps1").read_text()
+        self.assertIn("LSM_PROGRESS2", ps1)
+        self.assertIn("exit 3", ps1)
+        self.assertIn("goldengate-install.ps1", self.build)
+        self.assertIn("goldengate-install.ps1", self.ci)
+
     def test_parity_inventory_and_policy(self):
         self.assertIn("WindowMode audit", self.parity)
         self.assertIn("one at a time", self.parity)
