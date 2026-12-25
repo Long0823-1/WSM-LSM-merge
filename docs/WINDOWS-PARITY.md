@@ -244,9 +244,13 @@ Linux packaging scripts only.
     with `ui-scale` percent migrated/kept as legacy alias; guest
     density reports real frame density. Limit: auto follows the
     primary monitor only (per-window monitor DPI is item 12 🔬).
-12. WindowMode real-hardware verification pass: IME composition,
-    mixed-DPI/multi-monitor, clipboard/audio, desktop raise/park —
-    fix what it finds.
+12. ⚠️ WindowMode audit fixes landed, real-hardware pass still 🔬:
+    Windows IME detached from rootless windows (guest macOS IME
+    composes; `VK_PROCESSKEY` dropped), `WM_DPICHANGED` adopts the
+    new monitor DPI in auto display-scale and re-places windows.
+    Still unverified on hardware: IME composition end-to-end,
+    mixed-DPI/multi-monitor moves, clipboard/audio, desktop
+    raise/park on a booted VM.
 13. Fresh-install flow (`lsm setup`, setup-progress) parity.
 14. CLI/daemon leftovers: `manager`, `daemon`, `qmp*`, `runtime`
     passthrough, `/api/stream/input-test`, `/api/reims/*`,
