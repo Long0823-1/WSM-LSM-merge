@@ -594,12 +594,16 @@ jobs:
                 $inspect.candidates[0].name -ne "alpha" -or $inspect.candidates[0].error) {
               throw "import/inspect failed: $($inspect | ConvertTo-Json -Compress -Depth 5)"
             }
-            $csrRefused = Invoke-WebRequest "http://127.0.0.1:17499/api/setup/import" `
+            # csr during import (queue item 25): an invalid profile is
+            # the Linux validation error (400), never a refusal of
+            # non-default csr itself.
+            $csrBad = Invoke-WebRequest "http://127.0.0.1:17499/api/setup/import" `
               -Method Post -ContentType "application/json" -SkipHttpErrorCheck -UseBasicParsing `
               -Body (@{ source_kind = "vm"; path = $srcRoot; vm_name = "importedvm";
-                        csr_profile = "oclp" } | ConvertTo-Json)
-            if ($csrRefused.StatusCode -ne 400 -or $csrRefused.Content -notmatch "item 9") {
-              throw "non-default csr import should be refused explicitly: $($csrRefused.Content)"
+                        csr_profile = "bogus" } | ConvertTo-Json)
+            if ($csrBad.StatusCode -ne 400 -or
+                $csrBad.Content -notmatch "csr_profile must be one of: sip, minimal, oclp, custom") {
+              throw "bogus csr import should 400 with the Linux error: $($csrBad.Content)"
             }
             $import = Invoke-RestMethod "http://127.0.0.1:17499/api/setup/import" `
               -Method Post -ContentType "application/json" `
@@ -808,6 +812,43 @@ jobs:
             if ($LASTEXITCODE -ne 2 -or $pwOut2 -notmatch "prompted on the terminal") {
               throw "lsm vm install --password should refuse: $pwOut2"
             }
+            # csr during setup/install (queue item 25): non-default
+            # csr is no longer refused; it reaches the same validation
+            # as Linux (license / existing VM), and an invalid profile
+            # is the Linux 400 string. No install starts here.
+            $csrNoLicense = Invoke-WebRequest "http://127.0.0.1:17499/api/setup/begin" `
+              -Method Post -ContentType "application/json" `
+              -Body '{"license_accepted":false,"username":"alice","password":"fixture-pw-1","csr_profile":"oclp","csr_temporary":true}' `
+              -SkipHttpErrorCheck -UseBasicParsing
+            if ($csrNoLicense.StatusCode -ne 400 -or $csrNoLicense.Content -match "not ported|not applied" -or $csrNoLicense.Content -notmatch "license") {
+              throw "csr setup should reach license validation: $($csrNoLicense.Content)"
+            }
+            $csrBadSetup = Invoke-WebRequest "http://127.0.0.1:17499/api/setup/begin" `
+              -Method Post -ContentType "application/json" `
+              -Body '{"license_accepted":true,"username":"alice","password":"fixture-pw-1","csr_profile":"bogus"}' `
+              -SkipHttpErrorCheck -UseBasicParsing
+            if ($csrBadSetup.StatusCode -ne 400 -or $csrBadSetup.Content -notmatch "csr_profile must be one of") {
+              throw "bogus csr setup should 400 with the Linux error: $($csrBadSetup.Content)"
+            }
+            $csrDupInstall = Invoke-WebRequest "http://127.0.0.1:17499/api/vm/install" `
+              -Method Post -ContentType "application/json" `
+              -Body '{"os":"tahoe","vm_name":"importedvm","license_accepted":true,"csr_profile":"oclp","boot_args":"-v","boot_args_confirmed":true}' `
+              -SkipHttpErrorCheck -UseBasicParsing
+            if ($csrDupInstall.StatusCode -ne 400 -or $csrDupInstall.Content -match "not ported" -or $csrDupInstall.Content -notmatch "already exists") {
+              throw "csr install should reach existing-VM check: $($csrDupInstall.Content)"
+            }
+            $csrBadInstall = Invoke-WebRequest "http://127.0.0.1:17499/api/vm/install" `
+              -Method Post -ContentType "application/json" `
+              -Body '{"os":"tahoe","vm_name":"csrinstallvm","license_accepted":true,"csr_profile":"bogus"}' `
+              -SkipHttpErrorCheck -UseBasicParsing
+            # Linux order: the install check (name/space) runs before
+            # csr parsing, so a low-space runner answers that first;
+            # either way it is a 400 validation error, not a refusal.
+            if ($csrBadInstall.StatusCode -ne 400 -or $csrBadInstall.Content -match "not ported" -or
+                ($csrBadInstall.Content -notmatch "csr_profile must be one of" -and
+                 $csrBadInstall.Content -notmatch "free")) {
+              throw "bogus csr install should 400 with a validation error: $($csrBadInstall.Content)"
+            }
             $progress = Invoke-RestMethod "http://127.0.0.1:17499/api/setup/progress"
             if ($null -eq $progress) { throw "setup progress missing" }
             Write-Host "fresh-install parity OK"
@@ -873,6 +914,31 @@ jobs:
               throw "interrupted import not restored as failed: $($progress | ConvertTo-Json -Compress)"
             }
             Write-Host "import job persistence across daemon restarts OK"
+            # csr during import (queue item 25), apply stage: a
+            # non-default csr import is accepted and runs; the fake
+            # VM's opencore.qcow2 has no real ESP, so applying fails
+            # inside the job with the Linux failure text instead of
+            # the import reporting ready with csr unapplied.
+            $csrImport = Invoke-RestMethod "http://127.0.0.1:17499/api/setup/import" `
+              -Method Post -ContentType "application/json" `
+              -Body (@{ source_kind = "vm"; source_vm_name = "alpha"; path = $srcRoot;
+                        vm_name = "csrvm"; cpus = 4; memory_mib = 8192;
+                        display_mode = "window"; agent_iso = $false;
+                        csr_profile = "oclp"; csr_temporary = $true } | ConvertTo-Json)
+            if (-not $csrImport.ok -or $csrImport.mode -ne "import") {
+              throw "csr import not accepted: $($csrImport | ConvertTo-Json -Compress)"
+            }
+            $progress = $null
+            for ($i = 0; $i -lt 60; $i++) {
+              $progress = Invoke-RestMethod "http://127.0.0.1:17499/api/setup/progress"
+              if ($progress.state -eq "ready" -or $progress.state -eq "failed") { break }
+              Start-Sleep -Seconds 1
+            }
+            if ($progress.mode -ne "import" -or $progress.state -ne "failed" -or
+                $progress.error -notmatch "Could not apply the selected OpenCore csr options:") {
+              throw "csr import should fail at csr apply: $($progress | ConvertTo-Json -Compress)"
+            }
+            Write-Host "csr during import apply-stage OK"
           } finally {
             if (-not $daemon.HasExited) { Stop-Process -Id $daemon.Id -Force -ErrorAction SilentlyContinue }
             Remove-Item Env:WSM_ROOT, Env:WSM_MANAGER_PORT -ErrorAction SilentlyContinue

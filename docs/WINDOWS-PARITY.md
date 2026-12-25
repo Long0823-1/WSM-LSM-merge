@@ -210,8 +210,9 @@ Linux packaging scripts only.
    (`mode:"import"`): VM-folder copy via `vm_import_copy`, disk-image
    copy-convert via `disk_import` + `reims-ctl create`, agent ISO via
    `agent-iso.ps1`, imported VM selected for next start. Limits:
-   non-default csr/boot-args refused explicitly until item 9; real
-   imported VM boot 🔬. CI imports a fake VM end to end. (Import job
+   csr/boot-args chosen for the import are applied to the imported
+   VM's OpenCore (item 25); real imported VM boot 🔬. CI imports a
+   fake VM end to end. (Import job
    persistence across daemon restarts landed as item 17.)
 5. ✅ `/api/smbios/*` endpoints (models/generate/show/apply/esp-show/
    esp-apply) over the ported `smbios.cpp`, same shapes and
@@ -249,8 +250,8 @@ Linux packaging scripts only.
    `/api/vm/sip` GET/POST + `/api/vm/sip/restore` +
    `/api/setup/csr/restore`; VM settings `sip` object is the real
    Linux-shaped status. Queue-while-running and restore-from-backup
-   mirror Linux. Limits: csr during import/install still refused
-   (adjust after via VM Settings); real OpenCore apply 🔬.
+   mirror Linux. csr during setup/install/import landed as item
+   25; real OpenCore apply 🔬.
 10. ✅ Shared-folder daemon serving + guest mount sync;
     `/api/vm/shared-folders*` (served VM mounts, other VM config
     saved-only since item 22; real-hardware 🔬).
@@ -279,8 +280,8 @@ Linux packaging scripts only.
     change. The password is held in memory only until the payload is
     written, then wiped with the payload; a resume re-enters the
     settings. No account fields keeps the historical fixed `lsm`
-    account install. csr-during-setup is still refused explicitly
-    (adjust after install, item 9). Real fresh install 🔬.
+    account install. csr/boot-args chosen for setup/install are
+    applied by the provisioner (item 25). Real fresh install 🔬.
     G83 fresh-install fixes (2026-12-25): the boot-recovery wait
     now wakes a slept Recovery display (pointer move + Shift
     every 30 s while dark, shared `lsm/recovery_screen_wake.hpp`;
@@ -468,6 +469,34 @@ Linux packaging scripts only.
     all refused; size/digest extraction). The Linux updater still
     reads its own repo, unchanged. Real update install 🔬 (needs
     the first published release; none published by this item).
+
+25. ✅ csr-active-config/boot-args during setup, additional-VM
+    install and import (the remaining limit of items 4/9/13). The
+    three Windows paths parse/validate with the shared
+    `parse_csr_options_json` and answer the Linux validation strings
+    with HTTP 400: `/api/setup/begin` (account and fixed-account
+    paths) and `/api/vm/install` hand the options to the Windows
+    provisioner, which applies them to the new VM's OpenCore after
+    runtime creation and before the installer boots, restores
+    temporary values after setup (shutdown, restore, restart,
+    desktop re-verified) or on setup failure, and keeps permanent
+    values by explicit choice — the Linux provisioner's stages and
+    failure strings. `/api/setup/import` (VM-folder and disk-image)
+    applies them inside the import job after the copy/conversion
+    and VM creation, failing the job with the Linux
+    "Could not apply the selected OpenCore csr options: …" text
+    when the ESP cannot be edited. A daemon tick mirroring Linux's
+    `csr_restore_tick` restores temporary values after the first
+    boot ends (queued changes apply once stopped). A default "sip"
+    choice or no csr fields does not touch the ESP, preserving the
+    historical Windows behaviour for existing VMs/installs (same end
+    state as Linux's temporary default + restore). Both-OS
+    `lsm_csr_setup_tests` pin the parsing, the default/non-default
+    decision, the error strings and apply-failure on a fake
+    OpenCore; Windows CI probes bogus-profile 400s on all three
+    endpoints, non-default csr reaching license/existing-VM
+    validation, and a fake-VM oclp import failing at the csr-apply
+    stage. Real ESP apply + first-boot restore on hardware 🔬.
 
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not

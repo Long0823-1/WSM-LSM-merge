@@ -43,6 +43,24 @@ struct CsrOptions {
 bool parse_csr_options_json(const std::string& body, CsrOptions& out,
                             std::string& error);
 
+// True when the chosen options would change OpenCore away from the
+// SIP-enabled default (a relaxed csr value, or boot-args being set).
+// The Windows daemon/provisioner apply csr options during setup,
+// additional-VM install and import only in this case, so a default
+// "sip" choice (or no csr fields at all) keeps the historical Windows
+// behaviour of not touching the ESP; the end state matches Linux,
+// whose temporary default application restores the original values.
+inline bool csr_options_non_default(const CsrOptions& options) {
+  return options.value != 0 || options.boot_args_set ||
+         !options.boot_args.empty();
+}
+
+// Failure text for applying csr options during setup/install/import;
+// byte-identical to the Linux daemon/provisioner wording.
+inline std::string csr_apply_error(const std::string& error) {
+  return "Could not apply the selected OpenCore csr options: " + error;
+}
+
 // JSON describing the chosen profile plus every profile's value (decimal
 // and hex), description and danger level, for the setup UI.
 std::string csr_options_json(const CsrOptions& options);
