@@ -19,7 +19,11 @@ bool create_app_start_menu_shortcut(const std::string& app_name,
                                     const std::string& vm_name = "");
 
 // Registers HKCU\Software\Classes file associations for .dmg, .pkg, and .app
-// so double-clicking them in Windows Explorer invokes `lsm.exe open "%1"` (no admin required).
+// so double-clicking them in Windows Explorer invokes
+// `lsmlaunch.exe --install "%1"` (no admin required). The argument
+// is that launcher's path (shell_association_target.hpp, parity
+// item 57); on Linux the same entry point writes the XDG handler
+// running `lsm open` and the argument is the lsm executable.
 // Explicit per-app desktop shortcut (Manager context menu / CLI).
 // Apps-sync and app launch never create shortcuts; this is only
 // called on the user's individual request for one app.

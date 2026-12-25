@@ -977,3 +977,31 @@ class WindowsNativeParityContract(unittest.TestCase):
             "56. ✅ Windows runtime-password SSH targets the "
             "served VM", self.parity)
         self.assertIn("parity item 56", self.docs)
+
+    def test_register_shell_targets_installed_launcher(self):
+        # Parity item 57: the CLI register-shell registered
+        # <data root>\\build\\native\\bin\\lsm.exe --install,
+        # which an installed PC does not have and which does not
+        # handle --install, overwriting the daemon's working
+        # lsmlaunch.exe associations. All Windows callers derive
+        # the lsmlaunch.exe sibling via the shared header now.
+        cli = read("src/lsm-runtime/src/lsm_cli.cpp")
+        self.assertNotIn("build\\\\native\\\\bin\\\\lsm.exe", cli)
+        self.assertIn("lsm/shell_association_target.hpp", cli)
+        self.assertIn("shell_association_launcher_path(self)", cli)
+        self.assertIn("lsmlaunch.exe ", cli)
+        for rel in ("src/lsm-runtime/src/lsmd.cpp",
+                    "src/lsm-runtime/src/shell_integration.cpp"):
+            src = read(rel)
+            self.assertIn("lsm/shell_association_target.hpp", src, rel)
+            self.assertIn("shell_association_launcher_path(", src, rel)
+        header = read(
+            "src/lsm-runtime/include/lsm/shell_association_target.hpp")
+        self.assertIn("shell_association_launcher_path", header)
+        self.assertIn("lsmlaunch.exe", header)
+        launcher = read("src/lsm-runtime/src/lsm_app_launcher.cpp")
+        self.assertIn('"--install"', launcher)
+        self.assertIn(
+            "57. \u2705 Windows `register-shell` targets the installed "
+            "launcher", self.parity)
+        self.assertIn("parity item 57", self.docs)

@@ -13,6 +13,7 @@
 #include "lsm/guest_session_policy.hpp"
 #include "lsm/guest_app_sync.hpp"
 #include "lsm/shell_integration.hpp"
+#include "lsm/shell_association_target.hpp"
 #include "lsm/protocol.hpp"
 #include "lsm/provisioner.hpp"
 #include "lsm/webdav_server.hpp"
@@ -2996,7 +2997,8 @@ int main() {
     const std::string auto_start_file = lsm_root + "\\runtime\\config\\auto-start";
     const auto configure_startup = [&](bool enabled) {
         wchar_t me[MAX_PATH]{}; GetModuleFileNameW(nullptr, me, MAX_PATH);
-        const std::string launcher = std::filesystem::path(me).parent_path().string() + "\\lsmlaunch.exe";
+        const std::string launcher = lsm::runtime::shell_association_launcher_path(
+            std::filesystem::path(me).string());
         const std::string expected = "\"" + launcher + "\" --background";
         HKEY run{};
         if (RegCreateKeyExA(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0, nullptr, 0,
@@ -3018,8 +3020,8 @@ int main() {
     {
         wchar_t me[MAX_PATH]{};
         GetModuleFileNameW(nullptr, me, MAX_PATH);
-        std::string bin = std::filesystem::path(me).parent_path().string();
-        std::string launcher = bin + "\\lsmlaunch.exe";
+        std::string launcher = lsm::runtime::shell_association_launcher_path(
+            std::filesystem::path(me).string());
         std::string assoc_err;
         lsm::runtime::register_windows_shell_associations(launcher, assoc_err);
         configure_startup(std::filesystem::exists(auto_start_file));

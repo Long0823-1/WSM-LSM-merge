@@ -1,5 +1,6 @@
 #include "lsm/shell_integration.hpp"
 #include "lsm/shortcut_naming.hpp"
+#include "lsm/shell_association_target.hpp"
 
 #include <windows.h>
 #include <shlobj.h>
@@ -126,7 +127,10 @@ namespace {
 std::wstring launcher_exe_path() {
     wchar_t buf[MAX_PATH]{};
     GetModuleFileNameW(nullptr, buf, MAX_PATH);
-    return (std::filesystem::path(buf).parent_path() / L"lsmlaunch.exe").wstring();
+    // Same sibling derivation as the shell associations and the
+    // CLI register-shell (parity item 57).
+    return utf8_to_wide(shell_association_launcher_path(
+        wide_to_utf8(std::wstring(buf))));
 }
 
 std::filesystem::path known_folder(REFKNOWNFOLDERID id) {
