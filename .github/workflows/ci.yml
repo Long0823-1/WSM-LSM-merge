@@ -1353,6 +1353,164 @@ jobs:
           $machinePath = [Environment]::GetEnvironmentVariable("Path", "Machine")
           if ($machinePath -like "*$app\bin*") { throw "uninstall left the system PATH entry" }
           Write-Host "silent uninstall OK"
+      # PFX code-signing route (parity item 38): the thumbprint route
+      # above never exercises -SignPfxPath / WSM_SIGN_PFX_PATH. This
+      # step exports a second self-signed certificate to a PFX with a
+      # CI-generated throwaway password, deletes the certificate from
+      # the store so the PFX is the only copy, builds the installer
+      # through the PFX route (password only in the step process
+      # environment, never printed or persisted), and asserts the
+      # same signer on installer + staged/installed payload +
+      # uninstaller, that the temporarily imported certificate is
+      # gone from CurrentUser\My afterwards, and that a wrong or
+      # missing password fails loudly leaving nothing behind.
+      - name: PFX signing route (import, sign, remove, wrong password fails)
+        shell: pwsh
+        run: |
+          $pfxPath = Join-Path $env:RUNNER_TEMP "wsm-ci-signing.pfx"
+          $pfxApp = Join-Path $env:RUNNER_TEMP "WSM-install-test-pfx"
+          $thumbprint = $null
+          $bytes = New-Object byte[] 32
+          $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+          $rng.GetBytes($bytes)
+          $pfxPassword = [Convert]::ToBase64String($bytes)
+          $secure = ConvertTo-SecureString $pfxPassword -AsPlainText -Force
+          try {
+            $cert = New-SelfSignedCertificate -Type CodeSigningCert `
+              -Subject "CN=WSM CI PFX code signing (not a release certificate)" `
+              -CertStoreLocation Cert:\CurrentUser\My `
+              -KeyExportPolicy Exportable -HashAlgorithm SHA256 `
+              -NotAfter (Get-Date).AddDays(2)
+            $thumbprint = $cert.Thumbprint
+            Export-PfxCertificate -Cert $cert -FilePath $pfxPath `
+              -Password $secure | Out-Null
+            Remove-Item "Cert:\CurrentUser\My\$thumbprint" -Force
+            if (Test-Path "Cert:\CurrentUser\My\$thumbprint") {
+              throw "PFX CI certificate still in store before the build"
+            }
+            Write-Host "PFX CI certificate thumbprint: $thumbprint"
+            $env:WSM_SIGN_PFX_PATH = $pfxPath
+            $env:WSM_SIGN_PFX_PASSWORD = $pfxPassword
+            $build = & powershell.exe -ExecutionPolicy Bypass `
+              -File scripts\build-wsm-installer.ps1 `
+              -BuildDir build/ci-windows/bin/Release `
+              -StageDir build/windows-installer/stage-pfx `
+              -OutputDir build/windows-installer/out-pfx 2>&1 | Out-String
+            Write-Host $build
+            if ($LASTEXITCODE -ne 0) {
+              throw "PFX-signed installer build failed ($LASTEXITCODE)"
+            }
+            if ($build -notmatch "imported signing certificate from PFX") {
+              throw "PFX build did not report the temporary certificate import"
+            }
+            if ($build.Contains($pfxPassword)) {
+              throw "PFX password leaked into the build output"
+            }
+            if (Test-Path "Cert:\CurrentUser\My\$thumbprint") {
+              throw "imported PFX certificate was not removed from the store after the build"
+            }
+            Write-Host "imported PFX certificate removed from store after build"
+            $installer = Get-ChildItem build/windows-installer/out-pfx/WSM-Setup-*-x64.exe
+            if (@($installer).Count -ne 1) {
+              throw "expected one PFX installer, got $($installer.Count)"
+            }
+            $sig = Get-AuthenticodeSignature $installer.FullName
+            if (-not $sig.SignerCertificate -or
+                $sig.SignerCertificate.Thumbprint -ne $thumbprint -or
+                [string]$sig.Status -eq "NotSigned") {
+              throw "PFX installer Authenticode signature wrong: status=$($sig.Status) signer=$($sig.SignerCertificate.Thumbprint)"
+            }
+            Write-Host "PFX installer signed by PFX certificate (status $($sig.Status))"
+            foreach ($exe in "lsm.exe", "lsmd.exe", "LsmManager.exe", "lsmlaunch.exe") {
+              $staged = Join-Path "build/windows-installer/stage-pfx/bin" $exe
+              $exeSig = Get-AuthenticodeSignature $staged
+              if (-not $exeSig.SignerCertificate -or
+                  $exeSig.SignerCertificate.Thumbprint -ne $thumbprint) {
+                throw "PFX staged $exe not signed by the PFX certificate"
+              }
+              Write-Host "PFX staged $exe signed (status $($exeSig.Status))"
+            }
+            $log = Join-Path $env:RUNNER_TEMP "wsm-install-pfx.log"
+            $proc = Start-Process $installer.FullName -Wait -PassThru -ArgumentList @(
+              "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART",
+              "/DIR=$pfxApp", "/TASKS=desktopicon,addtopath", "/LOG=$log")
+            if ($proc.ExitCode -ne 0) {
+              Get-Content $log -Tail 50 -ErrorAction SilentlyContinue
+              throw "PFX silent install failed (exit $($proc.ExitCode))"
+            }
+            foreach ($rel in "bin\lsm.exe", "bin\lsmd.exe",
+                             "bin\LsmManager.exe", "bin\lsmlaunch.exe",
+                             "unins000.exe") {
+              $installedSig = Get-AuthenticodeSignature (Join-Path $pfxApp $rel)
+              if (-not $installedSig.SignerCertificate -or
+                  $installedSig.SignerCertificate.Thumbprint -ne $thumbprint) {
+                throw "PFX installed $rel not signed by the PFX certificate (status $($installedSig.Status))"
+              }
+              Write-Host "OK PFX signed $rel (status $($installedSig.Status))"
+            }
+            $unins = Join-Path $pfxApp "unins000.exe"
+            Start-Process $unins -ArgumentList @(
+              "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART") | Out-Null
+            $deadline = (Get-Date).AddSeconds(120)
+            while ((Test-Path (Join-Path $pfxApp "bin\lsm.exe")) -and
+                   (Get-Date) -lt $deadline) {
+              Start-Sleep -Seconds 2
+            }
+            if (Test-Path (Join-Path $pfxApp "bin\lsm.exe")) {
+              throw "PFX silent uninstall left bin\lsm.exe behind"
+            }
+            Write-Host "PFX installer silent install/uninstall OK"
+            $rng.GetBytes($bytes)
+            $wrongPassword = [Convert]::ToBase64String($bytes)
+            $env:WSM_SIGN_PFX_PASSWORD = $wrongPassword
+            Remove-Item Env:WSM_SIGN_PFX_PATH -ErrorAction SilentlyContinue
+            $wrong = & powershell.exe -ExecutionPolicy Bypass `
+              -File scripts\build-wsm-installer.ps1 `
+              -BuildDir build/ci-windows/bin/Release `
+              -StageDir build/windows-installer/stage-pfx-wrong `
+              -SignPfxPath $pfxPath -StageOnly 2>&1 | Out-String
+            Write-Host $wrong
+            if ($LASTEXITCODE -eq 0) {
+              throw "wrong PFX password silently succeeded"
+            }
+            if ($wrong -notmatch "failed to import signing PFX") {
+              throw "wrong PFX password failed for the wrong reason"
+            }
+            if ($wrong.Contains($wrongPassword) -or
+                $wrong.Contains($pfxPassword)) {
+              throw "PFX password leaked into the failure output"
+            }
+            if (Test-Path "Cert:\CurrentUser\My\$thumbprint") {
+              throw "wrong-password attempt left the certificate in the store"
+            }
+            Write-Host "wrong PFX password failure OK"
+            Remove-Item Env:WSM_SIGN_PFX_PASSWORD -ErrorAction SilentlyContinue
+            $missing = & powershell.exe -ExecutionPolicy Bypass `
+              -File scripts\build-wsm-installer.ps1 `
+              -BuildDir build/ci-windows/bin/Release `
+              -StageDir build/windows-installer/stage-pfx-missing `
+              -SignPfxPath $pfxPath -StageOnly 2>&1 | Out-String
+            Write-Host $missing
+            if ($LASTEXITCODE -eq 0) {
+              throw "missing WSM_SIGN_PFX_PASSWORD silently succeeded"
+            }
+            if ($missing -notmatch "WSM_SIGN_PFX_PASSWORD is not set") {
+              throw "missing PFX password failed for the wrong reason"
+            }
+            Write-Host "missing PFX password failure OK"
+          } finally {
+            Remove-Item Env:WSM_SIGN_PFX_PATH, Env:WSM_SIGN_PFX_PASSWORD `
+              -ErrorAction SilentlyContinue
+            Remove-Item $pfxPath -Force -ErrorAction SilentlyContinue
+            if ($thumbprint -and
+                (Test-Path "Cert:\CurrentUser\My\$thumbprint")) {
+              Remove-Item "Cert:\CurrentUser\My\$thumbprint" -Force `
+                -ErrorAction SilentlyContinue
+            }
+          }
+          # The expected-failure subprocess exit codes above must not
+          # become this step's exit code.
+          $global:LASTEXITCODE = 0
       - name: Upload WSM installer
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
