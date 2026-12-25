@@ -5,6 +5,8 @@
 #include <windows.h>
 #include <vector>
 #else
+#include <sys/types.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #endif
 
@@ -195,6 +197,167 @@ std::vector<std::string> guest_session_scp_argv(const GuestSessionHostStatus& s)
     a.push_back(s.script_path);
     a.push_back(s.ssh_target + ":.local/share/lsm/lsm-session-policy.sh");
     return a;
+}
+
+int guest_session_run_capture(const std::vector<std::string>& argv,
+                              std::string& out) {
+    out.clear();
+    if (argv.empty()) return 127;
+#ifdef _WIN32
+    // CreateProcess with stdout+stderr merged into one pipe, mirroring
+    // the POSIX capture below (same pattern as guest_app_sync). A spawn
+    // failure names the program instead of failing silently: ssh.exe is
+    // the Windows OpenSSH client optional feature.
+    auto quote = [](const std::string& a) {
+        if (!a.empty() && a.find_first_of(" \t\"") == std::string::npos)
+            return a;
+        std::string q = "\"";
+        size_t backslashes = 0;
+        for (char c : a) {
+            if (c == '\\') { ++backslashes; continue; }
+            if (c == '"') q.append(backslashes * 2 + 1, '\\');
+            else q.append(backslashes, '\\');
+            backslashes = 0;
+            q += c;
+        }
+        q.append(backslashes * 2, '\\');
+        return q + "\"";
+    };
+    std::string cmdline;
+    for (size_t i = 0; i < argv.size(); ++i) {
+        if (i) cmdline += ' ';
+        cmdline += quote(argv[i]);
+    }
+    SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+    HANDLE read_pipe = nullptr, write_pipe = nullptr;
+    if (!CreatePipe(&read_pipe, &write_pipe, &sa, 0)) return 127;
+    SetHandleInformation(read_pipe, HANDLE_FLAG_INHERIT, 0);
+    HANDLE nul = CreateFileA("NUL", GENERIC_READ,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
+                             OPEN_EXISTING, 0, nullptr);
+    STARTUPINFOA si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = nul;
+    si.hStdOutput = write_pipe;
+    si.hStdError = write_pipe;
+    PROCESS_INFORMATION pi{};
+    std::vector<char> mutable_cmd(cmdline.begin(), cmdline.end());
+    mutable_cmd.push_back('\0');
+    BOOL ok = CreateProcessA(nullptr, mutable_cmd.data(), nullptr, nullptr,
+                             TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si,
+                             &pi);
+    CloseHandle(write_pipe);
+    if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
+    if (!ok) {
+        CloseHandle(read_pipe);
+        out = "could not run '" + argv[0] +
+              "' (on Windows, ssh needs the OpenSSH client optional "
+              "feature)";
+        return 127;
+    }
+    char buf[8192];
+    DWORD n = 0;
+    while (ReadFile(read_pipe, buf, sizeof(buf), &n, nullptr) && n > 0)
+        out.append(buf, n);
+    CloseHandle(read_pipe);
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return static_cast<int>(code);
+#else
+    int pipefd[2];
+    if (::pipe(pipefd) != 0) return 127;
+    pid_t pid = ::fork();
+    if (pid < 0) return 127;
+    if (pid == 0) {
+        ::dup2(pipefd[1], STDOUT_FILENO);
+        ::dup2(pipefd[1], STDERR_FILENO);
+        ::close(pipefd[0]);
+        ::close(pipefd[1]);
+        std::vector<char*> a;
+        for (auto& v : argv) a.push_back(const_cast<char*>(v.c_str()));
+        a.push_back(nullptr);
+        ::execvp(a[0], a.data());
+        ::_exit(127);
+    }
+    ::close(pipefd[1]);
+    char buf[4096];
+    ssize_t n;
+    while ((n = ::read(pipefd[0], buf, sizeof(buf))) > 0)
+        out.append(buf, static_cast<size_t>(n));
+    ::close(pipefd[0]);
+    int st = 0;
+    ::waitpid(pid, &st, 0);
+    return WIFEXITED(st) ? WEXITSTATUS(st) : 1;
+#endif
+}
+
+std::string guest_session_user_from_env() {
+#ifdef _WIN32
+    // Windows naming: WSM_* first, LSM_* stays as the alias.
+    if (auto v = env_or_empty("WSM_GUEST_USER"); !v.empty()) return v;
+    return env_or_empty("LSM_GUEST_USER");
+#else
+    // Linux behaviour is unchanged, including an empty LSM_GUEST_USER
+    // shadowing WSM_GUEST_USER.
+    const char* u = std::getenv("LSM_GUEST_USER")
+                        ? std::getenv("LSM_GUEST_USER")
+                        : std::getenv("WSM_GUEST_USER");
+    return u ? u : "";
+#endif
+}
+
+bool guest_session_verify(
+    bool guest_bridge_connected, const GuestSessionHostStatus& status,
+    const std::string& user,
+    const std::function<int(const std::vector<std::string>&, std::string&)>&
+        run_capture,
+    std::string& err) {
+    // A connected guest agent runs inside the logged-in Aqua session.
+    if (guest_bridge_connected) return true;
+    if (!status.ssh_target_configured) {
+#ifdef _WIN32
+        err = "macOS guest agent is not connected and "
+              "WSM_GUEST_SSH_TARGET is not set; cannot verify a "
+              "logged-in session before launch.";
+#else
+        err = "macOS guest agent is not connected and "
+              "LSM_GUEST_SSH_TARGET is not set; cannot verify a "
+              "logged-in session before launch.";
+#endif
+        return false;
+    }
+    if (!user.empty() && !valid_guest_session_user(user)) {
+#ifdef _WIN32
+        err = "WSM_GUEST_USER is not a valid macOS user name.";
+#else
+        err = "LSM_GUEST_USER is not a valid macOS user name.";
+#endif
+        return false;
+    }
+    std::string out;
+    int rc = run_capture(
+        guest_session_ssh_argv(status, "verify-session", user, false, false),
+        out);
+    if (rc == 0) return true;
+#ifdef _WIN32
+    // Fresh-install automation is not ported to Windows yet, so do not
+    // claim it configures auto-login there.
+    err = "macOS is not in a logged-in Finder session, so the app was "
+          "not launched. For an imported disk, finish login and run "
+          "'lsm guest-session enable' once. Guest check: " +
+          out;
+#else
+    err = "macOS is not in a logged-in Finder session, so the app was "
+          "not launched. Fresh installs configure this automatically; "
+          "for an imported disk, finish login and run 'lsm "
+          "guest-session enable' once. Guest check: " +
+          out;
+#endif
+    return false;
 }
 
 } // namespace lsm::runtime

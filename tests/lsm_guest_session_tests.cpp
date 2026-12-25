@@ -154,6 +154,107 @@ int main() {
     CHECK(scp.back() ==
           "alice@127.0.0.1:.local/share/lsm/lsm-session-policy.sh");
 
+    // Daemon verify (POST /api/guest-session/verify), shared by both
+    // daemons with an injected runner: exact error text per platform
+    // (the Linux strings are byte-identical to what lsmd_linux
+    // returned before the helper was shared).
+    {
+        std::string err;
+        int calls = 0;
+        std::vector<std::string> seen_argv;
+        auto runner_ok = [&](const std::vector<std::string>& argv,
+                             std::string& out) {
+            ++calls;
+            seen_argv = argv;
+            out = "session ready\n";
+            return 0;
+        };
+        auto runner_fail = [&](const std::vector<std::string>&,
+                               std::string& out) {
+            ++calls;
+            out = "no Finder session\n";
+            return 1;
+        };
+
+        // A connected guest agent verifies by itself; SSH is not run,
+        // even without a configured target.
+        GuestSessionHostStatus no_target;
+        CHECK(guest_session_verify(true, no_target, "", runner_ok, err));
+        CHECK(calls == 0);
+
+        // No bridge and no SSH target: explicit error, SSH not run.
+        CHECK(!guest_session_verify(false, no_target, "", runner_ok, err));
+        CHECK(calls == 0);
+#ifdef _WIN32
+        CHECK(err == "macOS guest agent is not connected and "
+                     "WSM_GUEST_SSH_TARGET is not set; cannot verify a "
+                     "logged-in session before launch.");
+#else
+        CHECK(err == "macOS guest agent is not connected and "
+                     "LSM_GUEST_SSH_TARGET is not set; cannot verify a "
+                     "logged-in session before launch.");
+#endif
+
+        // Invalid account name is refused before SSH runs.
+        CHECK(!guest_session_verify(false, hs, "alice;rm", runner_ok, err));
+        CHECK(calls == 0);
+#ifdef _WIN32
+        CHECK(err == "WSM_GUEST_USER is not a valid macOS user name.");
+#else
+        CHECK(err == "LSM_GUEST_USER is not a valid macOS user name.");
+#endif
+
+        // SSH verify-session success, with the user passed through and
+        // no password/terminal options in the argv.
+        CHECK(guest_session_verify(false, hs, "alice", runner_ok, err));
+        CHECK(calls == 1);
+        std::string seen = joined(seen_argv);
+        CHECK(seen.find("ssh -o BatchMode=yes ") == 0);
+        CHECK(seen.find("lsm-session-policy.sh verify-session "
+                        "--user alice") != std::string::npos);
+        CHECK(seen.find("password") == std::string::npos);
+        CHECK(seen.find("-tt") == std::string::npos);
+
+        // Guest check failure carries the guest output verbatim.
+        CHECK(!guest_session_verify(false, hs, "", runner_fail, err));
+#ifdef _WIN32
+        CHECK(err == "macOS is not in a logged-in Finder session, so "
+                     "the app was not launched. For an imported disk, "
+                     "finish login and run 'lsm guest-session enable' "
+                     "once. Guest check: no Finder session\n");
+#else
+        CHECK(err == "macOS is not in a logged-in Finder session, so "
+                     "the app was not launched. Fresh installs "
+                     "configure this automatically; for an imported "
+                     "disk, finish login and run 'lsm guest-session "
+                     "enable' once. Guest check: no Finder session\n");
+#endif
+
+        // The real capture helper refuses an empty argv on both OSes.
+        std::string captured = "stale";
+        CHECK(guest_session_run_capture({}, captured) == 127);
+        CHECK(captured.empty());
+
+        // Verify user from the environment: platform naming order.
+        set_env("LSM_GUEST_USER", "lsmuser");
+        set_env("WSM_GUEST_USER", "wsmuser");
+#ifdef _WIN32
+        CHECK(guest_session_user_from_env() == "wsmuser");
+        set_env("WSM_GUEST_USER", "");
+        CHECK(guest_session_user_from_env() == "lsmuser");
+#else
+        CHECK(guest_session_user_from_env() == "lsmuser");
+        // Linux quirk preserved: an empty (but set) LSM_GUEST_USER
+        // shadows WSM_GUEST_USER; unset falls through to it.
+        setenv("LSM_GUEST_USER", "", 1);
+        CHECK(guest_session_user_from_env().empty());
+        unsetenv("LSM_GUEST_USER");
+        CHECK(guest_session_user_from_env() == "wsmuser");
+#endif
+        set_env("LSM_GUEST_USER", "");
+        set_env("WSM_GUEST_USER", "");
+    }
+
 #ifdef _WIN32
     // Windows naming: WSM_* wins over the LSM_* compatibility alias.
     set_env("WSM_GUEST_SSH_TARGET", "bob@127.0.0.1");

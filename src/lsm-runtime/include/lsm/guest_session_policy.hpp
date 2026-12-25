@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -42,5 +43,31 @@ std::vector<std::string> guest_session_ssh_argv(const GuestSessionHostStatus& st
                                                 bool interactive);
 std::vector<std::string> guest_session_mkdir_argv(const GuestSessionHostStatus& status);
 std::vector<std::string> guest_session_scp_argv(const GuestSessionHostStatus& status);
+
+// Run argv capturing merged stdout+stderr (POSIX fork/exec on Linux,
+// CreateProcess with a pipe on Windows, where ssh.exe/scp.exe are the
+// Windows OpenSSH client). Returns the exit code, or 127 when the
+// program could not be started.
+int guest_session_run_capture(const std::vector<std::string>& argv,
+                              std::string& out);
+
+// Optional macOS account name for verify, from the environment:
+// LSM_GUEST_USER (WSM_GUEST_USER also honoured on Linux, as before;
+// on Windows WSM_GUEST_USER wins and LSM_GUEST_USER is the alias).
+std::string guest_session_user_from_env();
+
+// POST /api/guest-session/verify logic shared by both daemons: a
+// connected guest agent runs inside the logged-in Aqua session, so it
+// verifies by itself; otherwise the guest is asked over non-interactive
+// SSH (BatchMode, no password path). run_capture is injectable for
+// tests. On failure err carries the exact daemon error text (only the
+// environment-variable names and the fresh-install claim differ per
+// platform).
+bool guest_session_verify(
+    bool guest_bridge_connected, const GuestSessionHostStatus& status,
+    const std::string& user,
+    const std::function<int(const std::vector<std::string>&, std::string&)>&
+        run_capture,
+    std::string& err);
 
 } // namespace lsm::runtime

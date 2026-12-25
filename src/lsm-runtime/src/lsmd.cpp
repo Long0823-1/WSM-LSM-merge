@@ -1289,6 +1289,26 @@ int main() {
                 json_escape_str(lsm::runtime::guest_session_api_refusal(
                     path.find("enable") != std::string::npos)) +
                 "\"}");
+        } else if (method == "POST" && path == "/api/guest-session/verify") {
+            // Same check as the Linux daemon: a connected guest agent
+            // verifies by itself, otherwise the guest is asked over
+            // non-interactive SSH (Windows OpenSSH client, BatchMode).
+            // No body/password handling: nothing is read from the
+            // request beyond the path.
+            auto hs = lsm::runtime::guest_session_host_status(
+                lsm_root, lsm::core::resolve_ssh_port());
+            std::string err;
+            if (lsm::runtime::guest_session_verify(
+                    guest_bridge.is_connected(), hs,
+                    lsm::runtime::guest_session_user_from_env(),
+                    lsm::runtime::guest_session_run_capture, err)) {
+                resp = http_response(200, "OK",
+                                     "{\"ok\":true,\"session_ready\":true}");
+            } else {
+                resp = http_response(409, "Conflict",
+                    "{\"ok\":false,\"error\":\"" + json_escape_str(err) +
+                    "\"}");
+            }
         } else if (method == "GET" && path == "/api/share") {
             resp = http_response(200, "OK", std::string("{\"enabled\":") + (share.enabled() ? "true" : "false") +
                                  ",\"mac_path\":\"~/Windows\"}");
