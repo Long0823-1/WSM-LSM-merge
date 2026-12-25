@@ -14,6 +14,7 @@
 #include "lsm/vm_health.hpp"
 #include "lsm/ssh_port.hpp"
 #include "lsm/drive_kind.hpp"
+#include "lsm/runtime_ready.hpp"
 
 #include <windows.h>
 
@@ -78,7 +79,7 @@ Provisioner::Provisioner(std::string root) : root_(std::move(root)) {
     reims_ctl_ = root_ + "\\cache\\cargo\\bin\\reims-ctl.exe";
     qemu_img_ = root_ + "\\runtime\\reims-ctl\\qemu\\current\\bin\\qemu-img.exe";
     share_dir_ = root_ + "\\fs";
-    if (fs::exists(root_ + "\\runtime\\config\\runtime-ready.json")) {
+    if (lsm::core::runtime_ready(root_)) {
         snap_.state = ProvState::Ready; snap_.percent = 100; snap_.title = "macOS is ready";
     }
 }
@@ -1366,7 +1367,7 @@ bool Provisioner::repair_first_boot(const std::string& vm, int ssh_port, std::st
         if (step_first_boot_setup()) {
             // The main runtime, not yet marked ready (a reset or a just-installed macOS): finish
             // exactly like setup does.
-            if (vm_ == "lsm-default" && !fs::exists(root_ + "\\runtime\\config\\runtime-ready.json")) step_finish();
+            if (!fs::exists(root_ + "\\runtime\\config\\runtime-ready.json")) step_finish();
             else set(ProvState::Ready, 100, "macOS is set up for LSM");
         }
         vm_ = "lsm-default";
@@ -1392,10 +1393,11 @@ bool Provisioner::step_finish() {
         if (host_mib >= 24 * 1024 && read_all(vm_dir_ + "\\vm.toml").find("memory_mib = 8192") != std::string::npos)
             reims("set " + vm_ + " --memory " + std::to_string(setup_memory_mib(host_mib)) + "M");
     }
-    if (vm_ == "lsm-default") {
-        fs::create_directories(root_ + "\\runtime\\config");
-        std::ofstream(root_ + "\\runtime\\config\\runtime-ready.json") << "{\"runtime\":\"full\",\"vm\":\"lsm-default\"}\n";
-    }
+    // Any VM name counts: recording readiness only for lsm-default
+    // left roots whose VM is named e.g. "Tahoe" stuck in the setup
+    // wizard. mark_runtime_ready also selects this VM when it is the
+    // only usable one and no valid selection exists.
+    lsm::core::mark_runtime_ready(root_, vm_);
     std::error_code ec;
     fs::remove(vm_dir_ + "\\lsm-installing", ec);
     set(ProvState::Ready, 100, "macOS is ready");

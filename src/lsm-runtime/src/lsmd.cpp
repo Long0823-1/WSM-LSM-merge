@@ -4,6 +4,7 @@
 #include "lsm/host_probe.hpp"
 #include "lsm/vm_manager.hpp"
 #include "lsm/paths.hpp"
+#include "lsm/runtime_ready.hpp"
 #include "lsm/qmp_unix.hpp"
 #include "lsm/compositor.hpp"
 #include "lsm/services.hpp"
@@ -696,6 +697,14 @@ int main() {
     // The UI may live in the install/source tree while lsm_root is a
     // user-chosen storage folder; resolve it independently so the
     // Manager is never served a 404 from a root that has no UI.
+    // A root holding a complete VM under a non-default name (imported
+    // or provisioned by an older build) has no runtime-ready marker;
+    // adopt it before resolving the current VM so the Manager opens
+    // its main UI and serves that VM instead of the setup wizard.
+    if (const std::string adopted = lsm::core::adopt_existing_runtime(lsm_root);
+        !adopted.empty())
+        std::cerr << "[lsmd] Adopted existing VM '" << adopted
+                  << "' as the ready runtime\n";
     const std::string ui_dir = lsm::core::resolve_manager_ui_dir(lsm_root);
     std::cerr << "[lsmd] WSM root: " << lsm_root << ", Manager UI: " << ui_dir << "\n";
 
@@ -2027,7 +2036,7 @@ int main() {
         std::string e;
         // Only a runtime that finished setup; a half-set-up one belongs to setup.
         if (std::filesystem::exists(auto_start_file) && runtime.status().state != lsm::runtime::RtState::NotInstalled &&
-            std::filesystem::exists(lsm_root + "\\runtime\\config\\runtime-ready.json"))
+            lsm::core::runtime_ready(lsm_root))
             runtime.ensure_running(e);
         int64_t idle_since = 0;
         int64_t idle_paused_at = 0;   // when the idle rule below paused the runtime
@@ -2069,7 +2078,7 @@ int main() {
                         streamer.desktop_ready(), streamer.window_count(),
                         installer.busy() || provisioner.busy() || app_scan_busy.load() || streamer.launching(),
                         now - streamer.last_activity_ms()) &&
-                        std::filesystem::exists(lsm_root + "\\runtime\\config\\runtime-ready.json") &&
+                        lsm::core::runtime_ready(lsm_root) &&
                         !std::filesystem::exists(lsm_root + "\\runtime\\config\\setup-running") &&
                         !std::filesystem::exists(lsm_root + "\\runtime\\config\\no-autopause") &&
                         ![&] { std::lock_guard<std::mutex> l(provision.mutex); return provision.running; }();
@@ -2124,7 +2133,7 @@ int main() {
         for (;;) {
             Sleep(20000);
             if (!streamer.watching() || streamer.setup_active() || installer.busy() ||
-                !std::filesystem::exists(lsm_root + "\\runtime\\config\\runtime-ready.json"))
+                !lsm::core::runtime_ready(lsm_root))
                 continue;
             struct ScanActivity {
                 std::atomic<bool>& busy;

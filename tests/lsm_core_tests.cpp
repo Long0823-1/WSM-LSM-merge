@@ -1,5 +1,6 @@
 #include "lsm/host_probe.hpp"
 #include "lsm/paths.hpp"
+#include "lsm/runtime_ready.hpp"
 #include "lsm/protocol.hpp"
 #include "lsm/compositor.hpp"
 #include "lsm/services.hpp"
@@ -259,6 +260,77 @@ int main() {
         SetEnvironmentVariableA("WSM_VM_NAME", nullptr);
     }
 
-    std::cout << "[test] ALL 10 CORE & INTEGRATION TESTS PASSED!\n";
+    std::cout << "[test] 11. Runtime readiness for non-default VMs...\n";
+    {
+        namespace fs = std::filesystem;
+        auto make_vm = [](const fs::path& root, const std::string& name,
+                          bool installing) {
+            const fs::path dir = root / "runtime" / "reims-ctl" / "vms" / name;
+            fs::create_directories(dir);
+            std::ofstream(dir / "vm.toml") << "name = \"" << name << "\"\n";
+            std::ofstream(dir / "disk.qcow2") << "qcow2";
+            if (installing) std::ofstream(dir / "lsm-installing") << "x\n";
+        };
+        auto read_file = [](const fs::path& path) {
+            std::ifstream f(path);
+            return std::string(std::istreambuf_iterator<char>(f),
+                               std::istreambuf_iterator<char>());
+        };
+        // Empty root: not ready, nothing to adopt.
+        const fs::path empty = tmp_dir / "ready-empty";
+        fs::remove_all(empty);
+        fs::create_directories(empty);
+        LSM_CHECK(!lsm::core::runtime_ready(empty.string()));
+        LSM_CHECK(lsm::core::adopt_existing_runtime(empty.string()).empty());
+        // A complete VM under a non-default name is ready even without
+        // the marker, and adopting it backfills marker + selected-vm
+        // without arming the post-setup cleanup.
+        const fs::path tahoe = tmp_dir / "ready-tahoe";
+        fs::remove_all(tahoe);
+        make_vm(tahoe, "Tahoe", false);
+        make_vm(tahoe, "Tahoe-arch-oc-backup", false);
+        fs::remove(tahoe / "runtime" / "reims-ctl" / "vms" /
+                   "Tahoe-arch-oc-backup" / "vm.toml");
+        LSM_CHECK(lsm::core::existing_runtime_vms(tahoe.string()) ==
+                  std::vector<std::string>{"Tahoe"});
+        LSM_CHECK(lsm::core::runtime_ready(tahoe.string()));
+        LSM_CHECK(lsm::core::adopt_existing_runtime(tahoe.string()) == "Tahoe");
+        LSM_CHECK(read_file(tahoe / "runtime" / "config" /
+                            "runtime-ready.json")
+                      .find("\"vm\":\"Tahoe\"") != std::string::npos);
+        LSM_CHECK(read_file(tahoe / "runtime" / "config" / "selected-vm") ==
+                  "Tahoe\n");
+        LSM_CHECK(fs::exists(tahoe / "runtime" / "config" / "setup-cleaned"));
+        // Adopting again is a no-op once the marker exists.
+        LSM_CHECK(lsm::core::adopt_existing_runtime(tahoe.string()).empty());
+        // A VM still installing does not count as ready.
+        const fs::path busy = tmp_dir / "ready-installing";
+        fs::remove_all(busy);
+        make_vm(busy, "Tahoe", true);
+        LSM_CHECK(!lsm::core::runtime_ready(busy.string()));
+        LSM_CHECK(lsm::core::adopt_existing_runtime(busy.string()).empty());
+        // Provisioning finish records readiness for any VM name and
+        // selects it when no default/selection exists.
+        const fs::path fresh = tmp_dir / "ready-fresh";
+        fs::remove_all(fresh);
+        make_vm(fresh, "Sequoia", false);
+        LSM_CHECK(lsm::core::mark_runtime_ready(fresh.string(), "Sequoia"));
+        LSM_CHECK(read_file(fresh / "runtime" / "config" /
+                            "runtime-ready.json")
+                      .find("\"vm\":\"Sequoia\"") != std::string::npos);
+        LSM_CHECK(read_file(fresh / "runtime" / "config" / "selected-vm") ==
+                  "Sequoia\n");
+        // An existing valid selection is never overridden, and with
+        // several non-default VMs adoption does not guess a selection.
+        const fs::path multi = tmp_dir / "ready-multi";
+        fs::remove_all(multi);
+        make_vm(multi, "Alpha", false);
+        make_vm(multi, "Beta", false);
+        LSM_CHECK(lsm::core::runtime_ready(multi.string()));
+        LSM_CHECK(!lsm::core::adopt_existing_runtime(multi.string()).empty());
+        LSM_CHECK(!fs::exists(multi / "runtime" / "config" / "selected-vm"));
+    }
+
+    std::cout << "[test] ALL 11 CORE & INTEGRATION TESTS PASSED!\n";
     return 0;
 }
