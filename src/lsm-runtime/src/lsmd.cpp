@@ -1097,8 +1097,10 @@ int main() {
         std::error_code ec;
         std::filesystem::create_directories(lsm_root + "\\runtime\\config", ec);
         if (ec) return false;
+        // Binary: keep the persisted bytes exactly "on\n"/"off\n"
+        // (text mode would write CRLF on Windows).
         std::ofstream out(lsm_root + "\\runtime\\config\\cpu-pinning",
-                          std::ios::trunc);
+                          std::ios::binary | std::ios::trunc);
         out << lsm::runtime::cpu_pinning_serialize(enabled);
         return static_cast<bool>(out);
     };
