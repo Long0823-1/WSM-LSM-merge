@@ -96,7 +96,6 @@ inline std::string resolve_lsm_root() {
     return "C:\\LSM";
 }
 
-<<<<<<< HEAD
 // Directory holding the WSM Manager web UI (index.html/setup.html).
 // The data root and the install/source tree are not always the same
 // folder: a user-chosen storage root (root.txt) contains runtime data
@@ -116,7 +115,8 @@ inline std::string resolve_manager_ui_dir(const std::string& root) {
         if (!install_root.empty()) return manager_ui_dir_under(install_root);
     }
     return (fs::path(root) / "ui").string();
-=======
+}
+
 // Windows counterparts of the Linux resolvers in the #else branch below:
 // same environment names and validation, so CLI/daemon code and the
 // WSL2 agent-iso invocation agree on VM name and Manager port.
@@ -147,7 +147,6 @@ inline uint16_t resolve_manager_port() {
 inline std::string resolve_vm_dir(const std::string& root) {
     return (std::filesystem::path(root) / "runtime" / "reims-ctl" / "vms" /
             resolve_vm_name()).string();
->>>>>>> origin/main
 }
 
 inline bool save_lsm_root(const std::string& new_root) {
