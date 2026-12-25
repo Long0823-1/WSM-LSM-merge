@@ -5,6 +5,7 @@
 #include "lsm/setup_options.hpp"
 #include "lsm/vm_import.hpp"
 
+#include <cctype>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
@@ -60,7 +61,24 @@ static std::string toml_path(const fs::path& p) {
 // Path strings differ in separator form between canon() results and
 // paths built with "/" components on Windows; compare generically.
 static bool same_path(const std::string& a, const std::string& b) {
-  return fs::path(a).generic_string() == fs::path(b).generic_string();
+  std::error_code ec;
+  if (fs::equivalent(a, b, ec)) return true;
+  // One side may not exist yet (export destination): canonicalise the
+  // parent (resolves 8.3 short names / case on Windows) and re-attach
+  // the final component.
+  auto norm = [](const std::string& s) {
+    std::error_code e2;
+    fs::path p(s);
+    fs::path parent = fs::canonical(p.parent_path(), e2);
+    fs::path joined = e2 ? fs::weakly_canonical(p, e2)
+                         : parent / p.filename();
+    std::string g = joined.generic_string();
+#ifdef _WIN32
+    for (auto& c : g) c = static_cast<char>(tolower((unsigned char)c));
+#endif
+    return g;
+  };
+  return norm(a) == norm(b);
 }
 
 static std::string read_text(const fs::path& p) {
