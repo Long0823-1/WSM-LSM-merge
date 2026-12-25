@@ -25,6 +25,7 @@
 #include "lsm/usb_selection.hpp"
 #include "lsm/shared_folders_linux.hpp"
 #include "lsm/guest_performance.hpp"
+#include "lsm/cpu_pinning.hpp"
 #include "lsm/import_job_state.hpp"
 #include "lsm/runtime_storage.hpp"
 #include "lsm/runtime_idle.hpp"
@@ -1074,6 +1075,193 @@ int main() {
         return (saved == "off" || saved == "balanced" || saved == "performance")
                    ? saved : std::string("balanced");
     };
+    // cpu_pinning (parity queue item 18): global setting, default
+    // on, exactly like Linux (Settings::cpu_pinning in
+    // linux-settings.txt; Windows keeps the value in
+    // runtime\\config\\cpu-pinning like display-mode). Each QEMU
+    // vCPU thread is pinned to its own host core and the
+    // emulator/reims/IO threads to the reserved tail cores
+    // (lsm/cpu_pinning.hpp mirrors the Linux arithmetic); off
+    // restores every thread to the process affinity mask. Applied
+    // on settings POST and re-applied from the 5 s tick because
+    // reims spawns new graphics threads while running, like the
+    // Linux idle loop. Threads are identified by the
+    // "CPU <n>/<accel>" names QEMU sets; if no vCPU thread can be
+    // identified nothing is pinned, so unnamed vCPUs are never
+    // confined to the tail cores by mistake.
+    auto cpu_pinning_setting = [&]() {
+        return lsm::runtime::cpu_pinning_parse(
+            read_file_text(lsm_root + "\\runtime\\config\\cpu-pinning"));
+    };
+    auto save_cpu_pinning = [&](bool enabled) {
+        std::error_code ec;
+        std::filesystem::create_directories(lsm_root + "\\runtime\\config", ec);
+        if (ec) return false;
+        std::ofstream out(lsm_root + "\\runtime\\config\\cpu-pinning",
+                          std::ios::trunc);
+        out << lsm::runtime::cpu_pinning_serialize(enabled);
+        return static_cast<bool>(out);
+    };
+    std::mutex cpu_pin_mu;
+    DWORD cpu_pin_pid = 0;
+    std::set<DWORD> cpu_pin_tids;
+    DWORD cpu_pin_warned_pid = 0;
+    std::function<void(bool)> cpu_pinning_apply = [&](bool force) {
+        const bool enabled = cpu_pinning_setting();
+        const DWORD pid = runtime.status().pid;
+        std::lock_guard<std::mutex> lock(cpu_pin_mu);
+        // Only ever touch our QEMU: the pid could be stale and
+        // reused by an unrelated process (same guard as Linux).
+        if (!pid || !lsm::runtime::process_runs_executable(
+                        pid, lsm_root + "\\runtime\\reims-ctl\\qemu\\current"
+                                        "\\bin\\qemu-system-x86_64.exe")) {
+            cpu_pin_pid = 0;
+            cpu_pin_tids.clear();
+            return;
+        }
+        if (pid != cpu_pin_pid) {
+            cpu_pin_pid = pid;
+            cpu_pin_tids.clear();
+            force = true;
+        }
+        // Global CPU index -> (processor group, bit in group), in
+        // group order, so >64-CPU hosts pin into the right group.
+        struct CpuRef { WORD group; int bit; };
+        std::vector<CpuRef> host;
+        DWORD info_len = 0;
+        GetLogicalProcessorInformationEx(RelationGroup, nullptr, &info_len);
+        if (info_len > 0) {
+            std::vector<char> buf(info_len);
+            auto* info = reinterpret_cast<
+                PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(buf.data());
+            if (GetLogicalProcessorInformationEx(RelationGroup, info,
+                                                 &info_len)) {
+                for (DWORD off = 0; off < info_len;) {
+                    auto* entry = reinterpret_cast<
+                        PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(
+                        buf.data() + off);
+                    if (entry->Relationship == RelationGroup) {
+                        for (WORD g = 0; g < entry->Group.GroupCount; ++g) {
+                            const KAFFINITY mask =
+                                entry->Group.GroupInfo[g].ActiveProcessorMask;
+                            for (int bit = 0; bit < 64; ++bit)
+                                if (mask & (KAFFINITY(1) << bit))
+                                    host.push_back({g, bit});
+                        }
+                    }
+                    if (!entry->Size) break;
+                    off += entry->Size;
+                }
+            }
+        }
+        if (host.empty()) {
+            const DWORD n = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+            for (DWORD c = 0; c < n && c < 64; ++c)
+                host.push_back({0, static_cast<int>(c)});
+        }
+        if (!lsm::runtime::cpu_pinning_plan(
+                 static_cast<long>(host.size())).active)
+            return;
+        HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+        if (snapshot == INVALID_HANDLE_VALUE) return;
+        struct QemuThread { DWORD tid; std::string name; HANDLE handle; };
+        std::vector<QemuThread> threads;
+        THREADENTRY32 entry{};
+        entry.dwSize = sizeof(entry);
+        if (Thread32First(snapshot, &entry)) {
+            do {
+                if (entry.th32OwnerProcessID != pid) continue;
+                HANDLE thread = OpenThread(
+                    THREAD_SET_INFORMATION | THREAD_QUERY_LIMITED_INFORMATION,
+                    FALSE, entry.th32ThreadID);
+                if (!thread) continue;
+                std::string name;
+                PWSTR desc = nullptr;
+                if (SUCCEEDED(GetThreadDescription(thread, &desc)) && desc) {
+                    for (PWSTR w = desc; *w; ++w)
+                        name.push_back(*w < 128 ? static_cast<char>(*w) : '?');
+                    LocalFree(desc);
+                }
+                threads.push_back({entry.th32ThreadID, name, thread});
+            } while (Thread32Next(snapshot, &entry));
+        }
+        CloseHandle(snapshot);
+        size_t vcpu_threads = 0;
+        for (const auto& t : threads)
+            if (lsm::runtime::cpu_pinning_vcpu_index(t.name) >= 0)
+                ++vcpu_threads;
+        if (enabled && vcpu_threads == 0) {
+            if (cpu_pin_warned_pid != pid) {
+                cpu_pin_warned_pid = pid;
+                std::cerr << "[lsmd] cpu pinning: no named vCPU threads "
+                             "in QEMU pid " << pid
+                          << "; leaving affinity unchanged\n";
+            }
+            for (const auto& t : threads) CloseHandle(t.handle);
+            return;
+        }
+        // Off restores the process affinity mask (the Windows
+        // default a thread starts with), like Linux restoring the
+        // full CPU set.
+        DWORD_PTR process_mask = 0, system_mask = 0;
+        if (!enabled) {
+            HANDLE process = OpenProcess(PROCESS_QUERY_INFORMATION, FALSE, pid);
+            if (process) {
+                GetProcessAffinityMask(process, &process_mask, &system_mask);
+                CloseHandle(process);
+            }
+        }
+        size_t applied = 0;
+        for (const auto& t : threads) {
+            if (!force && cpu_pin_tids.count(t.tid)) continue;
+            bool ok = false;
+            if (!enabled && process_mask) {
+                ok = SetThreadAffinityMask(t.handle, process_mask) != 0;
+            } else {
+                const std::vector<int> cpus = lsm::runtime::cpu_pinning_cpus(
+                    enabled, static_cast<long>(host.size()), t.name);
+                // A thread lives in one processor group: use the
+                // group holding most of its planned CPUs (exact for
+                // a vCPU's single core; the tail only spans groups
+                // on >64-CPU hosts).
+                std::map<WORD, KAFFINITY> masks;
+                for (int c : cpus)
+                    if (c >= 0 && static_cast<size_t>(c) < host.size())
+                        masks[host[static_cast<size_t>(c)].group] |=
+                            KAFFINITY(1) << host[static_cast<size_t>(c)].bit;
+                WORD best_group = 0;
+                KAFFINITY best_mask = 0;
+                int best_bits = -1;
+                for (const auto& [group, mask] : masks) {
+                    int bits = 0;
+                    for (int bit = 0; bit < 64; ++bit)
+                        if (mask & (KAFFINITY(1) << bit)) ++bits;
+                    if (bits > best_bits) {
+                        best_bits = bits;
+                        best_group = group;
+                        best_mask = mask;
+                    }
+                }
+                if (best_mask) {
+                    GROUP_AFFINITY affinity{};
+                    affinity.Mask = best_mask;
+                    affinity.Group = best_group;
+                    ok = SetThreadGroupAffinity(t.handle, &affinity,
+                                                nullptr) != FALSE;
+                }
+            }
+            if (ok) {
+                cpu_pin_tids.insert(t.tid);
+                ++applied;
+            }
+        }
+        for (const auto& t : threads) CloseHandle(t.handle);
+        if (force && applied > 0)
+            std::cerr << "[lsmd] cpu pinning " << (enabled ? "on" : "off")
+                      << ": set affinity on " << applied << " QEMU threads ("
+                      << vcpu_threads << " vCPU) of " << host.size()
+                      << " host CPUs\n";
+    };
     // guest_performance delivery (parity with the Linux daemon,
     // which sends SetGuestPerformance to the in-guest agent and
     // re-sends it periodically so an agent restart re-applies).
@@ -1145,6 +1333,9 @@ int main() {
             // script no-ops when the mode is already applied.
             guest_performance_apply_async(watching && !was_watching);
             was_watching = watching;
+            // Pin QEMU threads as they appear (reims spawns new
+            // graphics threads while running), like Linux.
+            cpu_pinning_apply(false);
         }
     }).detach();
     auto format_scale = [](double v) {
@@ -1301,7 +1492,7 @@ int main() {
           << ",\"rootless_backend_note\":\"Windows WindowMode uses DirectComposition; x11/wayland backends are Linux-only.\""
           << ",\"rootless_scale\":\"" << rootless_scale_string() << "\""
           << ",\"guest_performance\":\"" << vm_guest_performance(name) << "\""
-          << ",\"cpu_pinning\":false"
+          << ",\"cpu_pinning\":" << (cpu_pinning_setting() ? "true" : "false")
           << ",\"guest_resolution\":\"" << json_escape_str(toml_value_from_text(toml, "resolution")) << "\""
           << ",\"guest_resolution_auto\":" << (toml_value_from_text(toml, "LSM_AUTO_RESOLUTION") == "0" ? "false" : "true")
           << ",\"guest_refresh_rate\":\"" << json_escape_str(toml_value_from_text(toml, "refresh_rate")) << "\""
@@ -1337,7 +1528,7 @@ int main() {
           << ",\"agent_iso\":\"next-start\",\"guest_resolution\":\"next-start\""
           << ",\"guest_refresh_rate\":\"next-start\""
           << ",\"guest_performance\":\"immediately\""
-          << ",\"cpu_pinning\":\"not-implemented\"}}";
+          << ",\"cpu_pinning\":\"immediately\"}}";
         return o.str();
     };
     auto vm_list_json = [&]() {
@@ -1456,10 +1647,6 @@ int main() {
             if (v != "on" && v != "off") {
                 code = 400; return err_json("cpu pinning must be on or off");
             }
-            if (v == "on") {
-                code = 409;
-                return err_json("CPU pinning is not implemented on Windows yet.");
-            }
         }
         if (has("guest_resolution")) {
             static const char* allowed[] = {"auto", "1280x720", "1600x900", "1920x1080",
@@ -1536,6 +1723,15 @@ int main() {
                 code = 500; return err_json("could not save guest performance");
             }
             if (name == current_vm) guest_performance_apply_async(true);
+        }
+        if (has("cpu_pinning")) {
+            // Global like Linux, not per-VM: saving from any VM's
+            // settings page changes the one setting and applies to
+            // the running QEMU immediately.
+            if (!save_cpu_pinning(get("cpu_pinning") == "on")) {
+                code = 500; return err_json("could not save CPU pinning");
+            }
+            cpu_pinning_apply(true);
         }
         if (has("guest_resolution")) {
             const std::string res = get("guest_resolution");

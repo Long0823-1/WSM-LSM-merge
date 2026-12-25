@@ -81,8 +81,8 @@ the LSM standard:
   (provisioner/streamer/app library), so the switch takes effect on
   the next daemon start instead of pretending to switch live.
   `guest_performance` is saved per-VM and applied into the guest
-  (item 16); `cpu_pinning=on` and x11/wayland `rootless_backend` answer
-  explicit 409s. `display-backend` (x11/wayland) is 🐧 Linux-only;
+  (item 16); `cpu_pinning` pins QEMU vCPU threads like Linux
+  (item 18); x11/wayland `rootless_backend` answers an explicit 409. `display-backend` (x11/wayland) is 🐧 Linux-only;
   `display-scale` has a Windows cousin (`ui-scale`, DPI-based) whose
   semantics differ from LSM `display-scale` — queue item 11.
 - **Diagnostics:** `/api/diagnostics/export`, `/api/stream/status`,
@@ -183,15 +183,17 @@ Linux packaging scripts only.
    another VM persists `selected-vm` + 409 `restart_required`
    (one-VM daemon; live switching/per-VM app libraries unwired),
    guest_performance delivery landed later as item 16,
-   cpu_pinning/x11/wayland backend explicit 409, SIP object reports
+   cpu_pinning landed later as item 18, x11/wayland backend explicit
+   409, SIP object reports
    queue item 9. CI exercises list/settings/select + daemon restart
    against fake VM folders; real-VM behavior 🔬.
 3. ✅ `/api/apps/shortcut` (Start menu + Desktop `.lnk` via
    `lsmlaunch.exe`, current VM only; other VM 409); Linux-only
    Manager actions hidden/disabled on Windows (USB grant button via
    `permission_needed:false` + explicit 409 endpoint, x11/wayland
-   backend select and CPU-pinning select disabled when the daemon
-   reports DirectComposition / not-implemented). CI exercises the
+   backend select disabled when the daemon reports
+   DirectComposition; the CPU-pinning select was disabled while it
+   reported not-implemented and is enabled since item 18). CI exercises the
    shortcut endpoint against a fake registered app and the USB 409;
    real Desktop/Start-menu appearance 🔬.
 4. ✅ `/api/setup/import` (+inspect, `/api/vm/import` aliases),
@@ -297,6 +299,21 @@ Linux packaging scripts only.
     record survives, then restarts over a running-state record and
     checks the interrupted restore. Real imported VM boot 🔬
     (item 4).
+18. ✅ `cpu_pinning` (item 2's remaining limit). Global setting,
+    default on, like Linux (`runtime\config\cpu-pinning` on
+    Windows): each QEMU vCPU thread (identified by QEMU's
+    `CPU <n>/<accel>` thread names) is pinned to its own host core
+    and the emulator/reims/IO threads to the reserved tail cores,
+    with the Linux arithmetic in shared `lsm/cpu_pinning.hpp`
+    (both-OS tests assert the plan, the thread-name parse and the
+    persisted `on`/`off` bytes); off restores the process affinity
+    mask. Applied on settings POST and re-applied on the 5 s tick
+    for threads reims spawns while running; processor-group aware
+    for >64-CPU hosts; if no vCPU thread can be identified nothing
+    is pinned. `applies.cpu_pinning` now reports `immediately`
+    (Linux value) and the Manager select is enabled. CI checks
+    the endpoint contract (default on, global across VMs, persisted
+    file, Linux 400 string); real QEMU thread affinity/FPS 🔬.
 
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
