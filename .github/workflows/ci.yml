@@ -454,6 +454,39 @@ jobs:
               throw "imported VM was not selected for next start"
             }
             Write-Host "storage validate + setup import OK"
+            # SMBIOS endpoints (queue item 5).
+            $models = Invoke-RestMethod "http://127.0.0.1:17499/api/smbios/models"
+            if (-not ($models | Where-Object { $_.product -eq "iMac20,1" })) {
+              throw "smbios models missing iMac20,1"
+            }
+            $gen = Invoke-RestMethod "http://127.0.0.1:17499/api/smbios/generate?model=iMac20,1&seed=42"
+            if ($gen.system_product_name -ne "iMac20,1" -or -not $gen.system_serial_number) {
+              throw "smbios generate failed: $($gen | ConvertTo-Json -Compress)"
+            }
+            $cfgPath = Join-Path $env:RUNNER_TEMP "wsm-smbios-config.plist"
+            Set-Content $cfgPath @(
+              '<?xml version="1.0" encoding="UTF-8"?>', '<plist version="1.0">', '<dict>',
+              "`t<key>PlatformInfo</key>", "`t<dict>", "`t`t<key>Generic</key>", "`t`t<dict>",
+              "`t`t`t<key>SystemProductName</key>", "`t`t`t<string>iMac19,1</string>",
+              "`t`t`t<key>ROM</key>", "`t`t`t<data>AAECAwQFBg==</data>",
+              "`t`t</dict>", "`t</dict>", '</dict>', '</plist>')
+            $show = Invoke-RestMethod ("http://127.0.0.1:17499/api/smbios/show?path=" +
+              [uri]::EscapeDataString($cfgPath))
+            if ($show.system_product_name -ne "iMac19,1") { throw "smbios show failed" }
+            $applyBody = "path=$cfgPath`nmodel=iMac20,1`nseed=42`n"
+            $applied = Invoke-RestMethod "http://127.0.0.1:17499/api/smbios/apply" `
+              -Method Post -Body $applyBody
+            if (-not $applied.ok -or $applied.smbios.system_product_name -ne "iMac20,1" -or
+                -not (Test-Path $applied.backup)) {
+              throw "smbios apply failed: $($applied | ConvertTo-Json -Compress)"
+            }
+            $noConfirm = Invoke-WebRequest "http://127.0.0.1:17499/api/smbios/esp-apply" `
+              -Method Post -Body "vm=importedvm`nmodel=iMac20,1`n" `
+              -SkipHttpErrorCheck -UseBasicParsing
+            if ($noConfirm.StatusCode -ne 400) {
+              throw "esp-apply without confirm gave $($noConfirm.StatusCode), expected 400"
+            }
+            Write-Host "smbios endpoints OK"
           } finally {
             if (-not $daemon.HasExited) { Stop-Process -Id $daemon.Id -Force -ErrorAction SilentlyContinue }
             Remove-Item Env:WSM_ROOT, Env:WSM_MANAGER_PORT -ErrorAction SilentlyContinue

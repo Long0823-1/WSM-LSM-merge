@@ -132,7 +132,6 @@ start+status+stop, windows, desktop/open.
 
 | Missing endpoint | Manager uses it | Queue |
 |---|---|---|
-| `/api/smbios/models`, `/api/smbios/esp-apply` (+show/generate/apply/esp-show) | yes (models, esp-apply) | 5 |
 | `/api/vm/install`, `/api/vm/install/catalog` | yes | 6 |
 | `/api/guest/permissions`, `/api/guest/offline-repair` | yes | 7 |
 | `/api/vm/export` (+info/progress), `/api/vm/import` (+inspect), `/api/vm/delete` (+info), `/api/vm/action`, `/api/vm/agent-iso`, `/api/vm/shared-folders` (+add/pick/remove), `/api/vm/sip` (+restore) | partly | 8–10 |
@@ -207,7 +206,11 @@ Linux packaging scripts only.
    non-default csr/boot-args refused explicitly until item 9; import
    job state is not persisted across daemon restarts; real imported
    VM boot 🔬. CI imports a fake VM end to end.
-5. `/api/smbios/*` endpoints over the ported `smbios.cpp`.
+5. ✅ `/api/smbios/*` endpoints (models/generate/show/apply/esp-show/
+   esp-apply) over the ported `smbios.cpp`, same shapes and
+   `confirm=apply` guard as Linux. CI covers models/generate and
+   config.plist show/apply with backup; ESP apply against a real
+   opencore.qcow2 🔬 (needs qemu-img/mtools path on the host).
 6. `/api/vm/install` + catalog; `lsm vm install`.
 7. `/api/guest/permissions`, `/api/guest/offline-repair`;
    `lsm guest-agent install|offline-repair`.

@@ -181,6 +181,15 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn("/api/setup/import", self.ci)
         self.assertIn("storage/validate", self.ci)
 
+    def test_smbios_endpoints(self):
+        for needle in ('"/api/smbios/models"', '"/api/smbios/generate"',
+                       '"/api/smbios/show"', '"/api/smbios/apply"',
+                       '"/api/smbios/esp-show"', '"/api/smbios/esp-apply"',
+                       "smbios_apply_opencore_qcow2", "confirm=apply"):
+            self.assertIn(needle, self.daemon)
+        self.assertIn("/api/smbios/models", self.ci)
+        self.assertIn("/api/smbios/esp-apply", self.ci)
+
     def test_parity_inventory_and_policy(self):
         self.assertIn("WindowMode audit", self.parity)
         self.assertIn("one at a time", self.parity)
