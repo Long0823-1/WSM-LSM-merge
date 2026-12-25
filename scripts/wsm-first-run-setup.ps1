@@ -93,10 +93,18 @@ function Invoke-WithTimeout($file, $arguments, $timeoutMs) {
         $proc = Start-Process -FilePath $file -ArgumentList $arguments `
             -NoNewWindow -PassThru `
             -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+        # Cache the process handle now: without this, Start-Process
+        # -PassThru leaves ExitCode null after the child exits
+        # (observed blank in CI even after WaitForExit()).
+        $null = $proc.Handle
         if (-not $proc.WaitForExit($timeoutMs)) {
             try { $proc.Kill() } catch { }
             return @{ ExitCode = -1; Output = "timed out after $($timeoutMs / 1000)s" }
         }
+        # With redirected output the timed wait can return before the
+        # exit code is readable (observed blank in CI); the untimed
+        # wait flushes the async readers and settles ExitCode.
+        $proc.WaitForExit()
         $text = ""
         if (Test-Path $outFile) { $text += [IO.File]::ReadAllText($outFile) }
         if (Test-Path $errFile) { $text += [IO.File]::ReadAllText($errFile) }
