@@ -7,6 +7,7 @@
 
 #include <chrono>
 #include <cstring>
+#include <filesystem>
 #include <mutex>
 #include <fstream>
 #include <sstream>
@@ -184,6 +185,40 @@ QmpUnixClient::QmpUnixClient(std::string socket_path) : socket_path_(std::move(s
         DWORD n = GetEnvironmentVariableA("LSM_QMP_SOCKET", env, MAX_PATH);
         socket_path_ = (n > 0 && n < MAX_PATH) ? std::string(env, n)
                                                : resolve_lsm_root() + "\\runtime\\reims-ctl\\vms\\lsm-default\\qmp.sock";
+    }
+    // Windows reims-ctl does not put QMP in the VM folder: QEMU is launched
+    // with -qmp unix:%LOCALAPPDATA%\reims-ctl\run\<hash>.qmp. Looking only
+    // for <vm>\qmp.sock made every Windows QMP call fail, so the fresh
+    // installer sat at "Starting the macOS installer" for 10 minutes while
+    // Recovery was already on screen (G83, 2026-12-25). Mirror the Linux
+    // fallback: when the in-folder socket is missing, scan the reims-ctl
+    // run directory and pick the socket whose query-name matches the VM
+    // folder name, so another VM's monitor is never driven by mistake.
+    const std::string suffix = "\\qmp.sock";
+    std::error_code ec;
+    if (socket_path_.size() > suffix.size() &&
+        socket_path_.compare(socket_path_.size() - suffix.size(), suffix.size(), suffix) == 0 &&
+        !std::filesystem::exists(socket_path_, ec)) {
+        const std::string dir = socket_path_.substr(0, socket_path_.size() - suffix.size());
+        const size_t slash = dir.find_last_of("\\/");
+        const std::string vm = slash == std::string::npos ? dir : dir.substr(slash + 1);
+        char local[MAX_PATH] = {};
+        const DWORD n = GetEnvironmentVariableA("LOCALAPPDATA", local, MAX_PATH);
+        if (n > 0 && n < MAX_PATH && !vm.empty()) {
+            const std::filesystem::path run_dir =
+                std::filesystem::path(std::string(local, n)) / "reims-ctl" / "run";
+            for (const auto& entry : std::filesystem::directory_iterator(run_dir, ec)) {
+                if (entry.path().extension() != ".qmp") continue;
+                QmpUnixConn conn;
+                if (!conn.open(entry.path().string(), 1500)) continue;  // stale socket file
+                std::string resp;
+                if (conn.command("{\"execute\":\"query-name\"}", resp) &&
+                    resp.find("\"name\": \"" + vm + "\"") != std::string::npos) {
+                    socket_path_ = entry.path().string();
+                    break;
+                }
+            }
+        }
     }
 }
 
