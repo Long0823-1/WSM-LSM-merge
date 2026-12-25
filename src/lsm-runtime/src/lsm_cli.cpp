@@ -18,6 +18,7 @@
 #include "lsm/shared_folders_linux.hpp"
 #include "lsm/usb_cli.hpp"
 #include "lsm/btm_profile.hpp"
+#include "lsm/guest_agent_install.hpp"
 #include "lsm/guest_session_policy.hpp"
 #include "lsm/guest_app_sync.hpp"
 #include "lsm/version.hpp"
@@ -86,6 +87,8 @@ static void print_usage() {
               << "  lsm usb list            List host USB devices the daemon can pass through\n"
               << "  lsm usb attach <vvvv:pppp|bus:address>  Give that USB device to macOS (remembered; reconnects on VM start/replug)\n"
               << "  lsm usb detach <vvvv:pppp|bus:address>  Return that USB device to Windows\n"
+              << "  lsm guest-agent install  Copy + register the macOS guest agent over SSH (WSM_GUEST_SSH_TARGET; interactive sudo in guest); without an SSH target, stage the agent ISO\n"
+              << "  lsm guest-agent offline-repair [--user USER]  Recovery repair via the daemon (no macOS password)\n"
               << "  lsm guest-agent btm-profile [path]  Write a notifications-only profile that suppresses BTM advisories (manual install in macOS, admin password; never staged automatically)\n"
               << "  lsm guest-session status|script  Show auto-login/keep-awake script and SSH route (host only)\n"
               << "  lsm guest-session install-script  Copy the session-policy script into macOS over SSH\n"
@@ -1164,10 +1167,110 @@ static int run_usb_cli(int argc, char** argv) {
             : "Returned to Windows and forgotten.\n");
     return 0;
 }
-// Only btm-profile is ported: it is a pure file write (shared with
-// Linux via lsm/btm_profile.hpp). install/offline-repair depend on
-// guest SSH / Linux daemon repair paths that Windows does not have
-// yet, so they fail explicitly instead of pretending.
+// Defined with the guest-session CLI below; shared ssh/scp spawning
+// (Windows OpenSSH client, clear error when the feature is missing).
+static int run_argv_wait(const std::vector<std::string>& argv);
+static int guest_session_env_port(const char* wsm_name,
+                                  const char* lsm_name, int fallback);
+
+// `guest-agent install` mirrors Linux (parity item 30): with an SSH
+// target configured it copies the payload into the booted guest and
+// runs the in-guest installer over ssh.exe/scp.exe; without one it
+// stages the agent ISO natively and the in-guest double-click stays
+// explicit. btm-profile is a pure file write (shared with Linux via
+// lsm/btm_profile.hpp); offline-repair posts to the daemon.
+static int run_guest_agent_install_ssh(const std::string& target) {
+    namespace fs = std::filesystem;
+    using namespace lsm::runtime;
+    std::string root = lsm::core::resolve_lsm_root();
+    char exe_buf[MAX_PATH] = {};
+    GetModuleFileNameA(nullptr, exe_buf, MAX_PATH);
+    fs::path exe_dir = fs::path(exe_buf).parent_path();
+    std::vector<fs::path> cand = {
+        exe_dir / ".." / "share" / "lsm" / "guest-agent",
+        fs::path(root) / "share" / "lsm" / "guest-agent",
+        fs::path(root) / "src" / "lsm-guest-agent",
+        exe_dir / ".." / ".." / "src" / "lsm-guest-agent",
+        fs::current_path() / "src" / "lsm-guest-agent"};
+    if (const char* home = std::getenv("USERPROFILE"); home && *home)
+        cand.push_back(fs::path(home) / ".local" / "share" / "lsm" /
+                       "guest-agent");
+    fs::path dir;
+    for (auto& c : cand) {
+        std::error_code ec;
+        auto n = fs::weakly_canonical(c, ec);
+        if (fs::exists(n / "install-in-guest-linux.sh", ec)) {
+            dir = n;
+            break;
+        }
+    }
+    if (dir.empty()) {
+        std::cerr << "Error: guest-agent files not found; reinstall WSM.\n";
+        return 1;
+    }
+    int ssh_port = guest_session_env_port("WSM_SSH_PORT", "LSM_SSH_PORT",
+                                          2222);
+    {
+        // Best effort, as on Linux and in guest-session: add loopback
+        // SSH/agent forwards to an already-running VM. The Windows
+        // QEMU command already forwards both, so failure here
+        // (already forwarded, VM not running) is not an error.
+        lsm::core::QmpUnixClient qmp;
+        std::string resp;
+        auto hostfwd = [&](int host_port, int guest_port) {
+            qmp.execute("{\"execute\":\"human-monitor-command\","
+                        "\"arguments\":{\"command-line\":\"hostfwd_add net0 "
+                        "tcp:127.0.0.1:" +
+                            std::to_string(host_port) + "-:" +
+                            std::to_string(guest_port) + "\"}}",
+                        resp, 1500);
+        };
+        hostfwd(ssh_port, 22);
+        hostfwd(guest_session_env_port("WSM_AGENT_PORT", "LSM_AGENT_PORT",
+                                       4445),
+                4445);
+    }
+    std::string key = guest_agent_env_first(
+        std::getenv("WSM_GUEST_SSH_KEY"), std::getenv("LSM_GUEST_SSH_KEY"));
+    int rc = run_argv_wait(
+        guest_agent_mkdir_argv("ssh.exe", ssh_port, key, target));
+    if (rc != 0) return rc;
+    // Copy individual files so the session-policy script rides along.
+    for (std::string_view f : guest_agent_install_files()) {
+        fs::path src = dir / std::string(f);
+        std::error_code ec;
+        if (!fs::exists(src, ec) &&
+            guest_agent_install_has_alt_locations(f)) {
+            // Installed layout: share/lsm/guest/; repo layout:
+            // src/lsm-guest/agent/ (+ arm64/ fixer, prebuilt/).
+            fs::path alt1 = dir / ".." / "guest" / std::string(f);
+            fs::path alt2 =
+                dir / ".." / "lsm-guest" / "agent" / std::string(f);
+            fs::path alt3 =
+                dir / ".." / "lsm-guest" / "arm64" / std::string(f);
+            fs::path alt4 = dir / ".." / "lsm-guest" / "arm64" /
+                            "prebuilt" / std::string(f);
+            src = fs::exists(alt1, ec)   ? alt1
+                  : fs::exists(alt2, ec) ? alt2
+                  : fs::exists(alt3, ec) ? alt3
+                                         : alt4;
+        }
+        if (!fs::exists(src, ec)) continue;
+        rc = run_argv_wait(guest_agent_scp_argv("scp.exe", ssh_port, key,
+                                                target, src.string()));
+        if (rc != 0) return rc;
+    }
+    rc = run_argv_wait(
+        guest_agent_run_argv("ssh.exe", ssh_port, key, target));
+    if (rc != 0) return rc;
+    std::cout << "Guest agent installed over SSH.\n";
+    // No Screen Recording grant cycle here: Windows WindowMode uses
+    // QMP, not guest TCC (parity item 7), so unlike Linux there is
+    // no temporary csr boot to run.
+    std::cout << "For auto-login / sleep suppression on this imported "
+                 "disk, run: lsm guest-session enable\n";
+    return 0;
+}
 static int run_guest_agent_cli(int argc, char** argv) {
     std::string sub = argc >= 3 ? argv[2] : "";
     if (sub == "btm-profile") {
@@ -1195,8 +1298,15 @@ static int run_guest_agent_cli(int argc, char** argv) {
         return 0;
     }
     if (sub == "install") {
-        // Stage the agent ISO natively; macOS does not auto-run it, so
-        // the in-guest step stays explicit (same note as Linux).
+        // SSH route first, like Linux: WSM_GUEST_SSH_TARGET (LSM_*
+        // alias accepted) names the booted guest's Remote Login.
+        std::string target = lsm::runtime::guest_agent_env_first(
+            std::getenv("WSM_GUEST_SSH_TARGET"),
+            std::getenv("LSM_GUEST_SSH_TARGET"));
+        if (!target.empty()) return run_guest_agent_install_ssh(target);
+        // No SSH target: stage the agent ISO natively; macOS does not
+        // auto-run it, so the in-guest step stays explicit (same note
+        // as Linux).
         char arg0[] = "lsm";
         char arg1[] = "agent-iso";
         char arg2[] = "mount";
@@ -1205,7 +1315,9 @@ static int run_guest_agent_cli(int argc, char** argv) {
         if (rc != 0) return rc;
         std::cout << "Guest-agent ISO mounted for the next VM start. Boot macOS "
                      "and double-click install.command on the LSM_AGENT volume; "
-                     "macOS does not auto-run it.\n";
+                     "macOS does not auto-run it. With Remote Login enabled "
+                     "in macOS, set WSM_GUEST_SSH_TARGET=user@127.0.0.1 and "
+                     "re-run to install over SSH instead.\n";
         return 0;
     }
     if (sub == "offline-repair") {

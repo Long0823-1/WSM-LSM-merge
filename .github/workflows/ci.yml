@@ -480,6 +480,46 @@ jobs:
             }
             Remove-Item $mgrLnk, $foreignLnk -Force
             Write-Host "CLI app-shortcut + desktop-shortcut OK"
+            # CLI guest-agent install SSH route (queue item 30):
+            # with WSM_GUEST_SSH_TARGET set, the Linux SSH copy +
+            # in-guest installer run must happen via ssh.exe/scp.exe
+            # instead of only staging the ISO. Stub both tools on
+            # PATH (csc, like the qemu-img stub) and assert the argv
+            # sequence against the installed payload.
+            $sshStubDir = Join-Path $env:RUNNER_TEMP "wsm-ssh-stubs"
+            New-Item -ItemType Directory -Force -Path $sshStubDir | Out-Null
+            $sshStubSrc = Join-Path $sshStubDir "ssh-stub.cs"
+            Set-Content -Path $sshStubSrc -Value 'using System; using System.IO; class SshStub { static void Main(string[] args) { File.AppendAllText(Environment.GetEnvironmentVariable("WSM_TEST_SSH_LOG"), Path.GetFileName(Environment.GetCommandLineArgs()[0]) + " " + string.Join(" ", args) + "\n"); } }'
+            $csc = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+            foreach ($stubName in "ssh.exe", "scp.exe") {
+              & $csc /nologo /target:exe "/out:$(Join-Path $sshStubDir $stubName)" $sshStubSrc
+              if ($LASTEXITCODE -ne 0) { throw "$stubName stub build failed" }
+            }
+            $sshLog = Join-Path $sshStubDir "calls.log"
+            $env:WSM_TEST_SSH_LOG = $sshLog
+            $env:WSM_GUEST_SSH_TARGET = "wsmtest@127.0.0.1"
+            $savedPath = $env:PATH
+            $env:PATH = "$sshStubDir;$savedPath"
+            try {
+              $agentInstall = & (Join-Path $app "bin\lsm.exe") guest-agent install | Out-String
+              if ($LASTEXITCODE -ne 0 -or $agentInstall -notmatch "Guest agent installed over SSH") {
+                throw "lsm guest-agent install SSH route failed: $agentInstall"
+              }
+            } finally {
+              $env:PATH = $savedPath
+              Remove-Item Env:WSM_GUEST_SSH_TARGET, Env:WSM_TEST_SSH_LOG -ErrorAction SilentlyContinue
+            }
+            $sshCalls = Get-Content $sshLog -Raw
+            foreach ($needle in "ssh.exe -o BatchMode=yes -o ConnectTimeout=5 -p 2222 wsmtest@127.0.0.1 mkdir -p ~/.local/share/lsm/guest-agent",
+                                "scp.exe -r -o BatchMode=yes -o ConnectTimeout=5 -P 2222",
+                                "share\lsm\guest-agent\install-in-guest-linux.sh wsmtest@127.0.0.1:.local/share/lsm/guest-agent/",
+                                "share\lsm\guest-agent\lsm-guest-agent wsmtest@127.0.0.1:.local/share/lsm/guest-agent/",
+                                "ssh.exe -tt -o ConnectTimeout=5 -p 2222 wsmtest@127.0.0.1 sh ~/.local/share/lsm/guest-agent/install-in-guest-linux.sh") {
+              if ($sshCalls -notmatch [regex]::Escape($needle)) {
+                throw "guest-agent install missing call: $needle`n$sshCalls"
+              }
+            }
+            Write-Host "CLI guest-agent install SSH route OK"
             # Removing from another VM touches only its library.
             $removed = Invoke-RestMethod "http://127.0.0.1:17499/api/apps/remove?vm=lsm-default" `
               -Method Post -Body "com.example.WsmFakeApp"

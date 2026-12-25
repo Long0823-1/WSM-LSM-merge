@@ -13,6 +13,7 @@
 #include "lsm/vm_install.hpp"
 #include "lsm/vm_sip_cli.hpp"
 #include "lsm/fresh_install.hpp"
+#include "lsm/guest_agent_install.hpp"
 #include "lsm/guest_session_policy.hpp"
 #include "lsm/guest_app_sync.hpp"
 #include "lsm/graphical_session_linux.hpp"
@@ -1194,34 +1195,33 @@ int main(int argc,char** argv){
          +std::to_string(hp)+"-:"+std::to_string(gp)+"\"}}",resp,1500);};
      hostfwd(lsm::core::resolve_ssh_port(),22);hostfwd(lsm::core::resolve_agent_port(),4445);
    }
-   std::vector<std::string> ssh={"ssh","-o","BatchMode=yes","-o","ConnectTimeout=5","-p",std::to_string(lsm::core::resolve_ssh_port())};
-   std::vector<std::string> scp={"scp","-r","-o","BatchMode=yes","-o","ConnectTimeout=5","-P",std::to_string(lsm::core::resolve_ssh_port())};
-   if(const char*key=(std::getenv("LSM_GUEST_SSH_KEY")?std::getenv("LSM_GUEST_SSH_KEY"):std::getenv("WSM_GUEST_SSH_KEY"));key&&*key){
-     ssh.push_back("-i");ssh.push_back(key);scp.push_back("-i");scp.push_back(key);}
-   auto mkdir=ssh;mkdir.push_back(target);mkdir.push_back("mkdir -p ~/.local/share/lsm/guest-agent");
-   int rc=spawn_wait(mkdir);if(rc!=0)return rc;
+   // File list / argv shapes are shared with the Windows CLI
+   // (lsm/guest_agent_install.hpp, parity item 30); LSM_* env names
+   // stay preferred here, WSM_* accepted as aliases.
+   std::string ssh_key=lsm::runtime::guest_agent_env_first(
+     std::getenv("LSM_GUEST_SSH_KEY"),std::getenv("WSM_GUEST_SSH_KEY"));
+   int rc=spawn_wait(lsm::runtime::guest_agent_mkdir_argv(
+     "ssh",lsm::core::resolve_ssh_port(),ssh_key,target));
+   if(rc!=0)return rc;
    // Copy individual files so the session-policy script rides along.
-   for(const char* f:{"lsm_guest_agent.m","com.lsm.guestagent.plist","install-in-guest-linux.sh","lsm-session-policy.sh","lsm-tcc-grant.sh","lsm-guest-agent","lsm-guest-agent-legacy","Info.plist","lsm.png","lsm-arm64-fixer.sh","lsm-arm64-launcher","lsm-arm64-preparer.py","lsm-arm64-watcher.py","lsm_arm64_common.py","install-arm64-preparer.sh","hao-embed-toolchain.tar.gz"}){
-     fs::path src=dir/f;
-     if(!fs::exists(src)&&(std::string(f)=="lsm-session-policy.sh"||std::string(f)=="lsm-tcc-grant.sh"||std::string(f)=="lsm-arm64-fixer.sh"||std::string(f)=="lsm-arm64-launcher"||std::string(f)=="lsm-arm64-preparer.py"||std::string(f)=="lsm-arm64-watcher.py"||std::string(f)=="lsm_arm64_common.py"||std::string(f)=="install-arm64-preparer.sh"||std::string(f)=="hao-embed-toolchain.tar.gz")){
+   for(std::string_view f:lsm::runtime::guest_agent_install_files()){
+     fs::path src=dir/std::string(f);
+     if(!fs::exists(src)&&lsm::runtime::guest_agent_install_has_alt_locations(f)){
        // Installed layout: share/lsm/guest/ (+ guest-agent/ launcher);
        // repo layout: src/lsm-guest/agent/ (+ arm64/ fixer, prebuilt/).
-       fs::path alt1=dir/".."/"guest"/f;
-       fs::path alt2=dir/".."/"lsm-guest"/"agent"/f;
-       fs::path alt3=dir/".."/"lsm-guest"/"arm64"/f;
-       fs::path alt4=dir/".."/"lsm-guest"/"arm64"/"prebuilt"/f;
+       fs::path alt1=dir/".."/"guest"/std::string(f);
+       fs::path alt2=dir/".."/"lsm-guest"/"agent"/std::string(f);
+       fs::path alt3=dir/".."/"lsm-guest"/"arm64"/std::string(f);
+       fs::path alt4=dir/".."/"lsm-guest"/"arm64"/"prebuilt"/std::string(f);
        src=fs::exists(alt1)?alt1:fs::exists(alt2)?alt2:fs::exists(alt3)?alt3:alt4;
      }
      if(!fs::exists(src))continue;
-     auto cp=scp;cp.push_back(src.string());
-     cp.push_back(std::string(target)+":.local/share/lsm/guest-agent/");
-     rc=spawn_wait(cp);if(rc!=0)return rc;
+     rc=spawn_wait(lsm::runtime::guest_agent_scp_argv(
+       "scp",lsm::core::resolve_ssh_port(),ssh_key,target,src.string()));
+     if(rc!=0)return rc;
    }
-   std::vector<std::string> run={"ssh","-tt","-o","ConnectTimeout=5","-p",std::to_string(lsm::core::resolve_ssh_port())};
-   if(const char*key=(std::getenv("LSM_GUEST_SSH_KEY")?std::getenv("LSM_GUEST_SSH_KEY"):std::getenv("WSM_GUEST_SSH_KEY"));key&&*key){
-     run.push_back("-i");run.push_back(key);}
-   run.push_back(target);
-   run.push_back("sh ~/.local/share/lsm/guest-agent/install-in-guest-linux.sh");
+   std::vector<std::string> run=lsm::runtime::guest_agent_run_argv(
+     "ssh",lsm::core::resolve_ssh_port(),ssh_key,target);
    std::string install_out;
    rc=spawn_capture(run,install_out,true);
    if(rc!=0)return rc;

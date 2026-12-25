@@ -204,6 +204,20 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn("usb_selection_label", self.daemon)
         self.assertIn("usb_device_name.hpp", self.parity)
 
+    def test_guest_agent_install_ssh_route(self):
+        # Parity item 30: `guest-agent install` copies + registers
+        # over SSH like Linux when WSM_GUEST_SSH_TARGET is set, and
+        # stages the ISO otherwise; the daemon no longer claims the
+        # SSH route is unported.
+        self.assertIn("guest_agent_install.hpp", self.cli)
+        self.assertIn("run_guest_agent_install_ssh", self.cli)
+        self.assertIn('"WSM_GUEST_SSH_TARGET"', self.cli)
+        self.assertIn("Guest agent installed over SSH", self.cli)
+        self.assertNotIn("guest-agent install is not ported yet",
+                         self.daemon)
+        self.assertIn("guest_agent_install.hpp", self.parity)
+        self.assertIn("guest-agent install SSH route OK", self.ci)
+
     def test_setup_import_and_storage_validate(self):
         for needle in ('"/api/setup/storage/validate"',
                        '"/api/setup/import/inspect"',
