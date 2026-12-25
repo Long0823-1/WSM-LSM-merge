@@ -315,6 +315,26 @@ jobs:
             if ($settings.applies.guest_performance -ne "immediately") {
               throw "guest_performance applies is $($settings.applies.guest_performance), expected immediately"
             }
+            # cpu_pinning (queue item 18): global, default on like
+            # Linux, applies immediately; no QEMU runs here, so this
+            # checks the setting contract, not thread affinity.
+            if (-not $settings.cpu_pinning -or $settings.applies.cpu_pinning -ne "immediately") {
+              throw "cpu_pinning default/applies wrong: $($settings | ConvertTo-Json -Compress)"
+            }
+            $settings = Invoke-RestMethod "http://127.0.0.1:17499/api/vm/settings?name=testvm" -Method Post -Body "cpu_pinning=off`n"
+            if ($settings.cpu_pinning) { throw "cpu_pinning=off did not stick" }
+            $pinFile = Join-Path $env:WSM_ROOT "runtime\config\cpu-pinning"
+            if ((Get-Content $pinFile -Raw) -ne "off`n") { throw "cpu-pinning file wrong: $(Get-Content $pinFile -Raw)" }
+            # Global, not per-VM: the other VM reports the same value.
+            $other = Invoke-RestMethod "http://127.0.0.1:17499/api/vm/settings?name=lsm-default"
+            if ($other.cpu_pinning) { throw "cpu_pinning should be global (off for every VM)" }
+            $settings = Invoke-RestMethod "http://127.0.0.1:17499/api/vm/settings?name=testvm" -Method Post -Body "cpu_pinning=on`n"
+            if (-not $settings.cpu_pinning) { throw "cpu_pinning=on did not stick" }
+            $badPin = Invoke-WebRequest "http://127.0.0.1:17499/api/vm/settings?name=testvm" -Method Post -Body "cpu_pinning=yes`n" -SkipHttpErrorCheck -UseBasicParsing
+            if ($badPin.StatusCode -ne 400 -or $badPin.Content -notmatch "cpu pinning must be on or off") {
+              throw "cpu_pinning=yes should 400 like Linux: $($badPin.StatusCode) $($badPin.Content)"
+            }
+            Write-Host "cpu_pinning endpoint OK"
             $bad = Invoke-WebRequest "http://127.0.0.1:17499/api/vm/settings?name=..%2Fevil" -SkipHttpErrorCheck -UseBasicParsing
             if ($bad.StatusCode -ne 400) { throw "invalid VM name gave $($bad.StatusCode), expected 400" }
             $missing = Invoke-WebRequest "http://127.0.0.1:17499/api/vm/settings?name=nosuchvm" -SkipHttpErrorCheck -UseBasicParsing
