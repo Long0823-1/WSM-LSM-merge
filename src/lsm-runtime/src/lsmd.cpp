@@ -2604,6 +2604,102 @@ int main() {
                     }
                 }
             }
+        } else if (method == "GET" && path == "/api/smbios/models") {
+            resp = http_response(200, "OK", lsm::runtime::smbios_models_json());
+        } else if (method == "GET" && path == "/api/smbios/generate") {
+            std::string model = query_get(query, "model");
+            if (model.empty()) model = "iMac20,1";
+            const std::string seed_s = query_get(query, "seed");
+            uint64_t seed = 0;
+            try { seed = seed_s.empty() ? 0 : std::stoull(seed_s); } catch (...) {}
+            lsm::runtime::SmbiosIdentity id; std::string err;
+            if (!lsm::runtime::smbios_generate(model, seed, id, err)) {
+                resp = http_response(400, "Bad Request", err_json(err));
+            } else {
+                resp = http_response(200, "OK", lsm::runtime::smbios_to_json(id));
+            }
+        } else if (method == "GET" && path == "/api/smbios/show") {
+            std::string cfg = query_get(query, "path");
+            if (cfg.empty()) cfg = vm_dir_for(current_vm) + "\\EFI\\OC\\config.plist";
+            lsm::runtime::SmbiosIdentity id; std::string err;
+            if (!lsm::runtime::smbios_read_config(cfg, id, err)) {
+                resp = http_response(404, "Not Found", err_json(err));
+            } else {
+                resp = http_response(200, "OK", lsm::runtime::smbios_to_json(id));
+            }
+        } else if (method == "POST" &&
+                   (path == "/api/smbios/apply" || path == "/api/smbios/esp-apply")) {
+            const bool esp = path == "/api/smbios/esp-apply";
+            const auto kv = parse_kv(extract_http_body(req));
+            auto get = [&](const char* key) {
+                auto it = kv.find(key);
+                return it == kv.end() ? std::string() : it->second;
+            };
+            if (esp && get("confirm") != "apply") {
+                resp = http_response(400, "Bad Request", err_json(
+                    "confirm=apply is required; this changes the SMBIOS identity at next boot"));
+            } else if (!get("vm").empty() && !valid_vm_name(get("vm"))) {
+                resp = http_response(400, "Bad Request", err_json("invalid VM name"));
+            } else {
+                std::string target = get("path");
+                if (target.empty()) {
+                    const std::string vm_name = get("vm").empty() ? current_vm : get("vm");
+                    target = vm_dir_for(vm_name) +
+                             (esp ? "\\opencore.qcow2" : "\\EFI\\OC\\config.plist");
+                }
+                lsm::runtime::SmbiosIdentity id; std::string err;
+                bool ok = true;
+                if (!get("model").empty()) {
+                    uint64_t seed = 0;
+                    try { seed = get("seed").empty() ? 0 : std::stoull(get("seed")); }
+                    catch (...) {}
+                    ok = lsm::runtime::smbios_generate(get("model"), seed, id, err);
+                }
+                if (!get("product").empty()) id.system_product_name = get("product");
+                if (!get("serial").empty()) id.system_serial_number = get("serial");
+                if (!get("mlb").empty()) id.mlb = get("mlb");
+                if (!get("uuid").empty()) id.system_uuid = get("uuid");
+                if (!get("rom").empty()) id.rom = get("rom");
+                if (!get("board_product").empty()) id.board_product = get("board_product");
+                std::string backup;
+                if (ok) {
+                    ok = esp
+                        ? lsm::runtime::smbios_apply_opencore_qcow2(
+                              target, id, backup, err,
+                              get("allow_running_replace") == "true")
+                        : lsm::runtime::smbios_apply_config(target, id, backup, err);
+                }
+                if (!ok) {
+                    resp = http_response(409, "Conflict", err_json(err));
+                } else {
+                    lsm::runtime::SmbiosIdentity back;
+                    const bool read_back = esp
+                        ? lsm::runtime::smbios_read_opencore_qcow2(target, back, err)
+                        : lsm::runtime::smbios_read_config(target, back, err);
+                    if (!read_back) {
+                        resp = http_response(500, "Internal Server Error", err_json(err));
+                    } else {
+                        resp = http_response(200, "OK",
+                            "{\"ok\":true,\"backup\":\"" + json_escape_str(backup) +
+                            "\",\"smbios\":" + lsm::runtime::smbios_to_json(back) + "}");
+                    }
+                }
+            }
+        } else if (method == "GET" && path == "/api/smbios/esp-show") {
+            std::string img = query_get(query, "path");
+            const std::string vm_name = query_get(query, "vm");
+            if (!vm_name.empty() && !valid_vm_name(vm_name)) {
+                resp = http_response(400, "Bad Request", err_json("invalid VM name"));
+            } else {
+                if (!vm_name.empty()) img = vm_dir_for(vm_name) + "\\opencore.qcow2";
+                if (img.empty()) img = vm_dir_for(current_vm) + "\\opencore.qcow2";
+                lsm::runtime::SmbiosIdentity id; std::string err;
+                if (!lsm::runtime::smbios_read_opencore_qcow2(img, id, err)) {
+                    resp = http_response(409, "Conflict", err_json(err));
+                } else {
+                    resp = http_response(200, "OK", lsm::runtime::smbios_to_json(id));
+                }
+            }
         } else if (method == "GET" && path == "/api/setup/plan") {
             auto p = provisioner.plan();
             const auto storage_utf8 = lsm::runtime::runtime_storage_path(lsm_root).u8string();
