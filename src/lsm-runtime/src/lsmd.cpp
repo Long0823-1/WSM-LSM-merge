@@ -724,7 +724,7 @@ int main() {
     // another copy's lsm-default cannot block creation or be accidentally controlled.
     if (!GetEnvironmentVariableA("REIMS_CTL_CONFIG_DIR", nullptr, 0) &&
         lsm::runtime::should_isolate_reims_registry(lsm_root)) {
-        const auto registry_dir = std::filesystem::path(lsm_root) / "runtime" / "config" / "reims-ctl";
+        const auto registry_dir = lsm::runtime::isolated_reims_registry_dir(lsm_root);
         std::error_code ec;
         std::filesystem::create_directories(registry_dir, ec);
         if (ec || !SetEnvironmentVariableA("REIMS_CTL_CONFIG_DIR", registry_dir.string().c_str())) {

@@ -1101,6 +1101,27 @@ Linux packaging scripts only.
     resolution returning. Real-hardware guest-session/agent
     install against a VM with a moved SSH forward 🔬.
 
+47. ✅ Windows reims-ctl registry isolation follows any existing VM
+    (fixed-name audit, continuing items 42-46). The daemon keeps a
+    legacy installation on reims-ctl's shared registry and isolates
+    a new one under `runtime\config\reims-ctl`
+    (`REIMS_CTL_CONFIG_DIR`), but "legacy" meant only a
+    `wsm-default/vm.toml`: an existing root whose VM is
+    `lsm-default` (what installs create) or any user-named VM was
+    treated as new and silently switched to an empty isolated
+    registry its VM is not registered in. Any VM folder holding a
+    `vm.toml` now counts as an existing installation (the item 44
+    any-VM rule); only a root with no VM yet isolates, and an
+    already-isolated root stays isolated. The `lsm runtime ...`
+    passthrough also never set `REIMS_CTL_CONFIG_DIR`, so it talked
+    to the shared registry even for an isolated installation; it now
+    applies the daemon's exact decision (an explicit
+    `REIMS_CTL_CONFIG_DIR` still wins). Both-OS
+    `lsm_reims_registry_tests` pin the decision and a contract test
+    forbids the `wsm-default`-only check returning. Linux has no
+    registry isolation; behaviour/strings unchanged, no host
+    `sh`/WSL2 added. Real-hardware registry behaviour 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
