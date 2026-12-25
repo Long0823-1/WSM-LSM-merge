@@ -204,6 +204,18 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn("usb_selection_label", self.daemon)
         self.assertIn("usb_device_name.hpp", self.parity)
 
+    def test_usb_wifi_kind_from_pnp(self):
+        # Parity item 33: a vendor-specific Wi-Fi adapter no longer
+        # reads as "other" on Windows; the PnP Net class plus the
+        # driver-declared NDIS medium (read-only) is the counterpart
+        # of Linux's ieee80211 sysfs child.
+        passthrough = read("src/lsm-runtime/include/lsm/usb_passthrough.hpp")
+        self.assertIn("SPDRP_CLASS", passthrough)
+        self.assertIn("SetupDiOpenDevRegKey", passthrough)
+        self.assertIn("*PhysicalMediaType", passthrough)
+        self.assertIn("usb_kind_with_pnp_wifi", passthrough)
+        self.assertIn("usb_pnp_is_wifi", self.parity)
+
     def test_guest_agent_install_ssh_route(self):
         # Parity item 30: `guest-agent install` copies + registers
         # over SSH like Linux when WSM_GUEST_SSH_TARGET is set, and
