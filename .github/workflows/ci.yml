@@ -1395,7 +1395,7 @@ jobs:
               -File scripts\build-wsm-installer.ps1 `
               -BuildDir build/ci-windows/bin/Release `
               -StageDir build/windows-installer/stage-pfx `
-              -OutputDir build/windows-installer/out-pfx 2>&1 | Out-String
+              -OutputDir build/windows-installer/out-pfx 2>&1 | Out-String -Width 4096
             Write-Host $build
             if ($LASTEXITCODE -ne 0) {
               throw "PFX-signed installer build failed ($LASTEXITCODE)"
@@ -1468,7 +1468,7 @@ jobs:
               -File scripts\build-wsm-installer.ps1 `
               -BuildDir build/ci-windows/bin/Release `
               -StageDir build/windows-installer/stage-pfx-wrong `
-              -SignPfxPath $pfxPath -StageOnly 2>&1 | Out-String
+              -SignPfxPath $pfxPath -StageOnly 2>&1 | Out-String -Width 4096
             Write-Host $wrong
             if ($LASTEXITCODE -eq 0) {
               throw "wrong PFX password silently succeeded"
@@ -1489,7 +1489,7 @@ jobs:
               -File scripts\build-wsm-installer.ps1 `
               -BuildDir build/ci-windows/bin/Release `
               -StageDir build/windows-installer/stage-pfx-missing `
-              -SignPfxPath $pfxPath -StageOnly 2>&1 | Out-String
+              -SignPfxPath $pfxPath -StageOnly 2>&1 | Out-String -Width 4096
             Write-Host $missing
             if ($LASTEXITCODE -eq 0) {
               throw "missing WSM_SIGN_PFX_PASSWORD silently succeeded"

@@ -52,7 +52,11 @@ param(
     [switch]$InstallInno
 )
 $ErrorActionPreference = "Stop"
-function Say($m) { Write-Output "==> $m" }
+# Write-Host, not Write-Output: Say lines inside
+# Resolve-SigningCertificate were swallowed by the caller's Out-Null
+# (and would otherwise pollute function return values), so the PFX
+# import report never reached the build log.
+function Say($m) { Write-Host "==> $m" }
 
 function Get-Sha256Hex($path) {
     # .NET directly, not Get-FileHash: cmdlet autoload depends on
