@@ -3,18 +3,30 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cerrno>
 #include <chrono>
 #include <csignal>
 #include <cstring>
-#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <random>
 #include <sstream>
+#include <vector>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#endif
 
 namespace fs = std::filesystem;
 namespace lsm::runtime {
@@ -62,6 +74,105 @@ std::string json_esc(const std::string& s) {
   return o;
 }
 
+#ifdef _WIN32
+// Paths arrive as UTF-8 (or, from older callers, the ANSI code page).
+std::wstring widen_path(const std::string& s) {
+  for (UINT cp : {CP_UTF8, CP_ACP}) {
+    const DWORD flags = cp == CP_UTF8 ? MB_ERR_INVALID_CHARS : 0;
+    int n = MultiByteToWideChar(cp, flags, s.data(),
+                                static_cast<int>(s.size()), nullptr, 0);
+    if (n <= 0) continue;
+    std::wstring w(static_cast<size_t>(n), L'\0');
+    if (MultiByteToWideChar(cp, flags, s.data(),
+                            static_cast<int>(s.size()), w.data(), n) == n)
+      return w;
+  }
+  return {};
+}
+// Quote one argument for a CreateProcess command line (the standard
+// backslash/quote rules CommandLineToArgvW parses back).
+std::wstring quote_arg(const std::wstring& arg) {
+  if (!arg.empty() &&
+      arg.find_first_of(L" \t\"") == std::wstring::npos)
+    return arg;
+  std::wstring out = L"\"";
+  size_t backslashes = 0;
+  for (wchar_t c : arg) {
+    if (c == L'\\') {
+      ++backslashes;
+      continue;
+    }
+    if (c == L'"') out.append(backslashes * 2 + 1, L'\\');
+    else out.append(backslashes, L'\\');
+    backslashes = 0;
+    out += c;
+  }
+  out.append(backslashes * 2, L'\\');
+  out += L'"';
+  return out;
+}
+std::wstring build_cmdline(const std::vector<std::string>& argv) {
+  std::wstring cmdline;
+  for (size_t i = 0; i < argv.size(); ++i) {
+    if (i) cmdline += L' ';
+    cmdline += quote_arg(widen_path(argv[i]));
+  }
+  return cmdline;
+}
+long current_pid() { return static_cast<long>(GetCurrentProcessId()); }
+#else
+long current_pid() { return static_cast<long>(::getpid()); }
+#endif
+
+#ifdef _WIN32
+// fork/execvp equivalent: run argv (searched on PATH, ".exe" implied),
+// capture combined stdout+stderr. 127 when the tool is not found,
+// mirroring the POSIX branch (callers turn that into "not installed").
+int run_capture(const std::vector<std::string>& argv, std::string& out) {
+  out.clear();
+  if (argv.empty()) return 127;
+  SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+  HANDLE rd = nullptr, wr = nullptr;
+  if (!CreatePipe(&rd, &wr, &sa, 0)) return 127;
+  SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
+  HANDLE nul = CreateFileW(L"NUL", GENERIC_READ,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
+                           OPEN_EXISTING, 0, nullptr);
+  STARTUPINFOW si{};
+  si.cb = sizeof(si);
+  si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+  si.wShowWindow = SW_HIDE;
+  si.hStdInput = nul;
+  si.hStdOutput = wr;
+  si.hStdError = wr;
+  std::wstring cmdline = build_cmdline(argv);
+  PROCESS_INFORMATION pi{};
+  BOOL started = CreateProcessW(nullptr, cmdline.data(), nullptr, nullptr,
+                                TRUE, CREATE_NO_WINDOW, nullptr, nullptr,
+                                &si, &pi);
+  DWORD start_error = started ? ERROR_SUCCESS : GetLastError();
+  if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
+  CloseHandle(wr);
+  if (!started) {
+    CloseHandle(rd);
+    return (start_error == ERROR_FILE_NOT_FOUND ||
+            start_error == ERROR_PATH_NOT_FOUND)
+               ? 127
+               : 1;
+  }
+  char buf[4096];
+  DWORD n = 0;
+  while (ReadFile(rd, buf, sizeof(buf), &n, nullptr) && n)
+    out.append(buf, n);
+  CloseHandle(rd);
+  WaitForSingleObject(pi.hProcess, INFINITE);
+  DWORD code = 1;
+  GetExitCodeProcess(pi.hProcess, &code);
+  CloseHandle(pi.hThread);
+  CloseHandle(pi.hProcess);
+  return static_cast<int>(code);
+}
+#else
 int run_capture(const std::vector<std::string>& argv, std::string& out) {
   int pipefd[2];
   if (::pipe(pipefd) != 0) return 127;
@@ -89,13 +200,23 @@ int run_capture(const std::vector<std::string>& argv, std::string& out) {
   ::waitpid(pid, &st, 0);
   return WIFEXITED(st) ? WEXITSTATUS(st) : 1;
 }
+#endif
 
 
 // --- import safety helpers -------------------------------------------------
 uint64_t allocated_bytes(const std::string& path) {
+#ifdef _WIN32
+  // Actual on-disk allocation (sparse/compressed aware), the st_blocks
+  // equivalent. Falls back to 0 (= unknown; caller uses the file size).
+  DWORD high = 0;
+  DWORD low = GetCompressedFileSizeW(widen_path(path).c_str(), &high);
+  if (low == INVALID_FILE_SIZE && GetLastError() != NO_ERROR) return 0;
+  return (static_cast<uint64_t>(high) << 32) | low;
+#else
   struct stat st {};
   if (::stat(path.c_str(), &st) != 0) return 0;
   return static_cast<uint64_t>(st.st_blocks) * 512;
+#endif
 }
 
 bool has_gzip_magic(const std::string& path) {
@@ -128,21 +249,36 @@ struct TempGuard {
 fs::path unique_temp_path(const fs::path& dir, const std::string& stem,
                           const std::string& ext) {
   static std::mt19937_64 rng{std::random_device{}() ^
-                             static_cast<uint64_t>(::getpid())};
+                             static_cast<uint64_t>(current_pid())};
   for (int i = 0; i < 100; ++i) {
-    auto name = ".lsm-import-" + stem + "-" + std::to_string(::getpid()) +
+    auto name = ".lsm-import-" + stem + "-" + std::to_string(current_pid()) +
                 "-" + std::to_string(rng()) + ext;
     fs::path cand = dir / name;
     std::error_code ec;
     if (!fs::exists(cand, ec)) return cand;
   }
-  return dir / (".lsm-import-" + stem + "-" + std::to_string(::getpid()) + ext);
+  return dir / (".lsm-import-" + stem + "-" + std::to_string(current_pid()) + ext);
 }
 
 // Publish tmp as final atomically without overwriting: link(2) fails with
-// EEXIST if final appeared meanwhile. Same directory, so no EXDEV.
+// EEXIST if final appeared meanwhile. Same directory, so no EXDEV. On
+// Windows MoveFileExW without MOVEFILE_REPLACE_EXISTING is the same
+// atomic no-overwrite rename within the directory (and needs no hard-link
+// support from the filesystem).
 bool publish_no_overwrite(const fs::path& tmp, const fs::path& final_path,
                           std::string& error) {
+#ifdef _WIN32
+  if (!MoveFileExW(tmp.wstring().c_str(), final_path.wstring().c_str(),
+                   MOVEFILE_WRITE_THROUGH)) {
+    DWORD e = GetLastError();
+    error = (e == ERROR_FILE_EXISTS || e == ERROR_ALREADY_EXISTS)
+                ? "output already exists: " + final_path.string()
+                : "cannot publish " + final_path.string() +
+                      ": Win32 error " + std::to_string(e);
+    return false;
+  }
+  return true;
+#else
   if (::link(tmp.c_str(), final_path.c_str()) != 0) {
     error = errno == EEXIST
                 ? "output already exists: " + final_path.string()
@@ -153,6 +289,7 @@ bool publish_no_overwrite(const fs::path& tmp, const fs::path& final_path,
   std::error_code ec;
   fs::remove(tmp, ec);
   return true;
+#endif
 }
 
 // Stream-decompress a gzip file to dst (created O_EXCL, sparse for zero
@@ -160,6 +297,157 @@ bool publish_no_overwrite(const fs::path& tmp, const fs::path& final_path,
 // inspection) and the child is stopped once the limit is reached; the
 // gzip CRC is then not verified. Without a limit the full stream and its
 // CRC are validated by gzip's exit status.
+//
+// Windows has no gzip in-box (tar.exe only unpacks tar archives, not a
+// bare gzip stream) and no zlib is vendored, so this uses an external
+// gzip.exe from PATH exactly like the POSIX branch; when none is present
+// the import fails with a clear "gzip is not installed" error instead of
+// silently mis-handling the image.
+#ifdef _WIN32
+bool stream_gzip_decompress(const std::string& src, const fs::path& dst,
+                            uint64_t limit, uint64_t& bytes_out,
+                            std::string& error) {
+  bytes_out = 0;
+  HANDLE out_file = CreateFileW(dst.wstring().c_str(), GENERIC_WRITE, 0,
+                                nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL,
+                                nullptr);
+  if (out_file == INVALID_HANDLE_VALUE) {
+    error = "cannot create temporary file " + dst.string() +
+            ": Win32 error " + std::to_string(GetLastError());
+    return false;
+  }
+  // Best effort: mark sparse so zero chunks skipped by seeking stay
+  // unallocated, like the POSIX holes. Unsupported filesystems just
+  // materialize the zeros; correctness does not depend on it.
+  DWORD returned = 0;
+  DeviceIoControl(out_file, FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0,
+                  &returned, nullptr);
+  SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+  HANDLE rd = nullptr, wr = nullptr;
+  if (!CreatePipe(&rd, &wr, &sa, 0)) {
+    CloseHandle(out_file);
+    error = "cannot create pipe for gzip decompression";
+    return false;
+  }
+  SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
+  HANDLE nul = CreateFileW(L"NUL", GENERIC_WRITE,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
+                           OPEN_EXISTING, 0, nullptr);
+  STARTUPINFOW si{};
+  si.cb = sizeof(si);
+  si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+  si.wShowWindow = SW_HIDE;
+  si.hStdInput = nul;
+  si.hStdOutput = wr;
+  si.hStdError = nul;
+  std::wstring cmdline = build_cmdline({"gzip", "-dc", "--", src});
+  PROCESS_INFORMATION pi{};
+  BOOL started = CreateProcessW(nullptr, cmdline.data(), nullptr, nullptr,
+                                TRUE, CREATE_NO_WINDOW, nullptr, nullptr,
+                                &si, &pi);
+  DWORD start_error = started ? ERROR_SUCCESS : GetLastError();
+  if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
+  CloseHandle(wr);
+  if (!started) {
+    CloseHandle(rd);
+    CloseHandle(out_file);
+    error = (start_error == ERROR_FILE_NOT_FOUND ||
+             start_error == ERROR_PATH_NOT_FOUND)
+                ? "gzip is not installed; it is required to import " + src +
+                      " (Windows does not ship gzip; put gzip.exe on PATH, "
+                      "e.g. from Git for Windows or MSYS2, or decompress "
+                      "the image first)"
+                : "cannot start gzip decompression: Win32 error " +
+                      std::to_string(start_error);
+    return false;
+  }
+  std::vector<char> buf(1 << 20);
+  bool write_failed = false, limit_reached = false;
+  DWORD write_error = ERROR_SUCCESS;
+  for (;;) {
+    DWORD n = 0;
+    if (!ReadFile(rd, buf.data(), static_cast<DWORD>(buf.size()), &n,
+                  nullptr)) {
+      if (GetLastError() == ERROR_BROKEN_PIPE) break;
+      write_failed = true;
+      write_error = GetLastError();
+      break;
+    }
+    if (n == 0) break;
+    size_t chunk = n;
+    if (limit > 0 && bytes_out + chunk > limit) {
+      chunk = static_cast<size_t>(limit - bytes_out);
+      limit_reached = true;
+    }
+    if (chunk > 0) {
+      bool all_zero = true;
+      for (size_t i = 0; i < chunk; ++i)
+        if (buf[i] != 0) { all_zero = false; break; }
+      if (all_zero) {
+        LARGE_INTEGER step{};
+        step.QuadPart = static_cast<LONGLONG>(chunk);
+        if (!SetFilePointerEx(out_file, step, nullptr, FILE_CURRENT)) {
+          write_failed = true;
+          write_error = GetLastError();
+          break;
+        }
+      } else {
+        size_t off = 0;
+        while (off < chunk) {
+          DWORD w = 0;
+          if (!WriteFile(out_file, buf.data() + off,
+                         static_cast<DWORD>(chunk - off), &w, nullptr)) {
+            write_failed = true;
+            write_error = GetLastError();
+            break;
+          }
+          off += w;
+        }
+        if (write_failed) break;
+      }
+      bytes_out += chunk;
+    }
+    if (limit_reached) break;
+  }
+  CloseHandle(rd);
+  if (limit_reached) TerminateProcess(pi.hProcess, 1);
+  WaitForSingleObject(pi.hProcess, INFINITE);
+  DWORD code = 1;
+  GetExitCodeProcess(pi.hProcess, &code);
+  CloseHandle(pi.hThread);
+  CloseHandle(pi.hProcess);
+  bool ok = !write_failed;
+  if (ok) {
+    LARGE_INTEGER end{};
+    end.QuadPart = static_cast<LONGLONG>(bytes_out);
+    if (!SetFilePointerEx(out_file, end, nullptr, FILE_BEGIN) ||
+        !SetEndOfFile(out_file) || !FlushFileBuffers(out_file)) {
+      ok = false;
+      write_error = GetLastError();
+    }
+  }
+  CloseHandle(out_file);
+  if (!ok) {
+    error = write_error == ERROR_DISK_FULL
+                ? "not enough free space to decompress " + src +
+                      " (ran out after " + std::to_string(bytes_out) +
+                      " bytes); temporary file removed"
+                : "failed writing decompressed image: Win32 error " +
+                      std::to_string(write_error);
+    return false;
+  }
+  if (!limit_reached && code != 0) {
+    error = "gzip decompression failed (rc=" + std::to_string(code) +
+            "); the source may be truncated or corrupt";
+    return false;
+  }
+  if (bytes_out == 0) {
+    error = "gzip stream decompressed to an empty image: " + src;
+    return false;
+  }
+  return true;
+}
+#else
 bool stream_gzip_decompress(const std::string& src, const fs::path& dst,
                             uint64_t limit, uint64_t& bytes_out,
                             std::string& error) {
@@ -278,6 +566,7 @@ bool stream_gzip_decompress(const std::string& src, const fs::path& dst,
   }
   return true;
 }
+#endif
 
 std::string json_str_field(const std::string& json, const std::string& key) {
   std::string needle = "\"" + key + "\": \"";
@@ -502,10 +791,11 @@ bool wrap_gpt(const std::string& src, uint64_t src_bytes,
       return false;
     }
     out.seekp(static_cast<std::streamoff>(part_first * kSector));
-    char buf[1 << 20];
+    // Heap, not stack: 1 MiB would exhaust the default Windows stack.
+    std::vector<char> buf(1 << 20);
     uint64_t copied = 0;
     while (in) {
-      in.read(buf, sizeof(buf));
+      in.read(buf.data(), static_cast<std::streamsize>(buf.size()));
       std::streamsize got = in.gcount();
       if (got <= 0) break;
       bool all_zero = true;
@@ -514,7 +804,7 @@ bool wrap_gpt(const std::string& src, uint64_t src_bytes,
       if (all_zero)
         out.seekp(got, std::ios::cur);  // keep the wrapped disk sparse
       else
-        out.write(buf, got);
+        out.write(buf.data(), got);
       copied += static_cast<uint64_t>(got);
       if (!out) goto fail;
     }

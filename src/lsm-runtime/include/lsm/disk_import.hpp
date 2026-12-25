@@ -56,9 +56,12 @@ struct DiskImportResult {
 // A gzip-compressed raw image (.img.gz, detected by magic, not suffix) is
 // stream-decompressed to a temporary file in dest_dir first; the source is
 // never modified. All outputs are built under unique temporary names in
-// dest_dir and published with link(2) (atomic, no-overwrite) only after
+// dest_dir and published atomically without overwriting (link(2) on POSIX,
+// MoveFileExW without MOVEFILE_REPLACE_EXISTING on Windows) only after
 // every step succeeded; any failure removes all temporaries and leaves no
-// partial output behind.
+// partial output behind. Conversion uses qemu-img from PATH; gzip
+// decompression uses gzip from PATH (not shipped with Windows: without
+// gzip.exe the import fails with a clear error).
 bool disk_import(const std::string& path, const std::string& dest_dir,
                  const std::string& name, DiskImportMode mode,
                  DiskImportResult& out, std::string& error);

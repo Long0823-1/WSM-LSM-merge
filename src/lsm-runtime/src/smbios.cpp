@@ -10,8 +10,18 @@
 #include <sstream>
 #include <cstring>
 #include <functional>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
 #include <unistd.h>
 #include <sys/wait.h>
+#endif
 
 namespace fs = std::filesystem;
 namespace lsm::runtime {
@@ -514,6 +524,101 @@ std::string smbios_redacted_json(const SmbiosIdentity& id) {
 }
 
 namespace {
+#ifdef _WIN32
+// Paths arrive as UTF-8 (or, from older callers, the ANSI code page).
+std::wstring widen_path(const std::string& s) {
+  for (UINT cp : {CP_UTF8, CP_ACP}) {
+    const DWORD flags = cp == CP_UTF8 ? MB_ERR_INVALID_CHARS : 0;
+    int n = MultiByteToWideChar(cp, flags, s.data(),
+                                static_cast<int>(s.size()), nullptr, 0);
+    if (n <= 0) continue;
+    std::wstring w(static_cast<size_t>(n), L'\0');
+    if (MultiByteToWideChar(cp, flags, s.data(),
+                            static_cast<int>(s.size()), w.data(), n) == n)
+      return w;
+  }
+  return {};
+}
+// Quote one argument for a CreateProcess command line (the standard
+// backslash/quote rules CommandLineToArgvW parses back).
+std::wstring quote_arg(const std::wstring& arg) {
+  if (!arg.empty() &&
+      arg.find_first_of(L" \t\"") == std::wstring::npos)
+    return arg;
+  std::wstring out = L"\"";
+  size_t backslashes = 0;
+  for (wchar_t c : arg) {
+    if (c == L'\\') {
+      ++backslashes;
+      continue;
+    }
+    if (c == L'"') out.append(backslashes * 2 + 1, L'\\');
+    else out.append(backslashes, L'\\');
+    backslashes = 0;
+    out += c;
+  }
+  out.append(backslashes * 2, L'\\');
+  out += L'"';
+  return out;
+}
+std::wstring build_cmdline(const std::vector<std::string>& argv) {
+  std::wstring cmdline;
+  for (size_t i = 0; i < argv.size(); ++i) {
+    if (i) cmdline += L' ';
+    cmdline += quote_arg(widen_path(argv[i]));
+  }
+  return cmdline;
+}
+// fork/execvp equivalent: run argv (searched on PATH, ".exe" implied),
+// capture combined stdout+stderr into *out when given. 127 when the tool
+// is not found, mirroring the POSIX branch.
+int run_tool(const std::vector<std::string>& argv, std::string* out = nullptr) {
+  if (argv.empty()) return 127;
+  SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+  HANDLE rd = nullptr, wr = nullptr;
+  if (out && !CreatePipe(&rd, &wr, &sa, 0)) return 127;
+  if (rd) SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
+  HANDLE nul = CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
+                           OPEN_EXISTING, 0, nullptr);
+  STARTUPINFOW si{};
+  si.cb = sizeof(si);
+  si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+  si.wShowWindow = SW_HIDE;
+  si.hStdInput = nul;
+  si.hStdOutput = out ? wr : nul;
+  si.hStdError = out ? wr : nul;
+  std::wstring cmdline = build_cmdline(argv);
+  PROCESS_INFORMATION pi{};
+  BOOL started = CreateProcessW(nullptr, cmdline.data(), nullptr, nullptr,
+                                TRUE, CREATE_NO_WINDOW, nullptr, nullptr,
+                                &si, &pi);
+  DWORD start_error = started ? ERROR_SUCCESS : GetLastError();
+  if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
+  if (wr) CloseHandle(wr);
+  if (!started) {
+    if (rd) CloseHandle(rd);
+    return (start_error == ERROR_FILE_NOT_FOUND ||
+            start_error == ERROR_PATH_NOT_FOUND)
+               ? 127
+               : 1;
+  }
+  if (out) {
+    out->clear();
+    char buf[4096];
+    DWORD n = 0;
+    while (ReadFile(rd, buf, sizeof(buf), &n, nullptr) && n)
+      out->append(buf, n);
+    CloseHandle(rd);
+  }
+  WaitForSingleObject(pi.hProcess, INFINITE);
+  DWORD code = 1;
+  GetExitCodeProcess(pi.hProcess, &code);
+  CloseHandle(pi.hThread);
+  CloseHandle(pi.hProcess);
+  return static_cast<int>(code);
+}
+#else
 int run_tool(const std::vector<std::string>& argv, std::string* out = nullptr) {
   int pipefd[2] = {-1, -1};
   if (out && ::pipe(pipefd) != 0) return 127;
@@ -541,12 +646,29 @@ int run_tool(const std::vector<std::string>& argv, std::string* out = nullptr) {
   int st = 0; ::waitpid(pid, &st, 0);
   return WIFEXITED(st) ? WEXITSTATUS(st) : 1;
 }
+#endif
 struct TempDir {
   fs::path path;
   TempDir() {
+#ifdef _WIN32
+    std::error_code ec;
+    fs::path base = fs::temp_directory_path(ec);
+    if (ec) return;
+    std::mt19937_64 rng{std::random_device{}() ^
+                        (static_cast<uint64_t>(GetCurrentProcessId()) << 32) ^
+                        static_cast<uint64_t>(
+                            std::chrono::steady_clock::now()
+                                .time_since_epoch()
+                                .count())};
+    for (int i = 0; i < 100; ++i) {
+      fs::path cand = base / ("lsm-opencore-" + std::to_string(rng()));
+      if (fs::create_directory(cand, ec)) { path = cand; return; }
+    }
+#else
     std::string tmpl = (fs::temp_directory_path() / "lsm-opencore-XXXXXX").string();
     std::vector<char> buf(tmpl.begin(), tmpl.end()); buf.push_back('\0');
     if (char* made = ::mkdtemp(buf.data())) path = made;
+#endif
   }
   ~TempDir() { std::error_code ec; if (!path.empty()) fs::remove_all(path, ec); }
 };
@@ -608,7 +730,21 @@ bool vm_running_beside(const std::string& qcow2) {
   fs::path pidfile = fs::path(qcow2).parent_path() / "qemu.pid";
   std::ifstream f(pidfile); long pid = 0;
   if (!(f >> pid) || pid <= 0) return false;
+#ifdef _WIN32
+  HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE,
+                            static_cast<DWORD>(pid));
+  if (!proc) {
+    // Access denied means the process exists (owned by someone else);
+    // only a nonexistent pid proves the VM is not running.
+    return GetLastError() == ERROR_ACCESS_DENIED;
+  }
+  DWORD code = 0;
+  bool running = GetExitCodeProcess(proc, &code) && code == STILL_ACTIVE;
+  CloseHandle(proc);
+  return running;
+#else
   return ::access(("/proc/" + std::to_string(pid)).c_str(), F_OK) == 0;
+#endif
 }
 std::string timestamped_backup(const std::string& path) {
   auto secs = std::chrono::duration_cast<std::chrono::seconds>(
