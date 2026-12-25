@@ -20,9 +20,11 @@
 ;   Add /MERGETASKS="!setupruntime" etc. to skip individual setup
 ;   steps, and /WSMROOT="D:\WSM-data" to choose the data root.
 ; Silent uninstall: <install dir>\unins000.exe /VERYSILENT
-; Uninstalling removes the program files, shortcuts, and the PATH
-; entry; it deliberately keeps the data root (VMs, runtime), WSL2,
-; MSYS2, WebView2, and the VC++ redistributable.
+; Uninstalling removes the program files, shortcuts, the PATH entry,
+; and the %LOCALAPPDATA%\LSM\root.txt data-root pin the setup step
+; wrote; it deliberately keeps the data root itself (VMs, runtime),
+; WSL2, MSYS2, WebView2, and the VC++ redistributable. Reinstalling
+; re-pins the root (pass /WSMROOT=<dir> for a non-default root).
 
 #ifndef StageDir
   #error StageDir is not defined; build via scripts\build-wsm-installer.ps1
@@ -227,9 +229,17 @@ end;
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
+  begin
     EnvRemovePath(ExpandConstant('{app}\bin'));
+    { The first-run setup pins the data root in root.txt; leaving the
+      pin behind made an uninstalled WSM still claim the root (and a
+      later install silently reuse a stale pin). Remove the pin, keep
+      the data root itself. }
+    DeleteFile(ExpandConstant('{localappdata}\LSM\root.txt'));
+  end;
   if (CurUninstallStep = usDone) and not UninstallSilent then
-    MsgBox('WSM program files were removed. Your data root (VMs, the ' +
+    MsgBox('WSM program files and the data-root pin ' +
+      '(%LOCALAPPDATA%\LSM\root.txt) were removed. Your data root (VMs, the ' +
       'QEMU/reims-vgpu runtime, settings; %LOCALAPPDATA%\LSM by ' +
       'default), WSL2, MSYS2, WebView2, and the VC++ redistributable ' +
       'were kept. Delete the data root manually to remove them.',

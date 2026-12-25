@@ -7,6 +7,7 @@ the installer works on Windows; the windows-latest CI job does that.
 """
 
 import pathlib
+import re
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -291,6 +292,35 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertNotIn(
             '$IsccPath = "${env:ProgramFiles(x86)}\\Inno Setup 6\\ISCC.exe"',
             self.build)
+
+    def test_uninstall_removes_root_txt_pin(self):
+        # G83 verification: root.txt survived uninstall. The pin the
+        # setup step wrote is removed; the data root itself is kept.
+        self.assertIn(
+            "DeleteFile(ExpandConstant('{localappdata}\\LSM\\root.txt'))",
+            self.iss)
+        self.assertIn("root.txt", self.ci)
+        self.assertIn("uninstall left root.txt behind", self.ci)
+
+    def test_version_single_source_of_truth(self):
+        # Installer 0.2.8 vs lsm --version 0.3.35 (G83 verification):
+        # kLsmVersion is the source, every copy must agree, and the
+        # installer build refuses to proceed when they drift.
+        header = read("src/lsm-runtime/include/lsm/version.hpp")
+        version = re.search(r'kLsmVersion = "([0-9.]+)"', header).group(1)
+        cmake = read("CMakeLists.txt")
+        self.assertEqual(
+            re.search(r"project\(LSM VERSION ([0-9.]+)", cmake).group(1),
+            version)
+        agent = read("src/lsm-guest-agent/lsm_guest_agent.m")
+        self.assertEqual(
+            re.search(r'LSM_AGENT_VERSION "([0-9.]+)"', agent).group(1),
+            version)
+        plist = read("src/lsm-guest-agent/Info.plist")
+        self.assertIn("<string>%s</string>" % version, plist)
+        self.assertIn("kLsmVersion", self.build)
+        self.assertIn("version mismatch", self.build)
+        self.assertIn("installer version mismatch", self.ci)
 
     def test_parity_inventory_and_policy(self):
         self.assertIn("WindowMode audit", self.parity)
