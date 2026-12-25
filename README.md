@@ -166,7 +166,6 @@ QEMU is x86_64 only.
 | Qt6 Widgets + Qt6 WebEngine + Qt6 Network (development files) | Manager app and install dialog |
 | OpenSSH client (`ssh`, `scp`, `ssh-keygen`) | guest provisioning, guest-agent install, apps-sync, session policy |
 | `qemu-img` | disk-image inspect/import/resize, OpenCore ESP (SMBIOS) editing |
-| `mtools` (`mcopy`) | GoldenGate boot-install driver only (`goldengate-boot-install.py` strips `amfi_force_policy` from the assembled ESP); OpenCore ESP `config.plist` editing (SMBIOS/SIP) is native and needs no mtools |
 | `bsdtar` (libarchive) **or** `xorriso` | building the guest-agent ISO (`bsdtar` also extracts `.dmg`/app archives) |
 | QEMU host libraries: SPICE server, libslirp, libcacard | the custom LSM QEMU binary links them; on Arch LSM can also supply them user-locally under `<LSM root>/deps` automatically |
 | Vulkan loader + GPU ICD (e.g. Mesa RADV/ANV) | LSM GPU rendering |
@@ -215,7 +214,7 @@ Arch Linux:
 
 ```sh
 sudo pacman -S --needed git curl gcc cmake ninja qt6-base qt6-webengine \
-  tar openssh qemu-img mtools libarchive spice libslirp libcacard \
+  tar openssh qemu-img libarchive spice libslirp libcacard \
   vulkan-icd-loader libx11 libxrandr wayland
 # optional: pipewire wl-clipboard xclip zenity 7zip ydotool
 ```
@@ -225,7 +224,7 @@ Debian / Ubuntu:
 ```sh
 sudo apt-get update
 sudo apt-get install -y git curl g++ cmake ninja-build qt6-base-dev \
-  qt6-webengine-dev tar openssh-client qemu-utils mtools \
+  qt6-webengine-dev tar openssh-client qemu-utils \
   libarchive-tools libspice-server1 libslirp0 libcacard0 libvulkan1 libx11-6 libxrandr2 libwayland-client0
 # optional: pipewire-bin wl-clipboard xclip zenity 7zip ydotool
 ```
@@ -234,7 +233,7 @@ Fedora:
 
 ```sh
 sudo dnf install -y git curl gcc-c++ cmake ninja-build qt6-qtbase-devel \
-  qt6-qtwebengine-devel tar openssh-clients qemu-img mtools bsdtar \
+  qt6-qtwebengine-devel tar openssh-clients qemu-img bsdtar \
   spice-server libslirp libcacard vulkan-loader libX11 libXrandr libwayland-client
 # optional: pipewire-utils wl-clipboard xclip zenity 7zip ydotool
 ```

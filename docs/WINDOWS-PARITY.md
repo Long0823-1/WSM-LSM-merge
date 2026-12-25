@@ -173,7 +173,7 @@ Linux packaging scripts only.
 | Area | Windows | Queue / notes |
 |---|---|---|
 | Fresh macOS install / setup assistant | ✅ account/locale flow applied like Linux (item 13) 🔬 | real fresh install 🔬 |
-| Golden Gate / ARM64 guest (hao-embed, identity bridge) | ⚠️ PowerShell host plumbing shipped (item 15); daemon install still refuses Golden Gate, real assembly 🔬 | 15 ⚠️ |
+| Golden Gate / ARM64 guest (hao-embed, identity bridge) | ⚠️ PowerShell host plumbing shipped (item 15), boot driver ESP edit native FAT with no mcopy/mtools (item 31); daemon install still refuses Golden Gate, real assembly 🔬 | 15 ⚠️ |
 | Shared folders | ⚠️ daemon serving + guest mount sync wired (served VM mounts; other VM config saved-only, item 22) 🔬 | 10 ✅, 22 ✅ |
 | Clipboard, audio | ✅ code present 🔬 | verify on hardware (item 12) |
 | USB passthrough | ⚠️ any device kind enumerated (hubs/Billboard excluded, Linux kind strings), PnP device name/manufacturer reported (item 29), remembered selection done 🔬 | real-device attach per kind (item 12) |
@@ -564,11 +564,8 @@ Linux packaging scripts only.
     ESPs in-test (LFN config.plist, same-size/grow/shrink/to-zero/
     regrow, FSInfo delta, FAT-mirror equality, insufficient space
     and corrupt-FAT refusal with the image byte-identical).
-    Remaining `mcopy` user, excluded from this item: the
-    GoldenGate boot-install driver
-    (`packaging/linux/goldengate-boot-install.py`, item 15 🔬)
-    still shells out to mcopy for its amfi boot-args strip, so
-    Linux keeps mtools as a documented dependency for that path.
+    The remaining `mcopy` user excluded from this item (the
+    GoldenGate boot-install driver) was removed by item 31.
     Real ESP apply on hardware 🔬.
 
 29. ✅ Windows USB device name/manufacturer (the USB row's remaining
@@ -625,6 +622,33 @@ Linux packaging scripts only.
     unported. Compatibility names kept: `share\lsm\guest-agent`,
     in-guest `~/.local/share/lsm/guest-agent`, `LSM_AGENT` volume,
     guest script names. Real-guest SSH install 🔬.
+
+31. ✅ Native FAT ESP access in the GoldenGate boot driver (the last
+    `mcopy`/mtools user, left by item 28). The bundled Python driver
+    (`packaging/linux/goldengate-boot-install.py`, shipped in the
+    Windows installer and run by `goldengate-install.ps1`) shelled
+    out to `mcopy` to strip `amfi_force_policy` from the assembled
+    ESP's `EFI/OC/config.plist`; Windows has no system mtools and
+    the PowerShell host never checked for it, so the finalize step
+    could not complete there, and Linux kept mtools as a documented
+    dependency for this one path. The driver now carries a
+    pure-Python port of `lsm/fat_esp.hpp` with the same safety
+    contract (FAT12/16/32 BPB validation, LFN with sequence/checksum
+    validation, mirrored-FAT agreement, chain validation,
+    cluster-chain reallocation with every maintained FAT copy
+    updated, FAT32 FSInfo free count kept, refused edits leave the
+    image byte-identical, re-read verification). The strip's
+    behaviour is unchanged (same token removed, same warning +
+    continue on an unreadable ESP, same verify-by-re-reading);
+    `mtools` is dropped from `install.sh`'s dependency check and
+    package lists and from the README requirements. Both-OS
+    `tests/test_goldengate_fat_esp.py` builds synthetic FAT12/16/32
+    ESPs in-test (no mkfs/mcopy needed) and pins read,
+    same-size/grow/shrink/to-zero/regrow, FSInfo delta, mirror
+    equality, corrupt/insufficient refusal with the image
+    unchanged, the strip end to end, and that the driver never
+    shells out to mcopy; CI runs it on Linux and Windows Python.
+    Real GoldenGate assembly/finalize on hardware 🔬 (item 15).
 
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
