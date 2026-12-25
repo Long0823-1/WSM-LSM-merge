@@ -115,7 +115,7 @@ rows are 🔬 until a Windows machine test happens).
 
 | Feature | Linux | Windows |
 |---|---|---|
-| CLI (`lsm`) | ✅ full command set | ⚠️ upstream commands plus Linux-era `smbios`, `disk`, `vm inspect\|import\|export\|delete`, `agent-iso` (WSL2), `launch`, `share`, `usb list\|attach\|detach`, `guest-agent btm-profile`, `vm catalog`, `vm sip show`, `guest-session`, `help`/`--version`; `setup`, `vm install`, `vm sip apply\|restore`, `apps-sync`, `display-*`, `guest-agent install\|offline-repair` not yet ported (the unported `vm sip`/`guest-agent` actions fail with an explicit not-ported error) |
+| CLI (`lsm`) | ✅ full command set | ⚠️ upstream commands plus Linux-era `smbios`, `disk`, `vm inspect\|import\|export\|delete`, `agent-iso` (WSL2), `launch`, `share`, `usb list\|attach\|detach`, `guest-agent btm-profile`, `vm catalog`, `vm sip show`, `guest-session`, `apps-sync`, `help`/`--version`; `setup`, `vm install`, `vm sip apply\|restore`, `display-*`, `guest-agent install\|offline-repair` not yet ported (the unported `vm sip`/`guest-agent` actions fail with an explicit not-ported error) |
 | Daemon (`lsmd`) | ✅ | ✅ upstream implementation, 🔬 |
 | Manager GUI | ✅ Qt6 | ✅ WebView2 (`LsmManager.exe`), 🔬 |
 | App launcher / shortcuts | ✅ `.desktop` | ✅ `lsmlaunch.exe` + shell integration, 🔬 |
@@ -133,12 +133,12 @@ rows are 🔬 until a Windows machine test happens).
 | VM catalog / SIP show | ✅ `lsm vm catalog`, `lsm vm sip show\|apply\|restore` | ⚠️ `lsm vm catalog` prints the identical catalog (`vm_install.cpp` is plain C++ and now compiled on Windows; shared text via `lsm/vm_catalog_cli.hpp`) with a note that `vm install` is not ported yet. `lsm vm sip show <name>` reads csr-active-config/boot-args from `opencore.qcow2` via the already-ported `smbios.cpp` (needs `qemu-img` and `mcopy`/mtools on `PATH`); `sip apply\|restore` fail with an explicit not-ported error because the temporary-CSR state layer is Linux-only, 🔬 |
 | Guest session (auto-login / keep-awake) | ✅ `lsm guest-session status\|script\|install-script\|enable\|disable\|verify\|remote-status` | ⚠️ same command and status JSON (`guest_session_policy_linux.cpp` is compiled on Windows; only `exe_dir` and the `WSM_*`-first environment names differ, `LSM_*` stays as alias). `install-script`/`enable`/`disable`/`verify` drive the Windows OpenSSH client (`ssh.exe`/`scp.exe`, clear error when the optional feature is missing); the account password is prompted for only inside macOS over the interactive SSH terminal. This is the imported-disk path (`WSM_GUEST_SSH_TARGET`/`WSM_GUEST_SSH_KEY`): fresh-install automation is not ported yet, and the Windows daemon does not serve `/api/guest-session/status`, so the Manager row stays hidden, 🔬 |
 | Guest-agent BTM profile | ✅ `lsm guest-agent btm-profile` | ⚠️ same command, byte-identical profile text shared via `lsm/btm_profile.hpp`; manual install in macOS, never staged automatically, 🔬 |
-| App sync / icons | ✅ verified | ⚠️ `app_registry.cpp` present; Linux `guest_app_sync_linux.cpp` not ported |
+| App sync / icons | ✅ verified | ⚠️ `lsm apps-sync` discovers guest apps over SSH with the same enumeration, icon archive and registry format (`guest_app_sync_linux.cpp` is compiled on Windows; `ssh.exe`/`scp.exe` from the Windows OpenSSH client, `tar.exe` for the icon archive, clear error when OpenSSH is missing). No shortcuts are created. Differences: it writes the single `apps.json` the Windows CLI/daemon read (per-VM app libraries are not wired into the Windows daemon yet), and the SSH route may come from `WSM_GUEST_SSH_TARGET`/`WSM_GUEST_SSH_KEY` (`LSM_*` aliases accepted) because the fresh-install state layer that backfills `guest-ssh-<vm>.conf` is not ported — a copied per-VM config file is honoured first. The daemon's `/api/apps/sync-guest` endpoint and Manager Refresh wiring are not ported yet, 🔬 |
 | Updater | ✅ | ⚠️ `updater.cpp` present, 🔬 |
 | Installer | ✅ one-line `install.sh` | ❌ none yet (no release) |
 
 Parity work remaining, in rough order: the rest of the Linux-era CLI
-(`setup`, `vm install`, `vm sip apply|restore`, `apps-sync`, `display-*`,
+(`setup`, `vm install`, `vm sip apply|restore`, `display-*`,
 `guest-agent install|offline-repair`, remembered
 USB selection) and daemon features, fresh-install and Golden Gate
 host plumbing, shared-folder sync wiring in the Windows daemon, then a

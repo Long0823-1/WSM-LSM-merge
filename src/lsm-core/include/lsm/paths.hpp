@@ -154,6 +154,25 @@ inline std::string resolve_vm_dir(const std::string& root) {
     return (std::filesystem::path(root) / "runtime" / "reims-ctl" / "vms" /
             resolve_vm_name()).string();
 }
+inline uint16_t resolve_env_port_windows(const char* wsm_name,
+                                         const char* lsm_name,
+                                         uint16_t fallback) {
+    char buf[16] = {};
+    DWORD n = GetEnvironmentVariableA(wsm_name, buf, sizeof(buf));
+    if (n == 0 || n >= sizeof(buf))
+        n = GetEnvironmentVariableA(lsm_name, buf, sizeof(buf));
+    if (n == 0 || n >= sizeof(buf)) return fallback;
+    char* end = nullptr;
+    long v = std::strtol(buf, &end, 10);
+    if (!end || *end || v < 1024 || v > 65535) return fallback;
+    return static_cast<uint16_t>(v);
+}
+inline uint16_t resolve_ssh_port() {
+    return resolve_env_port_windows("WSM_SSH_PORT", "LSM_SSH_PORT", 2222);
+}
+inline uint16_t resolve_agent_port() {
+    return resolve_env_port_windows("WSM_AGENT_PORT", "LSM_AGENT_PORT", 4445);
+}
 
 inline bool save_lsm_root(const std::string& new_root) {
     namespace fs = std::filesystem;

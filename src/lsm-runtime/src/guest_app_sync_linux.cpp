@@ -12,8 +12,12 @@
 #include <fstream>
 #include <set>
 #include <sstream>
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <sys/wait.h>
 #include <unistd.h>
+#endif
 
 namespace lsm::runtime {
 namespace fs = std::filesystem;
@@ -60,7 +64,11 @@ bool valid_bundle_id(const std::string& id) {
 std::string utc_now_iso() {
   std::time_t now = std::time(nullptr);
   std::tm tm{};
+#ifdef _WIN32
+  gmtime_s(&tm, &now);
+#else
   gmtime_r(&now, &tm);
+#endif
   char buf[32]{};
   std::strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%SZ", &tm);
   return buf;
@@ -147,6 +155,74 @@ std::string guest_app_icon_archive_remote_command(
 
 namespace {
 int run_capture(const std::vector<std::string>& argv, std::string& out) {
+#ifdef _WIN32
+  // Windows: CreateProcess with stdout+stderr merged into one pipe,
+  // mirroring the POSIX fork/exec capture below. ssh.exe/scp.exe are
+  // the Windows OpenSSH client (optional feature); tar.exe ships with
+  // Windows. A spawn failure names the program instead of failing
+  // silently.
+  out.clear();
+  if (argv.empty()) return 127;
+  auto quote = [](const std::string& a) {
+    if (!a.empty() && a.find_first_of(" \t\"") == std::string::npos)
+      return a;
+    std::string q = "\"";
+    size_t backslashes = 0;
+    for (char c : a) {
+      if (c == '\\') { ++backslashes; continue; }
+      if (c == '"') q.append(backslashes * 2 + 1, '\\');
+      else q.append(backslashes, '\\');
+      backslashes = 0;
+      q += c;
+    }
+    q.append(backslashes * 2, '\\');
+    return q + "\"";
+  };
+  std::string cmdline;
+  for (size_t i = 0; i < argv.size(); ++i) {
+    if (i) cmdline += ' ';
+    cmdline += quote(argv[i]);
+  }
+  SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+  HANDLE read_pipe = nullptr, write_pipe = nullptr;
+  if (!CreatePipe(&read_pipe, &write_pipe, &sa, 0)) return 127;
+  SetHandleInformation(read_pipe, HANDLE_FLAG_INHERIT, 0);
+  HANDLE nul = CreateFileA("NUL", GENERIC_READ,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
+                           OPEN_EXISTING, 0, nullptr);
+  STARTUPINFOA si{};
+  si.cb = sizeof(si);
+  si.dwFlags = STARTF_USESTDHANDLES;
+  si.hStdInput = nul;
+  si.hStdOutput = write_pipe;
+  si.hStdError = write_pipe;
+  PROCESS_INFORMATION pi{};
+  std::vector<char> mutable_cmd(cmdline.begin(), cmdline.end());
+  mutable_cmd.push_back('\0');
+  BOOL ok = CreateProcessA(nullptr, mutable_cmd.data(), nullptr, nullptr,
+                           TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si,
+                           &pi);
+  CloseHandle(write_pipe);
+  if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
+  if (!ok) {
+    CloseHandle(read_pipe);
+    out = "could not run '" + argv[0] +
+          "' (on Windows, ssh/scp need the OpenSSH client optional "
+          "feature)";
+    return 127;
+  }
+  char buf[8192];
+  DWORD n = 0;
+  while (ReadFile(read_pipe, buf, sizeof(buf), &n, nullptr) && n > 0)
+    out.append(buf, n);
+  CloseHandle(read_pipe);
+  WaitForSingleObject(pi.hProcess, INFINITE);
+  DWORD code = 1;
+  GetExitCodeProcess(pi.hProcess, &code);
+  CloseHandle(pi.hThread);
+  CloseHandle(pi.hProcess);
+  return static_cast<int>(code);
+#else
   int pipefd[2];
   if (::pipe(pipefd) != 0) return 127;
   pid_t pid = ::fork();
@@ -168,6 +244,7 @@ int run_capture(const std::vector<std::string>& argv, std::string& out) {
   ::close(pipefd[0]);
   int st = 0; ::waitpid(pid, &st, 0);
   return WIFEXITED(st) ? WEXITSTATUS(st) : 1;
+#endif
 }
 
 std::vector<std::string> ssh_base_argv(int ssh_port, const std::string& key_path) {
@@ -179,7 +256,12 @@ std::vector<std::string> ssh_base_argv(int ssh_port, const std::string& key_path
     argv.push_back("-o"); argv.push_back("IdentitiesOnly=yes");
   }
   argv.push_back("-o"); argv.push_back("StrictHostKeyChecking=no");
-  argv.push_back("-o"); argv.push_back("UserKnownHostsFile=/dev/null");
+  argv.push_back("-o");
+#ifdef _WIN32
+  argv.push_back("UserKnownHostsFile=NUL");
+#else
+  argv.push_back("UserKnownHostsFile=/dev/null");
+#endif
   argv.push_back("-o"); argv.push_back("LogLevel=ERROR");
   return argv;
 }
@@ -195,8 +277,10 @@ bool is_png_file(const fs::path& path) {
 std::string generic_icon_path() {
   std::vector<fs::path> candidates = {
       fs::path(core::resolve_lsm_root()) / "manager" / "lsm.png",
+#ifndef _WIN32
       fs::path(core::linux_home_dir()) / ".local/share/icons/hicolor/256x256/apps/lsm.png",
       fs::path(core::linux_home_dir()) / ".local/share/lsm/manager/lsm.png",
+#endif
   };
   for (const auto& candidate : candidates) {
     std::error_code ec;
@@ -255,8 +339,15 @@ int install_guest_app_icons(const std::string& archive_path,
 
 bool sync_guest_apps(AppRegistry& registry, int ssh_port, int& synced,
                      std::string& error) {
+  // Windows naming: WSM_* first, LSM_* as compatibility alias. Linux
+  // keeps LSM_* first, exactly as before.
+#ifdef _WIN32
+  const char* target_env = (std::getenv("WSM_GUEST_SSH_TARGET")?std::getenv("WSM_GUEST_SSH_TARGET"):std::getenv("LSM_GUEST_SSH_TARGET"));
+  const char* key_env = (std::getenv("WSM_GUEST_SSH_KEY")?std::getenv("WSM_GUEST_SSH_KEY"):std::getenv("LSM_GUEST_SSH_KEY"));
+#else
   const char* target_env = (std::getenv("LSM_GUEST_SSH_TARGET")?std::getenv("LSM_GUEST_SSH_TARGET"):std::getenv("WSM_GUEST_SSH_TARGET"));
   const char* key_env = (std::getenv("LSM_GUEST_SSH_KEY")?std::getenv("LSM_GUEST_SSH_KEY"):std::getenv("WSM_GUEST_SSH_KEY"));
+#endif
   std::string target = target_env ? target_env : "";
   std::string key = key_env ? key_env : "";
   // No legacy guest-ssh.conf fallback here: this overload has no VM
@@ -266,10 +357,17 @@ bool sync_guest_apps(AppRegistry& registry, int ssh_port, int& synced,
   // pass target/key explicitly.
   if (target.empty()) {
     synced = 0;
+#ifdef _WIN32
+    error = "macOS app sync is not connected yet. Enable Remote Login "
+            "in macOS and set WSM_GUEST_SSH_TARGET=user@127.0.0.1 "
+            "(the LSM_* name is also accepted). "
+            "Cached apps and icons remain available.";
+#else
     error = "macOS app sync is not connected yet. Use Repair guest integration "
             "in the LSM Manager (one Recovery restart, no macOS password), or "
             "enable Remote Login in macOS and set LSM_GUEST_SSH_TARGET=user@127.0.0.1. "
             "Cached apps and icons remain available.";
+#endif
     return false;
   }
   return sync_guest_apps(registry, ssh_port, target, key, synced, error);
@@ -351,7 +449,12 @@ bool sync_guest_apps(AppRegistry& registry, int ssh_port,
           scp_argv.push_back("-o"); scp_argv.push_back("IdentitiesOnly=yes");
         }
         scp_argv.push_back("-o"); scp_argv.push_back("StrictHostKeyChecking=no");
-        scp_argv.push_back("-o"); scp_argv.push_back("UserKnownHostsFile=/dev/null");
+        scp_argv.push_back("-o");
+#ifdef _WIN32
+        scp_argv.push_back("UserKnownHostsFile=NUL");
+#else
+        scp_argv.push_back("UserKnownHostsFile=/dev/null");
+#endif
         scp_argv.push_back("-o"); scp_argv.push_back("LogLevel=ERROR");
         scp_argv.push_back(target + ":" + remote_archive);
         scp_argv.push_back(local_archive.string());
