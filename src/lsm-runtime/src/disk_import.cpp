@@ -21,6 +21,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <winioctl.h>  // FSCTL_SET_SPARSE (excluded by WIN32_LEAN_AND_MEAN)
 #else
 #include <fcntl.h>
 #include <sys/stat.h>
