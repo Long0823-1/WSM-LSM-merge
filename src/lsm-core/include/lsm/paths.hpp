@@ -11,6 +11,16 @@
 
 namespace lsm::core {
 
+// WSM environment override: the WSM_* name wins, the LSM_* name is
+// kept only as a compatibility alias for existing installs/scripts.
+inline std::string wsm_env(const char* wsm_name, const char* lsm_name) {
+    char buf[32768] = {};
+    DWORD n = GetEnvironmentVariableA(wsm_name, buf, sizeof(buf));
+    if (n > 0 && n < sizeof(buf)) return std::string(buf, n);
+    n = GetEnvironmentVariableA(lsm_name, buf, sizeof(buf));
+    if (n > 0 && n < sizeof(buf)) return std::string(buf, n);
+    return {};
+}
 // Portable, machine-agnostic WSM path resolver.
 // Priority:
 //   1. %WSM_ROOT% environment variable (if set; %LSM_ROOT% is a
@@ -59,13 +69,8 @@ inline std::string resolve_lsm_root() {
     namespace fs = std::filesystem;
 
     // 1. Environment variable override
-    char env_buf[MAX_PATH] = {};
-    DWORD n = GetEnvironmentVariableA("WSM_ROOT", env_buf, MAX_PATH);
-    if (n == 0 || n >= MAX_PATH)
-        n = GetEnvironmentVariableA("LSM_ROOT", env_buf, MAX_PATH);
-    if (n > 0 && n < MAX_PATH) {
-        return std::string(env_buf, n);
-    }
+    const std::string env_root = wsm_env("WSM_ROOT", "LSM_ROOT");
+    if (!env_root.empty()) return env_root;
 
     // 2. Persistent user-chosen storage path (%LOCALAPPDATA%\LSM\root.txt)
     char local_app[MAX_PATH] = {};
@@ -93,8 +98,9 @@ inline std::string resolve_lsm_root() {
     if (local_app[0] != '\0') {
         return (fs::path(local_app) / "LSM").string();
     }
-    return "C:\\LSM";
+    return "C:\\LSM";  // compatibility fallback, see above
 }
+inline std::string resolve_wsm_root() { return resolve_lsm_root(); }
 
 // Directory holding the WSM Manager web UI (index.html/setup.html).
 // The data root and the install/source tree are not always the same
