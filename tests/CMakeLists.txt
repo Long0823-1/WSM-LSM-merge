@@ -83,6 +83,9 @@ if(NOT WIN32)
     add_executable(lsm_reims_registry_tests lsm_reims_registry_tests.cpp)
     target_link_libraries(lsm_reims_registry_tests PRIVATE lsm-appman)
     add_test(NAME lsm_reims_registry_tests COMMAND lsm_reims_registry_tests)
+    add_executable(lsm_provisioner_target_tests lsm_provisioner_target_tests.cpp)
+    target_link_libraries(lsm_provisioner_target_tests PRIVATE lsm-appman)
+    add_test(NAME lsm_provisioner_target_tests COMMAND lsm_provisioner_target_tests)
     find_program(LSM_TEST_BASH NAMES bash)
     if(LSM_TEST_BASH)
         add_test(NAME lsm_stage_installer_tests COMMAND "${LSM_TEST_BASH}"
@@ -179,6 +182,10 @@ add_test(NAME lsm_setup_repair_contract_tests COMMAND lsm_setup_repair_contract_
 add_executable(lsm_reims_registry_tests lsm_reims_registry_tests.cpp)
 target_link_libraries(lsm_reims_registry_tests PRIVATE lsm-appman)
 add_test(NAME lsm_reims_registry_tests COMMAND lsm_reims_registry_tests)
+
+add_executable(lsm_provisioner_target_tests lsm_provisioner_target_tests.cpp)
+target_link_libraries(lsm_provisioner_target_tests PRIVATE lsm-appman)
+add_test(NAME lsm_provisioner_target_tests COMMAND lsm_provisioner_target_tests)
 
 add_executable(lsm_runtime_storage_tests lsm_runtime_storage_tests.cpp)
 target_link_libraries(lsm_runtime_storage_tests PRIVATE lsm-appman)

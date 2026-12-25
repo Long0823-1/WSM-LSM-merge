@@ -152,6 +152,10 @@ private:
     // recognised as ready instead of keeping the constructor's idle
     // state for the default VM name.
     void refresh_initial_snapshot();
+    // Windows (parity item 48): after a repair/additional-VM job,
+    // point back at the served VM (env/selected-vm resolution, the
+    // daemon's current VM) instead of a hardcoded lsm-default.
+    void restore_served_target();
     // Account this job logs in to: the fresh-install settings being
     // applied, else the VM's recorded account (guest-ssh/fresh-install
     // state), else the historical fixed "lsm" account.
