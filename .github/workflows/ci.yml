@@ -198,6 +198,12 @@ jobs:
           $version = & (Join-Path $app "bin\lsm.exe") --version
           if ($LASTEXITCODE -ne 0 -or -not $version) { throw "installed lsm.exe --version failed" }
           Write-Host "installed lsm --version: $version"
+          # Installer filename and CLI must carry the same version
+          # (they once drifted: installer 0.2.8 vs lsm 0.3.35).
+          $installerName = Split-Path $installer -Leaf
+          if ($installerName -ne "WSM-Setup-$version-x64.exe") {
+            throw "installer version mismatch: $installerName vs lsm --version $version"
+          }
           # First-run setup in check-only mode: reports WebView2 / VC++ /
           # WSL2 / WHPX / QEMU runtime state, changes nothing.
           $report = & powershell.exe -ExecutionPolicy Bypass `

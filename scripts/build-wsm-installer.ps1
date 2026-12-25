@@ -56,13 +56,30 @@ if ($StageDir.Length -lt 12 -or $StageDir -eq [IO.Path]::GetPathRoot($StageDir))
     throw "refusing to use StageDir '$StageDir'"
 }
 
-if ($Version -eq "") {
-    $cmake = [IO.File]::ReadAllText((Join-Path $repo "CMakeLists.txt"))
-    if ($cmake -match "project\(\s*LSM\s+VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)") {
-        $Version = $Matches[1]
-    } else {
-        throw "could not parse the project version from CMakeLists.txt; pass -Version"
+# Single source of truth: kLsmVersion in version.hpp (what
+# `lsm --version` prints, and what the Linux packaging already reads).
+# The installer used to take the CMake project version instead, which
+# had drifted (installer 0.2.8 vs lsm 0.3.35). Refuse to build when
+# the copies disagree instead of shipping a mismatched installer.
+$versionHeader = [IO.File]::ReadAllText(
+    (Join-Path $repo "src\lsm-runtime\include\lsm\version.hpp"))
+if ($versionHeader -match 'kLsmVersion\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"') {
+    $sourceVersion = $Matches[1]
+} else {
+    throw "could not parse kLsmVersion from src\lsm-runtime\include\lsm\version.hpp"
+}
+$cmake = [IO.File]::ReadAllText((Join-Path $repo "CMakeLists.txt"))
+if ($cmake -match "project\(\s*LSM\s+VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)") {
+    if ($Matches[1] -ne $sourceVersion) {
+        throw "version mismatch: CMakeLists.txt says $($Matches[1]) but kLsmVersion says $sourceVersion; bump both together"
     }
+} else {
+    throw "could not parse the project version from CMakeLists.txt"
+}
+if ($Version -eq "") {
+    $Version = $sourceVersion
+} elseif ($Version -ne $sourceVersion) {
+    throw "-Version $Version does not match kLsmVersion $sourceVersion; update version.hpp and CMakeLists.txt together instead of overriding"
 }
 Say "WSM version: $Version"
 
