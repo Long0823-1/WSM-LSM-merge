@@ -1,6 +1,7 @@
-// LsmManager.exe — True Native Win32 + Windows 11 DWM Dark/Mica + Embedded WebView2 Desktop Application
+// WSM Manager (LsmManager.exe; the file name is kept for compatibility
+// with existing shortcuts and installers) — True Native Win32 + Windows 11 DWM Dark/Mica + Embedded WebView2 Desktop Application
 // No external Edge browser window, no --app= flag, no browser chrome.
-// Automatically starts lsmd.exe in the background and hosts the LSM Manager interface inside a native HWND.
+// Automatically starts lsmd.exe in the background and hosts the WSM Manager interface inside a native HWND.
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -158,6 +159,19 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
 } // namespace
 
+// A failed WebView2 creation used to leave an empty black window with
+// no explanation; surface the failure instead.
+void report_webview_failure(HWND hwnd, const wchar_t* stage, HRESULT hr) {
+    wchar_t text[512] = {};
+    swprintf_s(text,
+               L"The WSM Manager could not start its web view (%s failed, "
+               L"HRESULT 0x%08lX).\n\n"
+               L"Install or repair the Microsoft Edge WebView2 Runtime, "
+               L"then start WSM again.",
+               stage, static_cast<unsigned long>(hr));
+    MessageBoxW(hwnd, text, L"WSM", MB_OK | MB_ICONERROR);
+}
+
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -170,7 +184,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     wc.hInstance = hInstance;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
-    wc.lpszClassName = L"LsmNativeManagerWindow";
+    wc.lpszClassName = L"WsmNativeManagerWindow";
     wc.hIcon = LoadIconW(hInstance, MAKEINTRESOURCEW(1));
     wc.hIconSm = static_cast<HICON>(LoadImageW(hInstance, MAKEINTRESOURCEW(1), IMAGE_ICON, 16, 16, 0));
     RegisterClassExW(&wc);
@@ -181,7 +195,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     int x = (sw - w) / 2, y = (sh - h) / 2;
 
     HWND hwnd = CreateWindowExW(
-        0, L"LsmNativeManagerWindow", L"LSM",
+        0, L"WsmNativeManagerWindow", L"WSM",
         WS_OVERLAPPEDWINDOW, x, y, w, h,
         nullptr, nullptr, hInstance, nullptr
     );
@@ -203,18 +217,27 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     UpdateWindow(hwnd);
 
     std::wstring user_data_dir = utf8_to_wide(lsm::core::resolve_lsm_root() + "\\cache\\webview2");
-    std::filesystem::create_directories(user_data_dir);
+    std::error_code ec;
+    std::filesystem::create_directories(user_data_dir, ec);
 
-    CreateCoreWebView2EnvironmentWithOptions(
+    HRESULT env_hr = CreateCoreWebView2EnvironmentWithOptions(
         nullptr, user_data_dir.c_str(), nullptr,
         Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
             [hwnd](HRESULT result, ICoreWebView2Environment* env) -> HRESULT {
-                if (FAILED(result) || !env) return result;
+                if (FAILED(result) || !env) {
+                    report_webview_failure(hwnd, L"environment creation",
+                                           FAILED(result) ? result : E_POINTER);
+                    return result;
+                }
                 env->CreateCoreWebView2Controller(
                     hwnd,
                     Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
                         [hwnd](HRESULT res, ICoreWebView2Controller* ctrl) -> HRESULT {
-                            if (FAILED(res) || !ctrl) return res;
+                            if (FAILED(res) || !ctrl) {
+                                report_webview_failure(hwnd, L"controller creation",
+                                                       FAILED(res) ? res : E_POINTER);
+                                return res;
+                            }
                             g_controller = ctrl;
                             g_controller->get_CoreWebView2(&g_webview);
 
@@ -338,6 +361,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
             }
         ).Get()
     );
+    if (FAILED(env_hr))
+        report_webview_failure(hwnd, L"environment creation", env_hr);
 
     MSG msg{};
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
