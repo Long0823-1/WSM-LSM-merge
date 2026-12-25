@@ -970,6 +970,34 @@ Linux packaging scripts only.
     primary — the one intentional Linux behaviour change, strings
     unchanged. No host `sh`/WSL2 added. Real-guest mount on a moved
     port 🔬.
+42. ✅ Windows QMP target follows the selected VM (VM-selection
+    audit). Linux resolves the default QMP socket from the VM name
+    (`LSM_VM_NAME`/`WSM_VM_NAME`) and accepts both
+    `LSM_QMP_SOCKET` and `WSM_QMP_SOCKET` overrides, but the
+    Windows `QmpUnixClient` hardcoded the `lsm-default` VM folder
+    and read only `LSM_QMP_SOCKET`. After selecting another VM and
+    restarting the daemon (the documented switch point), the CLI
+    `qmp`/`qmp-status`/`qmp-type`/`qmp-dump` commands, guest-session
+    hostfwd, the daemon's default-QMP paths, WindowMode
+    input/capture/setup-assistant clicking (`window_streamer.cpp`
+    hardcoded `vms\lsm-default` in three places) and USB attach
+    (QMP + `qemu.pid` in `lsmd.cpp`) all still drove `lsm-default`
+    — the wrong VM, silently. The Windows default now resolves
+    like Linux and like the daemon's current VM
+    (`WSM_VM_NAME`/`LSM_VM_NAME`, then the persisted `selected-vm`),
+    `WSM_QMP_SOCKET` is the primary override spelling with
+    `LSM_QMP_SOCKET` as compatibility alias (empty counts as
+    unset), the streamer and USB paths use the served VM, and the
+    setup-wizard frame/click/key endpoints name the provisioner's
+    VM explicitly so the wizard keeps driving the VM being
+    installed. Resolution rules are shared header-only helpers in
+    `lsm/qmp_unix.hpp`; both-OS `lsm_qmp_socket_path_tests` pin
+    them plus each platform's default-constructed socket path
+    (Windows: env name, persisted selection, both override
+    spellings; Linux spellings/behaviour unchanged), and a
+    contract test forbids the hardcoded `lsm-default` QMP paths
+    returning. No host `sh`/WSL2 added. Real-hardware
+    WindowMode/USB behaviour with a non-default VM selected 🔬.
 
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not

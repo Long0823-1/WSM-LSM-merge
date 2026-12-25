@@ -162,6 +162,29 @@ class WindowsInstallerContract(unittest.TestCase):
         self.assertIn("41. \u2705 Windows WebDAV share port", self.parity)
         self.assertIn("parity item 41", self.docs)
 
+    def test_windows_qmp_target_follows_selected_vm(self):
+        # Parity item 42: Linux resolves the default QMP target from
+        # the VM name and accepts LSM_QMP_SOCKET/WSM_QMP_SOCKET, but
+        # the Windows client hardcoded lsm-default and read only the
+        # LSM_ spelling, so selecting another VM left the CLI qmp
+        # commands, WindowMode input/capture and USB attach driving
+        # lsm-default.
+        qmp = read("src/lsm-core/src/qmp_unix.cpp")
+        self.assertIn('GetEnvironmentVariableA("WSM_QMP_SOCKET"', qmp)
+        self.assertIn('GetEnvironmentVariableA("LSM_QMP_SOCKET"', qmp)
+        self.assertIn("resolve_vm_dir(resolve_lsm_root())", qmp)
+        self.assertNotIn("vms\\\\lsm-default\\\\qmp.sock", qmp)
+        streamer = read("src/lsm-runtime/src/window_streamer.cpp")
+        self.assertNotIn("vms\\\\lsm-default", streamer)
+        self.assertIn("lsm::core::resolve_vm_name()", streamer)
+        # USB QMP/pid follow the daemon's current VM; the setup
+        # wizard endpoints drive the provisioner's VM explicitly.
+        self.assertNotIn("vms\\\\lsm-default\\\\qmp.sock", self.daemon)
+        self.assertNotIn("vms\\\\lsm-default\\\\qemu.pid", self.daemon)
+        self.assertIn('provisioner.vm_dir() + "\\\\qmp.sock"', self.daemon)
+        self.assertIn("42. \u2705 Windows QMP target", self.parity)
+        self.assertIn("parity item 42", self.docs)
+
 if __name__ == "__main__":
     unittest.main()
 

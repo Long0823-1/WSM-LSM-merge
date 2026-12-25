@@ -816,7 +816,11 @@ void WindowStreamer::setup_assistant_loop() {
     int matching_frames = 0;
     int64_t unknown_since = 0;
     const std::string ppm = root_ + "\\cache\\tmp\\lsm-setup-guard.ppm";
-    lsm::core::QmpUnixClient q(root_ + "\\runtime\\reims-ctl\\vms\\lsm-default\\qmp.sock");
+    // The served VM (env / persisted selection), not a hardcoded
+    // lsm-default: after selecting another VM and restarting the
+    // daemon, WindowMode input/capture must drive that VM.
+    lsm::core::QmpUnixClient q(root_ + "\\runtime\\reims-ctl\\vms\\" +
+                               lsm::core::resolve_vm_name() + "\\qmp.sock");
     while (running_.load()) {
         if (!watching_ || !setup_active_) {
             previous = SetupAssistantStep::Unknown; matching_frames = 0; unknown_since = 0;
@@ -1550,7 +1554,7 @@ void WindowStreamer::queue_abs(int gx, int gy, bool urgent) {
 void WindowStreamer::input_loop() {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
     // Its own QMP connection, kept open: every key and click paid a connect and handshake.
-    const std::string vmd = root_ + "\\runtime\\reims-ctl\\vms\\lsm-default";
+    const std::string vmd = root_ + "\\runtime\\reims-ctl\\vms\\" + lsm::core::resolve_vm_name();
     lsm::core::QmpSession qmp(vmd + "\\lsm-in.sock", vmd + "\\qmp.sock");
     std::set<std::string> held_keys;
     InputCadence cadence;
@@ -1803,7 +1807,7 @@ int WindowStreamer::hit_caption(uint64_t window_id, int x, int y) {
 void WindowStreamer::dump_loop() {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
     // Its own QMP connection, kept open (a new one per screendump cost a handshake per frame).
-    const std::string vmd = root_ + "\\runtime\\reims-ctl\\vms\\lsm-default";
+    const std::string vmd = root_ + "\\runtime\\reims-ctl\\vms\\" + lsm::core::resolve_vm_name();
     lsm::core::QmpSession qmp(vmd + "\\lsm-cap.sock", vmd + "\\qmp.sock");
     std::vector<uint8_t> px;
     while (running_.load()) {

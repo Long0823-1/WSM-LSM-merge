@@ -3291,8 +3291,11 @@ int main() {
             std::filesystem::remove(tmp, ec);
     };
     auto usb_sync_vm_pid = [&] {  // caller holds usb_mu
+        // The daemon's current VM, not a hardcoded lsm-default:
+        // USB attach must follow the served VM like Linux.
         std::string pid = read_file_text(
-            lsm_root + "\\runtime\\reims-ctl\\vms\\lsm-default\\qemu.pid");
+            lsm_root + "\\runtime\\reims-ctl\\vms\\" + current_vm +
+            "\\qemu.pid");
         if (pid != usb_vm_pid) {
             usb_attached.clear();
             usb_retry_after.clear();
@@ -3302,7 +3305,8 @@ int main() {
     };
     auto usb_qmp = [&](const std::string& command, std::string& result) {
         lsm::core::QmpUnixClient qmp(
-            lsm_root + "\\runtime\\reims-ctl\\vms\\lsm-default\\qmp.sock");
+            lsm_root + "\\runtime\\reims-ctl\\vms\\" + current_vm +
+            "\\qmp.sock");
         return qmp.execute(command, result, 10000) &&
                result.find("\"return\"") != std::string::npos;
     };
@@ -5315,7 +5319,7 @@ int main() {
             bool ok = provision.start_command(cmd, "Stopping QEMU and removing lsm-default...");
             resp = http_response(200, "OK", std::string("{\"ok\":") + (ok ? "true" : "false") + "}");
         } else if (method == "GET" && path == "/api/setup/frame") {
-            lsm::core::QmpUnixClient qmp;
+            lsm::core::QmpUnixClient qmp(provisioner.vm_dir() + "\\qmp.sock");
             std::string ppm_path = lsm::core::resolve_lsm_root() + "\\cache\\tmp\\lsm_setup_frame.ppm";
             std::string qerr;
             std::vector<uint8_t> bmp;
@@ -5333,12 +5337,12 @@ int main() {
                 x = std::atoi(body.substr(0, comma).c_str());
                 y = std::atoi(body.substr(comma + 1).c_str());
             }
-            lsm::core::QmpUnixClient qmp;
+            lsm::core::QmpUnixClient qmp(provisioner.vm_dir() + "\\qmp.sock");
             bool ok = qmp.send_mouse_click(x, y, "left");
             resp = http_response(200, "OK", std::string("{\"ok\":") + (ok ? "true" : "false") + "}");
         } else if (method == "POST" && path == "/api/setup/key") {
             std::string qcode = extract_http_body(req);
-            lsm::core::QmpUnixClient qmp;
+            lsm::core::QmpUnixClient qmp(provisioner.vm_dir() + "\\qmp.sock");
             bool ok = !qcode.empty() && qmp.send_key_qcode(qcode);
             resp = http_response(200, "OK", std::string("{\"ok\":") + (ok ? "true" : "false") + "}");
         } else if (method == "GET" && path == "/api/setup/telemetry") {
