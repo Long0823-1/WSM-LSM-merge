@@ -12,6 +12,8 @@ add_library(lsm-appman STATIC
     src/app_installer.cpp
     src/webdav_server.cpp
     src/updater.cpp
+    src/smbios.cpp
+    src/disk_import.cpp
 )
 target_include_directories(lsm-appman PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/include"

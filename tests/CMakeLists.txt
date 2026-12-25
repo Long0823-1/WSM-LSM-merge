@@ -1,4 +1,7 @@
 if(NOT WIN32)
+    add_executable(lsm_smbios_disk_import_tests lsm_smbios_disk_import_tests.cpp)
+    target_link_libraries(lsm_smbios_disk_import_tests PRIVATE lsm-appman)
+    add_test(NAME lsm_smbios_disk_import_tests COMMAND lsm_smbios_disk_import_tests)
     add_executable(lsm_linux_tests lsm_linux_tests.cpp)
     target_link_libraries(lsm_linux_tests PRIVATE lsm-core lsm-compositor lsm-services lsm-appman)
     add_test(NAME lsm_linux_tests COMMAND lsm_linux_tests)
@@ -85,6 +88,10 @@ add_test(NAME lsm_qmp_inheritance_tests COMMAND lsm_qmp_inheritance_tests)
 add_executable(lsm_runtime_storage_tests lsm_runtime_storage_tests.cpp)
 target_link_libraries(lsm_runtime_storage_tests PRIVATE lsm-appman)
 add_test(NAME lsm_runtime_storage_tests COMMAND lsm_runtime_storage_tests)
+
+add_executable(lsm_smbios_disk_import_tests lsm_smbios_disk_import_tests.cpp)
+target_link_libraries(lsm_smbios_disk_import_tests PRIVATE lsm-appman)
+add_test(NAME lsm_smbios_disk_import_tests COMMAND lsm_smbios_disk_import_tests)
 
 find_program(LSM_TEST_BASH NAMES bash PATHS "${PROJECT_SOURCE_DIR}/toolchains/msys64/usr/bin" NO_DEFAULT_PATH)
 if(LSM_TEST_BASH)

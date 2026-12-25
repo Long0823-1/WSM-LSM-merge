@@ -67,8 +67,8 @@ rows are 🔬 until a Windows machine test happens).
 | Clipboard sharing | ✅ verified | ⚠️ services code present, 🔬 |
 | Fresh macOS install / setup assistant | ✅ verified | ⚠️ `setup_assistant.cpp` + `provisioner.cpp` present; LSM-era fresh-install flow (`fresh_install_linux.cpp`) not ported |
 | Golden Gate / ARM64 guest support | ✅ (hao-embed etc.) | ❌ Linux-only so far; guest-side pieces are OS-agnostic but host plumbing is not ported |
-| SMBIOS editing | ✅ | ⚠️ `smbios.cpp` is compiled only in the Linux branch today |
-| Disk-image / VM import-export | ✅ | ⚠️ `disk_import.cpp` Linux-branch only; `vm_import_linux.cpp` not ported |
+| SMBIOS editing | ✅ | ✅ `smbios.cpp` compiled on Windows: generate/validate plus `config.plist` read/apply (with backup). ESP-in-qcow2 access additionally needs `qemu-img` and `mcopy` (mtools) on `PATH`, 🔬 |
+| Disk-image / VM import-export | ✅ | ⚠️ `disk_import.cpp` compiled on Windows: inspect/import/resize, conversion via `qemu-img` on `PATH`. Gzip-compressed images need `gzip.exe` on `PATH` — Windows does not ship gzip (and `tar.exe` only unpacks tar archives, not a bare gzip stream), so without it (e.g. from Git for Windows/MSYS2) they fail with a clear "gzip is not installed" error. `vm_import_linux.cpp` (VM folder import/export) not ported, 🔬 |
 | Shared folders | ✅ | ⚠️ WebDAV server present (`webdav_server.cpp`); LSM shared-folder sync not ported |
 | Guest-agent ISO | ✅ | ❌ `packaging/linux/agent-iso.sh` only (WSL2 candidate) |
 | App sync / icons | ✅ verified | ⚠️ `app_registry.cpp` present; LSM `guest_app_sync_linux.cpp` not ported |
@@ -76,7 +76,7 @@ rows are 🔬 until a Windows machine test happens).
 | Installer | ✅ one-line `install.sh` | ❌ none yet (no release) |
 
 Parity work remaining, in rough order: port the LSM-era CLI/daemon
-features, fresh-install and Golden Gate host plumbing, SMBIOS/disk/VM
-import, shared folders, guest-agent ISO (or its WSL2 form), then a
+features, fresh-install and Golden Gate host plumbing, VM folder
+import/export, shared folders, guest-agent ISO (or its WSL2 form), then a
 Windows installer — each verified on real Windows hardware before it
 is claimed.
