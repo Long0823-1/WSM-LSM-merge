@@ -131,11 +131,27 @@ inline std::string goldengate_windows_command(
     return cmd;
 }
 
+// Windows environment naming (parity item 49): WSM_* is the primary
+// spelling and LSM_* the compatibility alias, like every other
+// Windows setting (WSM_ROOT, WSM_GOLDENGATE_INSTALL_CMD, ...). The
+// Golden Gate inputs used to be read under LSM_GG_* only, so a
+// WSM_GG_INSTALLER_IMG / WSM_GG_WORK_DIR set in the Windows spelling
+// was silently ignored by both the daemon's capacity check and
+// goldengate-install.ps1. Empty counts as unset. Linux keeps reading
+// LSM_GG_* only, unchanged.
+inline std::string goldengate_windows_env_value(const char* wsm_value,
+                                                const char* lsm_value) {
+    if (wsm_value && *wsm_value) return wsm_value;
+    if (lsm_value && *lsm_value) return lsm_value;
+    return {};
+}
+
 // Effective Golden Gate capacity requirement on the Windows root,
 // mirroring goldengate_required_bytes(): the generic 160 GiB covers
 // preparing kit+installer image and keeping the work disk on the
 // root; with the installer image already prepared and the work disk
-// offloaded (LSM_GG_WORK_DIR, the placement goldengate-install.ps1
+// offloaded (WSM_GG_WORK_DIR / LSM_GG_WORK_DIR, the placement
+// goldengate-install.ps1
 // honours) only the assembled target (~45 GiB) lands on the root,
 // so 60 GiB suffices. There is no /mnt/ntfs-sda1 secondary on
 // Windows, so that Linux branch does not exist here. An explicit

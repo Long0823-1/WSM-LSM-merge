@@ -761,3 +761,27 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn("48. \u2705 Windows provisioner follows the served VM",
                       self.parity)
         self.assertIn("parity item 48", self.docs)
+
+    def test_goldengate_windows_env_spelling(self):
+        # Parity item 49: Golden Gate inputs were read under LSM_GG_*
+        # (and LSM_ROOT) only on Windows, so the Windows spelling
+        # WSM_ROOT / WSM_GG_* was silently ignored by both the
+        # daemon capacity check and goldengate-install.ps1, unlike
+        # WSM_GOLDENGATE_INSTALL_CMD. WSM_* is primary now, LSM_*
+        # stays as the alias; Linux keeps LSM_GG_* only.
+        ps1 = read("scripts/goldengate-install.ps1")
+        for name in ("WSM_ROOT", "WSM_GG_WORK_DIR",
+                     "WSM_GG_INSTALLER_IMG", "WSM_GG_BOOT_CMD",
+                     "WSM_GG_ALLOW_STALE_KIT", "WSM_GG_REPO",
+                     "WSM_GG_CPUS", "WSM_GG_MEMORY_MIB",
+                     "WSM_GG_KEEP_WORK"):
+            self.assertIn('Env-First "%s"' % name, ps1)
+        self.assertNotIn("$env:LSM_GG_", ps1.replace(
+            "$env:LSM_GG_ACCOUNT_PAYLOAD", ""))
+        self.assertNotIn("$env:LSM_ROOT", ps1)
+        self.assertIn('std::getenv("WSM_GG_INSTALLER_IMG")', self.daemon)
+        self.assertIn('std::getenv("WSM_GG_WORK_DIR")', self.daemon)
+        self.assertIn("goldengate WSM_ env spelling OK", self.ci)
+        self.assertIn("49. \u2705 Windows Golden Gate env spelling",
+                      self.parity)
+        self.assertIn("parity item 49", self.docs)
