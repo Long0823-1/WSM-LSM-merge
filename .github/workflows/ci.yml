@@ -538,7 +538,7 @@ jobs:
               Start-Sleep -Seconds 1
             }
             if (-not $exportProgress.ready -or
-                -not (Test-Path (Join-Path $exportProgress.dest_dir "vm.toml"))) {
+                -not (Test-Path (Join-Path $exportProgress.dest_dir "runtime\reims-ctl\vms\importedvm\vm.toml"))) {
               throw "export did not finish ready: $($exportProgress | ConvertTo-Json -Compress)"
             }
             $diskInfo = Invoke-RestMethod ("http://127.0.0.1:17499/api/disk/inspect?path=" +
