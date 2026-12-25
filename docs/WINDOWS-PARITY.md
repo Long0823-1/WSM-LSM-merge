@@ -168,7 +168,7 @@ Linux packaging scripts only.
 | Golden Gate / ARM64 guest (hao-embed, identity bridge) | ⚠️ PowerShell host plumbing shipped (item 15); daemon install still refuses Golden Gate, real assembly 🔬 | 15 ⚠️ |
 | Shared folders | ⚠️ daemon serving + guest mount sync wired (single VM, other VM 409) 🔬 | 10 ✅ |
 | Clipboard, audio | ✅ code present 🔬 | verify on hardware (item 12) |
-| USB passthrough | ⚠️ Apple/Bluetooth enumeration, remembered selection done | widen enumeration later |
+| USB passthrough | ⚠️ any device kind enumerated (hubs/Billboard excluded, Linux kind strings), remembered selection done 🔬 | real-device attach per kind (item 12) |
 | Updater | ⚠️ present 🔬; installer is the delivery vehicle | verify with first release |
 | Installer | ✅ Inno Setup + first-run setup; CI silent install/uninstall; no release yet | real-hardware setup verification pending (`docs/WINDOWS.md`) |
 | Code signing | ❌ | before any public release |
