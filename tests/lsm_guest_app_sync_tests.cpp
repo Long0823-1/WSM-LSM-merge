@@ -195,7 +195,8 @@ int main() {
           "\"status\":{\"ok\":true}}");
 #ifdef _WIN32
     CHECK(apps_sync_not_connected_error("lsm-default") ==
-          "App sync is not connected for lsm-default yet. Enable "
+          "App sync is not connected for lsm-default yet. Start that "
+          "VM and run 'lsm guest-agent offline-repair', or enable "
           "Remote Login in macOS and set "
           "WSM_GUEST_SSH_TARGET=user@127.0.0.1 (and WSM_GUEST_SSH_KEY "
           "if needed; the LSM_* names are also accepted), then retry. "

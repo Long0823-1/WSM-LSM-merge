@@ -101,8 +101,10 @@ int main() {
     // before the helper was shared), and no password path is offered.
 #ifdef _WIN32
     CHECK(guest_session_api_refusal(true) ==
-          "Run 'lsm guest-session enable' in a Windows terminal; it "
-          "prompts inside macOS and passwords are not accepted by this API.");
+          "Fresh installs configure auto-login automatically. For an "
+          "imported disk, run 'lsm guest-session enable' in a Windows "
+          "terminal; it prompts inside macOS and passwords are not "
+          "accepted by this API.");
     CHECK(guest_session_api_refusal(false) ==
           "Run 'lsm guest-session disable' in a Windows terminal. It "
           "restores the settings captured before enable; passwords are "
@@ -217,18 +219,13 @@ int main() {
 
         // Guest check failure carries the guest output verbatim.
         CHECK(!guest_session_verify(false, hs, "", runner_fail, err));
-#ifdef _WIN32
-        CHECK(err == "macOS is not in a logged-in Finder session, so "
-                     "the app was not launched. For an imported disk, "
-                     "finish login and run 'lsm guest-session enable' "
-                     "once. Guest check: no Finder session\n");
-#else
+        // Identical on both OSes since fresh installs configure
+        // auto-login on Windows too (parity item 40).
         CHECK(err == "macOS is not in a logged-in Finder session, so "
                      "the app was not launched. Fresh installs "
                      "configure this automatically; for an imported "
                      "disk, finish login and run 'lsm guest-session "
                      "enable' once. Guest check: no Finder session\n");
-#endif
 
         // The real capture helper refuses an empty argv on both OSes.
         std::string captured = "stale";

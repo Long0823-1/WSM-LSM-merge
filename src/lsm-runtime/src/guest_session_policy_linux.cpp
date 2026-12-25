@@ -134,11 +134,14 @@ std::string guest_session_status_json(const GuestSessionHostStatus& s,
 
 std::string guest_session_api_refusal(bool enable) {
 #ifdef _WIN32
-    // Fresh-install automation is not ported to Windows yet, so do not
-    // claim it configures auto-login there.
+    // Fresh installs configure auto-login on Windows too (item 13:
+    // the shared offline payload sets autoLoginUser/kcpassword), so
+    // the Linux claim holds; only the terminal name differs.
     return enable
-        ? "Run 'lsm guest-session enable' in a Windows terminal; it "
-          "prompts inside macOS and passwords are not accepted by this API."
+        ? "Fresh installs configure auto-login automatically. For an "
+          "imported disk, run 'lsm guest-session enable' in a Windows "
+          "terminal; it prompts inside macOS and passwords are not "
+          "accepted by this API."
         : "Run 'lsm guest-session disable' in a Windows terminal. It "
           "restores the settings captured before enable; passwords are "
           "not accepted by this API.";
@@ -343,20 +346,13 @@ bool guest_session_verify(
         guest_session_ssh_argv(status, "verify-session", user, false, false),
         out);
     if (rc == 0) return true;
-#ifdef _WIN32
-    // Fresh-install automation is not ported to Windows yet, so do not
-    // claim it configures auto-login there.
-    err = "macOS is not in a logged-in Finder session, so the app was "
-          "not launched. For an imported disk, finish login and run "
-          "'lsm guest-session enable' once. Guest check: " +
-          out;
-#else
+    // Same text on both OSes: fresh installs configure auto-login
+    // automatically on Windows too (item 13).
     err = "macOS is not in a logged-in Finder session, so the app was "
           "not launched. Fresh installs configure this automatically; "
           "for an imported disk, finish login and run 'lsm "
           "guest-session enable' once. Guest check: " +
           out;
-#endif
     return false;
 }
 
