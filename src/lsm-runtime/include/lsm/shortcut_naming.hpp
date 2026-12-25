@@ -62,6 +62,21 @@ inline std::string shortcut_aumid(const std::string& bundle_id,
     return "LSM.App." + clean(vm_name) + "." + clean(bundle_id);
 }
 
+// Windows Manager desktop shortcut (`lsm desktop-shortcut`), the
+// same "WSM" name the installer's Desktop shortcut uses. Variant
+// numbering mirrors Linux's manager shortcut: a foreign file with
+// the plain name is never overwritten, the next name is numbered
+// from 2 ("WSM (2).lnk", like "Linux Subsystem for macOS (2)").
+inline std::string manager_shortcut_file_name(unsigned int variant) {
+    if (variant == 0) return "WSM.lnk";
+    return "WSM (" + std::to_string(variant + 1) + ").lnk";
+}
+
+// Same comment text as the installer's WSM shortcut.
+inline std::string manager_shortcut_description() {
+    return "WSM (Windows Subsystem for macOS) Manager";
+}
+
 struct ShortcutLaunchTarget {
     std::string vm_name;   // empty: legacy shortcut, current VM
     std::string bundle_id;

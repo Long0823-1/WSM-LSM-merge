@@ -43,10 +43,12 @@ static void print_usage() {
               << "  lsm inspect <path>      Inspect a macOS .app bundle or Mach-O binary\n"
               << "  lsm apps                List registered macOS applications\n"
               << "  lsm apps-sync           Discover guest macOS apps over SSH (no shortcuts are created)\n"
+              << "  lsm app-shortcut <bundle-id>  Create that one app's shortcut on the Windows desktop\n"
               << "  lsm import <path>       Import a macOS .app/.dmg/.pkg and create Start Menu shortcut\n"
               << "  lsm open <path>         Handle double-clicked .dmg/.pkg/.app from Windows Explorer\n"
               << "  lsm launch <bundle_id>  Auto-start WSM runtime and launch a registered macOS app\n"
               << "  lsm register-shell      Register .dmg, .pkg, .app double-click handlers in Windows\n"
+              << "  lsm desktop-shortcut    Create/update the WSM Manager shortcut on the Windows desktop\n"
               << "  lsm bench               Measure real DirectComposition full-frame & dirty-rect latency\n"
               << "  lsm compositor-verify   Verify hardware DirectComposition rootless surface\n"
               << "  lsm audio-verify        Verify WASAPI low-latency audio endpoint\n"
@@ -1570,6 +1572,36 @@ int main(int argc, char** argv) {
         return 0;
     }
 
+    if (cmd == "app-shortcut" && argc >= 3) {
+        // Mirror of the Linux CLI: one registered app's shortcut, on
+        // request only (apps-sync/launch never create shortcuts).
+        // Windows form is the VM-scoped "App (VM).lnk" on the Start
+        // menu + Desktop via lsmlaunch --vm (item 20), from the
+        // resolved VM's per-VM library (item 19).
+        lsm::runtime::AppRegistry reg = cli_apps_registry();
+        reg.load();
+        lsm::runtime::AppBundleInfo info;
+        if (!reg.find(argv[2], info)) {
+            std::cerr << "Error: app is not registered yet; run "
+                         "'lsm apps-sync' first.\n";
+            return 1;
+        }
+        std::string ico = lsm::core::resolve_lsm_root() +
+                          "\\runtime\\apps\\icons\\" + info.id + ".ico";
+        if (!std::filesystem::exists(ico) && !info.icon_path.empty())
+            lsm::runtime::convert_icns_to_ico(info.icon_path, ico);
+        if (!std::filesystem::exists(ico)) ico.clear();
+        std::string out;
+        if (!lsm::runtime::create_app_desktop_shortcut(
+                info.name, info.id, ico, out,
+                lsm::core::resolve_vm_name())) {
+            std::cerr << "Error: could not create desktop shortcut.\n";
+            return 1;
+        }
+        std::cout << "Desktop shortcut: " << out << "\n";
+        return 0;
+    }
+
     if (cmd == "import" && argc >= 3) {
         lsm::runtime::AppRegistry reg = cli_apps_registry();
         reg.load();
@@ -1616,6 +1648,19 @@ int main(int argc, char** argv) {
             return 1;
         }
         std::cout << "Registered Windows Explorer double-click handlers for .dmg, .pkg, and .app (HKCU).\n";
+        return 0;
+    }
+
+    if (cmd == "desktop-shortcut") {
+        // Mirror of the Linux CLI: create/update the Manager
+        // shortcut on the desktop ("WSM.lnk", the installer's
+        // name; a foreign WSM.lnk is never overwritten).
+        std::string path, err;
+        if (!lsm::runtime::create_manager_desktop_shortcut(path, err)) {
+            std::cerr << "Desktop shortcut failed: " << err << "\n";
+            return 1;
+        }
+        std::cout << "Desktop shortcut: " << path << "\n";
         return 0;
     }
 

@@ -54,6 +54,14 @@ int main() {
   CHECK(!shortcut_parse_launch_args({"--vm", "", "com.apple.Safari"}).valid);
   CHECK(!shortcut_parse_launch_args({"a", "b"}).valid);
 
+  // Manager desktop shortcut (parity item 23): the installer's
+  // "WSM" name, numbered from 2 past a foreign file, like Linux.
+  CHECK(manager_shortcut_file_name(0) == "WSM.lnk");
+  CHECK(manager_shortcut_file_name(1) == "WSM (2).lnk");
+  CHECK(manager_shortcut_file_name(2) == "WSM (3).lnk");
+  CHECK(manager_shortcut_description() ==
+        "WSM (Windows Subsystem for macOS) Manager");
+
   if (failures) { std::cerr << failures << " failures\n"; return 1; }
   std::cout << "shortcut naming tests OK\n";
   return 0;

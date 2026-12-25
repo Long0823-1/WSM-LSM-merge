@@ -111,7 +111,7 @@ the LSM standard:
 | `vm install` | ✅ | ✅ 🔬 | Tahoe only; account/locale options applied like Linux — items 6, 13 |
 | `vm sip apply\|restore` | ✅ | ✅ 🔬 | state layer extracted verbatim to shared `setup_options_sip.cpp`; same options/output/exit codes as Linux, `--queue` applied by `RuntimeHost` before next start; daemon `/api/vm/sip` endpoint still item 9 |
 | `guest-agent install`, `guest-agent offline-repair` | ✅ | ⚠️ 🔬 | install stages agent ISO (in-guest double-click remains); offline-repair runs first-boot repair via daemon — item 7 |
-| `app-shortcut`, `desktop-shortcut` | ✅ | ⚠️ | shell integration + installer shortcuts exist; per-app shortcut endpoint ❌ — item 3 |
+| `app-shortcut`, `desktop-shortcut` | ✅ | ✅ 🔬 | CLI ported (item 23): VM-scoped `App (VM).lnk` from the resolved VM's library; Manager `WSM.lnk` (installer name), foreign file never overwritten |
 | `manager`, `daemon` | ✅ | ⚠️ | Manager exe + daemon exist; CLI launchers not ported — item 14 |
 | `qmp`, `qmp-status`, `qmp-type` | ✅ | ❌ | raw QMP CLI — item 14 |
 | `runtime <args…>` | ✅ | ⚠️ | reims-ctl exists after runtime build; no `lsm runtime` passthrough — item 14 |
@@ -412,6 +412,28 @@ Linux packaging scripts only.
     for the non-current VM against the real daemon and checks the
     persisted config and the current VM's isolation. Real
     multi-VM Manager use 🔬.
+
+23. ✅ `lsm app-shortcut <bundle-id>` + `lsm desktop-shortcut`
+    CLI (the CLI row's remaining ⚠️; the endpoint landed as
+    item 3, VM-scoped naming as item 20). `app-shortcut` mirrors
+    Linux: the app must be registered in the resolved VM's
+    per-VM library (same "app is not registered yet; run 'lsm
+    apps-sync' first." error), then the VM-scoped
+    `App (VM).lnk` is created on the Start menu + Desktop via
+    `lsmlaunch --vm`; apps-sync/launch still create no shortcuts.
+    `desktop-shortcut` replaces the Windows stub in
+    `create_manager_desktop_shortcut`: `WSM.lnk` on the user's
+    Desktop opening `LsmManager.exe` beside `lsm.exe`, with the
+    installer's icon (`assets\brand\lsm.ico`), working directory
+    and comment text; ours is updated in place, a foreign
+    `WSM.lnk` is never overwritten and the Linux numbering
+    (`WSM (2).lnk`, …) is used instead, pinned with the comment
+    text in shared `lsm/shortcut_naming.hpp` (both-OS tests).
+    Windows CI runs both commands from the installed payload
+    against the fake registered app, checks the unknown-app
+    failure, forges a foreign `WSM.lnk`, and checks the numbered
+    Manager shortcut, its target, foreign-file preservation and
+    idempotent re-run. Real Desktop appearance 🔬.
 
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
