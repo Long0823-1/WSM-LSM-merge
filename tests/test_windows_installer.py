@@ -292,6 +292,15 @@ class WindowsNativeParityContract(unittest.TestCase):
             '$IsccPath = "${env:ProgramFiles(x86)}\\Inno Setup 6\\ISCC.exe"',
             self.build)
 
+    def test_uninstall_removes_root_txt_pin(self):
+        # G83 verification: root.txt survived uninstall. The pin the
+        # setup step wrote is removed; the data root itself is kept.
+        self.assertIn(
+            "DeleteFile(ExpandConstant('{localappdata}\\LSM\\root.txt'))",
+            self.iss)
+        self.assertIn("root.txt", self.ci)
+        self.assertIn("uninstall left root.txt behind", self.ci)
+
     def test_parity_inventory_and_policy(self):
         self.assertIn("WindowMode audit", self.parity)
         self.assertIn("one at a time", self.parity)
