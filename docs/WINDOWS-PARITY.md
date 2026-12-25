@@ -111,7 +111,7 @@ the LSM standard:
 | `setup`, `setup-progress` | ✅ | ✅ 🔬 | fresh-install CLI with account/locale options (password prompted, never an argument); no account options keeps the fixed-account setup — item 13 |
 | `vm install` | ✅ | ✅ 🔬 | Tahoe only; account/locale options applied like Linux — items 6, 13 |
 | `vm sip apply\|restore` | ✅ | ✅ 🔬 | state layer extracted verbatim to shared `setup_options_sip.cpp`; same options/output/exit codes as Linux, `--queue` applied by `RuntimeHost` before next start; daemon `/api/vm/sip` endpoint landed as item 9 |
-| `guest-agent install`, `guest-agent offline-repair` | ✅ | ⚠️ 🔬 | install stages agent ISO (in-guest double-click remains); offline-repair runs first-boot repair via daemon — item 7 |
+| `guest-agent install`, `guest-agent offline-repair` | ✅ | ✅ 🔬 | install copies + registers over SSH when `WSM_GUEST_SSH_TARGET` is set (item 30), else stages the agent ISO; offline-repair runs first-boot repair via daemon — item 7 |
 | `app-shortcut`, `desktop-shortcut` | ✅ | ✅ 🔬 | CLI ported (item 23): VM-scoped `App (VM).lnk` from the resolved VM's library; Manager `WSM.lnk` (installer name), foreign file never overwritten |
 | `manager`, `daemon` | ✅ | ✅ 🔬 | CLI launchers ported — item 14 |
 | `qmp`, `qmp-status`, `qmp-type` | ✅ | ✅ 🔬 | raw QMP CLI (already existed; confirmed item 14) |
@@ -240,9 +240,9 @@ Linux packaging scripts only.
    Windows WindowMode uses QMP, not guest TCC; Manager banner hidden),
    `/api/guest/offline-repair` (first-boot repair via provisioner,
    progress on `/api/setup/progress`); `lsm guest-agent install`
-   stages the agent ISO natively, `offline-repair` posts to the
-   daemon. Limits: TCC state not read on Windows; Recovery TCC grant
-   path not ported; real repair 🔬.
+   stages the agent ISO natively (SSH route landed as item 30),
+   `offline-repair` posts to the daemon. Limits: TCC state not read
+   on Windows; Recovery TCC grant path not ported; real repair 🔬.
 8. ✅ `/api/vm/export|delete` (+info/progress; import landed item 4),
    `/api/disk/inspect|import|resize`, `/api/vm/action`,
    `/api/vm/agent-iso` (native `agent-iso.ps1`). Limits: other-VM
@@ -597,6 +597,34 @@ Linux packaging scripts only.
     `lsm_usb_cli_tests` pin the parsing/choice/cleanup/label rules;
     the contract test pins the SetupAPI wiring. Linux enumeration and
     JSON are unchanged. Real-device names in the Manager/CLI 🔬.
+
+30. ✅ `guest-agent install` SSH route (the CLI row's remaining ⚠️:
+    Windows only staged the agent ISO, so an imported disk with
+    Remote Login enabled still needed the in-guest double-click,
+    while Linux copies the payload over SSH and runs the in-guest
+    installer). With `WSM_GUEST_SSH_TARGET` set (`LSM_*` alias
+    accepted, `WSM_GUEST_SSH_KEY`/`WSM_SSH_PORT` likewise), the
+    Windows CLI now does the Linux route through the Windows OpenSSH
+    client (`ssh.exe`/`scp.exe`, clear error when the optional
+    feature is missing): best-effort loopback hostfwd, `mkdir` +
+    per-file `scp` of the same 16-file payload from the installed
+    `share\lsm\guest-agent` (source-checkout alternates probed like
+    Linux), then the interactive `ssh -tt` in-guest installer (the
+    macOS admin password is prompted for inside the guest only).
+    Without an SSH target the native ISO staging remains, now
+    naming the SSH route. No Screen Recording grant cycle: Windows
+    WindowMode uses QMP, not guest TCC (item 7), so there is no
+    temporary csr boot to run. The file list, alternate-location
+    set, env preference, and argv shapes are shared header-only
+    `lsm/guest_agent_install.hpp`; the Linux CLI adopts the same
+    list/argv (behavior unchanged, `LSM_*` still preferred there).
+    Both-OS `lsm_guest_agent_install_tests` pin the shared pieces;
+    Windows CI stubs `ssh.exe`/`scp.exe` on PATH and asserts the
+    mkdir/scp/run sequence against the installed payload. The
+    daemon `install_routes` text no longer claims the SSH route is
+    unported. Compatibility names kept: `share\lsm\guest-agent`,
+    in-guest `~/.local/share/lsm/guest-agent`, `LSM_AGENT` volume,
+    guest script names. Real-guest SSH install 🔬.
 
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not

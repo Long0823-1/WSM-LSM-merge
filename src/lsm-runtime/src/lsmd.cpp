@@ -1560,7 +1560,7 @@ int main() {
           << ",\"built\":" << (std::filesystem::exists(iso) ? "true" : "false")
           << ",\"mounted\":" << (iso_mounted ? "true" : "false")
           << ",\"applies\":\"next-start\",\"auto_run_in_macos\":false"
-          << ",\"install_routes\":[\"iso: LSM_AGENT volume (install.command double-click unverified on Windows)\",\"ssh: guest-agent install is not ported yet (parity queue item 7)\"]}"
+          << ",\"install_routes\":[\"iso: LSM_AGENT volume (install.command double-click unverified on Windows)\",\"ssh: lsm guest-agent install with WSM_GUEST_SSH_TARGET set (parity queue item 30)\"]}"
           << ",\"guest\":{\"agent_connected\":" << (guest_connected ? "true" : "false")
           << ",\"screen_recording\":\"unknown\""
           << ",\"session_status\":\"" << (guest_connected ? "logged-in session connected" : "unknown") << "\"}"
@@ -3868,7 +3868,8 @@ int main() {
                         "\",\"output\":\"" + json_escape_str(output) +
                         "\",\"applies\":\"next-start\",\"auto_run_in_macos\":false"
                         ",\"install_routes\":[\"iso: double-click install.command "
-                        "on the LSM_AGENT volume\"]}");
+                        "on the LSM_AGENT volume\",\"ssh: lsm guest-agent install "
+                        "with WSM_GUEST_SSH_TARGET set\"]}");
                 }
             }
         } else if (method == "GET" && path == "/api/disk/inspect") {
