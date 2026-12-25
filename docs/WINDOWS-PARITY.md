@@ -80,8 +80,8 @@ the LSM standard:
   the Windows daemon still serves one VM at a time
   (provisioner/streamer/app library), so the switch takes effect on
   the next daemon start instead of pretending to switch live.
-  `guest_performance` is saved per-VM but not yet sent into the
-  guest; `cpu_pinning=on` and x11/wayland `rootless_backend` answer
+  `guest_performance` is saved per-VM and applied into the guest
+  (item 16); `cpu_pinning=on` and x11/wayland `rootless_backend` answer
   explicit 409s. `display-backend` (x11/wayland) is 🐧 Linux-only;
   `display-scale` has a Windows cousin (`ui-scale`, DPI-based) whose
   semantics differ from LSM `display-scale` — queue item 11.
@@ -182,7 +182,7 @@ Linux packaging scripts only.
    `lsm-settings.conf` format). Limits kept explicit: select of
    another VM persists `selected-vm` + 409 `restart_required`
    (one-VM daemon; live switching/per-VM app libraries unwired),
-   guest_performance saved but not sent into the guest,
+   guest_performance delivery landed later as item 16,
    cpu_pinning/x11/wayland backend explicit 409, SIP object reports
    queue item 9. CI exercises list/settings/select + daemon restart
    against fake VM folders; real-VM behavior 🔬.
@@ -268,6 +268,18 @@ Linux packaging scripts only.
     disk), shipped in the installer beside the bundled Python boot
     driver. Daemon `/api/vm/install` still refuses Golden Gate and a
     real assembly on Windows is 🔬.
+16. ✅ `guest_performance` delivery into the guest. Linux sends
+    SetGuestPerformance to the in-guest agent over the bridge; the
+    Windows daemon does not run that bridge (streamer SSH/QMP
+    path), so it applies the same preference set the agent writes
+    (`lsm/guest_performance.hpp`, guest-side `sh` over the streamer
+    shell session, marker-file dedup so an unchanged mode restarts
+    nothing): on settings POST for the current VM, on a 5 s tick
+    when the saved mode differs, and forced once when the guest
+    (re)appears, with shared-folder-style retry backoff. Another
+    VM's mode stays saved-only until that VM is served, like
+    Linux. `applies.guest_performance` now reports `immediately`
+    (Linux value). Real-guest visual-effect change 🔬.
 
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not

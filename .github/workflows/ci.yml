@@ -304,6 +304,11 @@ jobs:
             if ($settings.display_mode -ne "desktop" -or $settings.guest_performance -ne "performance") {
               throw "testvm settings did not persist"
             }
+            # guest_performance is delivered into the guest (current
+            # VM immediately, like Linux), not just saved per-VM.
+            if ($settings.applies.guest_performance -ne "immediately") {
+              throw "guest_performance applies is $($settings.applies.guest_performance), expected immediately"
+            }
             $bad = Invoke-WebRequest "http://127.0.0.1:17499/api/vm/settings?name=..%2Fevil" -SkipHttpErrorCheck -UseBasicParsing
             if ($bad.StatusCode -ne 400) { throw "invalid VM name gave $($bad.StatusCode), expected 400" }
             $missing = Invoke-WebRequest "http://127.0.0.1:17499/api/vm/settings?name=nosuchvm" -SkipHttpErrorCheck -UseBasicParsing

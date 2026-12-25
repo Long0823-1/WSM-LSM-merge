@@ -24,6 +24,7 @@
 #include "lsm/usb_passthrough.hpp"
 #include "lsm/usb_selection.hpp"
 #include "lsm/shared_folders_linux.hpp"
+#include "lsm/guest_performance.hpp"
 #include "lsm/runtime_storage.hpp"
 #include "lsm/runtime_idle.hpp"
 #include "lsm/updater.hpp"
@@ -1072,6 +1073,79 @@ int main() {
         return (saved == "off" || saved == "balanced" || saved == "performance")
                    ? saved : std::string("balanced");
     };
+    // guest_performance delivery (parity with the Linux daemon,
+    // which sends SetGuestPerformance to the in-guest agent and
+    // re-sends it periodically so an agent restart re-applies).
+    // The Windows daemon does not run that bridge, so the current
+    // VM's saved mode is applied over the streamer's shell session
+    // with the same preference set the agent writes
+    // (lsm/guest_performance.hpp; the guest script dedups via a
+    // marker file, so re-applying an unchanged mode restarts
+    // nothing). Applied on settings POST for the current VM, on a
+    // 5 s tick when the saved mode differs from the applied one,
+    // and forced once when the guest (re)appears. Another VM's mode
+    // is only saved, exactly like Linux: it applies when that VM is
+    // the one being served. Failures back off like shared folders.
+    std::mutex guest_perf_mu;
+    std::string guest_perf_applied;  // mode last applied to the guest
+    bool guest_perf_applying = false;
+    int guest_perf_failures = 0;
+    std::chrono::steady_clock::time_point guest_perf_retry_after{};
+    std::function<void(bool)> guest_performance_apply_async = [&](bool force) {
+        const std::string mode = vm_guest_performance(current_vm);
+        const std::string script =
+            lsm::runtime::guest_performance_guest_script(mode);
+        if (script.empty()) return;
+        {
+            std::lock_guard<std::mutex> lock(guest_perf_mu);
+            if (!force && guest_perf_applied == mode) return;
+            if (guest_perf_applying) return;
+            if (!force &&
+                guest_perf_retry_after > std::chrono::steady_clock::now())
+                return;
+            if (!streamer.watching() ||
+                std::filesystem::exists(
+                    lsm_root + "\\runtime\\config\\setup-running"))
+                return;
+            guest_perf_applying = true;
+        }
+        std::thread([&, mode, script] {
+            std::string out;
+            // Not user activity: trimming visual effects must not
+            // keep macOS awake.
+            const int rc = streamer.quick(script, &out, 25000, false);
+            std::lock_guard<std::mutex> lock(guest_perf_mu);
+            guest_perf_applying = false;
+            if (rc == 0) {
+                guest_perf_applied = mode;
+                guest_perf_failures = 0;
+                std::cerr << "[lsmd] guest performance " << mode
+                          << " applied in " << current_vm << "\n";
+            } else {
+                const int fails = ++guest_perf_failures;
+                const int delay = std::min(300, 30 << std::min(4, fails - 1));
+                guest_perf_retry_after = std::chrono::steady_clock::now() +
+                                         std::chrono::seconds(delay);
+                if (fails == 1 || fails % 10 == 0)
+                    std::cerr << "[lsmd] guest performance apply failed for "
+                              << current_vm << " (attempt " << fails
+                              << ", retry in " << delay << "s): " << out
+                              << "\n";
+            }
+        }).detach();
+    };
+    std::thread([&] {
+        bool was_watching = false;
+        for (;;) {
+            Sleep(5000);
+            const bool watching = streamer.watching();
+            // Guest (re)appeared: force one apply so a fresh guest
+            // (or a lost marker) gets the saved mode; the guest
+            // script no-ops when the mode is already applied.
+            guest_performance_apply_async(watching && !was_watching);
+            was_watching = watching;
+        }
+    }).detach();
     auto format_scale = [](double v) {
         char buf[32];
         std::snprintf(buf, sizeof(buf), "%.2f", v);
@@ -1261,7 +1335,7 @@ int main() {
           << ",\"hdd\":\"stopped-only\",\"smbios\":\"next-start\",\"sip\":\"next-start\""
           << ",\"agent_iso\":\"next-start\",\"guest_resolution\":\"next-start\""
           << ",\"guest_refresh_rate\":\"next-start\""
-          << ",\"guest_performance\":\"saved-per-vm\""
+          << ",\"guest_performance\":\"immediately\""
           << ",\"cpu_pinning\":\"not-implemented\"}}";
         return o.str();
     };
@@ -1451,11 +1525,16 @@ int main() {
             apply_ui_scale();
         }
         if (has("guest_performance")) {
-            // Per-VM only, never mirrored globally. Sending it into the
-            // guest is not wired on Windows yet, so applies says saved.
+            // Per-VM only, never mirrored globally. For the current
+            // VM it is applied into the guest immediately (over the
+            // streamer shell session; the tick retries with backoff
+            // if the guest is not up yet), like the Linux daemon's
+            // send on POST. Another VM's mode applies when that VM
+            // is served.
             if (!save_vm_setting(name, "guest_performance", get("guest_performance"))) {
                 code = 500; return err_json("could not save guest performance");
             }
+            if (name == current_vm) guest_performance_apply_async(true);
         }
         if (has("guest_resolution")) {
             const std::string res = get("guest_resolution");
