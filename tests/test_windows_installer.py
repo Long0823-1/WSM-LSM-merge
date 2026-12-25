@@ -66,6 +66,26 @@ class WindowsInstallerContract(unittest.TestCase):
         for exe in ("lsm.exe", "lsmd.exe", "LsmManager.exe", "lsmlaunch.exe"):
             self.assertIn(exe, self.build)
 
+    def test_payload_ships_guest_helper_scripts(self):
+        # Parity item 26 audit: the three scripts/lsm-*.sh helpers run
+        # inside the macOS guest only (PlistBuddy/codesign/Homebrew
+        # prefix), so they stay sh with no host ps1 equivalent; the
+        # installer ships them under share\lsm\guest (with staging
+        # anchors) so Windows users have the copy Linux repo users get.
+        for name in ("lsm-electron-launch.sh", "lsm-homebrew-arm64.sh",
+                     "lsm-vscode-cli-jitless.sh"):
+            self.assertIn(name, self.build)
+            self.assertIn("share\\lsm\\guest\\" + name, self.build)
+            guest_only = read("scripts/" + name)
+            self.assertTrue(
+                "/usr/libexec/PlistBuddy" in guest_only
+                or "/opt/homebrew" in guest_only
+                or "/usr/bin/codesign" in guest_only, name)
+            # CI syntax-checks all three on the Linux job.
+            self.assertIn("sh -n scripts/" + name, self.ci)
+        self.assertIn("(audited, item 26)", self.parity)
+        self.assertIn("lsm-homebrew-arm64.sh", self.docs)
+
     def test_setup_covers_environment_construction(self):
         for needle in ("WebView2", "vc_redist.x64.exe", "OpenSSH.Client",
                        "HypervisorPlatform", "wsl.exe --install",

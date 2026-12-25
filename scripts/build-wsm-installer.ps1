@@ -148,6 +148,15 @@ Copy-PayloadDir (Join-Path $repo "packaging\linux") "share\lsm" "*.py"
 Copy-PayloadTree (Join-Path $repo "packaging\linux\patches") "share\lsm\patches"
 Copy-PayloadTree (Join-Path $repo "third_party\macrecovery") "share\lsm\macrecovery"
 Copy-PayloadDir (Join-Path $repo "src\lsm-guest\agent") "share\lsm\guest" "*.sh"
+# Guest-side manual helpers (parity item 26): all three run inside the
+# macOS guest only (PlistBuddy/codesign//opt/homebrew), so they stay sh;
+# ship them with the other guest scripts so a Windows user has the same
+# copy a Linux repo checkout provides. No host ps1 equivalent exists:
+# Electron launch flags are applied by the in-guest preparer.
+foreach ($f in "lsm-electron-launch.sh", "lsm-homebrew-arm64.sh",
+               "lsm-vscode-cli-jitless.sh") {
+    Copy-Payload (Join-Path $repo "scripts\$f") "share\lsm\guest\$f"
+}
 Copy-PayloadDir (Join-Path $repo "src\lsm-guest\provision") "share\lsm\guest" "*.sh"
 foreach ($f in "lsm-arm64-fixer.sh", "lsm-arm64-preparer.py", "lsm-arm64-watcher.py",
                "lsm_arm64_common.py", "install-arm64-preparer.sh", "toolchain-manifest.json") {
@@ -190,6 +199,9 @@ foreach ($required in "bin\lsm.exe", "bin\lsmd.exe", "bin\LsmManager.exe",
                       "share\lsm\goldengate-install.ps1",
                       "share\lsm\goldengate-boot-install.py",
                       "share\lsm\agent-iso.sh",
+                      "share\lsm\guest\lsm-electron-launch.sh",
+                      "share\lsm\guest\lsm-homebrew-arm64.sh",
+                      "share\lsm\guest\lsm-vscode-cli-jitless.sh",
                       "share\lsm\guest-agent\lsm-guest-agent",
                       "share\lsm\guest-agent\lsm-guest-agent-legacy",
                       "assets\brand\lsm.ico") {

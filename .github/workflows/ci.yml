@@ -96,8 +96,11 @@ jobs:
         run: sh -n tests/lsm-github-desktop-goldengate-test.sh
       - name: Check VLC regression script syntax
         run: sh -n tests/lsm-vlc-goldengate-test.sh
-      - name: Check VS Code CLI launcher syntax
-        run: sh -n scripts/lsm-vscode-cli-jitless.sh
+      - name: Check guest helper script syntax (parity item 26)
+        run: |
+          sh -n scripts/lsm-electron-launch.sh
+          sh -n scripts/lsm-homebrew-arm64.sh
+          sh -n scripts/lsm-vscode-cli-jitless.sh
       - name: Check required project notices
         run: |
           for file in LICENSE NOTICE SECURITY.md CONTRIBUTING.md SUPPORT.md \
