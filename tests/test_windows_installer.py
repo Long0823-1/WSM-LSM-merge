@@ -245,6 +245,14 @@ class WindowsNativeParityContract(unittest.TestCase):
         cmake = (ROOT / "src/lsm-runtime/CMakeLists.txt").read_text()
         self.assertGreaterEqual(cmake.count("fresh_install_linux.cpp"), 2)
 
+    def test_cli_daemon_leftovers(self):
+        for needle in ('"/api/runtime/doctor"', '"/api/reims/doctor"',
+                       '"/api/stream/input-test"'):
+            self.assertIn(needle, self.daemon)
+        for needle in ('"manager"', '"daemon"', '"runtime"'):
+            self.assertIn(needle, self.cli)
+        self.assertIn("/api/runtime/list", self.ci)
+
     def test_parity_inventory_and_policy(self):
         self.assertIn("WindowMode audit", self.parity)
         self.assertIn("one at a time", self.parity)

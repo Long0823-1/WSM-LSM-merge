@@ -1172,8 +1172,71 @@ std::vector<WindowSummary> RootlessCompositor::list_windows() const {
 
 
 std::vector<MonitorInfo> RootlessCompositor::monitors() const { return {}; }
-bool RootlessCompositor::inject_input_for_test(uint64_t, const std::string&, int, int, int) {
-    return false; // Linux verification path only
+bool RootlessCompositor::inject_input_for_test(uint64_t id, const std::string& action,
+                                               int x, int y, int arg) {
+    if (!impl_->windows_visible.load()) return false;  // Desktop mode
+    std::lock_guard<std::recursive_mutex> lk(impl_->mutex);
+    auto it = impl_->windows.find(id);
+    if (it == impl_->windows.end()) return false;
+    auto& e = *it->second;
+    auto& cb = impl_->callbacks;
+    const bool point_action = action == "click" || action == "double-click" ||
+        action == "right-click" || action == "right-down" || action == "right-up" ||
+        action == "left-down" || action == "left-up" || action == "scroll";
+    if (point_action && (x < 0 || y < 0 || x >= e.bounds.width || y >= e.bounds.height))
+        return false;
+    const int gx = e.bounds.x + x, gy = e.bounds.y + y;
+    auto button_event = [&](uint8_t button, uint16_t clicks, uint8_t pressed) {
+        if (!cb.on_mouse_button) return false;
+        proto::InputMouseMoveEvent me{}; me.window_id = id; me.x = gx; me.y = gy;
+        if (cb.on_mouse_move) cb.on_mouse_move(me);
+        proto::InputMouseButtonEvent be{};
+        be.window_id = id; be.x = gx; be.y = gy;
+        be.button = button; be.clicks = clicks; be.pressed = pressed;
+        cb.on_mouse_button(be);
+        return true;
+    };
+    auto click = [&](uint8_t button, uint16_t clicks) {
+        return button_event(button, clicks, 1) && button_event(button, clicks, 0);
+    };
+    if (action == "click") return click(0, 1);
+    if (action == "double-click") return click(0, 1) && click(0, 2);
+    if (action == "right-click") return click(1, 1);
+    if (action == "right-down") return button_event(1, 1, 1);
+    if (action == "right-up") return button_event(1, 1, 0);
+    if (action == "left-down") return button_event(0, 1, 1);
+    if (action == "left-up") return button_event(0, 1, 0);
+    if (action == "key") {
+        if (!cb.on_key) return false;
+        proto::InputKeyEvent ke{};
+        ke.window_id = id; ke.mac_keycode = static_cast<uint32_t>(arg);
+        ke.modifiers = static_cast<uint32_t>(x);
+        ke.pressed = 1; cb.on_key(ke);
+        ke.pressed = 0; cb.on_key(ke);
+        return true;
+    }
+    if (action == "scroll") {
+        if (!cb.on_scroll) return false;
+        proto::InputScrollEvent se{};
+        se.window_id = id; se.x = gx; se.y = gy;
+        se.delta_y = static_cast<float>(arg);
+        cb.on_scroll(se);
+        return true;
+    }
+    if (action == "move-window" || action == "resize" ||
+        action == "close" || action == "focus") {
+        if (!cb.on_window_action) return false;
+        proto::WindowActionEvent ae{}; ae.window_id = id;
+        ae.action = static_cast<uint32_t>(
+            action == "move-window" ? proto::WindowActionKind::Move :
+            action == "resize" ? proto::WindowActionKind::Resize :
+            action == "close" ? proto::WindowActionKind::Close :
+                                proto::WindowActionKind::Focus);
+        ae.arg1 = x; ae.arg2 = y;
+        cb.on_window_action(ae);
+        return true;
+    }
+    return false;
 }
 
 } // namespace lsm::compositor

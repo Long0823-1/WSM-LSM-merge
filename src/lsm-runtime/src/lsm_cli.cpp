@@ -69,6 +69,9 @@ static void print_usage() {
               << "  lsm display-scale [auto|0.5-3]  Rootless display scale (auto = Windows display scaling)\n"
               << "  lsm setup [--accept-license]  Start fresh macOS setup via the daemon (fixed LSM account)\n"
               << "  lsm setup-progress [--watch]  Show setup/import progress\n"
+              << "  lsm manager [--setup]  Open the WSM Manager\n"
+              << "  lsm daemon [args...]  Run lsmd in the foreground\n"
+              << "  lsm runtime [args...]  Pass through to reims-ctl (default: doctor)\n"
               << "  lsm share list|add <folder> [--read-only]|remove <id> [--vm NAME]\n"
               << "                          Shared folders (served by the daemon at ~/Linux in macOS)\n"
               << "  lsm usb list            List Apple/Bluetooth USB devices the daemon can pass through\n"
@@ -946,6 +949,59 @@ static int run_setup_progress_cli(int argc, char** argv) {
         Sleep(2000);
     }
 }
+static std::filesystem::path cli_exe_dir() {
+    char buf[MAX_PATH] = {};
+    GetModuleFileNameA(nullptr, buf, MAX_PATH);
+    return std::filesystem::path(buf).parent_path();
+}
+static int run_manager_cli(int argc, char** argv) {
+    const auto exe = cli_exe_dir() / "LsmManager.exe";
+    std::string cmd = quote_arg(exe.string());
+    for (int i = 2; i < argc; ++i) cmd += " " + quote_arg(argv[i]);
+    const int rc = run_process_wait(cmd, nullptr);
+    if (rc < 0) {
+        std::cerr << "Error: could not start " << exe.string() << "\n";
+        return 1;
+    }
+    return rc;
+}
+static int run_daemon_cli(int argc, char** argv) {
+    const auto exe = cli_exe_dir() / "lsmd.exe";
+    std::string cmd = quote_arg(exe.string());
+    for (int i = 2; i < argc; ++i) cmd += " " + quote_arg(argv[i]);
+    const int rc = run_process_wait(cmd, nullptr);
+    if (rc < 0) {
+        std::cerr << "Error: could not start " << exe.string() << "\n";
+        return 1;
+    }
+    return rc;
+}
+static int run_runtime_cli(int argc, char** argv) {
+    namespace fs = std::filesystem;
+    const std::string root = lsm::core::resolve_lsm_root();
+    const std::vector<fs::path> cand = {
+        fs::path(root) / "cache" / "cargo" / "bin" / "reims-ctl.exe",
+        fs::path(root) / "bin" / "reims-ctl.exe",
+        fs::path(root) / "runtime" / "reims-ctl" / "bin" / "reims-ctl.exe",
+    };
+    std::string ctl;
+    for (auto& c : cand) {
+        std::error_code ec;
+        if (fs::is_regular_file(c, ec)) { ctl = c.string(); break; }
+    }
+    if (ctl.empty()) {
+        std::cerr << "Error: reims-ctl.exe not found under " << root
+                  << "; run WSM Setup (environment setup) first.\n";
+        return 1;
+    }
+    _putenv_s("XDG_DATA_HOME", (root + "\\runtime").c_str());
+    _putenv_s("XDG_CACHE_HOME", (root + "\\cache").c_str());
+    std::string cmd = quote_arg(ctl);
+    if (argc < 3) cmd += " doctor";
+    for (int i = 2; i < argc; ++i) cmd += " " + quote_arg(argv[i]);
+    const int rc = run_process_wait(cmd, nullptr);
+    return rc < 0 ? 1 : rc;
+}
 static int run_usb_cli(int argc, char** argv) {
     using namespace lsm::runtime;
     std::string sub = argc >= 3 ? argv[2] : "list";
@@ -1577,6 +1633,9 @@ int main(int argc, char** argv) {
     if (cmd == "display-scale") return run_display_scale_cli(argc, argv);
     if (cmd == "setup") return run_setup_cli(argc, argv);
     if (cmd == "setup-progress") return run_setup_progress_cli(argc, argv);
+    if (cmd == "manager") return run_manager_cli(argc, argv);
+    if (cmd == "daemon") return run_daemon_cli(argc, argv);
+    if (cmd == "runtime" || cmd == "reims") return run_runtime_cli(argc, argv);
     if (cmd == "share") return run_share_cli(argc, argv);
     if (cmd == "launch" && argc >= 3) return run_launch_cli(argv[2]);
     if (cmd == "usb") return run_usb_cli(argc, argv);

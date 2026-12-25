@@ -596,6 +596,15 @@ jobs:
             $progress = Invoke-RestMethod "http://127.0.0.1:17499/api/setup/progress"
             if ($null -eq $progress) { throw "setup progress missing" }
             Write-Host "fresh-install parity OK"
+            # CLI/daemon leftovers (queue item 14).
+            $runtimeList = Invoke-RestMethod "http://127.0.0.1:17499/api/runtime/list"
+            if ($null -eq $runtimeList.ok) { throw "runtime list shape wrong" }
+            $inputTest = Invoke-WebRequest "http://127.0.0.1:17499/api/stream/input-test" `
+              -Method Post -ContentType "application/json" `
+              -Body '{"window_id":999999,"action":"click","x":1,"y":1}' `
+              -SkipHttpErrorCheck -UseBasicParsing
+            if ($inputTest.StatusCode -ne 409) { throw "input-test unknown window should 409" }
+            Write-Host "cli/daemon leftovers OK"
           } finally {
             if (-not $daemon.HasExited) { Stop-Process -Id $daemon.Id -Force -ErrorAction SilentlyContinue }
             Remove-Item Env:WSM_ROOT, Env:WSM_MANAGER_PORT -ErrorAction SilentlyContinue

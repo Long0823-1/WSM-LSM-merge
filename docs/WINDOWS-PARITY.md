@@ -258,9 +258,10 @@ Linux packaging scripts only.
     account/locale and csr-during-setup are refused explicitly
     (fixed LSM account ja-JP), not silently dropped. Real fresh
     install 🔬.
-14. CLI/daemon leftovers: `manager`, `daemon`, `qmp*`, `runtime`
-    passthrough, `/api/stream/input-test`, `/api/reims/*`,
-    `/api/runtime/*`.
+14. ✅ CLI/daemon leftovers: `lsm manager|daemon|runtime` (reims
+    alias), `/api/runtime/*` + `/api/reims/*` compat aliases,
+    `/api/stream/input-test` over the Windows compositor callback
+    path (text via guest clipboard). `qmp*` already existed.
 15. GoldenGate/ARM64 host plumbing (PowerShell-first where host-side).
 
 Each item lands as its own PR with CI green before merge; this file
