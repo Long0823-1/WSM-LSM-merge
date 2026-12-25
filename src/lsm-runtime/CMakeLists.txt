@@ -18,6 +18,7 @@ add_library(lsm-appman STATIC
     src/vm_import.cpp
     src/vm_install.cpp
     src/setup_options_sip.cpp
+    src/fresh_install_linux.cpp
     src/shared_folders_linux.cpp
     src/guest_session_policy_linux.cpp
     src/guest_app_sync_linux.cpp

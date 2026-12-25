@@ -585,6 +585,17 @@ jobs:
             Invoke-RestMethod "http://127.0.0.1:17499/api/settings/display-scale" `
               -Method Post -Body "auto`n" | Out-Null
             Write-Host "display-scale OK"
+            # Fresh-install parity (queue item 13): custom account refused.
+            $badSetup = Invoke-WebRequest "http://127.0.0.1:17499/api/setup/begin" `
+              -Method Post -ContentType "application/json" `
+              -Body '{"license_accepted":true,"username":"alice","password":"secret123"}' `
+              -SkipHttpErrorCheck -UseBasicParsing
+            if ($badSetup.StatusCode -ne 400 -or $badSetup.Content -notmatch "fixed LSM account") {
+              throw "custom account setup should be refused honestly: $($badSetup.Content)"
+            }
+            $progress = Invoke-RestMethod "http://127.0.0.1:17499/api/setup/progress"
+            if ($null -eq $progress) { throw "setup progress missing" }
+            Write-Host "fresh-install parity OK"
           } finally {
             if (-not $daemon.HasExited) { Stop-Process -Id $daemon.Id -Force -ErrorAction SilentlyContinue }
             Remove-Item Env:WSM_ROOT, Env:WSM_MANAGER_PORT -ErrorAction SilentlyContinue

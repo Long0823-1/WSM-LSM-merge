@@ -238,6 +238,13 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn("ImmAssociateContext", comp)
         self.assertIn("VK_PROCESSKEY", comp)
 
+    def test_fresh_install_parity(self):
+        self.assertIn('"/api/setup/begin"', self.daemon)
+        self.assertIn("parse_fresh_install_settings_json", self.daemon)
+        self.assertIn('"setup-progress"', self.cli)
+        cmake = (ROOT / "src/lsm-runtime/CMakeLists.txt").read_text()
+        self.assertGreaterEqual(cmake.count("fresh_install_linux.cpp"), 2)
+
     def test_parity_inventory_and_policy(self):
         self.assertIn("WindowMode audit", self.parity)
         self.assertIn("one at a time", self.parity)

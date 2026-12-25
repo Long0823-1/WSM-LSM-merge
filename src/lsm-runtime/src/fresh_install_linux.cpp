@@ -2,14 +2,18 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
-#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <vector>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
-#include <vector>
+#endif
 
 namespace fs = std::filesystem;
 namespace lsm::runtime {
@@ -41,10 +45,24 @@ std::string esc(const std::string& s) {
     return o;
 }
 fs::path exe_dir() {
+#ifdef _WIN32
+    wchar_t buf[4096]{};
+    DWORD n = GetModuleFileNameW(nullptr, buf, 4096);
+    if (n == 0) return fs::current_path();
+    return fs::path(std::wstring(buf, n)).parent_path();
+#else
     char buf[4096]{};
     ssize_t n = ::readlink("/proc/self/exe", buf, sizeof(buf) - 1);
     if (n <= 0) return fs::current_path();
     return fs::path(std::string(buf, static_cast<size_t>(n))).parent_path();
+#endif
+}
+void chmod_best_effort(const fs::path& p, int mode) {
+#ifdef _WIN32
+    (void)p; (void)mode;  // ACLs inherit from the user profile
+#else
+    ::chmod(p.c_str(), static_cast<mode_t>(mode));
+#endif
 }
 std::string env_or_empty(const char* name) {
     const char* v = std::getenv(name);
@@ -57,7 +75,7 @@ bool write_file(const fs::path& p, const std::string& data, int mode) {
     if (!f) return false;
     f << data;
     f.close();
-    ::chmod(p.c_str(), static_cast<mode_t>(mode));
+    chmod_best_effort(p, mode);
     return static_cast<bool>(f);
 }
 std::string read_file(const fs::path& p) {
@@ -65,6 +83,27 @@ std::string read_file(const fs::path& p) {
     return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
 }
 int run_quiet(const std::vector<std::string>& argv) {
+#ifdef _WIN32
+    std::string cmd;
+    for (auto& a : argv) {
+        if (!cmd.empty()) cmd += ' ';
+        cmd += '"';
+        for (char c : a) { if (c == '"') cmd += '\\'; cmd += c; }
+        cmd += '"';
+    }
+    std::vector<char> buf(cmd.begin(), cmd.end());
+    buf.push_back('\0');
+    STARTUPINFOA si{}; si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessA(nullptr, buf.data(), nullptr, nullptr, FALSE,
+                        CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi))
+        return 127;
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+    return static_cast<int>(code);
+#else
     pid_t pid = ::fork();
     if (pid < 0) return 127;
     if (pid == 0) {
@@ -79,6 +118,7 @@ int run_quiet(const std::vector<std::string>& argv) {
     int st = 0;
     ::waitpid(pid, &st, 0);
     return WIFEXITED(st) ? WEXITSTATUS(st) : 1;
+#endif
 }
 // Locate a guest asset in the installed share tree or a source checkout.
 fs::path find_asset(const std::string& root, const std::string& rel) {
@@ -88,7 +128,13 @@ fs::path find_asset(const std::string& root, const std::string& rel) {
     bases.push_back(exe_dir() / ".." / "share" / "wsm");  // compat
     bases.push_back(fs::path(root) / "share" / "lsm");
     bases.push_back(fs::path(root) / "share" / "wsm");
-    if (auto home = env_or_empty("HOME"); !home.empty()) {
+    if (auto home = env_or_empty(
+#ifdef _WIN32
+            "USERPROFILE"
+#else
+            "HOME"
+#endif
+            ); !home.empty()) {
         bases.push_back(fs::path(home) / ".local" / "share" / "lsm");
         bases.push_back(fs::path(home) / ".local" / "share" / "wsm");
     }
@@ -401,12 +447,12 @@ bool prepare_fresh_install_payload(const std::string& root,
     std::error_code ec;
     fs::remove_all(payload_dir, ec);
     fs::create_directories(payload_dir, ec);
-    ::chmod(payload_dir.c_str(), 0700);
+    chmod_best_effort(payload_dir, 0700);
 
     // Host SSH key: made once, private half never leaves this machine.
     fs::path key = fresh_install_ssh_key_path(root);
     fs::create_directories(key.parent_path(), ec);
-    ::chmod(key.parent_path().c_str(), 0700);
+    chmod_best_effort(key.parent_path(), 0700);
     if (!fs::exists(key) || !fs::exists(key.string() + ".pub")) {
         if (run_quiet({"ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C",
                        "lsm-runtime", "-f", key.string()}) != 0) {
@@ -414,7 +460,7 @@ bool prepare_fresh_install_payload(const std::string& root,
             return false;
         }
     }
-    ::chmod(key.c_str(), 0600);
+    chmod_best_effort(key, 0600);
 
     struct Asset { const char* rel; const char* name; bool required; };
     const Asset assets[] = {
@@ -462,7 +508,7 @@ bool prepare_fresh_install_payload(const std::string& root,
         fs::path src = find_asset(root, a.rel);
         if (src.empty()) continue;
         if (fs::copy_file(src, dst, fs::copy_options::overwrite_existing, ec)) {
-            ::chmod(dst.c_str(), 0755);
+            chmod_best_effort(dst, 0755);
             if (std::string(a.name) == "lsm-offline-setup.sh") have_offline = true;
         }
     }

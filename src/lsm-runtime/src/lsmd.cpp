@@ -31,6 +31,7 @@
 #include "lsm/smbios.hpp"
 #include "lsm/vm_import.hpp"
 #include "lsm/setup_options.hpp"
+#include "lsm/fresh_install.hpp"
 #include "lsm/vm_install.hpp"
 #include <shobjidl.h>
 
@@ -3635,12 +3636,45 @@ int main() {
             resp = http_response(200, "OK",
                 import_active && !provisioner.busy()
                     ? import_progress_json() : provisioner.to_json());
-        } else if (method == "POST" && path == "/api/setup/begin") {
+        } else if (method == "POST" && (path == "/api/setup/begin" || path == "/api/provision/start")) {
             std::string body = extract_http_body(req);
-            bool accepted = body.find("\"license_accepted\":true") != std::string::npos;
+            bool accepted = body.find("\"license_accepted\":true") != std::string::npos ||
+                            body.find("license_accepted=true") != std::string::npos;
             std::string err = import_running() ? "An import is already running." : "";
-            if (err.empty() && provisioner.begin(accepted, err)) resp = http_response(200, "OK", "{\"ok\":true}");
-            else resp = http_response(400, "Bad Request", "{\"ok\":false,\"error\":\"" + json_escape_str(err) + "\"}");
+            lsm::runtime::FreshInstallSettings settings;
+            lsm::runtime::CsrOptions csr;
+            const bool has_account = !json_string_value(body, "username").empty() ||
+                                     !json_string_value(body, "password").empty();
+            if (err.empty() && has_account &&
+                !lsm::runtime::parse_fresh_install_settings_json(body, settings, err)) {
+                // err set by parser
+            } else if (err.empty() &&
+                       !lsm::runtime::parse_csr_options_json(body, csr, err)) {
+                settings.wipe_password();
+            } else if (err.empty() && has_account &&
+                       (settings.username != "lsm" ||
+                        settings.language != "ja-JP" || settings.region != "JP")) {
+                err = "Custom account/locale during fresh install is not applied on "
+                      "Windows yet; setup creates the fixed LSM account (ja-JP). "
+                      "Start setup without account fields, or rename in macOS after install.";
+                settings.wipe_password();
+            } else if (err.empty() &&
+                       ((csr.profile != "sip") || csr.boot_args_set)) {
+                err = "Applying csr-active-config/boot-args during setup is not "
+                      "applied on Windows yet; adjust after install from VM Settings "
+                      "(/api/vm/sip).";
+                settings.wipe_password();
+            } else if (err.empty()) {
+                const bool ok = has_account
+                    ? provisioner.begin(accepted, std::move(settings), csr, err)
+                    : provisioner.begin(accepted, err);
+                resp = ok ? http_response(200, "OK", "{\"ok\":true}")
+                          : http_response(400, "Bad Request", err_json(err));
+            }
+            if (resp.empty())
+                resp = http_response(400, "Bad Request", err_json(err));
+            std::fill(body.begin(), body.end(), '\0');
+            body.clear(); body.shrink_to_fit();
         } else if (method == "POST" && path == "/api/setup/repair") {
             // Re-runs macOS's first-boot setup for LSM (account, key, auto-login, sudo) on an
             // installed runtime. Body: "<vm> <ssh port>" (default "lsm-default 2222"); another

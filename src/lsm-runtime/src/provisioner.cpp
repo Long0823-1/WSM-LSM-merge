@@ -1419,11 +1419,38 @@ bool Provisioner::begin(bool license_accepted, std::string& err) {
     return true;
 }
 
+bool Provisioner::begin(bool license_accepted, FreshInstallSettings settings,
+                        std::string& err) {
+    return begin(license_accepted, std::move(settings), CsrOptions{}, err);
+}
+bool Provisioner::begin(bool license_accepted, FreshInstallSettings settings,
+                        CsrOptions csr, std::string& err) {
+    if (!validate_fresh_install_settings(settings, err)) {
+        settings.wipe_password();
+        return false;
+    }
+    fresh_settings_ = settings;
+    fresh_settings_.wipe_password();
+    csr_options_ = csr;
+    has_fresh_settings_ = true;
+    FreshInstallState state;
+    state.origin = "fresh";
+    state.phase = "prepared";
+    state.settings = fresh_settings_;
+    state.os_kind = "tahoe";
+    std::string state_err;
+    save_fresh_install_state(root_, vm_, state, state_err);
+    settings.wipe_password();
+    return begin(license_accepted, err);
+}
 bool Provisioner::begin_additional(const std::string& vm_name, bool license_accepted,
                                    FreshInstallSettings settings, CsrOptions csr,
                                    int ssh_port, std::string& err) {
-    (void)settings;  // Windows first-boot uses the fixed LSM account (item 13)
-    (void)csr;       // csr application is item 9; daemon refuses non-default
+    fresh_settings_ = settings;
+    fresh_settings_.wipe_password();
+    csr_options_ = csr;
+    has_fresh_settings_ = true;
+    // csr during install still refused by daemon; adjust via /api/vm/sip
     if (!license_accepted) { err = "Apple's license must be accepted before macOS can be installed."; return false; }
     bool safe = !vm_name.empty() && vm_name.size() <= 63;
     for (char c : vm_name)
