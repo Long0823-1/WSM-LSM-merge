@@ -57,6 +57,12 @@ static std::string toml_path(const fs::path& p) {
   return out;
 }
 
+// Path strings differ in separator form between canon() results and
+// paths built with "/" components on Windows; compare generically.
+static bool same_path(const std::string& a, const std::string& b) {
+  return fs::path(a).generic_string() == fs::path(b).generic_string();
+}
+
 static std::string read_text(const fs::path& p) {
   std::ifstream f(p);
   return {std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
@@ -148,7 +154,7 @@ int main() {
   CHECK(cands[0].display_mode == "desktop");
   CHECK(cands[0].agent_iso_mounted);
   CHECK(cands[0].error.empty());
-  CHECK(cands[0].source_root == src_root.string());
+  CHECK(same_path(cands[0].source_root, src_root.string()));
   CHECK(!cands[0].warnings.empty());  // external disk reference reported
   CHECK(vm_import_candidates_json(cands).find("\"alpha\"") !=
         std::string::npos);
@@ -167,7 +173,7 @@ int main() {
   CHECK(vm_import_copy(cands[0], dest_root.string(), opt, res, e));
   if (!e.empty()) std::cerr << "import error: " << e << "\n";
   fs::path dest = dest_root / "runtime/reims-ctl/vms/alpha-copy";
-  CHECK(res.dest_dir == dest.string());
+  CHECK(same_path(res.dest_dir, dest.string()));
   CHECK(fs::exists(dest / "disk.qcow2"));
   CHECK(fs::exists(dest / "opencore.qcow2"));
   CHECK(fs::exists(dest / "OVMF_CODE.fd"));
@@ -177,7 +183,8 @@ int main() {
   {
     std::string toml = read_text(dest / "vm.toml");
     CHECK(toml.find("name = \"alpha-copy\"") != std::string::npos);
-    CHECK(toml.find(toml_path(dest / "disk.qcow2")) != std::string::npos);
+    CHECK(toml.find(toml_path(fs::weakly_canonical(dest / "disk.qcow2"))) !=
+          std::string::npos);
     CHECK(toml.find(toml_path(ext_disk)) == std::string::npos);
     CHECK(toml.find("ssh_port = 2222") != std::string::npos);
     CHECK(toml.find("installer") == std::string::npos);
@@ -222,9 +229,10 @@ int main() {
     CHECK(vm_import_inspect(new_root.string(), moved, e));
     CHECK(moved.size() == 1);
     CHECK(moved[0].error.empty());
-    CHECK(moved[0].disk_path ==
-          (new_root / "runtime/reims-ctl/vms/gamma-disk/imported.qcow2")
-              .string());
+    CHECK(same_path(moved[0].disk_path,
+                    (new_root /
+                     "runtime/reims-ctl/vms/gamma-disk/imported.qcow2")
+                        .string()));
   }
 
   // Import intermediates / unreferenced disk images are not copied,
@@ -281,7 +289,8 @@ int main() {
                             export_parent.string(), true, einfo, e));
     CHECK(einfo.required_bytes > 0);
     CHECK(einfo.free_bytes >= einfo.required_bytes);
-    CHECK(einfo.dest_dir == (export_parent / "beta.lsm-vm").string());
+    CHECK(same_path(einfo.dest_dir,
+                    (export_parent / "beta.lsm-vm").string()));
     VmExportOptions eopt;
     VmExportResult eres;
     CHECK(vm_export_copy(src_root.string(), "beta", export_parent.string(),
