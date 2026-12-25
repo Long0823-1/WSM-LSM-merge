@@ -208,6 +208,10 @@ jobs:
             throw "bogus thumbprint failed for the wrong reason"
           }
           Write-Host "unsigned warning + bogus certificate failure OK"
+          # The bogus-certificate subprocess exit code is the expected
+          # failure above; do not let it become this step's exit code
+          # (the pwsh shell wrapper exits with $LASTEXITCODE).
+          $global:LASTEXITCODE = 0
       - name: Build WSM installer (code-signed, CI self-signed certificate)
         shell: pwsh
         run: |
