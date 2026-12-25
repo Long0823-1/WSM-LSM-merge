@@ -354,6 +354,23 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn("goldengate-install.ps1", self.build)
         self.assertIn("goldengate-install.ps1", self.ci)
 
+    def test_goldengate_daemon_install(self):
+        # Parity item 35: the Windows daemon accepts Golden Gate
+        # like Linux instead of refusing it (item 15 limit closed).
+        self.assertNotIn("not ported to Windows yet (parity item 15)",
+                         self.daemon)
+        self.assertIn("start_goldengate_install", self.daemon)
+        self.assertIn("WSM_GOLDENGATE_INSTALL_CMD", self.daemon)
+        self.assertIn("LSM_GOLDENGATE_INSTALL_CMD", self.daemon)
+        self.assertIn("finish_goldengate_first_boot", self.daemon)
+        provisioner = read("src/lsm-runtime/src/provisioner.cpp")
+        self.assertIn("Provisioner::finish_goldengate_first_boot",
+                      provisioner)
+        self.assertIn("vm install --os tahoe|goldengate", self.cli)
+        self.assertIn("WSM_GOLDENGATE_INSTALL_CMD", self.ci)
+        self.assertIn("goldengate daemon install (stub) OK", self.ci)
+        self.assertIn("35. ✅ Golden Gate daemon install", self.parity)
+
     def test_existing_nondefault_vm_is_runtime_ready(self):
         # A complete VM under a non-default name (e.g. "Tahoe") must
         # open the Manager main UI, not the setup wizard: readiness is

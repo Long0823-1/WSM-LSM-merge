@@ -38,6 +38,8 @@
 #include "lsm/setup_options.hpp"
 #include "lsm/fresh_install.hpp"
 #include "lsm/vm_install.hpp"
+#include "lsm/goldengate_install.hpp"
+#include "lsm/install_progress.hpp"
 #include <shobjidl.h>
 
 #include <winsock2.h>
@@ -1861,7 +1863,9 @@ int main() {
         bool active = false, running = false, ready = false, failed = false;
         bool resumable = false;
         std::string state = "idle", stage = "preflight", title, detail, error;
-        std::string vm_name, source_kind, resume_hint, dest_dir;
+        std::string vm_name, os_kind = "import", source_kind, resume_hint, dest_dir;
+        bool input_locked = false, qemu_visible = false;
+        unsigned long long bytes_done = 0, bytes_total = 0;
         int stage_index = 1;
         long long started = 0, stage_started = 0;
     };
@@ -1913,7 +1917,9 @@ int main() {
             snap.stage = import_job.stage;
             snap.stage_index = import_job.stage_index;
             snap.vm_name = import_job.vm_name;
-            snap.os_kind = "import";
+            snap.os_kind = import_job.os_kind;
+            snap.bytes_done = import_job.bytes_done;
+            snap.bytes_total = import_job.bytes_total;
             snap.source_kind = import_job.source_kind;
             snap.started = import_job.started;
             snap.stage_started = import_job.stage_started;
@@ -1945,14 +1951,24 @@ int main() {
         // daemon's load_persisted_import_job at startup.
         lsm::runtime::ImportJobState restored;
         lsm::runtime::ImportJobInterruptedText interrupted;
-        interrupted.title = "Import interrupted";
-        interrupted.error =
-            "WSM stopped while the import was running; the source was "
-            "not modified and any partial VM folder was kept.";
-        interrupted.resume_hint =
-            "Fix the cause and retry the import; the source is never modified.";
+        const std::string persisted_job = read_file_text(import_job_state_file);
+        if (persisted_job.find("os_kind=goldengate") != std::string::npos) {
+            // Linux install wording, like the Linux daemon's loader.
+            interrupted.title = "Install interrupted";
+            interrupted.error =
+                "lsmd stopped while the install was running; "
+                "the partial VM folder was kept.";
+            interrupted.resume_hint.clear();  // filled from stage below
+        } else {
+            interrupted.title = "Import interrupted";
+            interrupted.error =
+                "WSM stopped while the import was running; the source was "
+                "not modified and any partial VM folder was kept.";
+            interrupted.resume_hint =
+                "Fix the cause and retry the import; the source is never modified.";
+        }
         if (lsm::runtime::parse_import_job_state(
-                read_file_text(import_job_state_file), restored, interrupted)) {
+                persisted_job, restored, interrupted)) {
             std::lock_guard<std::mutex> lk(import_job.mu);
             import_job.active = true;
             import_job.running = false;
@@ -1967,7 +1983,17 @@ int main() {
             import_job.error = restored.error;
             import_job.resume_hint = restored.resume_hint;
             import_job.vm_name = restored.vm_name;
+            import_job.os_kind = restored.os_kind.empty() ? "import"
+                                                          : restored.os_kind;
             import_job.source_kind = restored.source_kind;
+            import_job.bytes_done = restored.bytes_done;
+            import_job.bytes_total = restored.bytes_total;
+            import_job.input_locked = false;
+            import_job.qemu_visible = false;
+            if (import_job.failed && import_job.resume_hint.empty() &&
+                import_job.os_kind == "goldengate")
+                import_job.resume_hint = lsm::runtime::install_resume_hint(
+                    "goldengate", import_job.stage);
             import_job.dest_dir = restored.dest_dir;
             import_job.started = restored.started;
             import_job.stage_started = restored.stage_started;
@@ -1993,6 +2019,8 @@ int main() {
             import_job.running = false;
             import_job.failed = true;
             import_job.resumable = true;
+            import_job.input_locked = false;
+            import_job.qemu_visible = false;
             import_job.state = "failed";
             import_job.title = "Import failed";
             import_job.detail = why;
@@ -2058,7 +2086,10 @@ int main() {
           << ",\"stage_name\":\"" << json_escape_str(import_job.stage) << "\""
           << ",\"stage_index\":" << import_job.stage_index
           << ",\"stage_total\":10,\"stage_count\":10"
-          << ",\"percent\":" << (import_job.ready ? 100 : -1)
+          << ",\"percent\":" << (import_job.ready ? 100
+              : lsm::runtime::measured_stage_percent(
+                    import_job.stage_index, import_job.bytes_done,
+                    import_job.bytes_total))
           << ",\"title\":\"" << json_escape_str(import_job.title) << "\""
           << ",\"detail\":\"" << json_escape_str(import_job.detail) << "\""
           << ",\"current_activity\":\"" << json_escape_str(import_job.detail) << "\""
@@ -2071,10 +2102,13 @@ int main() {
           << ",\"resumable\":" << (import_job.resumable ? "true" : "false")
           << ",\"vm_name\":\"" << json_escape_str(import_job.vm_name) << "\""
           << ",\"job_vm_name\":\"" << json_escape_str(import_job.vm_name) << "\""
-          << ",\"os_kind\":\"import\",\"source_kind\":\""
+          << ",\"os_kind\":\"" << json_escape_str(import_job.os_kind)
+          << "\",\"source_kind\":\""
           << json_escape_str(import_job.source_kind) << "\""
-          << ",\"input_locked\":false,\"qemu_visible\":false"
-          << ",\"bytes_done\":0,\"bytes_total\":0"
+          << ",\"input_locked\":" << (import_job.input_locked ? "true" : "false")
+          << ",\"qemu_visible\":" << (import_job.qemu_visible ? "true" : "false")
+          << ",\"bytes_done\":" << import_job.bytes_done
+          << ",\"bytes_total\":" << import_job.bytes_total
           << ",\"started_at\":" << import_job.started
           << ",\"started_epoch\":" << import_job.started
           << ",\"stage_started_at\":" << import_job.stage_started
@@ -2099,6 +2133,412 @@ int main() {
         for (int port = 2222; port < 65536; ++port)
             if (!used.count(port)) return port;
         return 2222;
+    };
+    // ---- Golden Gate additional-VM install (parity item 35) ----------
+    // Same contract as the Linux daemon's start_vm_install Golden
+    // Gate route: catalog installable, license + user-chosen
+    // account/locale required, offline payload (password only in
+    // the payload, erased after assembly), the host installer
+    // (goldengate-install.ps1, item 15) as a background job on the
+    // shared import/install progress record, LSM_PROGRESS2 lines
+    // mapped onto the 10 stages, then finish_goldengate_first_boot
+    // verification before the job may report ready. Missing inputs
+    // (installer image, python, tesseract, QEMU runtime, kit
+    // freshness) are the ps1's explicit preflight exit 3, surfaced
+    // as a failed job with the Linux resume hint -- never a silent
+    // success. Real assembly on Windows hardware is unverified.
+    auto env_first = [](std::vector<const char*> names) {
+        for (const char* name : names)
+            if (const char* v = std::getenv(name); v && *v)
+                return std::string(v);
+        return std::string();
+    };
+    auto goldengate_required = [&]() {
+        uint64_t override_bytes = 0;
+        const std::string text = env_first(
+            {"WSM_GOLDENGATE_REQUIRED_BYTES", "LSM_GOLDENGATE_REQUIRED_BYTES"});
+        if (!text.empty()) {
+            try { override_bytes = std::stoull(text); } catch (...) {}
+        }
+        std::error_code ec;
+        const std::string img = env_first({"LSM_GG_INSTALLER_IMG"});
+        const bool installer_present =
+            (!img.empty() && std::filesystem::is_regular_file(img, ec)) ||
+            std::filesystem::is_regular_file(
+                lsm_root + "\\goldengate\\installer.img", ec) ||
+            std::filesystem::is_regular_file(
+                lsm_root + "\\goldengate\\installer-fresh.img", ec);
+        const bool work_offloaded = !env_first({"LSM_GG_WORK_DIR"}).empty();
+        return lsm::runtime::goldengate_windows_required_bytes(
+            installer_present, work_offloaded, override_bytes);
+    };
+    auto append_install_log = [&](const std::string& vm,
+                                  const std::string& line) {
+        std::error_code ec;
+        std::filesystem::create_directories(lsm_root + "\\logs", ec);
+        std::ofstream f(lsm_root + "\\logs\\install-" + vm + ".log",
+                        std::ios::app);
+        if (f) f << line << "\n";
+    };
+    // Runs the installer command through PowerShell, streaming each
+    // output line to `on_line`; returns the exit code (-1 when the
+    // process could not start). Extra environment (assembly sizing)
+    // is set on this process first, like the Linux daemon prefixes
+    // LSM_GG_CPUS/LSM_GG_MEMORY_MIB to the command.
+    auto run_powershell_stream = [&](const std::string& command,
+                                     std::string& output,
+                                     const std::function<void(const std::string&)>& on_line) {
+        // "; exit $LASTEXITCODE": a script invoked with & from
+        // -Command reports its exit code only via $LASTEXITCODE
+        // (the ps1's preflight exit 3 otherwise collapses to 1).
+        const std::string cmd =
+            "powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"" +
+            [&] {
+                std::string esc;
+                for (char c : command) {
+                    if (c == '"') esc += '\\';
+                    esc += c;
+                }
+                return esc;
+            }() + "; exit $LASTEXITCODE\"";
+        SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+        HANDLE rd = nullptr, wr = nullptr;
+        if (!CreatePipe(&rd, &wr, &sa, 0)) return -1;
+        SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
+        HANDLE nul = CreateFileA("NUL", GENERIC_READ,
+                                 FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
+                                 OPEN_EXISTING, 0, nullptr);
+        STARTUPINFOA si{}; si.cb = sizeof(si);
+        si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+        si.wShowWindow = SW_HIDE;
+        si.hStdOutput = wr; si.hStdError = wr; si.hStdInput = nul;
+        PROCESS_INFORMATION pi{};
+        std::vector<char> buf(cmd.begin(), cmd.end()); buf.push_back(0);
+        const BOOL started = CreateProcessA(
+            nullptr, buf.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW,
+            nullptr, nullptr, &si, &pi);
+        if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
+        CloseHandle(wr);
+        if (!started) { CloseHandle(rd); return -1; }
+        std::string pending;
+        char chunk[4096]; DWORD n = 0;
+        while (ReadFile(rd, chunk, sizeof(chunk), &n, nullptr) && n) {
+            output.append(chunk, n);
+            pending.append(chunk, n);
+            size_t pos;
+            while ((pos = pending.find('\n')) != std::string::npos) {
+                std::string line = pending.substr(0, pos);
+                if (!line.empty() && line.back() == '\r') line.pop_back();
+                pending.erase(0, pos + 1);
+                on_line(line);
+            }
+        }
+        if (!pending.empty()) {
+            if (pending.back() == '\r') pending.pop_back();
+            on_line(pending);
+        }
+        CloseHandle(rd);
+        WaitForSingleObject(pi.hProcess, INFINITE);
+        DWORD code = 1; GetExitCodeProcess(pi.hProcess, &code);
+        CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+        return static_cast<int>(code);
+    };
+    auto start_goldengate_install = [&](const std::string& body, bool accepted,
+                                        std::string& error,
+                                        std::string& vm_name_out) {
+        std::lock_guard<std::mutex> start_lk(import_start_mu);
+        if (provisioner.busy()) { error = "macOS setup is already running."; return false; }
+        if (import_running()) { error = "An import or install is already running."; return false; }
+        lsm::runtime::StorageInfo info; std::string serr;
+        if (!lsm::runtime::inspect_storage_path(lsm_root, info, serr)) {
+            error = "Storage location cannot be used: " + serr; return false;
+        }
+        std::vector<std::string> existing;
+        std::error_code ec;
+        for (const auto& e : std::filesystem::directory_iterator(
+                 lsm_root + "\\runtime\\reims-ctl\\vms", ec)) {
+            if (!e.is_directory(ec)) continue;
+            const std::string name = e.path().filename().string();
+            if (valid_vm_name(name)) existing.push_back(name);
+        }
+        // Resume: assembly finished but account creation (or a later
+        // step) failed, leaving assembled disk + work disk and no
+        // opencore.qcow2 yet (Linux rule, shared header).
+        const std::string requested = json_string_value(body, "vm_name");
+        const std::string want_dir = vm_dir_for(requested);
+        const bool gg_resume = lsm::runtime::goldengate_resume_eligible(
+            valid_vm_name(requested),
+            std::filesystem::exists(want_dir + "\\disk.qcow2"),
+            std::filesystem::exists(want_dir + "\\work.qcow2"),
+            std::filesystem::exists(want_dir + "\\vm.toml"),
+            std::filesystem::exists(want_dir + "\\opencore.qcow2"));
+        const auto check = gg_resume
+            ? lsm::runtime::VmInstallCheck{true, requested, 0, ""}
+            : lsm::runtime::check_vm_install(
+                  lsm::runtime::VmOsKind::GoldenGate, requested, existing,
+                  info.free_bytes, goldengate_required());
+        if (!check.ok) { error = check.error; return false; }
+        if (!accepted) {
+            error = "Apple's license must be accepted before macOS can be installed.";
+            return false;
+        }
+        // Same user-chosen account/locale as a Tahoe fresh install;
+        // required here exactly as on Linux (no fixed account).
+        lsm::runtime::FreshInstallSettings fresh;
+        if (!lsm::runtime::parse_fresh_install_settings_json(body, fresh, error))
+            return false;
+        std::string payload;
+        if (!lsm::runtime::prepare_fresh_install_payload(lsm_root, fresh,
+                                                         payload, error)) {
+            fresh.wipe_password(); return false;
+        }
+        fresh.wipe_password();
+        // The VM folder always lands under runtime\reims-ctl\vms on
+        // Windows (the daemon's VM registry); LSM_GG_WORK_DIR still
+        // offloads the work disk via the ps1. LSM_GG_VM_DIR and the
+        // Linux secondary-mount placement do not exist here.
+        const std::string vm_dir = vm_dir_for(check.vm_name);
+        const std::string disk = vm_dir + "\\disk.qcow2";
+        const std::string env_template = env_first(
+            {"WSM_GOLDENGATE_INSTALL_CMD", "LSM_GOLDENGATE_INSTALL_CMD"});
+        std::string script;
+        if (env_template.empty()) {
+            char exe_buf[MAX_PATH]{};
+            GetModuleFileNameA(nullptr, exe_buf, MAX_PATH);
+            const std::string exe_dir =
+                std::filesystem::path(exe_buf).parent_path().string();
+            for (const auto& candidate :
+                 lsm::runtime::goldengate_windows_script_candidates(lsm_root,
+                                                                    exe_dir)) {
+                std::error_code cec;
+                if (std::filesystem::is_regular_file(candidate, cec)) {
+                    script = std::filesystem::weakly_canonical(candidate, cec)
+                                 .string();
+                    break;
+                }
+            }
+        }
+        const std::string command = lsm::runtime::goldengate_windows_command(
+            env_template, script, check.vm_name, lsm_root, disk, payload,
+            gg_resume && env_template.empty());
+        if (command.empty()) {
+            lsm::runtime::erase_fresh_install_payload(lsm_root);
+            error = lsm::runtime::goldengate_not_configured_error(
+                "WSM_GOLDENGATE_INSTALL_CMD (or LSM_GOLDENGATE_INSTALL_CMD)",
+                "share\\lsm\\goldengate-install.ps1");
+            return false;
+        }
+        {
+            lsm::runtime::FreshInstallState st; st.origin = "fresh";
+            st.phase = "installing"; st.settings = fresh;
+            st.settings.password.clear();
+            st.os_kind = "goldengate"; st.stage_index = 1;
+            st.stage_name = "preflight";
+            st.started_at = st.stage_started_at =
+                static_cast<int64_t>(std::time(nullptr));
+            std::string e;
+            lsm::runtime::save_fresh_install_state(lsm_root, check.vm_name,
+                                                   st, e);
+        }
+        if (import_thread.joinable()) import_thread.join();
+        {
+            std::lock_guard<std::mutex> lk(import_job.mu);
+            import_job.active = true; import_job.running = true;
+            import_job.ready = false; import_job.failed = false;
+            import_job.resumable = true;
+            import_job.state = "preparing"; import_job.stage = "preflight";
+            import_job.stage_index = 1;
+            import_job.os_kind = "goldengate";
+            import_job.source_kind = "goldengate";
+            import_job.resume_hint.clear();
+            import_job.bytes_done = 0; import_job.bytes_total = 0;
+            import_job.input_locked = true; import_job.qemu_visible = false;
+            import_job.vm_name = check.vm_name;
+            import_job.dest_dir = vm_dir;
+            import_job.started = import_job.stage_started =
+                static_cast<long long>(std::time(nullptr));
+            import_job.title = "Installing macOS Golden Gate";
+            import_job.detail =
+                "Running the Golden Gate self-installer for '" +
+                check.vm_name + "'";
+            import_job.error.clear();
+        }
+        persist_import_job();
+        append_install_log(check.vm_name,
+                           "=== Golden Gate install started " +
+                           std::to_string(static_cast<long long>(
+                               std::time(nullptr))) + " ===");
+        vm_name_out = check.vm_name;
+        const std::string name = check.vm_name;
+        import_thread = std::thread([&, command, name, disk, vm_dir, fresh] {
+            import_set(5, "macos-install", "Installing macOS Golden Gate",
+                       "Assembly runs in the background; existing VMs keep running");
+            // Assembly sizing from host resources, like Linux (the
+            // ps1 reads LSM_GG_CPUS/LSM_GG_MEMORY_MIB for vm.toml).
+            {
+                MEMORYSTATUSEX memory{}; memory.dwLength = sizeof(memory);
+                const uint64_t host_mib =
+                    GlobalMemoryStatusEx(&memory)
+                        ? memory.ullTotalPhys / (1024 * 1024) : 0;
+                const auto res = lsm::runtime::choose_install_resources(
+                    std::thread::hardware_concurrency(), host_mib, 0, 0);
+                SetEnvironmentVariableA(
+                    "LSM_GG_CPUS", std::to_string(res.cpus).c_str());
+                SetEnvironmentVariableA(
+                    "LSM_GG_MEMORY_MIB",
+                    std::to_string(res.memory_mib).c_str());
+                append_install_log(
+                    name, "goldengate assembly resources: " +
+                          std::to_string(res.cpus) + " vCPU, " +
+                          std::to_string(res.memory_mib) + " MiB");
+            }
+            std::string out;
+            const int rc = run_powershell_stream(
+                command, out, [&](const std::string& line) {
+                    append_install_log(name, line);
+                    const auto prog =
+                        lsm::runtime::parse_install_progress_line(line);
+                    if (!prog.valid) return;
+                    {
+                        std::lock_guard<std::mutex> lk(import_job.mu);
+                        if (prog.stage.index > 0 &&
+                            import_job.stage != prog.stage.name) {
+                            import_job.stage_started =
+                                static_cast<long long>(std::time(nullptr));
+                            import_job.bytes_done = 0;
+                            import_job.bytes_total = 0;
+                        }
+                        if (prog.stage.index > 0) {
+                            import_job.stage = prog.stage.name;
+                            import_job.stage_index = prog.stage.index;
+                        }
+                        if (prog.bytes_done) import_job.bytes_done = prog.bytes_done;
+                        if (prog.bytes_total) import_job.bytes_total = prog.bytes_total;
+                        if (prog.has_input_locked)
+                            import_job.input_locked = prog.input_locked;
+                        if (prog.has_qemu_visible)
+                            import_job.qemu_visible = prog.qemu_visible;
+                        if (!prog.current_activity.empty())
+                            import_job.detail = prog.current_activity;
+                        if (import_job.state == "preparing")
+                            import_job.state = "installing";
+                    }
+                    persist_import_job();
+                });
+            // The offline payload (password) never outlives assembly.
+            lsm::runtime::erase_fresh_install_payload(lsm_root);
+            append_install_log(name, "=== installer exited rc=" +
+                                     std::to_string(rc) + " ===");
+            auto finish_job = [&](bool ok, std::string title,
+                                  std::string detail) {
+                if (!ok) {
+                    // A verified-ready install stays ready (Linux rule).
+                    lsm::runtime::FreshInstallState cur;
+                    if (lsm::runtime::load_fresh_install_state(
+                            lsm_root, name, cur) &&
+                        cur.phase == "ready") {
+                        ok = true;
+                        title = "macOS Golden Gate is ready";
+                        detail = "VM '" + name +
+                                 "' installed and verified ready. Warning: " +
+                                 detail;
+                    }
+                }
+                std::string stage; int stage_index = 0;
+                long long started = 0, stage_started = 0;
+                {
+                    std::lock_guard<std::mutex> lk(import_job.mu);
+                    import_job.running = false;
+                    import_job.input_locked = false;
+                    import_job.qemu_visible = false;
+                    import_job.title = title; import_job.detail = detail;
+                    if (ok) {
+                        import_job.ready = true; import_job.failed = false;
+                        import_job.state = "ready"; import_job.stage = "done";
+                        import_job.stage_index = 10;
+                        import_job.error.clear();
+                        import_job.resume_hint.clear();
+                    } else {
+                        import_job.failed = true; import_job.ready = false;
+                        import_job.state = "failed";
+                        import_job.error = detail;
+                        import_job.resume_hint =
+                            lsm::runtime::install_resume_hint(
+                                "goldengate", import_job.stage);
+                    }
+                    stage = import_job.stage;
+                    stage_index = import_job.stage_index;
+                    started = import_job.started;
+                    stage_started = import_job.stage_started;
+                }
+                persist_import_job();
+                if (!ok) {
+                    lsm::runtime::FreshInstallState st; st.origin = "fresh";
+                    st.phase = "failed"; st.settings = fresh;
+                    st.settings.password.clear();
+                    st.last_error = detail; st.os_kind = "goldengate";
+                    st.stage_index = stage_index; st.stage_name = stage;
+                    st.current_activity = detail;
+                    st.resume_hint = lsm::runtime::install_resume_hint(
+                        "goldengate", stage);
+                    st.started_at = started;
+                    st.stage_started_at = stage_started;
+                    std::string e;
+                    lsm::runtime::save_fresh_install_state(lsm_root, name,
+                                                           st, e);
+                }
+                append_install_log(name, std::string("=== job ") +
+                                         (ok ? "ready" : "failed") + ": " +
+                                         title + " ===");
+            };
+            if (rc == 0 && std::filesystem::exists(disk)) {
+                long long ssh_port = 0;
+                parse_ll(toml_value(name, "ssh_port"), ssh_port);
+                if (ssh_port <= 0) ssh_port = allocate_ssh_port(name);
+                std::string finish_error, grant_status;
+                const bool finished = provisioner.finish_goldengate_first_boot(
+                    name, vm_dir, static_cast<int>(ssh_port), fresh,
+                    [&](int, const std::string& stage,
+                        const std::string& detail) {
+                        const auto norm =
+                            lsm::runtime::normalize_install_stage(stage);
+                        {
+                            std::lock_guard<std::mutex> lk(import_job.mu);
+                            if (norm.index > 0) {
+                                if (import_job.stage != norm.name)
+                                    import_job.stage_started =
+                                        static_cast<long long>(
+                                            std::time(nullptr));
+                                import_job.stage = norm.name;
+                                import_job.stage_index = norm.index;
+                            }
+                            import_job.title = "Finishing macOS Golden Gate";
+                            import_job.detail = detail;
+                            import_job.input_locked = true;
+                            import_job.qemu_visible = true;
+                        }
+                        persist_import_job();
+                    },
+                    finish_error, grant_status);
+                if (finished) {
+                    finish_job(true, "macOS Golden Gate is ready",
+                               lsm::runtime::goldengate_ready_detail(
+                                   name, fresh.username, grant_status));
+                } else {
+                    finish_job(false,
+                               "Golden Gate first-boot verification failed",
+                               lsm::runtime::goldengate_first_boot_failed_detail(
+                                   finish_error));
+                }
+            } else {
+                const std::string tail =
+                    out.size() > 2000 ? out.substr(out.size() - 2000) : out;
+                finish_job(false, "Golden Gate install failed",
+                           lsm::runtime::goldengate_installer_failed_detail(
+                               rc, tail));
+            }
+        });
+        return true;
     };
     auto run_agent_iso = [&](const std::string& name, const std::string& action,
                              std::string& output) {
@@ -2281,6 +2721,11 @@ int main() {
                 import_job.error.clear();
                 import_job.resume_hint.clear();
                 import_job.vm_name = name;
+                import_job.os_kind = "import";
+                import_job.input_locked = false;
+                import_job.qemu_visible = false;
+                import_job.bytes_done = 0;
+                import_job.bytes_total = 0;
                 import_job.source_kind = kind;
                 import_job.dest_dir = vm_dir_for(name);
                 import_job.started = import_job.stage_started =
@@ -3431,12 +3876,12 @@ int main() {
             for (const auto& os : lsm::runtime::vm_os_catalog()) {
                 if (!first) o << ",";
                 first = false;
-                const bool tahoe = os.kind == lsm::runtime::VmOsKind::Tahoe;
+                // Tahoe and Golden Gate are installable (item 35);
+                // planned legacy releases stay catalog-only, like
+                // Linux (support != Planned is the installable rule).
                 const bool installable =
-                    tahoe && os.support != lsm::runtime::VmOsSupport::Planned;
-                std::string note = os.note;
-                if (os.kind == lsm::runtime::VmOsKind::GoldenGate)
-                    note += " Not installable on Windows yet (parity item 15).";
+                    os.support != lsm::runtime::VmOsSupport::Planned;
+                const std::string note = os.note;
                 o << "{\"id\":\"" << os.id << "\""
                   << ",\"label\":\"" << json_escape_str(os.label) << "\""
                   << ",\"version\":\"" << os.version << "\""
@@ -3444,7 +3889,9 @@ int main() {
                   << ",\"installable\":" << (installable ? "true" : "false")
                   << ",\"suggested_name\":\"" << json_escape_str(lsm::runtime::unique_vm_name(
                          lsm::runtime::vm_os_default_name(os.kind), existing)) << "\""
-                  << ",\"required_bytes\":" << lsm::runtime::vm_install_required_bytes(os.kind)
+                  << ",\"required_bytes\":" << (os.kind == lsm::runtime::VmOsKind::GoldenGate
+                         ? goldengate_required()
+                         : lsm::runtime::vm_install_required_bytes(os.kind))
                   << ",\"smbios\":\"" << json_escape_str(os.smbios) << "\""
                   << ",\"cpu\":\"" << json_escape_str(os.cpu) << "\""
                   << ",\"gpu\":\"" << json_escape_str(os.gpu) << "\""
@@ -3498,8 +3945,15 @@ int main() {
                 resp = http_response(400, "Bad Request", err_json(
                     "Choose an OS: tahoe, goldengate, or a catalog id from /api/vm/install/catalog."));
             } else if (kind == lsm::runtime::VmOsKind::GoldenGate) {
-                resp = http_response(400, "Bad Request", err_json(
-                    "Golden Gate installation is not ported to Windows yet (parity item 15)."));
+                std::string gg_error, gg_vm;
+                if (!start_goldengate_install(body, accepted, gg_error, gg_vm)) {
+                    resp = http_response(400, "Bad Request", err_json(gg_error));
+                } else {
+                    save_selected_vm(gg_vm);
+                    resp = http_response(200, "OK",
+                        "{\"ok\":true,\"vm_name\":\"" + json_escape_str(gg_vm) +
+                        "\",\"progress\":\"/api/setup/progress\"}");
+                }
             } else if (kind != lsm::runtime::VmOsKind::Tahoe) {
                 const auto& os = lsm::runtime::vm_os_info(kind);
                 resp = http_response(400, "Bad Request", err_json(
@@ -4295,17 +4749,24 @@ int main() {
             // persisted import result never masks a newer setup
             // result (or the reverse) after a daemon restart.
             bool import_active = false;
+            bool goldengate_job = false;
             long long import_started = 0;
             { std::lock_guard<std::mutex> lk(import_job.mu);
               import_active = import_job.active;
+              goldengate_job = import_job.os_kind == "goldengate";
               import_started = import_job.started; }
             const auto snap = provisioner.snapshot();
             const bool prov_job = snap.started_epoch > 0 &&
                 (snap.state == lsm::runtime::ProvState::Ready ||
                  snap.state == lsm::runtime::ProvState::Failed);
+            // A Golden Gate job's record is authoritative for that
+            // job: finish_goldengate_first_boot runs inside it, so
+            // its provisioner snapshot (started later) must not
+            // mask the job's stage/error/resume_hint.
             resp = http_response(200, "OK",
                 !provisioner.busy() && import_active &&
-                        (!prov_job || import_started >= snap.started_epoch)
+                        (goldengate_job || !prov_job ||
+                         import_started >= snap.started_epoch)
                     ? import_progress_json() : provisioner.to_json());
         } else if (method == "POST" && (path == "/api/setup/begin" || path == "/api/provision/start")) {
             std::string body = extract_http_body(req);

@@ -60,10 +60,10 @@ static void print_usage() {
               << "  lsm vm inspect|import|export|delete ...\n"
               << "                          VM folder import/export (same options as Linux)\n"
               << "  lsm vm catalog          List installable macOS versions with support levels\n"
-              << "  lsm vm install --os tahoe [--name NAME] [--accept-license]\n"
+              << "  lsm vm install --os tahoe|goldengate [--name NAME] [--accept-license]\n"
               << "                          [--username USER] [--display-name NAME] [--language ja-JP]\n"
               << "                          [--region JP] [--keyboard ID] [--timezone Asia/Tokyo]\n"
-              << "                          Install an additional Tahoe VM via the daemon;\n"
+              << "                          Install an additional Tahoe/Golden Gate VM via the daemon;\n"
               << "                          account password is prompted on the terminal\n"
               << "  lsm vm sip show <name>  Show SIP csr-active-config/boot-args and pending state\n"
               << "  lsm vm sip apply <name> --profile sip|minimal|oclp|custom [--custom 0xFFF]\n"
@@ -493,10 +493,11 @@ static int run_vm_cli(int argc, char** argv) {
             std::cerr << "Error: --os must be a catalog id (see: lsm vm catalog)\n";
             return 2;
         }
-        if (kind != VmOsKind::Tahoe) {
-            std::cerr << "Error: only Tahoe is installable on Windows; "
-                      << vm_os_info(kind).label << " is catalog information only. "
-                      << vm_os_info(kind).note << "\n";
+        if (vm_os_info(kind).support == VmOsSupport::Planned) {
+            std::cerr << "Error: " << vm_os_info(kind).label
+                      << " cannot be installed by WSM yet. "
+                      << vm_os_info(kind).note << " Official route: "
+                      << vm_os_info(kind).route << "\n";
             return 1;
         }
         if (!accepted) {
@@ -511,10 +512,12 @@ static int run_vm_cli(int argc, char** argv) {
             std::cerr << "Error: Apple's license must be accepted before macOS can be installed.\n";
             return 1;
         }
-        if (has_account) {
+        if (has_account || kind == VmOsKind::GoldenGate) {
             if (int rc = cli_finish_account_settings(settings)) return rc;
+            has_account = true;
         }
-        std::string body = "{\"os\":\"tahoe\",\"vm_name\":\"" + cli_json_esc(name) +
+        std::string body = "{\"os\":\"" + std::string(vm_os_kind_id(kind)) +
+                           "\",\"vm_name\":\"" + cli_json_esc(name) +
                            "\",\"license_accepted\":true" +
                            (has_account ? cli_account_json_fields(settings) : "") + "}";
         settings.wipe_password();
@@ -530,12 +533,11 @@ static int run_vm_cli(int argc, char** argv) {
     }
     if (sub == "catalog") {
         // vm_install.cpp is plain C++ and compiled on Windows too, so
-        // the catalog text is identical to Linux. Installing from it
-        // is not ported yet; say so instead of implying it works.
+        // the catalog text is identical to Linux.
         std::cout << vm_catalog_cli_text()
-                  << "Note: on Windows only Tahoe is installable "
-                     "('lsm vm install --os tahoe'); Golden Gate and "
-                     "legacy releases are catalog information only.\n";
+                  << "Note: on Windows Tahoe and Golden Gate are installable "
+                     "('lsm vm install --os tahoe|goldengate'); legacy "
+                     "releases are catalog information only.\n";
         return 0;
     }
     if (sub == "sip" && argc >= 5) {
@@ -704,7 +706,7 @@ static int run_vm_cli(int argc, char** argv) {
               << "       lsm vm export <name> <dest-folder> [--no-runtime]\n"
               << "       lsm vm delete <name> --confirm <name>\n"
               << "       lsm vm catalog\n"
-              << "       lsm vm install --os tahoe [--name NAME] [--accept-license]\n"
+              << "       lsm vm install --os tahoe|goldengate [--name NAME] [--accept-license]\n"
               << "       lsm vm sip show|apply|restore <name> ...\n";
     return 2;
 }

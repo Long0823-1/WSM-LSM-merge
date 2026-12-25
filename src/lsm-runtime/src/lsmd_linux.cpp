@@ -14,6 +14,7 @@
 #include "lsm/disk_import.hpp"
 #include "lsm/vm_import.hpp"
 #include "lsm/vm_install.hpp"
+#include "lsm/goldengate_install.hpp"
 #include "lsm/guest_session_policy.hpp"
 #include "lsm/guest_app_sync.hpp"
 #include "lsm/setup_options.hpp"
@@ -2242,9 +2243,10 @@ struct Daemon{
    if(kind==lsm::runtime::VmOsKind::GoldenGate){
      std::string want=json_string(body,"vm_name");
      fs::path dir=vm_dir_for(want);
-     gg_resume=valid_vm_name(want)&&fs::exists(dir/"disk.qcow2")&&
-         fs::exists(dir/"work.qcow2")&&fs::exists(dir/"vm.toml")&&
-         !fs::exists(dir/"opencore.qcow2");
+     gg_resume=lsm::runtime::goldengate_resume_eligible(
+         valid_vm_name(want),fs::exists(dir/"disk.qcow2"),
+         fs::exists(dir/"work.qcow2"),fs::exists(dir/"vm.toml"),
+         fs::exists(dir/"opencore.qcow2"));
    }
    auto check=gg_resume
        ?lsm::runtime::VmInstallCheck{true,json_string(body,"vm_name"),0,""}
@@ -2327,10 +2329,8 @@ struct Daemon{
    }
    if(cmd.empty()){
      lsm::runtime::erase_fresh_install_payload(root);
-     error="Golden Gate installer is not configured. Set "
-           "LSM_GOLDENGATE_INSTALL_CMD (template with {vm} {root} {disk} "
-           "{account_payload}) or install share/lsm/goldengate-install.sh. "
-           "No VM was created and existing VMs were not modified.";
+     error=lsm::runtime::goldengate_not_configured_error(
+         "LSM_GOLDENGATE_INSTALL_CMD","share/lsm/goldengate-install.sh");
      return false;}
    {
      lsm::runtime::FreshInstallState st;st.origin="fresh";
@@ -2469,22 +2469,16 @@ struct Daemon{
            },finish_error,grant_status);
        if(finished){
          finish_job(true,"macOS Golden Gate is ready",
-             "VM '"+name+"' installed with account '"+fresh.username+
-             "'; auto-login desktop and guest agent verified (Screen "
-             "Recording: "+(grant_status.empty()?"unknown":grant_status)+
-             "). Select it in VM Settings to use it.");
+             lsm::runtime::goldengate_ready_detail(name,fresh.username,
+                                                   grant_status));
        }else{
          finish_job(false,"Golden Gate first-boot verification failed",
-             finish_error+" Existing VMs were not modified; the new VM "
-             "folder was kept.");
+             lsm::runtime::goldengate_first_boot_failed_detail(finish_error));
        }
      }else{
        std::string tail=out.size()>2000?out.substr(out.size()-2000):out;
        finish_job(false,"Golden Gate install failed",
-           "Installer exited with code "+std::to_string(rc)+
-           (tail.empty()?"":": "+tail)+
-           " Existing VMs were not modified; the partial VM folder was "
-           "kept for diagnosis.");
+           lsm::runtime::goldengate_installer_failed_detail(rc,tail));
      }
    });
    return true;
