@@ -999,6 +999,32 @@ Linux packaging scripts only.
     returning. No host `sh`/WSL2 added. Real-hardware
     WindowMode/USB behaviour with a non-default VM selected 🔬.
 
+43. ✅ Windows diagnostics/status follow the served VM (VM-selection
+    audit, continuing item 42). The diagnostics export read its
+    `vm.toml` and runtime log from a hardcoded `wsm-default` folder
+    — a name no install creates (the compatibility default is
+    `lsm-default`) — so both sections were always "(missing)", and
+    its daemon qemu/serial logs plus `/api/vm/status`'s
+    `vcpus`/`ram_mb` came from hardcoded `lsm-default` even after
+    selecting another VM and restarting the daemon;
+    `POST /api/setup/repair` with an empty body likewise defaulted
+    to `wsm-default` despite its comment naming `lsm-default`.
+    Linux diagnostics/status follow its configured VM. The export,
+    the status size and the repair default now use the daemon's
+    current VM, the first two through shared
+    header-only helpers in `lsm/diagnostic_output.hpp`
+    (`diagnostic_vm_paths`, `parse_runtime_size_toml` with the
+    historical 4/4096 defaults), the runtime log is the served
+    VM's `qemu.log` (where `RuntimeHost` reads it), and the report
+    title/filename follow WSM branding (`WSM diagnostic report`,
+    `WSM-diagnostics-<stamp>.txt`; the `<vm>-qemu.log` daemon log
+    names are retained for compatibility). Both-OS
+    `lsm_diagnostic_output_tests` pin the paths/parsing/filename
+    and a contract test forbids the hardcoded folders returning.
+    Linux behaviour/strings unchanged; no host `sh`/WSL2 added.
+    Real-hardware diagnostics export with a non-default VM
+    selected 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
