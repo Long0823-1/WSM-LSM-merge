@@ -1050,6 +1050,37 @@ Linux packaging scripts only.
     Real-hardware storage/telemetry/template behaviour with a
     non-default VM selected 🔬.
 
+45. ✅ Windows repair/deploy SSH target follows the served VM
+    (SSH-target audit, continuing items 42-44). `POST
+    /api/setup/repair` defaulted its SSH port to hardcoded 2222
+    although the served VM's `vm.toml` `[network] ssh_port` is the
+    Windows source of truth (the forward moves to a free port when
+    2222 is taken and everything else reads it back), so repairing
+    a VM whose forward had moved dialled whatever else listened on
+    2222; Linux defaults the same endpoint to its configured
+    `ssh_forward_port`. The unused legacy `POST
+    /api/provision/deploy-agent` (no Linux counterpart, no Manager
+    caller) interpolated the raw request body into a PowerShell
+    command line, defaulted the guest user to `user` at fixed
+    2222, and pointed at `<root>\scripts\provision-guest.ps1`
+    whose DeployAgent payload (`src\lsm-guest-agent`) exists only
+    in a source checkout. `lsm vm import` also wrote the raw
+    `atoi` of `WSM_SSH_PORT`/`LSM_SSH_PORT` into the imported
+    VM's `vm.toml` (0, 22, 99999...), where Linux's validated
+    resolver falls back to 2222. Repair now resolves the named
+    VM's `vm.toml` port (explicit body port still wins) through
+    shared header-only `lsm/setup_repair_contract.hpp` — which
+    also backs `runtime_ssh_port` so the two readers cannot
+    drift — `deploy-agent` is retired with 410 like
+    `provision/start`/`delete`, pointing at the item 30 `lsm
+    guest-agent install` route, and import uses the validated
+    `resolve_ssh_port`. Both-OS
+    `lsm_setup_repair_contract_tests` pin the parsing/resolution
+    and a contract test forbids the raw-body PowerShell route and
+    the unvalidated import port returning. Linux
+    behaviour/strings unchanged; no host `sh`/WSL2 added.
+    Real-hardware repair of a VM with a moved SSH forward 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
