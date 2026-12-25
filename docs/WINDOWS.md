@@ -115,7 +115,7 @@ rows are 🔬 until a Windows machine test happens).
 
 | Feature | Linux | Windows |
 |---|---|---|
-| CLI (`lsm`) | ✅ full command set | ⚠️ upstream commands plus Linux-era `smbios`, `disk`, `vm inspect\|import\|export\|delete`, `agent-iso` (WSL2), `launch`, `share`, `usb list\|attach\|detach`, `guest-agent btm-profile`, `help`/`--version`; `setup`, the rest of `vm …` (catalog/install/sip), `apps-sync`, `display-*`, `guest-session`, `guest-agent install\|offline-repair` not yet ported (the last two fail with an explicit not-ported error) |
+| CLI (`lsm`) | ✅ full command set | ⚠️ upstream commands plus Linux-era `smbios`, `disk`, `vm inspect\|import\|export\|delete`, `agent-iso` (WSL2), `launch`, `share`, `usb list\|attach\|detach`, `guest-agent btm-profile`, `vm catalog`, `vm sip show`, `help`/`--version`; `setup`, `vm install`, `vm sip apply\|restore`, `apps-sync`, `display-*`, `guest-session`, `guest-agent install\|offline-repair` not yet ported (the unported `vm sip`/`guest-agent` actions fail with an explicit not-ported error) |
 | Daemon (`lsmd`) | ✅ | ✅ upstream implementation, 🔬 |
 | Manager GUI | ✅ Qt6 | ✅ WebView2 (`LsmManager.exe`), 🔬 |
 | App launcher / shortcuts | ✅ `.desktop` | ✅ `lsmlaunch.exe` + shell integration, 🔬 |
@@ -130,13 +130,14 @@ rows are 🔬 until a Windows machine test happens).
 | Shared folders | ✅ | ⚠️ WebDAV server present (`webdav_server.cpp`) and the per-VM shared-folder configuration layer is compiled on Windows with `lsm share list\|add\|remove` (same config format as Linux); the Windows daemon does not yet serve these folders or sync the guest mount, and the CLI says so on every change |
 | Guest-agent ISO | ✅ | ⚠️ `lsm agent-iso build\|mount\|unmount\|status` runs `packaging/linux/agent-iso.sh` inside WSL2 on the same machine (paths via `wslpath`, `LSM_ROOT`/`LSM_VM_NAME` (compatibility names the script reads) via `WSLENV`); clear error without WSL2 or the script. Mount still needs the Linux runtime assets (`reims-ctl`) the script drives, 🔬 |
 | USB passthrough | ✅ any device kind, remembered selection reconnects on VM start/replug, udev `grant-permission` | ⚠️ `lsm usb list\|attach\|detach <vvvv:pppp\|bus:address>` drives the Windows daemon's existing `/api/usb/*` endpoints, but the daemon only enumerates Apple devices and Bluetooth adapters, attach works only while macOS is running, and the selection is not remembered across VM restarts/replug yet. `usb grant-permission` is a Linux udev step and errors explicitly on Windows (attach needs a compatible WinUSB/UsbDk driver instead), 🔬 |
+| VM catalog / SIP show | ✅ `lsm vm catalog`, `lsm vm sip show\|apply\|restore` | ⚠️ `lsm vm catalog` prints the identical catalog (`vm_install.cpp` is plain C++ and now compiled on Windows; shared text via `lsm/vm_catalog_cli.hpp`) with a note that `vm install` is not ported yet. `lsm vm sip show <name>` reads csr-active-config/boot-args from `opencore.qcow2` via the already-ported `smbios.cpp` (needs `qemu-img` and `mcopy`/mtools on `PATH`); `sip apply\|restore` fail with an explicit not-ported error because the temporary-CSR state layer is Linux-only, 🔬 |
 | Guest-agent BTM profile | ✅ `lsm guest-agent btm-profile` | ⚠️ same command, byte-identical profile text shared via `lsm/btm_profile.hpp`; manual install in macOS, never staged automatically, 🔬 |
 | App sync / icons | ✅ verified | ⚠️ `app_registry.cpp` present; Linux `guest_app_sync_linux.cpp` not ported |
 | Updater | ✅ | ⚠️ `updater.cpp` present, 🔬 |
 | Installer | ✅ one-line `install.sh` | ❌ none yet (no release) |
 
 Parity work remaining, in rough order: the rest of the Linux-era CLI
-(`setup`, `vm catalog|install|sip`, `apps-sync`, `display-*`,
+(`setup`, `vm install`, `vm sip apply|restore`, `apps-sync`, `display-*`,
 `guest-session`, `guest-agent install|offline-repair`, remembered
 USB selection) and daemon features, fresh-install and Golden Gate
 host plumbing, shared-folder sync wiring in the Windows daemon, then a

@@ -15,6 +15,7 @@ add_library(lsm-appman STATIC
     src/smbios.cpp
     src/disk_import.cpp
     src/vm_import.cpp
+    src/vm_install.cpp
     src/shared_folders_linux.cpp
 )
 target_include_directories(lsm-appman PUBLIC
