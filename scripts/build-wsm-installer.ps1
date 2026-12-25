@@ -17,7 +17,7 @@
 # installs it with Chocolatey instead. -StageOnly stops after staging
 # and manifest generation, without needing Inno Setup.
 #
-# Code signing (parity items 37-38) is optional but explicit. With
+# Code signing (parity items 37-39) is optional but explicit. With
 # -SignCertThumbprint <thumbprint> (or WSM_SIGN_CERT_THUMBPRINT) the
 # staged payload executables/libraries and the final installer (and,
 # via Inno Setup's SignedUninstaller, the uninstaller) are Authenticode
@@ -73,7 +73,7 @@ function Get-Sha256Hex($path) {
 }
 
 
-# --- Code signing configuration (parity items 37-38) -------------------------
+# --- Code signing configuration (parity items 37-39) -------------------------
 # Resolved before staging so a bad certificate fails fast, and so even
 # -StageOnly states plainly whether the payload will be signed.
 if ($SignCertThumbprint -eq "" -and $env:WSM_SIGN_CERT_THUMBPRINT) {
@@ -98,6 +98,28 @@ if ($SignCertThumbprint -ne "" -and $SignCertThumbprint -notmatch "^[0-9A-F]{40}
 $script:SigningEnabled = ($SignCertThumbprint -ne "" -or $SignPfxPath -ne "")
 if ($RequireValidSignature -and -not $script:SigningEnabled) {
     throw "-RequireValidSignature needs -SignCertThumbprint or -SignPfxPath"
+}
+if ($SignTimestampUrl -ne "") {
+    # Validated before any staging or PFX import (parity item 39): the
+    # URL is interpolated unquoted into Inno Setup's SignTool command
+    # for the embedded uninstaller, so whitespace/quotes/shell
+    # metacharacters would break that command (or worse), and a
+    # timestamp URL without a certificate is a misconfiguration that
+    # must not be silently ignored on an unsigned build.
+    if (-not $script:SigningEnabled) {
+        throw "-SignTimestampUrl needs -SignCertThumbprint or -SignPfxPath; refusing to ignore it on an unsigned build"
+    }
+    if ($SignTimestampUrl -match '[\s"''`;$&|<>^%]') {
+        throw "invalid -SignTimestampUrl '$SignTimestampUrl': must be a plain http(s) URL with no whitespace, quotes or shell metacharacters"
+    }
+    $timestampUri = $null
+    try { $timestampUri = [Uri]$SignTimestampUrl } catch { }
+    if (-not $timestampUri -or -not $timestampUri.IsAbsoluteUri -or
+        $timestampUri.Scheme -notin "http", "https" -or
+        -not $timestampUri.Host -or $timestampUri.UserInfo -or
+        $timestampUri.Fragment) {
+        throw "invalid -SignTimestampUrl '$SignTimestampUrl': must be an absolute http(s) URL (RFC 3161 timestamp authority)"
+    }
 }
 if (-not $script:SigningEnabled) {
     Write-Warning "UNSIGNED BUILD: no signing certificate configured (-SignCertThumbprint / WSM_SIGN_CERT_THUMBPRINT or -SignPfxPath / WSM_SIGN_PFX_PATH). The payload and installer will NOT be code-signed; do not publish this build as a release (SmartScreen will warn users)."

@@ -94,7 +94,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build-wsm-installer.ps1
 ### Code signing
 
 Authenticode signing is wired into the installer build (parity items
-37-38) but no public release certificate exists yet, so no published
+37-39) but no public release certificate exists yet, so no published
 build is signed with a trusted chain and SmartScreen behaviour is
 still unverified. Signing is opt-in and explicit:
 
@@ -143,7 +143,14 @@ signer assertions run on that installer, its staged/installed
 payload, and its uninstaller, the imported certificate must be gone
 from `CurrentUser\My` after the build, the password must not appear
 in the build output, and a wrong or missing PFX password must fail
-the build loudly. A self-signed CI signature is not a
+the build loudly. CI also proves (parity item 39) that a copy of the PFX
+certificate already in `CurrentUser\My` before the build survives
+the build's cleanup with its private key, and that
+`-SignTimestampUrl` is validated before any staging or import: it
+must be a plain absolute http(s) URL (no whitespace, quotes or shell
+metacharacters -- it is interpolated into Inno Setup's `SignTool`
+command), and setting it without a certificate fails instead of
+being silently ignored. A self-signed CI signature is not a
 release signature (untrusted chain); signing a public release with a
 real certificate and checking SmartScreen remains to be done before
 the first public release.
