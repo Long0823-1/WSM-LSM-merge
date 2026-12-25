@@ -1003,8 +1003,30 @@ bool ensure_reims_runtime_assets(
   for (const char* env : {"WSM_RUNTIME_SOURCE_ROOT",
                           "LSM_RUNTIME_SOURCE_ROOT"})
     if (const char* v = std::getenv(env); v && *v) add_candidate(expand(v));
-  if (const char* local = std::getenv("LOCALAPPDATA"); local && *local)
+  if (const char* local = std::getenv("LOCALAPPDATA"); local && *local) {
     add_candidate(fs::path(local) / "LSM");
+    // The user-selected storage root recorded by the installer.
+    std::ifstream root_txt(fs::path(local) / "LSM" / "root.txt");
+    std::string recorded((std::istreambuf_iterator<char>(root_txt)),
+                         std::istreambuf_iterator<char>());
+    while (!recorded.empty() &&
+           (recorded.back() == '\n' || recorded.back() == '\r' ||
+            recorded.back() == ' ' || recorded.back() == '\t'))
+      recorded.pop_back();
+    if (!recorded.empty()) add_candidate(expand(recorded));
+  }
+  // Sibling roots: an isolated/fresh root created next to a complete
+  // root (the G83 fresh-install root sat beside WSM-root with only
+  // runtime/ copied, no cache/cargo/bin) repairs from its neighbour,
+  // matching the Linux child-candidate scan.
+  {
+    std::error_code ec;
+    for (auto& e : fs::directory_iterator(dest.parent_path(), ec))
+      if (e.is_directory(ec) &&
+          fs::is_regular_file(
+              e.path() / "runtime/reims-ctl/install.toml", ec))
+        add_candidate(e.path());
+  }
   const fs::path assets[] = {
       fs::path("runtime/reims-ctl/qemu"),
       fs::path("runtime/reims-ctl/prebuilt"),
@@ -1048,7 +1070,7 @@ bool ensure_reims_runtime_assets(
   error = "Missing WSM runtime components (" + join_missing(status.missing) +
           ") in " + dest.string() +
           ", and no other WSM root was found to repair them from. "
-          "Build the Windows runtime first (scripts/build-lsm-runtime.ps1) "
+          "Build the Windows runtime first (scripts/build-wsm-runtime.ps1) "
           "or set WSM_RUNTIME_SOURCE_ROOT to a complete WSM root, then "
           "try again.";
   status.detail = error;
