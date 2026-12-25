@@ -218,7 +218,8 @@ Linux packaging scripts only.
    esp-apply) over the ported `smbios.cpp`, same shapes and
    `confirm=apply` guard as Linux. CI covers models/generate and
    config.plist show/apply with backup; ESP apply against a real
-   opencore.qcow2 🔬 (needs qemu-img/mtools path on the host).
+   opencore.qcow2 🔬 (bundled runtime qemu-img since item 27;
+   mcopy/mtools still on PATH).
 6. ✅ `/api/vm/install` + catalog; `lsm vm install --os tahoe`.
    Catalog lists every OS with honest support; only Tahoe is
    installable on Windows (Golden Gate item 15, legacy planned).
@@ -516,6 +517,26 @@ Linux packaging scripts only.
     syntax-checks all three, and the contract test pins the
     guest-only markers so a future host-side use reopens the
     audit. Running them in a real guest 🔬 (unchanged from Linux).
+
+27. ✅ Bundled qemu-img resolution (the `qemu-img` on PATH
+    dependency in the disk-import / SMBIOS rows, the same shape as
+    item 21's gzip.exe). The Windows runtime build places
+    `qemu-img.exe` under
+    `<root>\runtime\reims-ctl\qemu\current\bin` — the path the
+    provisioner, RuntimeHost and `goldengate-install.ps1` already
+    use — but disk inspect/import/resize and the SMBIOS ESP paths
+    invoked a bare `qemu-img`, so they only worked when the user
+    happened to have QEMU on PATH. Shared `lsm/qemu_img.hpp`
+    prefers the bundled copy (it matches the QEMU that runs the
+    VM) and falls back to the PATH name when the runtime has not
+    been built yet; the missing-tool error now names both places
+    searched. Linux keeps the bare PATH name byte-identical (its
+    qemu-img is a system package). Both-OS `lsm_qemu_img_tests`
+    pin the candidate path, the fallback and the messages;
+    Windows CI plants a stub `qemu-img.exe` in the runtime layout
+    and requires disk inspect to report its distinctive
+    virtual-size. `mcopy`/mtools for the ESP edit remain a PATH
+    dependency. Real disk import / ESP apply on hardware 🔬.
 
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not

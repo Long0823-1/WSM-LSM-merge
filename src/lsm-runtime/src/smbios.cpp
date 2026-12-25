@@ -1,5 +1,6 @@
 // OpenCore SMBIOS identity generation/validation and config.plist editing.
 #include "lsm/smbios.hpp"
+#include "lsm/qemu_img.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -707,12 +708,12 @@ bool extract_config(const std::string& qcow2, const TempDir& tmp,
                     fs::path& config_out, std::string& error) {
   if (!fs::is_regular_file(qcow2)) { error = "OpenCore image not found: " + qcow2; return false; }
   std::string out;
-  if (run_tool({"qemu-img", "info", "--force-share", "--output=json", qcow2}, &out) != 0 ||
+  if (run_tool({qemu_img_command(), "info", "--force-share", "--output=json", qcow2}, &out) != 0 ||
       out.find("\"format\": \"qcow2\"") == std::string::npos) {
     error = "not a qcow2 image (or qemu-img unavailable): " + qcow2; return false;
   }
   raw_out = tmp.path / "opencore.raw";
-  if (run_tool({"qemu-img", "convert", "--force-share", "-O", "raw", qcow2, raw_out.string()}, &out) != 0) {
+  if (run_tool({qemu_img_command(), "convert", "--force-share", "-O", "raw", qcow2, raw_out.string()}, &out) != 0) {
     error = "qemu-img convert to raw failed: " + out; return false;
   }
   offset_out = esp_offset(raw_out);
@@ -798,7 +799,7 @@ bool smbios_apply_opencore_qcow2(const std::string& qcow2_path,
     error = "could not write EFI/OC/config.plist into ESP copy: " + out; return false;
   }
   fs::path new_qcow2 = tmp.path / "opencore-new.qcow2";
-  if (run_tool({"qemu-img", "convert", "-O", "qcow2", raw.string(),
+  if (run_tool({qemu_img_command(), "convert", "-O", "qcow2", raw.string(),
                 new_qcow2.string()}, &out) != 0) {
     error = "qemu-img convert back to qcow2 failed: " + out; return false;
   }
@@ -1320,7 +1321,7 @@ bool modify_opencore_qcow2(
     return false;
   }
   fs::path new_qcow2 = tmp.path / "opencore-new.qcow2";
-  if (run_tool({"qemu-img", "convert", "-O", "qcow2", raw.string(),
+  if (run_tool({qemu_img_command(), "convert", "-O", "qcow2", raw.string(),
                 new_qcow2.string()}, &out) != 0) {
     error = "qemu-img convert back to qcow2 failed: " + out;
     return false;

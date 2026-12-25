@@ -55,7 +55,7 @@ static void print_usage() {
               << "  lsm smbios models|generate|show|set|apply|esp-show|esp-apply|esp-restore ...\n"
               << "                          SMBIOS identity editing (same options as Linux)\n"
               << "  lsm disk inspect|import|resize <image> ...\n"
-              << "                          Disk-image inspect/import/resize (qemu-img on PATH)\n"
+              << "                          Disk-image inspect/import/resize (bundled runtime qemu-img, PATH fallback)\n"
               << "  lsm vm inspect|import|export|delete ...\n"
               << "                          VM folder import/export (same options as Linux)\n"
               << "  lsm vm catalog          List installable macOS versions with support levels\n"
@@ -539,7 +539,7 @@ static int run_vm_cli(int argc, char** argv) {
         // Same semantics and output as the Linux CLI's offline path
         // (lsm_cli_linux.cpp): the temporary-CSR state layer
         // (setup_options_sip.cpp) and the opencore.qcow2 edit
-        // (smbios.cpp, needs qemu-img and mcopy/mtools on PATH) are
+        // (smbios.cpp, bundled runtime qemu-img; mcopy/mtools on PATH) are
         // shared code. The Windows daemon has no /api/vm/sip endpoint
         // yet (parity queue item 9), so this always runs offline; a
         // queued change is applied by RuntimeHost before the next
