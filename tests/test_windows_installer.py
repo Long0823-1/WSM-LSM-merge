@@ -204,6 +204,27 @@ class WindowsInstallerContract(unittest.TestCase):
         self.assertIn("43. \u2705 Windows diagnostics", self.parity)
         self.assertIn("parity item 43", self.docs)
 
+    def test_windows_legacy_endpoints_follow_served_vm(self):
+        # Parity item 44: legacy provision status vm_exists checked
+        # only lsm-default/vm.toml (Linux: any VM with a disk),
+        # /api/system/storage and /api/setup/telemetry read
+        # lsm-default's disk, /api/template/save copied lsm-default,
+        # and /api/provision/delete force-killed every QEMU process
+        # and deleted hardcoded lsm-default. The first four now
+        # follow the served VM / any-VM rule; delete is retired
+        # (410, like provision/start) in favour of /api/vm/delete.
+        self.assertNotIn(r"vms\\lsm-default\\disk.qcow2", self.daemon)
+        self.assertNotIn(r"vms\\lsm-default\\vm.toml", self.daemon)
+        self.assertNotIn("delete lsm-default", self.daemon)
+        self.assertNotIn("Get-Process -Name qemu-system-x86_64",
+                         self.daemon)
+        self.assertIn("any_vm_installed", self.daemon)
+        self.assertIn("Use /api/vm/delete.", self.daemon)
+        header = read("src/lsm-runtime/include/lsm/diagnostic_output.hpp")
+        self.assertIn("any_vm_installed", header)
+        self.assertIn("44. \u2705 Windows legacy", self.parity)
+        self.assertIn("parity item 44", self.docs)
+
 if __name__ == "__main__":
     unittest.main()
 

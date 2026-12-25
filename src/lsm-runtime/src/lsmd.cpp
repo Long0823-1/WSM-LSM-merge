@@ -618,7 +618,7 @@ struct ProvisionState {
             << ",\"exit_code\":" << exit_code
             << ",\"reims_ctl_ready\":" << (std::filesystem::exists(lsm::core::resolve_lsm_root() + "\\cache\\cargo\\bin\\reims-ctl.exe") ? "true" : "false")
             << ",\"qemu_ready\":" << (std::filesystem::exists(lsm::core::resolve_lsm_root() + "\\runtime\\reims-ctl\\qemu\\current\\bin\\qemu-system-x86_64.exe") ? "true" : "false")
-            << ",\"vm_exists\":" << (std::filesystem::exists(lsm::core::resolve_lsm_root() + "\\runtime\\reims-ctl\\vms\\lsm-default\\vm.toml") ? "true" : "false")
+            << ",\"vm_exists\":" << (lsm::runtime::any_vm_installed(std::filesystem::path(lsm::core::resolve_lsm_root())) ? "true" : "false")
             << ",\"logs\":[";
         for (size_t i = 0; i < logs.size(); ++i) {
             oss << "\"" << json_escape_str(logs[i]) << "\"" << (i + 1 < logs.size() ? "," : "");
@@ -4991,7 +4991,9 @@ int main() {
         } else if (method == "GET" && path == "/api/system/storage") {
             // Follow links: the runtime's disk may live on another drive than LSM itself.
             std::string where = lsm_root;
-            HANDLE fh = CreateFileA((lsm_root + "\\runtime\\reims-ctl\\vms\\lsm-default\\disk.qcow2").c_str(), 0,
+            const auto served_disk = lsm::runtime::diagnostic_vm_paths(
+                std::filesystem::path(lsm_root), current_vm).disk;
+            HANDLE fh = CreateFileA(served_disk.string().c_str(), 0,
                                     FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
             if (fh != INVALID_HANDLE_VALUE) {
                 char fin[MAX_PATH * 2] = {};
@@ -5310,17 +5312,12 @@ int main() {
             // Setup is POST /api/setup/begin (the wizard), repairs POST /api/setup/repair.
             resp = http_response(410, "Gone", "{\"ok\":false,\"error\":\"Use /api/setup/begin.\"}");
         } else if (method == "POST" && path == "/api/provision/delete") {
-            std::string cmd =
-                "powershell.exe -NoProfile -Command \""
-                "$env:XDG_DATA_HOME='" + lsm_root + "\\runtime'; $env:XDG_CACHE_HOME='" + lsm_root + "\\cache'; "
-                "Get-Process -Name qemu-system-x86_64 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; "
-                "Start-Sleep -Milliseconds 400; "
-                "& '" + lsm_root + "\\cache\\cargo\\bin\\reims-ctl.exe' delete lsm-default --yes 2>&1; "
-                "$vmDir='" + lsm_root + "\\runtime\\reims-ctl\\vms\\lsm-default'; "
-                "if (Test-Path $vmDir) { Remove-Item -Recurse -Force $vmDir }; "
-                "Write-Host 'Deleted lsm-default cleanly (cached installers preserved).'\"";
-            bool ok = provision.start_command(cmd, "Stopping QEMU and removing lsm-default...");
-            resp = http_response(200, "OK", std::string("{\"ok\":") + (ok ? "true" : "false") + "}");
+            // Retired (parity item 44): it force-killed every QEMU
+            // process on the host and deleted a hardcoded
+            // lsm-default, whatever VM was selected. Linux has no
+            // such endpoint; VM deletion is POST /api/vm/delete
+            // (item 32 contract: named VM, confirmation, gates).
+            resp = http_response(410, "Gone", "{\"ok\":false,\"error\":\"Use /api/vm/delete.\"}");
         } else if (method == "GET" && path == "/api/setup/frame") {
             lsm::core::QmpUnixClient qmp(provisioner.vm_dir() + "\\qmp.sock");
             std::string ppm_path = lsm::core::resolve_lsm_root() + "\\cache\\tmp\\lsm_setup_frame.ppm";
@@ -5351,7 +5348,8 @@ int main() {
         } else if (method == "GET" && path == "/api/setup/telemetry") {
             uint64_t disk_bytes = 0;
             std::error_code ec;
-            auto disk_p = std::filesystem::path(lsm::core::resolve_lsm_root() + "\\runtime\\reims-ctl\\vms\\lsm-default\\disk.qcow2");
+            auto disk_p = lsm::runtime::diagnostic_vm_paths(
+                std::filesystem::path(lsm::core::resolve_lsm_root()), current_vm).disk;
             if (std::filesystem::exists(disk_p, ec)) disk_bytes = std::filesystem::file_size(disk_p, ec);
             bool has_template = std::filesystem::exists(lsm::core::resolve_lsm_root() + "\\runtime\\templates\\macos-base.qcow2", ec);
             MEMORYSTATUSEX ms{}; ms.dwLength = sizeof(ms); GlobalMemoryStatusEx(&ms);
@@ -5361,9 +5359,13 @@ int main() {
                 << ",\"has_template\":" << (has_template ? "true" : "false") << "}";
             resp = http_response(200, "OK", oss.str());
         } else if (method == "POST" && path == "/api/template/save") {
+            // Template source is the served VM (parity item 44), not
+            // a hardcoded lsm-default disk/NVRAM.
+            const auto served = lsm::runtime::diagnostic_vm_paths(
+                std::filesystem::path(lsm::core::resolve_lsm_root()), current_vm);
             std::filesystem::create_directories(lsm::core::resolve_lsm_root() + "\\runtime\\templates");
-            std::string cmd = "powershell.exe -NoProfile -Command \"Copy-Item '" + lsm::core::resolve_lsm_root() + "\\runtime\\reims-ctl\\vms\\lsm-default\\disk.qcow2' '" + lsm::core::resolve_lsm_root() + "\\runtime\\templates\\macos-base.qcow2' -Force; Copy-Item '" + lsm::core::resolve_lsm_root() + "\\runtime\\reims-ctl\\vms\\lsm-default\\OVMF_VARS.fd' '" + lsm::core::resolve_lsm_root() + "\\runtime\\templates\\OVMF_VARS.fd' -Force; Write-Host 'Reusable runtime template saved to " + lsm::core::resolve_lsm_root() + "\\runtime\\templates'\"";
-            bool ok = provision.start_command(cmd, "Saving reusable macOS runtime template to " + lsm::core::resolve_lsm_root() + "\\runtime\\templates...");
+            std::string cmd = "powershell.exe -NoProfile -Command \"Copy-Item '" + served.disk.string() + "' '" + lsm::core::resolve_lsm_root() + "\\runtime\\templates\\macos-base.qcow2' -Force; Copy-Item '" + served.ovmf_vars.string() + "' '" + lsm::core::resolve_lsm_root() + "\\runtime\\templates\\OVMF_VARS.fd' -Force; Write-Host 'Reusable runtime template saved to " + lsm::core::resolve_lsm_root() + "\\runtime\\templates'\"";
+            bool ok = provision.start_command(cmd, "Saving reusable macOS runtime template from " + current_vm + " to " + lsm::core::resolve_lsm_root() + "\\runtime\\templates...");
             resp = http_response(200, "OK", std::string("{\"ok\":") + (ok ? "true" : "false") + "}");
         } else if (method == "POST" && path == "/api/provision/stop") {
             provision.cancel();

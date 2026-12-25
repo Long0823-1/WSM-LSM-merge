@@ -1,4 +1,5 @@
-// Parity item 43: Windows diagnostics/status follow the served VM.
+// Parity items 43-44: Windows diagnostics/status and the legacy
+// provision/storage/telemetry/template endpoints follow the served VM.
 #include "lsm/diagnostic_output.hpp"
 
 #include <cassert>
@@ -26,6 +27,8 @@ int main() {
     CHECK(p.runtime_log == p.vm_dir / "qemu.log");
     CHECK(p.daemon_qemu_log == root / "logs" / "tahoe-main-qemu.log");
     CHECK(p.daemon_serial_log == root / "logs" / "tahoe-main-serial.log");
+    CHECK(p.disk == p.vm_dir / "disk.qcow2");
+    CHECK(p.ovmf_vars == p.vm_dir / "OVMF_VARS.fd");
     // The compatibility default keeps its historical log names.
     const auto d = diagnostic_vm_paths(root, "lsm-default");
     CHECK(d.daemon_qemu_log.filename() == "lsm-default-qemu.log");
@@ -51,6 +54,19 @@ int main() {
     CHECK(write_diagnostic_report({tmp / "missing", tmp}, "r.txt", "x", out));
     CHECK(fs::exists(tmp / "r.txt"));
     fs::remove_all(tmp, ec);
+
+    // any_vm_installed (item 44, Linux semantics): any VM folder
+    // with a disk counts, whatever its name; vm.toml alone does not.
+    const fs::path vroot = fs::temp_directory_path() / "lsm-any-vm-test-44";
+    fs::remove_all(vroot, ec);
+    CHECK(!any_vm_installed(vroot));
+    const auto only = vroot / "runtime" / "reims-ctl" / "vms" / "tahoe-main";
+    fs::create_directories(only, ec);
+    { std::ofstream(only / "vm.toml") << "name = \"tahoe-main\"\n"; }
+    CHECK(!any_vm_installed(vroot));
+    { std::ofstream(only / "disk.qcow2") << "x"; }
+    CHECK(any_vm_installed(vroot));
+    fs::remove_all(vroot, ec);
 
     if (failures) return 1;
     std::cout << "lsm_diagnostic_output_tests OK\n";
