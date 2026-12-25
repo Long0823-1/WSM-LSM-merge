@@ -232,6 +232,12 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertNotIn("parity queue item 11", self.daemon)
         self.assertIn("/api/settings/display-scale", self.ci)
 
+    def test_windowmode_audit_fixes(self):
+        comp = (ROOT / "src/lsm-compositor/src/compositor.cpp").read_text()
+        self.assertIn("WM_DPICHANGED", comp)
+        self.assertIn("ImmAssociateContext", comp)
+        self.assertIn("VK_PROCESSKEY", comp)
+
     def test_parity_inventory_and_policy(self):
         self.assertIn("WindowMode audit", self.parity)
         self.assertIn("one at a time", self.parity)

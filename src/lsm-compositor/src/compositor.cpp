@@ -9,6 +9,7 @@
 #include <dcomp.h>
 #include <dwmapi.h>
 #include <shobjidl.h>
+#include <imm.h>
 #include <propkey.h>
 #include <propvarutil.h>
 #include <wrl/client.h>
@@ -28,6 +29,7 @@
 #pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "propsys.lib")
 #pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "imm32.lib")
 
 namespace lsm::compositor {
 
@@ -143,6 +145,7 @@ struct RootlessCompositor::Impl {
     std::atomic<float> ui_scale{1.0f};     // runtime points -> Windows pixels (requested)
     std::atomic<float> drawn_scale{1.0f};  // the scale the open windows are laid out with
     std::atomic<float> frame_density{1.0f}; // frame pixels per runtime point
+    std::atomic<bool> scale_auto{true};    // display-scale pref is auto (follow monitor DPI)
     std::unordered_map<uint64_t, std::unique_ptr<WindowEntry>> windows;
     std::unordered_map<HWND, uint64_t> hwnd_to_id;
 
@@ -690,6 +693,21 @@ struct RootlessCompositor::Impl {
                     self->callbacks.on_scroll(ev);
                 }
                 return 0;
+            case WM_DPICHANGED: {
+                // Mixed-DPI move: in auto, adopt the new monitor's DPI as
+                // the display scale and re-place every window; a manual
+                // scale is left alone. Suggested rect is not applied:
+                // guest geometry owns size/position.
+                if (self->scale_auto.load()) {
+                    const float k = static_cast<float>(LOWORD(wParam)) / 96.0f;
+                    if (k >= 0.5f && k <= 3.0f && k != self->ui_scale.load()) {
+                        self->ui_scale.store(k);
+                        if (self->control_hwnd)
+                            PostMessageW(self->control_hwnd, WM_LSM_RESCALE, 0, 0);
+                    }
+                }
+                return 0;
+            }
             case WM_KEYDOWN:
             case WM_KEYUP:
             case WM_SYSKEYDOWN:
@@ -706,6 +724,7 @@ struct RootlessCompositor::Impl {
                         next.time == static_cast<DWORD>(GetMessageTime()))
                         return 0;
                 }
+                if (wParam == VK_PROCESSKEY) return 0;  // Windows IME remnant; guest IME owns composition
                 if (wParam == VK_F11 || (wParam == VK_RETURN && (lParam & (1u << 29)))) {
                     if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && !(lParam & (1u << 30))) self->toggle_fullscreen(wid);
                     return 0;
@@ -783,6 +802,10 @@ struct RootlessCompositor::Impl {
                 DwmSetWindowAttribute(hwnd, 34 /*DWMWA_BORDER_COLOR*/, &border, sizeof(border));
             }
             DragAcceptFiles(hwnd, TRUE);
+            // Composition belongs to the guest macOS IME (LSM standard):
+            // detach the Windows IME so half/full-width and kana keys
+            // reach macOS instead of opening a Windows composition.
+            ImmAssociateContext(hwnd, nullptr);
             entry->hwnd = hwnd;
             ensure_swapchain(*entry, static_cast<uint32_t>(w), static_cast<uint32_t>(h));
 
@@ -849,10 +872,16 @@ std::string RootlessCompositor::active_backend() const {
 std::string RootlessCompositor::started_pref() const { return "win32"; }
 std::string RootlessCompositor::backend_note() const { return ""; }
 void RootlessCompositor::set_scale_pref(const std::string& pref) {
+    impl_->scale_auto.store(pref.empty() || pref == "auto");
     if (pref.empty() || pref == "auto") return;
     try { set_ui_scale(std::stof(pref)); } catch (...) {}
 }
-std::string RootlessCompositor::scale_pref() const { return "auto"; }
+std::string RootlessCompositor::scale_pref() const {
+    if (impl_->scale_auto.load()) return "auto";
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%g", static_cast<double>(impl_->ui_scale.load()));
+    return buf;
+}
 double RootlessCompositor::host_scale() const { return impl_->drawn_scale.load(); }
 double RootlessCompositor::effective_scale() const { return impl_->drawn_scale.load(); }
 double RootlessCompositor::guest_density() const { return impl_->frame_density.load(); }
@@ -1116,7 +1145,7 @@ bool RootlessCompositor::shift_retained_frame(uint64_t, uint32_t, uint32_t,
 }
 uint64_t RootlessCompositor::presented_total() const { return 0; }
 uint64_t RootlessCompositor::present_rejected_total() const { return 0; }
-bool RootlessCompositor::ime_active() const { return false; }
+bool RootlessCompositor::ime_active() const { return false; }  // Windows IME detached; guest IME composes
 PhysicalInputStats RootlessCompositor::physical_input_stats() const {
     return {}; // physical-input diagnostics are Linux seat counters
 }
