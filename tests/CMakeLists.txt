@@ -93,6 +93,10 @@ add_executable(lsm_smbios_disk_import_tests lsm_smbios_disk_import_tests.cpp)
 target_link_libraries(lsm_smbios_disk_import_tests PRIVATE lsm-appman)
 add_test(NAME lsm_smbios_disk_import_tests COMMAND lsm_smbios_disk_import_tests)
 
+add_executable(lsm_shared_folders_tests lsm_shared_folders_tests.cpp)
+target_link_libraries(lsm_shared_folders_tests PRIVATE lsm-appman)
+add_test(NAME lsm_shared_folders_tests COMMAND lsm_shared_folders_tests)
+
 find_program(LSM_TEST_BASH NAMES bash PATHS "${PROJECT_SOURCE_DIR}/toolchains/msys64/usr/bin" NO_DEFAULT_PATH)
 if(LSM_TEST_BASH)
     add_executable(lsm_recovery_script_tests lsm_recovery_script_tests.cpp)
