@@ -316,6 +316,99 @@ int main() {
     CHECK(usb_kind_label("wifi") == "Wi-Fi adapter");
     CHECK(usb_selection_label({}, "wifi") == "Wi-Fi adapter");
 
+    // Windows USB serial/ECID identity (parity item 34): the PnP
+    // instance id's last segment is the serial when the device
+    // reports one; a generated location id (with '&') is not.
+    CHECK(usb_pnp_instance_serial("USB\\VID_046D&PID_C52B\\9F3A2B1C") ==
+          "9F3A2B1C");
+    CHECK(usb_pnp_instance_serial("USB\\VID_046D&PID_C52B\\6&2f3a1b2c&0&3")
+              .empty());
+    CHECK(usb_pnp_instance_serial("USB\\VID_046D&PID_C52B").empty());
+    CHECK(usb_pnp_instance_serial("").empty());
+    CHECK(usb_pnp_instance_serial(
+              "USB\\VID_05AC&PID_1227\\CPID:8015 ECID:00123456789ABCDE") ==
+          "CPID:8015 ECID:00123456789ABCDE");
+
+    // Serial assignment is never guessed beside a twin or between
+    // disagreeing device nodes; interface nodes carry no serial.
+    const std::vector<UsbNameCandidate> pnp_serial = {
+        {0x046d, 0xc52b, -1, "Receiver", "", "Logitech", "", -1, -1,
+         "USB\\VID_046D&PID_C52B\\9F3A2B1C"},
+        {0x046d, 0xc52b, 0, "", "", "Logitech", "", -1, -1,
+         "USB\\VID_046D&PID_C52B&MI_00\\7&11111111&0&0000"},
+        {0x1234, 0x5678, -1, "Widget A", "", "Acme", "", -1, -1,
+         "USB\\VID_1234&PID_5678\\AAAA1111"},
+        {0x1234, 0x5678, -1, "Widget B", "", "Acme", "", -1, -1,
+         "USB\\VID_1234&PID_5678\\BBBB2222"},
+        {0x0781, 0x5581, -1, "", "", "", "", -1, -1,
+         "USB\\VID_0781&PID_5581\\6&2f3a1b2c&0&3"},
+    };
+    CHECK(usb_choose_device_serial(pnp_serial, 0x046d, 0xc52b, 1) ==
+          "9F3A2B1C");
+    CHECK(usb_choose_device_serial(pnp_serial, 0x046d, 0xc52b, 2).empty());
+    CHECK(usb_choose_device_serial(pnp_serial, 0x1234, 0x5678, 1).empty());
+    CHECK(usb_choose_device_serial(pnp_serial, 0x0781, 0x5581, 1).empty());
+    CHECK(usb_choose_device_serial(pnp_serial, 0x9999, 0x9999, 1).empty());
+
+    // Minted keys are the Linux forms; placeholder serials and a
+    // missing serial keep the vp key.
+    CHECK(usb_selection_key_for_serial(0x046d, 0xc52b, "9F3A2B1C") ==
+          "046d:c52b:s:9F3A2B1C");
+    CHECK(usb_selection_key_for_serial(
+              0x05ac, 0x1227, "CPID:8015 ECID:00123456789abcdef") ==
+          "05ac:ecid:00123456789ABCDEF");
+    CHECK(usb_selection_key_for_serial(0x046d, 0xc52b, "000000000001") ==
+          "046d:c52b:vp");
+    CHECK(usb_selection_key_for_serial(0x046d, 0xc52b, "") ==
+          "046d:c52b:vp");
+    CHECK(!usb_serial_meaningful("00e04c000001"));
+    CHECK(usb_selection_ecid("05ac:ecid:00123456789ABCDE") ==
+          "00123456789ABCDE");
+
+    // Selection matching: exact serial/ECID, legacy vp, ECID across
+    // Apple modes; a Linux port key and a twin's serial never match.
+    const UsbPresentDevice twin_a{1, 7, 0x1234, 0x5678,
+                                  "1234:5678:s:AAAA1111"};
+    const UsbPresentDevice twin_b{1, 9, 0x1234, 0x5678,
+                                  "1234:5678:s:BBBB2222"};
+    const UsbPresentDevice unassigned{1, 7, 0x1234, 0x5678,
+                                      "1234:5678:vp"};
+    const UsbPresentDevice recovery{1, 7, 0x05ac, 0x1281,
+                                    "05ac:ecid:00123456789ABCDE"};
+    CHECK(usb_selection_matches_present("1234:5678:s:AAAA1111", twin_a));
+    CHECK(!usb_selection_matches_present("1234:5678:s:AAAA1111", twin_b));
+    CHECK(!usb_selection_matches_present("1234:5678:s:AAAA1111",
+                                         unassigned));
+    CHECK(usb_selection_matches_present("1234:5678:vp", twin_a));
+    CHECK(usb_selection_matches_present("05ac:ecid:00123456789ABCDE",
+                                        recovery));
+    CHECK(usb_selection_matches_present(
+        "05ac:1227:s:CPID:8015 ECID:00123456789ABCDE", recovery));
+    CHECK(!usb_selection_matches_present("046d:c52b:p:1-8", twin_a));
+
+    // Re-attach planning with serial identity: a serial selection
+    // picks its device beside a twin, a vp selection beside twins
+    // stays ambiguous, an unassigned twin never detaches a working
+    // attach, and a definitively different twin lets it go.
+    const std::map<std::string, std::string> sel_serial{
+        {"1234:5678:s:AAAA1111", "Widget A"}};
+    plan = usb_reattach_plan(sel_serial, {twin_b, twin_a}, {});
+    CHECK(plan.attach.size() == 1 && plan.attach[0].second == 1);
+    plan = usb_reattach_plan(sel_serial, {unassigned, twin_b},
+                             {"1234:5678:s:AAAA1111"});
+    CHECK(plan.attach.empty() && plan.detach_gone.empty());
+    CHECK(plan.ambiguous.size() == 1);
+    plan = usb_reattach_plan(sel_serial, {twin_b},
+                             {"1234:5678:s:AAAA1111"});
+    CHECK(plan.detach_gone.size() == 1);
+    const std::map<std::string, std::string> sel_ecid{
+        {"05ac:ecid:00123456789ABCDE", "iPhone"}};
+    plan = usb_reattach_plan(sel_ecid, {recovery}, {});
+    CHECK(plan.attach.size() == 1 && plan.attach[0].second == 0);
+    plan = usb_reattach_plan(sel, {twin_a, twin_b}, {});
+    CHECK(plan.attach.empty());
+
+
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

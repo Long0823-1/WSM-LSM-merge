@@ -277,6 +277,12 @@ jobs:
             '    "bundle_path": "/Applications/WSM TestVM App.app",',
             '    "source": "guest"',
             '  }', ']')
+          # Remembered USB selections in the Linux serial/ECID forms
+          # (queue item 34): the daemon must list/forget them like
+          # Linux, not only the legacy vendor:product form.
+          Set-Content -Path (Join-Path $appsConfig "usb-passthrough.txt") -Value @(
+            "046d:c52b:s:9F3A2B1C`tLogitech USB Receiver",
+            "05ac:ecid:00123456789ABCDE`tiPhone")
           function Wait-DaemonHealth($proc) {
             $deadline = (Get-Date).AddSeconds(60)
             while ((Get-Date) -lt $deadline) {
@@ -593,6 +599,30 @@ jobs:
             if ($usb.StatusCode -eq 200 -and ($usb.Content | ConvertFrom-Json).permission_needed) {
               throw "permission_needed must stay false on Windows"
             }
+            # Serial/ECID remembered selections (queue item 34):
+            # when enumeration answers they stay listed as absent;
+            # either way detach forgets the ECID selection and the
+            # persisted file drops it (the serial one remains).
+            if ($usb.StatusCode -eq 200) {
+              $usbDevices = ($usb.Content | ConvertFrom-Json).devices
+              foreach ($wantKey in "046d:c52b:s:9F3A2B1C", "05ac:ecid:00123456789ABCDE") {
+                $entry = @($usbDevices | Where-Object { $_.key -eq $wantKey })
+                if ($entry.Count -ne 1 -or -not $entry[0].selected -or $entry[0].present) {
+                  throw "absent USB selection $wantKey not listed: $($usb.Content)"
+                }
+              }
+            }
+            $usbDetach = Invoke-WebRequest "http://127.0.0.1:17499/api/usb/detach" `
+              -Method Post -Body "05ac:ecid:00123456789ABCDE" -SkipHttpErrorCheck -UseBasicParsing
+            if ($usbDetach.StatusCode -ne 200) {
+              throw "detach of absent ECID selection gave $($usbDetach.StatusCode): $($usbDetach.Content)"
+            }
+            $usbSelectionFile = Join-Path $env:WSM_ROOT "runtime\config\usb-passthrough.txt"
+            $usbSelectionText = Get-Content $usbSelectionFile -Raw
+            if ($usbSelectionText -match "ecid" -or $usbSelectionText -notmatch "046d:c52b:s:9F3A2B1C") {
+              throw "USB selection file wrong after ECID detach: $usbSelectionText"
+            }
+            Write-Host "USB serial/ECID selection OK"
             Write-Host "apps shortcut + usb grant-permission OK"
             Write-Host "vm list/settings/select endpoints OK"
             # Storage validate + setup import (queue item 4).

@@ -32,6 +32,10 @@ struct UsbNameCandidate {
     std::string device_class;
     int physical_media_type = -1;
     int media_type = -1;
+    // PnP instance id ("USB\\VID_046D&PID_C52B\\<serial>", parity
+    // item 34): the device node's last segment is the USB serial
+    // number when the device reports one.
+    std::string instance_id;
 };
 
 struct UsbDeviceName {
@@ -234,6 +238,46 @@ inline std::string usb_kind_with_pnp_wifi(
     if (vendor == 0x05ac) return descriptor_kind;
     if (usb_pnp_is_wifi(candidates, vendor, product)) return "wifi";
     return descriptor_kind;
+}
+
+// The USB serial number carried by a PnP instance id, or empty.
+// Windows builds the device node's instance id as
+// "USB\\VID_xxxx&PID_yyyy\\<serial>" when the device reports a serial
+// string; without one the last segment is a generated location id
+// ("6&2f3a1b2c&0&3"), recognisable by its '&' separators. A composite
+// interface node's id ("...&MI_00\\<...>") never carries the plain
+// serial, so only device nodes are read here (the caller checks).
+inline std::string usb_pnp_instance_serial(const std::string& instance_id) {
+    const size_t slash = instance_id.rfind('\\');
+    if (slash == std::string::npos) return {};
+    const std::string segment = usb_name_detail::clean(
+        instance_id.substr(slash + 1));
+    if (segment.empty() || segment.find('&') != std::string::npos)
+        return {};
+    return segment;
+}
+
+// The serial to assign to the one present libusb device with this
+// vendor:product, or empty. Assignment is by vendor:product alone
+// (libusb and PnP enumerate independently), so it is only safe when
+// exactly one present device carries the pair and the device nodes
+// agree on at most one serial: beside a same-vendor:product twin
+// neither device gets a serial, and both keep the vp identity --
+// the same never-guess rule as the name/Wi-Fi matching above.
+inline std::string usb_choose_device_serial(
+        const std::vector<UsbNameCandidate>& candidates, unsigned vendor,
+        unsigned product, size_t present_count) {
+    if (present_count != 1) return {};
+    std::string serial;
+    for (const auto& c : candidates) {
+        if (c.vendor != vendor || c.product != product) continue;
+        if (c.interface_number >= 0) continue;  // interface node
+        const std::string candidate = usb_pnp_instance_serial(c.instance_id);
+        if (candidate.empty()) continue;
+        if (!serial.empty() && candidate != serial) return {};
+        serial = candidate;
+    }
+    return serial;
 }
 
 // The label stored with a remembered selection: the device's own

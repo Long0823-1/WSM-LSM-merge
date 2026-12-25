@@ -9,6 +9,7 @@
 #include <vector>
 #include "lsm/usb_device_class.hpp"
 #include "lsm/usb_device_name.hpp"
+#include "lsm/usb_selection.hpp"
 
 namespace lsm::runtime {
 // One host USB device offered for passthrough. Like the Linux
@@ -24,6 +25,11 @@ struct UsbWindowsDevice {
     // PnP friendly name / manufacturer (parity item 29), empty when
     // Windows only has a generic class description for the device.
     std::string name, manufacturer;
+    // Serial from the PnP instance id (parity item 34), assigned
+    // only when it cannot belong to a same-vendor:product twin;
+    // empty otherwise. key is the persistent identity minted from
+    // it (the Linux serial/ECID forms, else the vp key).
+    std::string serial, key;
 };
 
 namespace usb_windows_detail {
@@ -138,6 +144,14 @@ inline std::vector<UsbNameCandidate> pnp_name_candidates() {
         // Only Net nodes are probed, and only read.
         candidate.device_class =
             wide_to_utf8(device_property(set, data, SPDRP_CLASS));
+        // Instance id for the serial identity (parity item 34):
+        // read-only, like every property above.
+        {
+            wchar_t instance_id[512] = {};
+            if (SetupDiGetDeviceInstanceIdW(set, &data, instance_id,
+                                            512, nullptr))
+                candidate.instance_id = wide_to_utf8(instance_id);
+        }
         if (_stricmp(candidate.device_class.c_str(), "Net") == 0) {
             candidate.physical_media_type =
                 driver_registry_int(set, data, L"*PhysicalMediaType");
@@ -231,6 +245,7 @@ inline bool enumerate_usb_windows(const std::string& root,
             device.vendor = d.vendor;
             device.kind = usb_kind_from_classes(d.vendor, d.cls, d.sub,
                                                 d.protocol, interfaces);
+            device.key = usb_selection_vp_key(device.vendor, device.product);
             result.push_back(std::move(device));
         }
         if (devices) free_list(devices, 1);
@@ -254,6 +269,20 @@ inline bool enumerate_usb_windows(const std::string& root,
             // check does (parity item 33).
             device.kind = usb_kind_with_pnp_wifi(
                 device.kind, device.vendor, candidates, device.product);
+            // Serial identity (parity item 34): the PnP instance
+            // id's serial, assigned only when no same-vendor:product
+            // twin makes the assignment a guess. The key is then
+            // the Linux serial/ECID form; without a serial it stays
+            // the vp key.
+            size_t present_count = 0;
+            for (const auto& other : result)
+                if (other.vendor == device.vendor &&
+                    other.product == device.product)
+                    ++present_count;
+            device.serial = usb_choose_device_serial(
+                candidates, device.vendor, device.product, present_count);
+            device.key = usb_selection_key_for_serial(
+                device.vendor, device.product, device.serial);
         }
     }
     return ok;
