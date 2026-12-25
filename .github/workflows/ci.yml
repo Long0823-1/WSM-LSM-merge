@@ -752,19 +752,23 @@ jobs:
               throw "esp-apply without confirm gave $($noConfirm.StatusCode), expected 400"
             }
             Write-Host "smbios endpoints OK"
-            # VM install catalog (queue item 6): catalog + refusals only,
-            # no real install in CI.
+            # VM install catalog (queue items 6, 35): Tahoe and
+            # Golden Gate installable like Linux, legacy planned.
+            # No real install here; the stub-installer Golden Gate
+            # job runs at the end of this section.
             $catalog = Invoke-RestMethod "http://127.0.0.1:17499/api/vm/install/catalog"
             $tahoe = $catalog.os | Where-Object { $_.id -eq "tahoe" }
             $gg = $catalog.os | Where-Object { $_.id -eq "goldengate" }
-            if (-not $catalog.ok -or -not $tahoe.installable -or $gg.installable) {
+            if (-not $catalog.ok -or -not $tahoe.installable -or -not $gg.installable -or
+                $gg.note -match "Not installable" -or
+                $gg.required_bytes -ne 171798691840) {
               throw "vm install catalog wrong: $($catalog | ConvertTo-Json -Compress -Depth 4)"
             }
-            $ggInstall = Invoke-WebRequest "http://127.0.0.1:17499/api/vm/install" `
+            $ggDup = Invoke-WebRequest "http://127.0.0.1:17499/api/vm/install" `
               -Method Post -ContentType "application/json" -SkipHttpErrorCheck -UseBasicParsing `
-              -Body '{"os":"goldengate","vm_name":"gg1","license_accepted":true}'
-            if ($ggInstall.StatusCode -ne 400 -or $ggInstall.Content -notmatch "item 15") {
-              throw "goldengate install should be refused: $($ggInstall.Content)"
+              -Body '{"os":"goldengate","vm_name":"importedvm","license_accepted":true,"username":"alice","password":"fixture-pw-1"}'
+            if ($ggDup.StatusCode -ne 400 -or $ggDup.Content -notmatch "already exists") {
+              throw "goldengate install over existing VM should 400: $($ggDup.Content)"
             }
             $dupInstall = Invoke-WebRequest "http://127.0.0.1:17499/api/vm/install" `
               -Method Post -ContentType "application/json" -SkipHttpErrorCheck -UseBasicParsing `
@@ -1123,6 +1127,122 @@ jobs:
               throw "round-trip VM delete failed: $($rtDeleted | ConvertTo-Json -Compress)"
             }
             Write-Host "vm import/export/delete daemon contract OK"
+            # Golden Gate daemon install (queue item 35): restart
+            # the daemon with a stub installer command
+            # (WSM_GOLDENGATE_INSTALL_CMD template) and the
+            # operator capacity override, then drive preflight
+            # refusals, a missing-inputs failure (exit 3, like the
+            # real ps1) and a stub assembly through
+            # /api/setup/progress. The stub assembly is NOT
+            # reported ready: first-boot verification must fail
+            # explicitly because no bootable VM/opencore exists.
+            Stop-Process -Id $daemon.Id -Force
+            $daemon.WaitForExit()
+            $ggStub = Join-Path $env:RUNNER_TEMP "gg-stub-install.ps1"
+            Set-Content -Path $ggStub -Value @(
+              'param([string]$Vm,[string]$Root,[string]$Disk,[string]$AccountPayload)',
+              '$mode = (Get-Content (Join-Path $Root "gg-stub-mode.txt") -Raw).Trim()',
+              'Write-Output "LSM_PROGRESS2 stage=preflight bytes_done=0 bytes_total=0 input_locked=1 qemu_visible=0 activity=Checking Golden Gate installer inputs"',
+              'if ($mode -eq "fail3") {',
+              '  [Console]::Error.WriteLine("Golden Gate install cannot start; missing inputs:")',
+              '  [Console]::Error.WriteLine("  - installer image (stub)")',
+              '  exit 3',
+              '}',
+              'foreach ($f in @("settings","password","kcpassword","authorized_keys","lsm-offline-setup.sh")) {',
+              '  if (-not (Test-Path (Join-Path $AccountPayload $f))) {',
+              '    [Console]::Error.WriteLine("account payload missing $f")',
+              '    exit 9',
+              '  }',
+              '}',
+              '$vmDir = Split-Path $Disk -Parent',
+              'New-Item -ItemType Directory -Force -Path $vmDir | Out-Null',
+              'Write-Output "LSM_PROGRESS2 stage=assembly bytes_done=0 bytes_total=0 input_locked=1 qemu_visible=0 activity=Assembling macOS Golden Gate (stub)"',
+              'Set-Content -Path $Disk -Value "stub-disk"',
+              'Set-Content -Path (Join-Path $vmDir "vm.toml") -Value @("name = `"$Vm`"","[network]","ssh_port = 12299")',
+              'Write-Output "LSM_PROGRESS2 stage=done bytes_done=0 bytes_total=0 input_locked=1 qemu_visible=0 activity=macOS Golden Gate installed as $Vm (stub)"',
+              'exit 0')
+            $env:WSM_GOLDENGATE_INSTALL_CMD = "& '$ggStub' -Vm {vm} -Root {root} -Disk {disk} -AccountPayload {account_payload}"
+            $env:WSM_GOLDENGATE_REQUIRED_BYTES = "1048576"
+            $daemon = Start-Process (Join-Path $app "bin\lsmd.exe") -PassThru -NoNewWindow `
+              -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP "lsmd-out5.log") `
+              -RedirectStandardError (Join-Path $env:RUNNER_TEMP "lsmd-err5.log")
+            if (-not (Wait-DaemonHealth $daemon)) {
+              Get-Content (Join-Path $env:RUNNER_TEMP "lsmd-err5.log") -Tail 30 -ErrorAction SilentlyContinue
+              throw "lsmd did not answer /api/health after goldengate-stub restart"
+            }
+            $ggCatalog = Invoke-RestMethod "http://127.0.0.1:17499/api/vm/install/catalog"
+            $ggEntry = $ggCatalog.os | Where-Object { $_.id -eq "goldengate" }
+            if (-not $ggEntry.installable -or $ggEntry.required_bytes -ne 1048576) {
+              throw "goldengate catalog override wrong: $($ggEntry | ConvertTo-Json -Compress)"
+            }
+            $ggNoLicense = Invoke-WebRequest "http://127.0.0.1:17499/api/vm/install" `
+              -Method Post -ContentType "application/json" -SkipHttpErrorCheck -UseBasicParsing `
+              -Body '{"os":"goldengate","vm_name":"gg1","license_accepted":false,"username":"alice","password":"fixture-pw-1"}'
+            if ($ggNoLicense.StatusCode -ne 400 -or $ggNoLicense.Content -notmatch "license must be accepted") {
+              throw "goldengate without license should 400: $($ggNoLicense.Content)"
+            }
+            $ggNoAccount = Invoke-WebRequest "http://127.0.0.1:17499/api/vm/install" `
+              -Method Post -ContentType "application/json" -SkipHttpErrorCheck -UseBasicParsing `
+              -Body '{"os":"goldengate","vm_name":"gg1","license_accepted":true}'
+            if ($ggNoAccount.StatusCode -ne 400) {
+              throw "goldengate without account should 400 like Linux: $($ggNoAccount.Content)"
+            }
+            Set-Content -Path (Join-Path $env:WSM_ROOT "gg-stub-mode.txt") -Value "fail3"
+            $ggFail = Invoke-RestMethod "http://127.0.0.1:17499/api/vm/install" `
+              -Method Post -ContentType "application/json" `
+              -Body '{"os":"goldengate","vm_name":"ggfail","license_accepted":true,"username":"alice","password":"fixture-pw-1","language":"en-GB","region":"GB","timezone":"Europe/London"}'
+            if (-not $ggFail.ok -or $ggFail.vm_name -ne "ggfail") {
+              throw "goldengate stub install not accepted: $($ggFail | ConvertTo-Json -Compress)"
+            }
+            $progress = $null
+            for ($i = 0; $i -lt 60; $i++) {
+              $progress = Invoke-RestMethod "http://127.0.0.1:17499/api/setup/progress"
+              if ($progress.state -eq "ready" -or $progress.state -eq "failed") { break }
+              Start-Sleep -Seconds 1
+            }
+            if ($progress.os_kind -ne "goldengate" -or $progress.state -ne "failed" -or
+                $progress.vm_name -ne "ggfail" -or $progress.running -or
+                $progress.error -notmatch "Installer exited with code 3" -or
+                $progress.error -notmatch "missing inputs" -or
+                -not $progress.resume_hint) {
+              throw "goldengate missing-inputs job wrong: $($progress | ConvertTo-Json -Compress)"
+            }
+            if (Test-Path (Join-Path $env:WSM_ROOT "cache\tmp\lsm-payload")) {
+              throw "goldengate payload (password) was not erased after assembly"
+            }
+            Set-Content -Path (Join-Path $env:WSM_ROOT "gg-stub-mode.txt") -Value "assemble"
+            $ggStubInstall = Invoke-RestMethod "http://127.0.0.1:17499/api/vm/install" `
+              -Method Post -ContentType "application/json" `
+              -Body '{"os":"goldengate","vm_name":"ggstub","license_accepted":true,"username":"alice","password":"fixture-pw-1","language":"en-GB","region":"GB","timezone":"Europe/London"}'
+            if (-not $ggStubInstall.ok -or $ggStubInstall.vm_name -ne "ggstub") {
+              throw "goldengate stub assembly not accepted: $($ggStubInstall | ConvertTo-Json -Compress)"
+            }
+            $progress = $null
+            for ($i = 0; $i -lt 60; $i++) {
+              $progress = Invoke-RestMethod "http://127.0.0.1:17499/api/setup/progress"
+              if ($progress.state -eq "ready" -or $progress.state -eq "failed") { break }
+              Start-Sleep -Seconds 1
+            }
+            # Stub assembly alone must never report ready: without a
+            # bootable VM the first-boot verification fails by name.
+            if ($progress.os_kind -ne "goldengate" -or $progress.state -ne "failed" -or
+                $progress.ready -or $progress.vm_name -ne "ggstub" -or
+                $progress.title -ne "Golden Gate first-boot verification failed" -or
+                $progress.error -notmatch "did not leave a bootable VM folder" -or
+                $progress.resume_hint -notmatch "first-boot") {
+              throw "goldengate stub assembly should fail first-boot verification: $($progress | ConvertTo-Json -Compress)"
+            }
+            $ggJobState = Get-Content (Join-Path $env:WSM_ROOT "runtime\config\install-job.state") -Raw
+            if ($ggJobState -notmatch "os_kind=goldengate" -or
+                $ggJobState -notmatch "state=failed" -or
+                $ggJobState -notmatch "vm_name=ggstub") {
+              throw "goldengate job state not persisted: $ggJobState"
+            }
+            if (-not (Test-Path (Join-Path $env:WSM_ROOT "logs\install-ggstub.log"))) {
+              throw "goldengate install log missing"
+            }
+            Remove-Item Env:WSM_GOLDENGATE_INSTALL_CMD, Env:WSM_GOLDENGATE_REQUIRED_BYTES -ErrorAction SilentlyContinue
+            Write-Host "goldengate daemon install (stub) OK"
           } finally {
             if (-not $daemon.HasExited) { Stop-Process -Id $daemon.Id -Force -ErrorAction SilentlyContinue }
             Remove-Item Env:WSM_ROOT, Env:WSM_MANAGER_PORT -ErrorAction SilentlyContinue

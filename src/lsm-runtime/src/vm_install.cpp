@@ -1,4 +1,5 @@
 #include "lsm/vm_install.hpp"
+#include "lsm/goldengate_install.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -20,21 +21,6 @@ bool valid_name(const std::string& name) {
     return name.find_first_not_of(
                "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") ==
            std::string::npos;
-}
-std::string shell_quote(const std::string& s) {
-    std::string out = "'";
-    for (char c : s) {
-        if (c == '\'') out += "'\\''";
-        else out += c;
-    }
-    return out + "'";
-}
-void replace_all(std::string& text, const std::string& from, const std::string& to) {
-    size_t pos = 0;
-    while ((pos = text.find(from, pos)) != std::string::npos) {
-        text.replace(pos, from.size(), to);
-        pos += to.size();
-    }
 }
 
 // Compatibility facts behind the catalog (checked 2026-12-11):
@@ -678,7 +664,7 @@ std::string goldengate_install_command(const std::string& root,
               fs::path(exe_dir) / ".." / ".." / "packaging" / "linux" /
                   "goldengate-install.sh"}) {
             if (fs::is_regular_file(candidate, ec)) {
-                cmd = "sh " + shell_quote(candidate.string()) +
+                cmd = "sh " + goldengate_shell_quote(candidate.string()) +
                       " --vm {vm} --root {root} --disk {disk}" +
                       (account_payload.empty()
                            ? ""
@@ -688,11 +674,8 @@ std::string goldengate_install_command(const std::string& root,
         }
     }
     if (cmd.empty()) return {};
-    replace_all(cmd, "{vm}", shell_quote(vm_name));
-    replace_all(cmd, "{root}", shell_quote(root));
-    replace_all(cmd, "{disk}", shell_quote(disk_path));
-    replace_all(cmd, "{account_payload}", shell_quote(account_payload));
-    return cmd;
+    return goldengate_substitute_template(cmd, vm_name, root, disk_path,
+                                          account_payload, false);
 }
 
 }  // namespace lsm::runtime

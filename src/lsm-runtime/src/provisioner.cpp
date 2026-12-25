@@ -16,6 +16,7 @@
 #include "lsm/drive_kind.hpp"
 #include "lsm/runtime_ready.hpp"
 #include "lsm/app_registry.hpp"
+#include "lsm/guest_app_sync.hpp"
 #include "lsm/guest_user.hpp"
 #include "lsm/guest_script_lookup.hpp"
 #include "lsm/recovery_screen_wake.hpp"
@@ -1549,6 +1550,192 @@ bool Provisioner::repair_first_boot(const std::string& vm, int ssh_port, std::st
         vm_dir_ = root_ + "\\runtime\\reims-ctl\\vms\\lsm-default";
         running_ = false;
     });
+    return true;
+}
+
+// Golden Gate additional-VM finishing (parity item 35): the Windows
+// counterpart of the Linux provisioner's finish_goldengate_first_
+// boot. The assembly driver (goldengate-install.ps1) has already
+// created the user-chosen account offline; this boots the new VM
+// once, verifies auto-login to the Finder desktop over SSH (no
+// Setup Assistant), finalizes the guest agent from the payload the
+// offline setup staged in the guest, syncs apps, records ready
+// state, and stops the VM cleanly. Differences from Linux, all
+// explicit: no TCC auto-grant attempt (the Recovery grant path is
+// not ported; Windows WindowMode uses QMP, so grant_status stays
+// "unknown" and is reported as such, never faked), and no hostfwd
+// re-adding (the Windows runtime forwards the SSH port itself).
+// settings.password must already be wiped by the caller.
+bool Provisioner::finish_goldengate_first_boot(
+    const std::string& vm_name, const std::string& vm_dir, int ssh_port,
+    FreshInstallSettings settings,
+    const std::function<void(int, const std::string&, const std::string&)>& progress,
+    std::string& error, std::string& grant_status) {
+    settings.wipe_password();
+    grant_status.clear();
+    if (running_.exchange(true)) { error = "macOS setup is already running"; return false; }
+    struct RunningGuard { std::atomic<bool>& f; ~RunningGuard() { f = false; } } guard{running_};
+    const std::string prev_vm = vm_, prev_dir = vm_dir_;
+    const int prev_port = ssh_port_;
+    vm_ = vm_name; vm_dir_ = vm_dir;
+    if (ssh_port > 0 && ssh_port < 65536) ssh_port_ = ssh_port;
+    fresh_settings_ = settings; has_fresh_settings_ = true;
+    fresh_additional_ = true; csr_applied_ = false;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        snap_.os_kind = "goldengate";
+        if (!snap_.started_epoch)
+            snap_.started_epoch = snap_.stage_started_epoch =
+                static_cast<int64_t>(std::time(nullptr));
+    }
+    auto report = [&](int pct, const std::string& stage, const std::string& detail) {
+        set(pct >= 98 ? ProvState::Finishing : ProvState::FirstBoot, pct, detail);
+        if (progress) progress(pct, stage, detail);
+    };
+    auto restore_context = [&] {
+        // The daemon keeps serving the previously selected VM; a
+        // finished/failed Golden Gate job must not re-point it.
+        vm_ = prev_vm; vm_dir_ = prev_dir; ssh_port_ = prev_port;
+        has_fresh_settings_ = false; fresh_additional_ = false;
+        fresh_settings_.wipe_password();
+    };
+    auto fail_with = [&](const std::string& why) {
+        error = why;
+        FreshInstallState st; st.origin = "fresh"; st.phase = "failed";
+        st.settings = fresh_settings_; st.settings.password.clear();
+        st.last_error = why; st.os_kind = "goldengate";
+        st.screen_recording = grant_status;
+        std::string e; save_fresh_install_state(root_, vm_, st, e);
+        // Not fail(): that records a Tahoe setup result and erases
+        // the payload (already erased by the daemon after assembly).
+        {
+            std::lock_guard<std::mutex> l(mu_);
+            snap_.state = ProvState::Failed; snap_.error = why;
+        }
+        log("[failed] " + why);
+        restore_context();
+        return false;
+    };
+    auto ssh_run = [&](const std::string& remote, std::string& out,
+                       DWORD timeout_ms) {
+        const std::string key = ssh_private_key_path(root_);
+        if (key.empty()) return -1;
+        const std::string cmd =
+            ssh_tool_command("ssh") + " -i \"" + key + "\"" +
+            " -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o LogLevel=ERROR"
+            " -o ConnectTimeout=8 -p " +
+            std::to_string(runtime_ssh_port(root_, vm_)) +
+            " " + guest_user() + "@127.0.0.1 \"" + remote + "\"";
+        return run_quiet_capture(cmd, timeout_ms, out);
+    };
+    report(96, "first-boot", "Starting Golden Gate for first-boot verification");
+    // Preflight: the assembly must have left a bootable VM folder.
+    // Failing here is fast and explicit instead of a 30-minute wait
+    // for a desktop that can never appear.
+    if (!fs::exists(vm_dir_ + "\\disk.qcow2") ||
+        !fs::exists(vm_dir_ + "\\vm.toml") ||
+        !fs::exists(vm_dir_ + "\\opencore.qcow2"))
+        return fail_with("Golden Gate assembly did not leave a bootable VM "
+                         "folder (disk.qcow2, vm.toml and opencore.qcow2 are "
+                         "required); the VM folder was kept.");
+    if (!ssh_tools_available())
+        return fail_with(ssh_tools_missing_message());
+    std::string out;
+    reims("set " + vm_ + " --network true --audio true --ssh-port " +
+          std::to_string(ssh_port_), &out);
+    {
+        FreshInstallState st; st.origin = "fresh"; st.phase = "first-boot";
+        st.settings = fresh_settings_; st.settings.password.clear();
+        st.os_kind = "goldengate";
+        std::string e; save_fresh_install_state(root_, vm_, st, e);
+    }
+    if (!vm_running() && reims("start " + vm_) != 0 && !vm_running())
+        return fail_with("Golden Gate didn't start after assembly.");
+    report(97, "desktop-check", "Waiting for auto-login to the Finder desktop");
+    bool desktop = false;
+    for (int t = 0; t < 1800; t += 10) {
+        if (ssh_ok(15000, true)) { desktop = true; break; }
+        if (!vm_running()) reims("start " + vm_);
+        Sleep(10000);
+    }
+    if (!desktop)
+        return fail_with("Golden Gate did not reach the auto-logged-in desktop "
+                         "within 30 minutes; the VM folder was kept.");
+    report(98, "guest-sync", "Finalizing the guest agent");
+    {
+        std::string agent_out;
+        const int rc = ssh_run(
+            "sh ~/.local/share/lsm/guest-agent/install-in-guest-linux.sh",
+            agent_out, 300000);
+        log("goldengate guest-agent install rc=" + std::to_string(rc) +
+            "\n" + agent_out);
+        if (agent_out.find("screen_recording_grant=granted") != std::string::npos)
+            grant_status = "granted";
+        // Agent linkage must be real, not just installed files:
+        // identity marker from the installer plus a running agent.
+        bool agent = false;
+        for (int t = 0; t < 300; t += 10) {
+            std::string check;
+            const int crc = ssh_run(
+                "test -f ~/.local/share/lsm/guest-agent/identity.txt && "
+                "pgrep -f lsm-guest-agent >/dev/null && echo agent-ok",
+                check, 30000);
+            if (crc == 0 && check.find("agent-ok") != std::string::npos) {
+                agent = true; break;
+            }
+            Sleep(10000);
+        }
+        if (!agent)
+            return fail_with("Golden Gate reached the desktop, but the guest "
+                             "agent did not start; the VM folder was kept.");
+    }
+    report(99, "guest-sync", "Syncing macOS apps");
+    {
+        // Persist GoldenGate's own guest SSH settings so later app
+        // sync never falls back to another VM's recorded account.
+        save_guest_ssh_config(root_, vm_, fresh_settings_.username + "@127.0.0.1",
+                              fresh_install_ssh_key_path(root_),
+                              fresh_settings_.username);
+        AppRegistry registry(app_registry_path(root_, vm_));
+        int synced = 0; std::string sync_err;
+        if (sync_guest_apps(registry, ssh_port_,
+                            fresh_settings_.username + "@127.0.0.1",
+                            fresh_install_ssh_key_path(root_), synced, sync_err))
+            log("goldengate apps-sync: " + std::to_string(synced) + " apps");
+        else
+            log("goldengate apps-sync deferred: " + sync_err);
+    }
+    {
+        FreshInstallState st; st.origin = "fresh"; st.phase = "ready";
+        st.settings = fresh_settings_; st.settings.password.clear();
+        st.os_kind = "goldengate"; st.screen_recording = grant_status;
+        std::string e; save_fresh_install_state(root_, vm_, st, e);
+    }
+    report(100, "done", "Golden Gate desktop, auto-login and guest agent verified");
+    // Stop the added VM so it is left stopped like a finished
+    // install, ACPI first (guest shutdown hangs on Golden Gate,
+    // measured on Linux 2026-12-15). The install is already
+    // verified ready, so a stop failure only warns.
+    {
+        std::string sync_out;
+        ssh_run("sync", sync_out, 30000);
+        std::string stop_out;
+        reims("stop " + vm_, &stop_out);
+        for (int t = 0; t < 120 && vm_running(); ++t) Sleep(1000);
+        if (vm_running()) {
+            log("goldengate ACPI stop timed out; forcing stop");
+            reims("stop " + vm_ + " --force", &stop_out);
+            for (int t = 0; t < 30 && vm_running(); ++t) Sleep(1000);
+        }
+        if (vm_running()) {
+            log("goldengate VM still running after forced stop; "
+                "install remains ready");
+            report(100, "done", "Golden Gate is ready; the VM could not be "
+                                "stopped and was left running");
+        }
+    }
+    set(ProvState::Ready, 100, "macOS Golden Gate is ready");
+    restore_context();
     return true;
 }
 

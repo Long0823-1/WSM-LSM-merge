@@ -109,7 +109,7 @@ the LSM standard:
 | `display-backend` | ✅ | 🐧 | x11/wayland selection; Windows has one backend (DirectComposition) |
 | `display-scale` | ✅ | ✅ 🔬 | exact manual multiplier 0.5–3, `ui-scale` percent migrated/kept as legacy alias — item 11 |
 | `setup`, `setup-progress` | ✅ | ✅ 🔬 | fresh-install CLI with account/locale options (password prompted, never an argument); no account options keeps the fixed-account setup — item 13 |
-| `vm install` | ✅ | ✅ 🔬 | Tahoe only; account/locale options applied like Linux — items 6, 13 |
+| `vm install` | ✅ | ✅ 🔬 | Tahoe + Golden Gate; account/locale options applied like Linux — items 6, 13, 35 |
 | `vm sip apply\|restore` | ✅ | ✅ 🔬 | state layer extracted verbatim to shared `setup_options_sip.cpp`; same options/output/exit codes as Linux, `--queue` applied by `RuntimeHost` before next start; daemon `/api/vm/sip` endpoint landed as item 9 |
 | `guest-agent install`, `guest-agent offline-repair` | ✅ | ✅ 🔬 | install copies + registers over SSH when `WSM_GUEST_SSH_TARGET` is set (item 30), else stages the agent ISO; offline-repair runs first-boot repair via daemon — item 7 |
 | `app-shortcut`, `desktop-shortcut` | ✅ | ✅ 🔬 | CLI ported (item 23): VM-scoped `App (VM).lnk` from the resolved VM's library; Manager `WSM.lnk` (installer name), foreign file never overwritten |
@@ -173,7 +173,7 @@ Linux packaging scripts only.
 | Area | Windows | Queue / notes |
 |---|---|---|
 | Fresh macOS install / setup assistant | ✅ account/locale flow applied like Linux (item 13) 🔬 | real fresh install 🔬 |
-| Golden Gate / ARM64 guest (hao-embed, identity bridge) | ⚠️ PowerShell host plumbing shipped (item 15), boot driver ESP edit native FAT with no mcopy/mtools (item 31); daemon install still refuses Golden Gate, real assembly 🔬 | 15 ⚠️ |
+| Golden Gate / ARM64 guest (hao-embed, identity bridge) | ⚠️ PowerShell host plumbing shipped (item 15), boot driver ESP edit native FAT with no mcopy/mtools (item 31), daemon install wired like Linux (item 35); real assembly 🔬 | 35 ✅ 🔬 |
 | Shared folders | ⚠️ daemon serving + guest mount sync wired (served VM mounts; other VM config saved-only, item 22) 🔬 | 10 ✅, 22 ✅ |
 | Clipboard, audio | ✅ code present 🔬 | verify on hardware (item 12) |
 | USB passthrough | ⚠️ any device kind enumerated (hubs/Billboard excluded, Linux kind strings incl. `wifi` from PnP Net-class/NDIS-medium evidence, item 33), PnP device name/manufacturer reported (item 29), serial/ECID remembered identity from the PnP instance id (item 34) 🔬 | real-device attach per kind (item 12) |
@@ -223,8 +223,9 @@ Linux packaging scripts only.
    opencore.qcow2 🔬 (bundled runtime qemu-img since item 27;
    native ESP FAT access since item 28, no mcopy/mtools).
 6. ✅ `/api/vm/install` + catalog; `lsm vm install --os tahoe`.
-   Catalog lists every OS with honest support; only Tahoe is
-   installable on Windows (Golden Gate item 15, legacy planned).
+   Catalog lists every OS with honest support; Tahoe and Golden
+   Gate are installable on Windows (Golden Gate item 35, legacy
+   planned).
    Provisioner VM name parameterised (`begin_additional`), allocated
    SSH port, existing VMs never overwritten, progress via
    `/api/setup/progress`. Account/locale fields are applied like
@@ -304,12 +305,12 @@ Linux packaging scripts only.
     alias), `/api/runtime/*` + `/api/reims/*` compat aliases,
     `/api/stream/input-test` over the Windows compositor callback
     path (text via guest clipboard). `qmp*` already existed.
-15. ⚠️ GoldenGate/ARM64 host plumbing: `scripts/goldengate-install.ps1`
+15. ✅ GoldenGate/ARM64 host plumbing: `scripts/goldengate-install.ps1`
     (PowerShell port of `goldengate-install.sh`: same inputs, progress
     lines, exit 3 on missing inputs, never overwrites an existing
     disk), shipped in the installer beside the bundled Python boot
-    driver. Daemon `/api/vm/install` still refuses Golden Gate and a
-    real assembly on Windows is 🔬.
+    driver. Daemon `/api/vm/install` accepts Golden Gate since
+    item 35; a real assembly on Windows is 🔬.
 16. ✅ `guest_performance` delivery into the guest. Linux sends
     SetGuestPerformance to the in-guest agent over the bridge; the
     Windows daemon does not run that bridge (streamer SSH/QMP
@@ -743,6 +744,56 @@ Linux packaging scripts only.
     device serial, not an ECID, so a DFU/Recovery ECID selection
     does not match it there (the same as Linux); real-device
     serial listing/attach 🔬.
+
+35. ✅ Golden Gate daemon install (item 15's remaining limit:
+    "Daemon `/api/vm/install` still refuses Golden Gate"). The
+    Windows daemon now runs the Linux Golden Gate route end to
+    end: catalog reports Golden Gate installable with the
+    effective `required_bytes` (160 GiB generic; 60 GiB with a
+    prepared installer image + `LSM_GG_WORK_DIR` offload, mirroring
+    `goldengate_required_bytes()`; explicit operator override
+    `WSM_GOLDENGATE_REQUIRED_BYTES`, `LSM_` alias), install
+    requires license + the user-chosen account/locale (no fixed
+    account, like Linux), the offline payload carries the
+    password only until assembly ends, and
+    `scripts/goldengate-install.ps1` (root `share\lsm` copy wins,
+    then the installed payload) runs as a background job on the
+    shared import/install progress record (`os_kind=goldengate`,
+    persisted in `install-job.state`, restored across restarts
+    with the Linux interrupted wording + resume hint).
+    `LSM_PROGRESS2` lines map onto the 10 stages; missing inputs
+    are the ps1's explicit preflight exit 3 surfaced as a failed
+    job with the Linux resume hint, never a silent success.
+    Resume (assembled disk + work disk + vm.toml, no
+    opencore.qcow2) re-enters at account creation
+    (`-ResumeAccount`), like Linux. After assembly,
+    `Provisioner::finish_goldengate_first_boot` (Windows) boots
+    the VM, verifies auto-login desktop + guest agent over SSH,
+    syncs apps, records ready state and stops the VM (ACPI
+    first) before the job may report ready; differences from
+    Linux are explicit: no TCC auto-grant attempt (grant status
+    reported `unknown`, never faked; WindowMode uses QMP), no
+    hostfwd re-adding, and the VM folder always lands under
+    `runtime\reims-ctl\vms` (`LSM_GG_VM_DIR`/secondary-mount
+    placement do not exist on Windows; `LSM_GG_WORK_DIR` still
+    offloads the work disk). `WSM_GOLDENGATE_INSTALL_CMD`
+    template override (`LSM_` alias, `{vm} {root} {disk}
+    {account_payload}`, PowerShell-quoted) mirrors the Linux
+    resolution order. Decision/wording/command construction is
+    shared header-only `lsm/goldengate_install.hpp`; Linux
+    behaviour and strings are unchanged (pinned byte for byte).
+    `lsm vm install --os goldengate` prompts for the account
+    password like Linux; the Manager already rendered the
+    account fields for Golden Gate and now gets
+    `installable:true`. Both-OS
+    `lsm_goldengate_daemon_install_tests` pin quoting, template
+    substitution, resume eligibility, candidate order, capacity
+    and wording; Windows CI drives the installed daemon with a
+    stub installer command (preflight refusals, exit-3
+    missing-inputs failure, stub assembly failing first-boot
+    verification by name instead of reporting ready, payload
+    erased, job persisted). Real Golden Gate assembly +
+    first-boot verification on Windows hardware 🔬.
 
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
