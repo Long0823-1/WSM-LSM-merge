@@ -19,10 +19,19 @@ Linux machine.
   QEMU/WHPX + reims-vgpu command, and the WSL2 agent-iso path
   (`wslpath` conversion plus `WSLENV` forwarding of the root/VM
   name) ran `agent-iso.sh status` successfully inside WSL2 Ubuntu.
-  **macOS boot on Windows is still unverified**: the custom
-  reims-vgpu QEMU (below) was not yet placed on that machine, and
-  the WebView2 Manager GUI, rootless window streaming, end-to-end
-  macOS install, and ISO `build`/`mount` are likewise unverified.
+  Later the same day the custom reims-vgpu QEMU was built and placed
+  on that machine with `scripts/build-wsm-runtime.ps1` (upstream
+  reims-vgpu `027047e`, MSYS2 CLANG64; the placed QEMU 11.2.0 lists
+  both `whpx` and `reims-graphics-pci`), and a fresh Tahoe VM
+  (`reims-ctl create Tahoe --macos tahoe`, 96G disk, 4 vCPUs, 8G)
+  booted headless on WHPX into macOS Recovery in Japanese, where
+  "Reinstall macOS Tahoe" was driven through the licence and disk
+  selection into the installer, which began installing to
+  Macintosh HD (its own estimate then was about 3 hours 20 minutes,
+  mostly download). **Verified: Windows WHPX + reims-vgpu boot into
+  Recovery and installer start.** Not yet verified: install
+  completion, first desktop boot, the WebView2 Manager GUI driving
+  this VM, rootless window streaming, and ISO `build`/`mount`.
   CI success means "compiles and unit tests pass", nothing more.
 - No Windows installer, winget package, or release exists yet, and
   none is produced by CI.
@@ -89,9 +98,9 @@ Capacity (measured 2026-12-25): G83 free space was ~149 GB. The
 runtime build peaks at roughly 20 GB (script requires 30 GB free).
 A macOS disk copy must fit on top of that: the Arch Tahoe VM's
 `disk.qcow2` is 262 GiB of allocated data (282 GiB virtual), which
-does **not** fit the G83 -- boot verification there needs a smaller
-disk, a fresh install, or a read-only backing store with a local
-overlay, not a plain copy. The GoldenGate disk (42.3 GiB) would fit,
+does **not** fit the G83 -- boot verification there used a fresh
+install instead (above), not a plain copy. The GoldenGate disk
+(42.3 GiB) would fit,
 but Tahoe is verified first.
 
 ## Windows-complete / WSL2 policy
