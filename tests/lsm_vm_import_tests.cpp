@@ -371,6 +371,41 @@ int main() {
     CHECK(!vm_delete_inspect(dest_root.string(), "delta-copy", info, e));
   }
 
+  // Sibling-root repair: an isolated root copied without
+  // cache/cargo/bin (the G83 fresh-install root) repairs from the
+  // complete root beside it, with no preferred source given.
+  {
+    fs::path fresh_root = root / "fresh-root";
+    // runtime/ was copied (QEMU present); only cache/cargo/bin is gone.
+    fs::create_directories(fresh_root / "runtime/reims-ctl/qemu/current/bin");
+#ifdef _WIN32
+    { std::ofstream(fresh_root /
+                    "runtime/reims-ctl/qemu/current/bin/qemu-system-x86_64.exe")
+          << "qemu"; }
+#else
+    { std::ofstream(fresh_root /
+                    "runtime/reims-ctl/qemu/current/bin/qemu-system-x86_64")
+          << "qemu"; }
+    fs::permissions(fresh_root /
+                        "runtime/reims-ctl/qemu/current/bin/qemu-system-x86_64",
+                    fs::perms::owner_all);
+#endif
+    fs::create_directories(fresh_root / "runtime/reims-ctl/ambrosia");
+    { std::ofstream(fresh_root / "runtime/reims-ctl/install.toml") << "x"; }
+    CHECK(!missing_reims_runtime_assets(fresh_root.string()).empty());
+    RuntimeAssetsStatus status;
+    CHECK(ensure_reims_runtime_assets(fresh_root.string(), "", nullptr,
+                                      status, e));
+    if (!e.empty()) std::cerr << "sibling repair error: " << e << "\n";
+    CHECK(status.ready);
+    CHECK(missing_reims_runtime_assets(fresh_root.string()).empty());
+#ifdef _WIN32
+    CHECK(fs::exists(fresh_root / "cache/cargo/bin/reims-ctl.exe"));
+#else
+    CHECK(fs::exists(fresh_root / "cache/cargo/bin/reims-ctl"));
+#endif
+  }
+
   fs::remove_all(root, ec);
   if (failures) {
     std::cerr << failures << " failure(s)\n";

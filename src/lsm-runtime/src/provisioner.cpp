@@ -17,6 +17,7 @@
 #include "lsm/runtime_ready.hpp"
 #include "lsm/app_registry.hpp"
 #include "lsm/guest_user.hpp"
+#include "lsm/setup_options.hpp"
 
 #include <ctime>
 
@@ -1658,7 +1659,22 @@ void Provisioner::run() {
     setup_crash_restarts_ = 0;
     set(ProvState::Preparing, 1, "Checking this PC");
     if (!ssh_tools_available()) { fail(ssh_tools_missing_message()); return; }
-    if (!fs::exists(reims_ctl_)) { fail("LSM's runtime components are missing. Reinstall LSM."); return; }
+    {
+        // Parity with Linux: a root whose runtime assets stayed behind
+        // (e.g. an isolated root copied without cache/cargo/bin) is
+        // repaired from another complete WSM root on this PC before
+        // setup gives up. The error names what is missing and where.
+        RuntimeAssetsStatus assets;
+        std::string asset_err;
+        if (!ensure_reims_runtime_assets(
+                root_, "",
+                [this](const std::string& line) { log(line); },
+                assets, asset_err)) {
+            fail(asset_err);
+            return;
+        }
+        if (!assets.source_root.empty()) log(assets.detail);
+    }
     const auto whpx = lsm::core::probe_whpx(true);
     if (!whpx.hypervisor_present || !whpx.partition_create_verified) {
         log("WHPX preflight failed: " + whpx.error_detail);

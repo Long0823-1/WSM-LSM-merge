@@ -657,6 +657,8 @@ bool ensure_reims_runtime_assets(
   if (const char* env = std::getenv("LSM_RUNTIME_SOURCE_ROOT");
       env && *env)
     add_candidate(candidates, seen, expanded_path(env));
+  // Sibling roots next to the destination (same scan as Windows).
+  add_child_candidates(candidates, seen, dest.parent_path());
   if (const char* home = std::getenv("HOME"); home && *home) {
     fs::path h(home);
     add_candidate(candidates, seen, h / ".local/share/lsm");
