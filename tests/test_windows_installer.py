@@ -141,6 +141,27 @@ class WindowsInstallerContract(unittest.TestCase):
         self.assertIn("parity item 40", self.docs)
         self.assertNotIn("no fresh-install claim", self.docs)
 
+    def test_windows_webdav_port_resolution(self):
+        # Parity item 41: Linux resolves the WebDAV share port from
+        # LSM_WEBDAV_PORT (WSM_ alias); the Windows daemon hardcoded
+        # 17422, so an isolated instance could not move the share.
+        paths = read("src/lsm-core/include/lsm/paths.hpp")
+        self.assertIn(
+            'resolve_env_port_windows("WSM_WEBDAV_PORT", '
+            '"LSM_WEBDAV_PORT", 17422)', paths)
+        self.assertIn("WebDavServer share(lsm::core::resolve_webdav_port()",
+                      self.daemon)
+        self.assertNotIn("WebDavServer share(17422", self.daemon)
+        for needle in ('$env:WSM_WEBDAV_PORT = "17522"',
+                       "http://127.0.0.1:17522/",
+                       "WebDAV WSM_WEBDAV_PORT OK",
+                       "Env:WSM_WEBDAV_PORT"):
+            self.assertIn(needle, self.ci)
+        # Linux's WSM_* port alias was dead (both names LSM_*).
+        self.assertIn('std::string("WSM") + (name + 3)', paths)
+        self.assertIn("41. \u2705 Windows WebDAV share port", self.parity)
+        self.assertIn("parity item 41", self.docs)
+
 if __name__ == "__main__":
     unittest.main()
 

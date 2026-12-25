@@ -2956,7 +2956,14 @@ int main() {
             std::ofstream(share_token_file, std::ios::trunc) << share_token << "\n";
         }
     }
-    lsm::runtime::WebDavServer share(17422, share_token);
+    // Same port resolution as Linux (WSM_WEBDAV_PORT,
+    // LSM_WEBDAV_PORT compatibility alias, default 17422); the
+    // daemon used to hardcode 17422, so a second instance beside
+    // the default one (or a host already using 17422) could not
+    // move the share. guest_url()/guest_url_for() carry the
+    // resolved port into the guest mount, like Linux.
+    lsm::runtime::WebDavServer share(lsm::core::resolve_webdav_port(),
+                                     share_token);
     const std::string share_off_file = lsm_root + "\\runtime\\config\\share-off";
     {
         std::string serr;
