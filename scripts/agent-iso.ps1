@@ -72,6 +72,20 @@ $env:XDG_DATA_HOME = Join-Path $Root "runtime"
 $env:XDG_CACHE_HOME = Join-Path $Root "cache"
 $env:XDG_CONFIG_HOME = Join-Path $Root "xdg-config"
 
+function Get-Sha256Hex($path) {
+    # .NET directly, not Get-FileHash: cmdlet autoload depends on
+    # PSModulePath, which a parent pwsh process can poison for
+    # Windows PowerShell 5.1 children (observed in CI).
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $stream = [IO.File]::OpenRead($path)
+    try {
+        return ([BitConverter]::ToString($sha.ComputeHash($stream)) -replace "-", "").ToLower()
+    } finally {
+        $stream.Dispose()
+        $sha.Dispose()
+    }
+}
+
 function Find-ReimsCtl {
     if ($env:LSM_RUNTIME_CTL -and (Test-Path $env:LSM_RUNTIME_CTL)) { return $env:LSM_RUNTIME_CTL }
     if ($env:LSM_REIMS_CTL -and (Test-Path $env:LSM_REIMS_CTL)) { return $env:LSM_REIMS_CTL }
@@ -143,13 +157,13 @@ function Get-CurrentManifest {
         $full = Join-Path $Share $f
         $rel = $f -replace "\\", "/"
         if (Test-Path $full) {
-            $hash = (Get-FileHash $full -Algorithm SHA256).Hash.ToLower()
+            $hash = Get-Sha256Hex $full
             $lines += "$hash  $rel"
         } else {
             $lines += "absent  $rel"
         }
     }
-    $selfHash = (Get-FileHash $PSCommandPath -Algorithm SHA256).Hash.ToLower()
+    $selfHash = Get-Sha256Hex $PSCommandPath
     $lines += "$selfHash  agent-iso.ps1"
     return ($lines -join "`n") + "`n"
 }

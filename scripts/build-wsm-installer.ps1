@@ -31,6 +31,21 @@ param(
 $ErrorActionPreference = "Stop"
 function Say($m) { Write-Output "==> $m" }
 
+function Get-Sha256Hex($path) {
+    # .NET directly, not Get-FileHash: cmdlet autoload depends on
+    # PSModulePath, which a parent pwsh process can poison for
+    # Windows PowerShell 5.1 children (observed in CI).
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $stream = [IO.File]::OpenRead($path)
+    try {
+        return ([BitConverter]::ToString($sha.ComputeHash($stream)) -replace "-", "").ToLower()
+    } finally {
+        $stream.Dispose()
+        $sha.Dispose()
+    }
+}
+
+
 $repo = Split-Path $PSScriptRoot -Parent
 if ($StageDir -eq "") { $StageDir = Join-Path $repo "build\windows-installer\stage" }
 if ($OutputDir -eq "") { $OutputDir = Join-Path $repo "build\windows-installer\out" }
@@ -167,7 +182,7 @@ $manifestLines = @("WSM $Version payload manifest (SHA-256)", "")
 $files = Get-ChildItem $StageDir -Recurse -File | Sort-Object FullName
 foreach ($file in $files) {
     $relative = $file.FullName.Substring($StageDir.Length).TrimStart("\")
-    $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLower()
+    $hash = Get-Sha256Hex $file.FullName
     $manifestLines += "$hash  $($file.Length)  $relative"
 }
 [IO.File]::WriteAllLines((Join-Path $StageDir "payload-manifest.txt"), $manifestLines)
@@ -206,5 +221,5 @@ $iss = Join-Path $repo "packaging\windows\wsm.iss"
 if ($LASTEXITCODE -ne 0) { throw "ISCC failed (exit $LASTEXITCODE)" }
 $installer = Join-Path $OutputDir "WSM-Setup-$Version-x64.exe"
 if (-not (Test-Path $installer)) { throw "ISCC finished but $installer is missing" }
-$hash = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLower()
+$hash = Get-Sha256Hex $installer
 Say "installer: $installer ($([math]::Round((Get-Item $installer).Length / 1MB, 2)) MB, sha256 $hash)"
