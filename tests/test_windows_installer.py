@@ -257,6 +257,24 @@ class WindowsInstallerContract(unittest.TestCase):
                       self.parity)
         self.assertIn("parity item 45", self.docs)
 
+    def test_windows_guest_ssh_port_follows_served_vm(self):
+        # Parity item 46: guest-agent install, guest-session CLI
+        # and daemon guest-session status/verify resolved SSH
+        # port from env with hardcoded 2222 fallback, ignoring
+        # the served VM's vm.toml ssh_port (moved forward).
+        header = read(
+            "src/lsm-runtime/include/lsm/setup_repair_contract.hpp")
+        self.assertIn("resolve_guest_ssh_port", header)
+        self.assertIn("guest_ssh_port_for_served_vm", self.cli)
+        self.assertEqual(
+            self.cli.count("guest_ssh_port_for_served_vm(root)"), 2)
+        self.assertNotIn(
+            'guest_session_env_port("WSM_SSH_PORT"', self.cli)
+        self.assertEqual(self.daemon.count("resolve_guest_ssh_port("), 2)
+        self.assertIn("46. \u2705 Windows guest SSH port",
+                      self.parity)
+        self.assertIn("parity item 46", self.docs)
+
 if __name__ == "__main__":
     unittest.main()
 

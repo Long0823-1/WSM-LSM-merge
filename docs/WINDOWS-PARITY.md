@@ -1081,6 +1081,26 @@ Linux packaging scripts only.
     behaviour/strings unchanged; no host `sh`/WSL2 added.
     Real-hardware repair of a VM with a moved SSH forward 🔬.
 
+46. ✅ Windows guest SSH port follows the served VM (SSH-target
+    audit, continuing item 45). `lsm guest-agent install`, `lsm
+    guest-session ...` and the daemon `GET
+    /api/guest-session/status` / `POST /api/guest-session/verify`
+    resolved their SSH port from `WSM_SSH_PORT`/`LSM_SSH_PORT`
+    with a hardcoded 2222 fallback, ignoring the served VM's
+    `vm.toml` `ssh_port` — the same moved-forward defect item 45
+    fixed for `POST /api/setup/repair`, so those routes dialled
+    whatever else listened on 2222. An explicit valid env port
+    still wins (`WSM_*` first, `LSM_*` alias, 1024-65535 as
+    before); unset or invalid env now falls back to the resolved
+    VM's `vm.toml` port through shared `resolve_guest_ssh_port`
+    in `lsm/setup_repair_contract.hpp`. Linux resolves its
+    forward from its configured `ssh_forward_port`;
+    behaviour/strings unchanged, no host `sh`/WSL2 added.
+    Both-OS `lsm_setup_repair_contract_tests` pin the
+    precedence and a contract test forbids the env-only
+    resolution returning. Real-hardware guest-session/agent
+    install against a VM with a moved SSH forward 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

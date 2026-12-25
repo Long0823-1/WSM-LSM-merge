@@ -1,4 +1,4 @@
-// Parity item 45: Windows repair/deploy SSH target follows the
+// Parity items 45-46: Windows repair/deploy SSH target follows the
 // served VM (setup/repair default port from the named VM's
 // vm.toml, legacy deploy-agent retired).
 #include "lsm/setup_repair_contract.hpp"
@@ -63,6 +63,22 @@ int main() {
     // Retired deploy-agent points at the item 30 route.
     CHECK(std::string(kDeployAgentRetiredError) ==
           "Use 'lsm guest-agent install'.");
+
+    // Parity item 46: guest SSH routes (guest-agent install,
+    // guest-session, daemon status/verify). Explicit valid env
+    // wins (WSM_* first); unset/invalid env falls back to the
+    // served VM's vm.toml port, not hardcoded 2222.
+    const std::string toml = "ssh_port = 52222\n";
+    CHECK(resolve_guest_ssh_port(nullptr, nullptr, toml) == 52222);
+    CHECK(resolve_guest_ssh_port("", "", toml) == 52222);
+    CHECK(resolve_guest_ssh_port(nullptr, nullptr, "") == 2222);
+    CHECK(resolve_guest_ssh_port("2207", "2208", toml) == 2207);
+    CHECK(resolve_guest_ssh_port(nullptr, "2208", toml) == 2208);
+    CHECK(resolve_guest_ssh_port("", "2208", toml) == 2208);
+    CHECK(resolve_guest_ssh_port("bogus", "2208", toml) == 52222);
+    CHECK(resolve_guest_ssh_port("22", nullptr, toml) == 52222);
+    CHECK(resolve_guest_ssh_port("99999", nullptr, toml) == 52222);
+    CHECK(resolve_guest_ssh_port("2207x", nullptr, toml) == 52222);
 
     if (failures) return 1;
     std::cout << "lsm_setup_repair_contract_tests OK\n";
