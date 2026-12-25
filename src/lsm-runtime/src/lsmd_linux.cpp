@@ -980,24 +980,12 @@ struct Daemon{
    return true;
  }
  bool verify_guest_session(std::string& err){
-   // A connected guest agent runs inside the logged-in Aqua session.
-   if(bridge.is_connected())return true;
+   // Shared with the Windows daemon; Linux error text is unchanged
+   // (asserted in tests/lsm_guest_session_tests.cpp).
    auto hs=lsm::runtime::guest_session_host_status(root,cfg.ssh_forward_port);
-   if(!hs.ssh_target_configured){
-     err="macOS guest agent is not connected and LSM_GUEST_SSH_TARGET is not set; cannot verify a logged-in session before launch.";
-     return false;
-   }
-   std::string user;
-   if(const char*u=(std::getenv("LSM_GUEST_USER")?std::getenv("LSM_GUEST_USER"):std::getenv("WSM_GUEST_USER"));u&&*u)user=u;
-   if(!user.empty()&&!lsm::runtime::valid_guest_session_user(user)){
-     err="LSM_GUEST_USER is not a valid macOS user name.";return false;
-   }
-   std::string out;
-   int rc=run_argv(lsm::runtime::guest_session_ssh_argv(hs,"verify-session",user,false,false),&out);
-   if(rc==0)return true;
-   err="macOS is not in a logged-in Finder session, so the app was not launched. "
-       "Fresh installs configure this automatically; for an imported disk, finish login and run 'lsm guest-session enable' once. Guest check: "+out;
-   return false;
+   return lsm::runtime::guest_session_verify(
+       bridge.is_connected(),hs,lsm::runtime::guest_session_user_from_env(),
+       lsm::runtime::guest_session_run_capture,err);
  }
  bool send_launch_app(const lsm::runtime::AppBundleInfo& info){
    std::string payload=info.id+"\n"+info.bundle_path;
