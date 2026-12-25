@@ -169,6 +169,18 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn("/api/apps/shortcut", self.ci)
         self.assertIn("grant-permission", self.ci)
 
+    def test_setup_import_and_storage_validate(self):
+        for needle in ('"/api/setup/storage/validate"',
+                       '"/api/setup/import/inspect"',
+                       '"/api/setup/import"',
+                       "vm_import_copy", "disk_import",
+                       "inspect_storage_path", "agent-iso.ps1"):
+            self.assertIn(needle, self.daemon)
+        self.assertIn("setup_options_windows.cpp",
+                      read("src/lsm-runtime/CMakeLists.txt"))
+        self.assertIn("/api/setup/import", self.ci)
+        self.assertIn("storage/validate", self.ci)
+
     def test_parity_inventory_and_policy(self):
         self.assertIn("WindowMode audit", self.parity)
         self.assertIn("one at a time", self.parity)

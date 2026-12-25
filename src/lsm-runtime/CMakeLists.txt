@@ -9,6 +9,7 @@ add_library(lsm-appman STATIC
     src/window_streamer.cpp
     src/setup_assistant.cpp
     src/runtime_storage.cpp
+    src/setup_options_windows.cpp
     src/app_installer.cpp
     src/webdav_server.cpp
     src/updater.cpp

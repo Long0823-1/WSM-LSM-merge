@@ -373,6 +373,87 @@ jobs:
             }
             Write-Host "apps shortcut + usb grant-permission OK"
             Write-Host "vm list/settings/select endpoints OK"
+            # Storage validate + setup import (queue item 4).
+            $validate = Invoke-RestMethod "http://127.0.0.1:17499/api/setup/storage/validate" `
+              -Method Post -ContentType "application/json" `
+              -Body (@{ path = $env:WSM_ROOT } | ConvertTo-Json)
+            if (-not $validate.ok -or -not $validate.storage.writable -or
+                $validate.storage.free_bytes -le 0) {
+              throw "storage/validate failed: $($validate | ConvertTo-Json -Compress)"
+            }
+            $badValidate = Invoke-WebRequest "http://127.0.0.1:17499/api/setup/storage/validate" `
+              -Method Post -ContentType "application/json" -Body '{"path":"relative\\path"}' `
+              -SkipHttpErrorCheck -UseBasicParsing
+            if ($badValidate.StatusCode -ne 400) { throw "relative storage path gave $($badValidate.StatusCode), expected 400" }
+            # Fake source LSM root with one VM + dummy runtime assets.
+            $srcRoot = Join-Path $env:RUNNER_TEMP "wsm-import-src"
+            $srcVm = Join-Path $srcRoot "runtime\reims-ctl\vms\alpha"
+            New-Item -ItemType Directory -Force -Path $srcVm,
+              (Join-Path $srcRoot "cache\cargo\bin"),
+              (Join-Path $srcRoot "runtime\reims-ctl\qemu\current\bin"),
+              (Join-Path $srcRoot "runtime\reims-ctl\ambrosia") | Out-Null
+            function Write-Qcow2($path) {
+              $bytes = New-Object byte[] (1024 * 1024)
+              $bytes[0] = 0x51; $bytes[1] = 0x46; $bytes[2] = 0x49; $bytes[3] = 0xFB
+              $bytes[7] = 3
+              $vs = [uint64](8GB)
+              for ($i = 0; $i -lt 8; $i++) { $bytes[24 + $i] = [byte](($vs -shr (56 - 8 * $i)) -band 0xFF) }
+              [IO.File]::WriteAllBytes($path, $bytes)
+            }
+            Write-Qcow2 (Join-Path $srcVm "disk.qcow2")
+            Write-Qcow2 (Join-Path $srcVm "opencore.qcow2")
+            Set-Content (Join-Path $srcVm "OVMF_CODE.fd") "code"
+            Set-Content (Join-Path $srcVm "OVMF_VARS.fd") "vars"
+            Set-Content (Join-Path $srcVm "vm.toml") @(
+              'name = "alpha"', 'cpus = 4', 'memory_mib = 8192',
+              'disk = "disk.qcow2"', 'disk_format = "qcow2"',
+              '[network]', 'ssh_port = 12229', '[q35]',
+              'opencore = "opencore.qcow2"',
+              'firmware_code = "OVMF_CODE.fd"',
+              'firmware_vars = "OVMF_VARS.fd"')
+            Set-Content (Join-Path $srcRoot "cache\cargo\bin\reims-ctl.exe") "reims"
+            Set-Content (Join-Path $srcRoot "runtime\reims-ctl\qemu\current\bin\qemu-system-x86_64.exe") "qemu"
+            Set-Content (Join-Path $srcRoot "runtime\reims-ctl\ambrosia\ambrosia.bin") "amb"
+            Set-Content (Join-Path $srcRoot "runtime\reims-ctl\install.toml") "x"
+            $inspect = Invoke-RestMethod "http://127.0.0.1:17499/api/setup/import/inspect" `
+              -Method Post -ContentType "application/json" `
+              -Body (@{ path = $srcRoot } | ConvertTo-Json)
+            if (-not $inspect.ok -or $inspect.kind -ne "vm-folder" -or
+                $inspect.candidates[0].name -ne "alpha" -or $inspect.candidates[0].error) {
+              throw "import/inspect failed: $($inspect | ConvertTo-Json -Compress -Depth 5)"
+            }
+            $csrRefused = Invoke-WebRequest "http://127.0.0.1:17499/api/setup/import" `
+              -Method Post -ContentType "application/json" -SkipHttpErrorCheck -UseBasicParsing `
+              -Body (@{ source_kind = "vm"; path = $srcRoot; vm_name = "importedvm";
+                        csr_profile = "oclp" } | ConvertTo-Json)
+            if ($csrRefused.StatusCode -ne 400 -or $csrRefused.Content -notmatch "item 9") {
+              throw "non-default csr import should be refused explicitly: $($csrRefused.Content)"
+            }
+            $import = Invoke-RestMethod "http://127.0.0.1:17499/api/setup/import" `
+              -Method Post -ContentType "application/json" `
+              -Body (@{ source_kind = "vm"; source_vm_name = "alpha"; path = $srcRoot;
+                        vm_name = "importedvm"; cpus = 4; memory_mib = 8192;
+                        display_mode = "window"; agent_iso = $false;
+                        csr_profile = "sip" } | ConvertTo-Json)
+            if (-not $import.ok -or $import.mode -ne "import") { throw "setup/import not accepted" }
+            $progress = $null
+            for ($i = 0; $i -lt 60; $i++) {
+              $progress = Invoke-RestMethod "http://127.0.0.1:17499/api/setup/progress"
+              if ($progress.state -eq "ready" -or $progress.state -eq "failed") { break }
+              Start-Sleep -Seconds 1
+            }
+            if ($progress.mode -ne "import" -or $progress.state -ne "ready") {
+              throw "import did not finish ready: $($progress | ConvertTo-Json -Compress)"
+            }
+            $destVm = Join-Path $env:WSM_ROOT "runtime\reims-ctl\vms\importedvm"
+            if (-not (Test-Path (Join-Path $destVm "vm.toml")) -or
+                -not (Test-Path (Join-Path $destVm "disk.qcow2"))) {
+              throw "imported VM files missing under $destVm"
+            }
+            if ((Get-Content $selectedFile -Raw).Trim() -ne "importedvm") {
+              throw "imported VM was not selected for next start"
+            }
+            Write-Host "storage validate + setup import OK"
           } finally {
             if (-not $daemon.HasExited) { Stop-Process -Id $daemon.Id -Force -ErrorAction SilentlyContinue }
             Remove-Item Env:WSM_ROOT, Env:WSM_MANAGER_PORT -ErrorAction SilentlyContinue
