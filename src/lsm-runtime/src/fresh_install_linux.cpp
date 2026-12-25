@@ -1,4 +1,5 @@
 #include "lsm/fresh_install.hpp"
+#include "lsm/guest_script_lookup.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
@@ -123,7 +124,9 @@ int run_quiet(const std::vector<std::string>& argv) {
 // Locate a guest asset in the installed share tree or a source checkout.
 fs::path find_asset(const std::string& root, const std::string& rel) {
     std::vector<fs::path> bases;
-    if (auto p = env_or_empty("LSM_FRESH_INSTALL_ASSET_DIR"); !p.empty()) bases.emplace_back(p);
+    if (auto p = guest_script_asset_dir(env_or_empty("LSM_FRESH_INSTALL_ASSET_DIR"),
+                                        env_or_empty("WSM_FRESH_INSTALL_ASSET_DIR"));
+        !p.empty()) bases.emplace_back(p);
     bases.push_back(exe_dir() / ".." / "share" / "lsm");
     bases.push_back(exe_dir() / ".." / "share" / "wsm");  // compat
     bases.push_back(fs::path(root) / "share" / "lsm");
@@ -513,7 +516,12 @@ bool prepare_fresh_install_payload(const std::string& root,
         }
     }
     if (!have_offline) {
-        error = "lsm-offline-setup.sh was not found; reinstall LSM";
+        error = "lsm-offline-setup.sh was not found; reinstall "
+#ifdef _WIN32
+                "WSM";
+#else
+                "LSM";
+#endif
         erase_fresh_install_payload(root);
         return false;
     }
