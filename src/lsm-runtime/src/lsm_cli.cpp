@@ -21,6 +21,7 @@
 #include "lsm/guest_agent_install.hpp"
 #include "lsm/guest_session_policy.hpp"
 #include "lsm/setup_repair_contract.hpp"
+#include "lsm/reims_registry.hpp"
 #include "lsm/guest_app_sync.hpp"
 #include "lsm/version.hpp"
 #include <cstdint>
@@ -1107,6 +1108,25 @@ static int run_runtime_cli(int argc, char** argv) {
     }
     _putenv_s("XDG_DATA_HOME", (root + "\\runtime").c_str());
     _putenv_s("XDG_CACHE_HOME", (root + "\\cache").c_str());
+    // Parity item 47: the daemon isolates a new installation's
+    // reims-ctl registry under the root (REIMS_CTL_CONFIG_DIR), but
+    // this passthrough never set it, so `lsm runtime ...` talked to
+    // the shared registry the daemon's VM is not registered in.
+    // Apply the daemon's exact decision (an explicit
+    // REIMS_CTL_CONFIG_DIR still wins).
+    {
+        const char* registry_env = std::getenv("REIMS_CTL_CONFIG_DIR");
+        if ((!registry_env || !*registry_env) &&
+            lsm::runtime::should_isolate_reims_registry(root)) {
+            const auto registry_dir =
+                lsm::runtime::isolated_reims_registry_dir(root);
+            std::error_code ec;
+            fs::create_directories(registry_dir, ec);
+            if (!ec)
+                _putenv_s("REIMS_CTL_CONFIG_DIR",
+                          registry_dir.string().c_str());
+        }
+    }
     std::string cmd = quote_arg(ctl);
     if (argc < 3) cmd += " doctor";
     for (int i = 2; i < argc; ++i) cmd += " " + quote_arg(argv[i]);

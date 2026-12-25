@@ -275,6 +275,25 @@ class WindowsInstallerContract(unittest.TestCase):
                       self.parity)
         self.assertIn("parity item 46", self.docs)
 
+    def test_windows_reims_registry_isolation(self):
+        # Parity item 47: registry isolation treated only a
+        # wsm-default/vm.toml as a legacy installation, so an
+        # existing lsm-default (or user-named) VM root was switched
+        # to an empty isolated registry; and `lsm runtime ...`
+        # never set REIMS_CTL_CONFIG_DIR, so it used the shared
+        # registry even for an isolated installation.
+        header = read("src/lsm-runtime/include/lsm/reims_registry.hpp")
+        self.assertIn("should_isolate_reims_registry", header)
+        self.assertIn("isolated_reims_registry_dir", header)
+        self.assertNotIn('"wsm-default"', header)
+        self.assertIn("should_isolate_reims_registry(root)", self.cli)
+        self.assertIn('REIMS_CTL_CONFIG_DIR', self.cli)
+        self.assertIn("isolated_reims_registry_dir(lsm_root)",
+                      self.daemon)
+        self.assertIn("47. \u2705 Windows reims-ctl registry",
+                      self.parity)
+        self.assertIn("parity item 47", self.docs)
+
 if __name__ == "__main__":
     unittest.main()
 
