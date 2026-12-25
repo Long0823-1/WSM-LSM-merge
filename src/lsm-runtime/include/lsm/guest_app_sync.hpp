@@ -5,8 +5,12 @@
 
 namespace lsm::runtime {
 
-// Discover macOS apps in the guest over SSH and mirror them as Linux
-// .desktop shortcuts (Exec=lsmlaunch <bundle-id>).
+// Discover macOS apps in the guest over SSH into the app registry.
+// Sync itself creates no shortcuts on either OS; a shortcut is placed
+// only when the user asks for that one app. Compiled on Linux and
+// Windows (guest_app_sync_linux.cpp carries the platform branches:
+// fork/exec vs CreateProcess capture, /dev/null vs NUL known-hosts
+// sink, WSM_*-first environment names on Windows).
 std::string guest_app_list_remote_command();
 std::vector<AppBundleInfo> parse_guest_app_list(const std::string& text);
 // Builds a guest-side PNG icon archive (NSWorkspace, so Assets.car and

@@ -17,6 +17,7 @@
 #include "lsm/usb_cli.hpp"
 #include "lsm/btm_profile.hpp"
 #include "lsm/guest_session_policy.hpp"
+#include "lsm/guest_app_sync.hpp"
 #include "lsm/version.hpp"
 #include <cstdint>
 #include <cstdlib>
@@ -37,6 +38,7 @@ static void print_usage() {
               << "  lsm vm-cmd              Print the configured QEMU WHPX + WSM graphics command\n"
               << "  lsm inspect <path>      Inspect a macOS .app bundle or Mach-O binary\n"
               << "  lsm apps                List registered macOS applications\n"
+              << "  lsm apps-sync           Discover guest macOS apps over SSH (no shortcuts are created)\n"
               << "  lsm import <path>       Import a macOS .app/.dmg/.pkg and create Start Menu shortcut\n"
               << "  lsm open <path>         Handle double-clicked .dmg/.pkg/.app from Windows Explorer\n"
               << "  lsm launch <bundle_id>  Auto-start WSM runtime and launch a registered macOS app\n"
@@ -1010,6 +1012,73 @@ int main(int argc, char** argv) {
     if (cmd == "apps") {
         lsm::runtime::AppRegistry reg;
         reg.load();
+        std::cout << reg.to_json();
+        return 0;
+    }
+
+    if (cmd == "apps-sync") {
+        // Mirror of the Linux CLI: discover guest apps over SSH into
+        // the registry `lsm apps`/the daemon read, creating no
+        // shortcuts. Differences on Windows, by necessity: the
+        // registry is the single apps.json (per-VM libraries are not
+        // wired into the Windows daemon yet), and the SSH route may
+        // come from WSM_GUEST_SSH_TARGET/WSM_GUEST_SSH_KEY (LSM_*
+        // aliases accepted) because the fresh-install state layer
+        // that backfills guest-ssh-<vm>.conf on Linux is not ported;
+        // a copied per-VM config file is honoured first, as on Linux.
+        std::string root = lsm::core::resolve_lsm_root();
+        std::string vm = lsm::core::resolve_vm_name();
+        lsm::runtime::AppRegistry reg;
+        int synced = 0;
+        std::string err;
+        int port = guest_session_env_port("WSM_SSH_PORT", "LSM_SSH_PORT", 2222);
+        {
+            std::ifstream toml(std::filesystem::path(root) / "runtime" /
+                               "reims-ctl" / "vms" / vm / "vm.toml");
+            std::string line;
+            while (std::getline(toml, line)) {
+                auto eq = line.find('=');
+                if (eq == std::string::npos) continue;
+                std::string k = line.substr(0, eq);
+                while (!k.empty() && (k.back() == ' ' || k.back() == '\t'))
+                    k.pop_back();
+                if (k == "ssh_port") {
+                    try { port = std::stoi(line.substr(eq + 1)); } catch (...) {}
+                }
+            }
+        }
+        std::string target, key;
+        {
+            lsm::runtime::GuestSshConfig cfg;
+            if (lsm::runtime::load_guest_ssh_config(root, vm, cfg)) {
+                target = cfg.target;
+                key = cfg.key;
+            }
+        }
+        if (target.empty()) {
+            if (const char* v = std::getenv("WSM_GUEST_SSH_TARGET"); v && *v)
+                target = v;
+            else if (const char* v = std::getenv("LSM_GUEST_SSH_TARGET"); v && *v)
+                target = v;
+            if (const char* v = std::getenv("WSM_GUEST_SSH_KEY"); v && *v)
+                key = v;
+            else if (const char* v = std::getenv("LSM_GUEST_SSH_KEY"); v && *v)
+                key = v;
+        }
+        bool ok = !target.empty()
+            ? lsm::runtime::sync_guest_apps(reg, port, target, key, synced, err)
+            : (err = "App sync is not connected for " + vm +
+                     " yet. Enable Remote Login in macOS and set "
+                     "WSM_GUEST_SSH_TARGET=user@127.0.0.1 (and "
+                     "WSM_GUEST_SSH_KEY if needed; the LSM_* names are "
+                     "also accepted), then retry.",
+               false);
+        if (!ok) {
+            std::cerr << "Error: " << err << "\n";
+            return 1;
+        }
+        std::cout << "Synced " << synced << " macOS apps for " << vm
+                  << ". No shortcuts created.\n";
         std::cout << reg.to_json();
         return 0;
     }
