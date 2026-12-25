@@ -1364,7 +1364,7 @@ jobs:
       # uninstaller, that the temporarily imported certificate is
       # gone from CurrentUser\My afterwards, and that a wrong or
       # missing password fails loudly leaving nothing behind.
-      - name: PFX signing route (import, sign, remove, wrong password fails)
+      - name: PFX signing route (import, sign, remove, wrong password fails, pre-existing copy kept, timestamp URL validated)
         shell: pwsh
         run: |
           $pfxPath = Join-Path $env:RUNNER_TEMP "wsm-ci-signing.pfx"
@@ -1498,6 +1498,87 @@ jobs:
               throw "missing PFX password failed for the wrong reason"
             }
             Write-Host "missing PFX password failure OK"
+            # Parity item 39: timestamp-URL wiring failure paths and
+            # the pre-existing-store-copy PFX case (item 38's code fix
+            # was CI-unexercised). A timestamp URL without a
+            # certificate must not be silently ignored, and an
+            # invalid one must fail before any PFX import (it is
+            # interpolated into Inno Setup's SignTool command).
+            $noCert = & powershell.exe -ExecutionPolicy Bypass `
+              -File scripts\build-wsm-installer.ps1 `
+              -BuildDir build/ci-windows/bin/Release `
+              -StageDir build/windows-installer/stage-ts-nocert `
+              -SignTimestampUrl http://timestamp.example.com `
+              -StageOnly 2>&1 | Out-String -Width 4096
+            Write-Host $noCert
+            if ($LASTEXITCODE -eq 0) {
+              throw "timestamp URL without a certificate silently succeeded"
+            }
+            if ($noCert -notmatch "SignTimestampUrl needs") {
+              throw "timestamp URL without a certificate failed for the wrong reason"
+            }
+            Write-Host "timestamp URL without certificate failure OK"
+            $env:WSM_SIGN_PFX_PASSWORD = $pfxPassword
+            foreach ($badUrl in @(
+                'http://timestamp.example.com/" /tr http://evil.example',
+                "ftp://timestamp.example.com",
+                "timestamp.example.com")) {
+              $badTs = & powershell.exe -ExecutionPolicy Bypass `
+                -File scripts\build-wsm-installer.ps1 `
+                -BuildDir build/ci-windows/bin/Release `
+                -StageDir build/windows-installer/stage-ts-bad `
+                -SignPfxPath $pfxPath -SignTimestampUrl $badUrl `
+                -StageOnly 2>&1 | Out-String -Width 4096
+              Write-Host $badTs
+              if ($LASTEXITCODE -eq 0) {
+                throw "invalid timestamp URL silently succeeded: $badUrl"
+              }
+              if ($badTs -notmatch "invalid -SignTimestampUrl") {
+                throw "invalid timestamp URL failed for the wrong reason: $badUrl"
+              }
+              if ($badTs.Contains($pfxPassword)) {
+                throw "PFX password leaked into the timestamp failure output"
+              }
+              if (Test-Path "Cert:\CurrentUser\My\$thumbprint") {
+                throw "invalid timestamp URL attempt imported the PFX certificate"
+              }
+            }
+            Write-Host "invalid timestamp URL failure OK"
+            # Pre-existing store copy: import the same certificate
+            # into CurrentUser\My first (as a user's own copy), then
+            # build through the PFX route. Cleanup must remove only
+            # what the build's import added -- here nothing -- so the
+            # pre-existing copy survives with its private key.
+            Import-PfxCertificate -FilePath $pfxPath `
+              -CertStoreLocation Cert:\CurrentUser\My `
+              -Password $secure | Out-Null
+            if (-not (Test-Path "Cert:\CurrentUser\My\$thumbprint")) {
+              throw "pre-existing PFX certificate copy missing before the build"
+            }
+            $keep = & powershell.exe -ExecutionPolicy Bypass `
+              -File scripts\build-wsm-installer.ps1 `
+              -BuildDir build/ci-windows/bin/Release `
+              -StageDir build/windows-installer/stage-pfx-keep `
+              -SignPfxPath $pfxPath -StageOnly 2>&1 | Out-String -Width 4096
+            Write-Host $keep
+            if ($LASTEXITCODE -ne 0) {
+              throw "PFX build with pre-existing store copy failed ($LASTEXITCODE)"
+            }
+            if ($keep.Contains($pfxPassword)) {
+              throw "PFX password leaked into the pre-existing-copy build output"
+            }
+            $kept = Get-Item "Cert:\CurrentUser\My\$thumbprint" `
+              -ErrorAction SilentlyContinue
+            if (-not $kept -or -not $kept.HasPrivateKey) {
+              throw "PFX cleanup deleted the pre-existing store certificate copy"
+            }
+            $keepSig = Get-AuthenticodeSignature `
+              build/windows-installer/stage-pfx-keep/bin/lsm.exe
+            if (-not $keepSig.SignerCertificate -or
+                $keepSig.SignerCertificate.Thumbprint -ne $thumbprint) {
+              throw "pre-existing-copy staged lsm.exe not signed by the PFX certificate"
+            }
+            Write-Host "pre-existing store certificate copy kept after PFX build OK"
           } finally {
             Remove-Item Env:WSM_SIGN_PFX_PATH, Env:WSM_SIGN_PFX_PASSWORD `
               -ErrorAction SilentlyContinue

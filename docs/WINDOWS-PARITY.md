@@ -179,7 +179,7 @@ Linux packaging scripts only.
 | USB passthrough | ⚠️ any device kind enumerated (hubs/Billboard excluded, Linux kind strings incl. `wifi` from PnP Net-class/NDIS-medium evidence, item 33), PnP device name/manufacturer reported (item 29), serial/ECID remembered identity from the PnP instance id (item 34) 🔬 | real-device attach per kind (item 12) |
 | Updater | ✅ wired to this repo's releases (item 24) 🔬; installer is the delivery vehicle | verify with first release |
 | Installer | ✅ Inno Setup + first-run setup; CI silent install/uninstall; no release yet | real-hardware setup verification pending (`docs/WINDOWS.md`) |
-| Code signing | ⚠️ wiring ✅ (items 37-38): `build-wsm-installer.ps1` signs staged payload `.exe`/`.dll` (before the manifest hashes them), the Inno Setup uninstaller (`SignedUninstaller`), and the final installer with Windows SDK `signtool` when a certificate is configured (`-SignCertThumbprint`/`WSM_SIGN_CERT_THUMBPRINT`, or `-SignPfxPath` with the password only in `WSM_SIGN_PFX_PASSWORD`), verifies each signature's signer, and fails loudly on a missing signtool/certificate or failed signature; no certificate = explicit `UNSIGNED BUILD` warning. CI signs with a self-signed CurrentUser certificate (not a release certificate) and asserts signer identity on installer + staged/installed payload + uninstaller, plus the unsigned warning and bogus-thumbprint failure; CI also builds through the PFX route (`WSM_SIGN_PFX_PATH` + `WSM_SIGN_PFX_PASSWORD`, CI-generated password) from a self-signed PFX whose certificate was deleted from the store first, asserts the same signer identity, that the temporarily imported certificate is removed from `CurrentUser\My` after the build, and that a wrong or missing PFX password fails loudly (item 38) | real public-release certificate signing + SmartScreen evaluation 🔬 before any public release |
+| Code signing | ⚠️ wiring ✅ (items 37-39): `build-wsm-installer.ps1` signs staged payload `.exe`/`.dll` (before the manifest hashes them), the Inno Setup uninstaller (`SignedUninstaller`), and the final installer with Windows SDK `signtool` when a certificate is configured (`-SignCertThumbprint`/`WSM_SIGN_CERT_THUMBPRINT`, or `-SignPfxPath` with the password only in `WSM_SIGN_PFX_PASSWORD`), verifies each signature's signer, and fails loudly on a missing signtool/certificate or failed signature; no certificate = explicit `UNSIGNED BUILD` warning. CI signs with a self-signed CurrentUser certificate (not a release certificate) and asserts signer identity on installer + staged/installed payload + uninstaller, plus the unsigned warning and bogus-thumbprint failure; CI also builds through the PFX route (`WSM_SIGN_PFX_PATH` + `WSM_SIGN_PFX_PASSWORD`, CI-generated password) from a self-signed PFX whose certificate was deleted from the store first, asserts the same signer identity, that the temporarily imported certificate is removed from `CurrentUser\My` after the build, and that a wrong or missing PFX password fails loudly (item 38); CI also proves a pre-existing store copy of the PFX certificate survives the build's cleanup and that an invalid or certificate-less `-SignTimestampUrl` fails before any import (item 39) | real public-release certificate signing + SmartScreen evaluation 🔬 before any public release |
 
 ## Queue (one at a time, in order)
 
@@ -893,6 +893,35 @@ Linux packaging scripts only.
     `sh`/WSL2 added. Real public-release certificate signing (store
     or PFX), timestamping against a public TSA, and SmartScreen
     evaluation 🔬 before any public release.
+
+39. ✅ Signing residuals: pre-existing store copy kept + timestamp-URL
+    validation (item 38's CI-unexercised cleanup fix and item 37's
+    unvalidated `-SignTimestampUrl` wiring). The PFX cleanup already
+    removed only certificates the import added, but no CI run had a
+    copy of the same certificate in `CurrentUser\My` before the
+    build; Windows CI now imports the PFX certificate into the store
+    first (the user's own copy), builds through the PFX route
+    (`-StageOnly`), and asserts the staged payload is signed by it
+    and the pre-existing copy survives cleanup with its private key.
+    `-SignTimestampUrl` / `WSM_SIGN_TIMESTAMP_URL` is now validated
+    in `build-wsm-installer.ps1` before any staging or PFX import: it
+    must be a plain absolute http(s) URL with no whitespace, quotes or
+    shell metacharacters (it is interpolated unquoted into Inno
+    Setup's `SignTool` command for the embedded uninstaller, so a
+    crafted value could break or hijack that command), no userinfo or
+    fragment, and setting it without a certificate fails loudly
+    instead of being silently ignored on an unsigned build. CI
+    asserts all three failure paths (no certificate; quote/space
+    injection, non-http scheme, and schemeless values) fail with the
+    named message, import nothing, and leak no PFX password. The
+    first CI run also caught the cleanup `trap` firing for these
+    early validation throws before its function was defined, masking
+    the real message; the cleanup function/trap now precede the
+    validation. Linux
+    behaviour and strings are unchanged; no host `sh`/WSL2 added.
+    Real public-release certificate signing (store or PFX),
+    timestamping against a public TSA, and SmartScreen evaluation
+    🔬 before any public release.
 
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not

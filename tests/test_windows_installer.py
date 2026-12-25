@@ -537,5 +537,38 @@ class WindowsNativeParityContract(unittest.TestCase):
                        "Remove-ImportedSigningCert"):
             self.assertIn(needle, self.build)
         self.assertIn("38. \u2705 PFX code-signing route", self.parity)
-        self.assertIn("items 37-38", self.parity)
+        self.assertIn("items 37-39", self.parity)
         self.assertIn("parity item 38", self.docs)
+
+    def test_signing_residuals_ci(self):
+        # Parity item 39: (a) a PFX whose certificate already lives in
+        # CurrentUser\\My keeps that pre-existing copy (with private
+        # key) after the build -- item 38's cleanup fix, now
+        # CI-exercised; (b) -SignTimestampUrl is validated before any
+        # staging/PFX import (plain absolute http(s) URL only, since
+        # it is interpolated into Inno Setup's SignTool command) and
+        # setting it without a certificate fails loudly.
+        for needle in ("invalid -SignTimestampUrl",
+                       "SignTimestampUrl needs",
+                       "refusing to ignore it on an unsigned build",
+                       "IsAbsoluteUri", "UserInfo"):
+            self.assertIn(needle, self.build)
+        # Validation runs before the PFX import it protects.
+        self.assertLess(self.build.index("invalid -SignTimestampUrl"),
+                        self.build.index("Import-PfxCertificate"))
+        # The cleanup trap fires for the early validation throws too,
+        # so its function must be defined before them (CI caught the
+        # trap masking the real message with CommandNotFound).
+        self.assertLess(
+            self.build.index("function Remove-ImportedSigningCert"),
+            self.build.index("invalid -SignTimestampUrl"))
+        for needle in ("pre-existing store certificate copy kept",
+                       "PFX cleanup deleted the pre-existing",
+                       "timestamp URL without a certificate",
+                       "invalid timestamp URL silently succeeded",
+                       "invalid -SignTimestampUrl",
+                       "invalid timestamp URL attempt imported",
+                       "stage-pfx-keep"):
+            self.assertIn(needle, self.ci)
+        self.assertIn("39. \u2705 Signing residuals", self.parity)
+        self.assertIn("parity item 39", self.docs)
