@@ -201,9 +201,9 @@ Linux packaging scripts only.
    (`mode:"import"`): VM-folder copy via `vm_import_copy`, disk-image
    copy-convert via `disk_import` + `reims-ctl create`, agent ISO via
    `agent-iso.ps1`, imported VM selected for next start. Limits:
-   non-default csr/boot-args refused explicitly until item 9; import
-   job state is not persisted across daemon restarts; real imported
-   VM boot 🔬. CI imports a fake VM end to end.
+   non-default csr/boot-args refused explicitly until item 9; real
+   imported VM boot 🔬. CI imports a fake VM end to end. (Import job
+   persistence across daemon restarts landed as item 17.)
 5. ✅ `/api/smbios/*` endpoints (models/generate/show/apply/esp-show/
    esp-apply) over the ported `smbios.cpp`, same shapes and
    `confirm=apply` guard as Linux. CI covers models/generate and
@@ -280,6 +280,23 @@ Linux packaging scripts only.
     VM's mode stays saved-only until that VM is served, like
     Linux. `applies.guest_performance` now reports `immediately`
     (Linux value). Real-guest visual-effect change 🔬.
+17. ✅ Import job persistence across daemon restarts (item 4's
+    remaining limit). The Windows daemon writes the import job to
+    `runtime\config\install-job.state` — the Linux daemon's file
+    and key=value format, via the shared header-only
+    `lsm/import_job_state.hpp` (Linux daemon unchanged; both-OS
+    tests assert the serialized bytes and Linux restore strings
+    byte for byte) — on job start, every stage change, failure and
+    ready, and restores it at startup: a job running when lsmd
+    stopped comes back `failed` + resumable ("Import interrupted",
+    source untouched), a ready/failed job stays the
+    `/api/setup/progress` record until the next job, with Linux's
+    newer-record-wins routing against the provisioner record.
+    `resumable` is now reported in the progress JSON like Linux.
+    CI imports a fake VM, restarts the daemon and checks the ready
+    record survives, then restarts over a running-state record and
+    checks the interrupted restore. Real imported VM boot 🔬
+    (item 4).
 
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not

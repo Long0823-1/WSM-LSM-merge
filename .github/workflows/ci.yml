@@ -464,6 +464,15 @@ jobs:
             if ((Get-Content $selectedFile -Raw).Trim() -ne "importedvm") {
               throw "imported VM was not selected for next start"
             }
+            # Import job state is persisted (queue item 17), in the
+            # Linux daemon's install-job.state format.
+            $jobStateFile = Join-Path $env:WSM_ROOT "runtime\config\install-job.state"
+            $jobState = Get-Content $jobStateFile -Raw
+            if ($jobState -notmatch "state=ready" -or
+                $jobState -notmatch "vm_name=importedvm" -or
+                $jobState -notmatch "source_kind=vm") {
+              throw "import job state not persisted: $jobState"
+            }
             Write-Host "storage validate + setup import OK"
             # SMBIOS endpoints (queue item 5).
             $models = Invoke-RestMethod "http://127.0.0.1:17499/api/smbios/models"
@@ -626,6 +635,49 @@ jobs:
             }
             $global:LASTEXITCODE = 0
             Write-Host "goldengate powershell plumbing OK"
+            # Import job persistence across daemon restarts (queue
+            # item 17): the ready import from earlier is still the
+            # progress record after a restart, and a job recorded
+            # as running when lsmd stopped comes back failed +
+            # interrupted + resumable, never left installing.
+            Stop-Process -Id $daemon.Id -Force
+            $daemon.WaitForExit()
+            $daemon = Start-Process (Join-Path $app "bin\lsmd.exe") -PassThru -NoNewWindow `
+              -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP "lsmd-out3.log") `
+              -RedirectStandardError (Join-Path $env:RUNNER_TEMP "lsmd-err3.log")
+            if (-not (Wait-DaemonHealth $daemon)) {
+              Get-Content (Join-Path $env:RUNNER_TEMP "lsmd-err3.log") -Tail 30 -ErrorAction SilentlyContinue
+              throw "lsmd did not answer /api/health after import-persistence restart"
+            }
+            $progress = Invoke-RestMethod "http://127.0.0.1:17499/api/setup/progress"
+            if ($progress.mode -ne "import" -or $progress.state -ne "ready" -or
+                $progress.vm_name -ne "importedvm" -or $progress.running) {
+              throw "persisted ready import lost across restart: $($progress | ConvertTo-Json -Compress)"
+            }
+            Stop-Process -Id $daemon.Id -Force
+            $daemon.WaitForExit()
+            $jobStateFile = Join-Path $env:WSM_ROOT "runtime\config\install-job.state"
+            Set-Content $jobStateFile @(
+              "state=installing", "stage=installer-prep", "stage_index=4",
+              "vm_name=importedvm", "os_kind=import", "source_kind=vm",
+              "started_at=1766700000", "stage_started_at=1766700060",
+              "bytes_done=0", "bytes_total=0", "title=Copying the VM",
+              "detail=Copying", "error=", "resume_hint=", "dest_dir=")
+            $daemon = Start-Process (Join-Path $app "bin\lsmd.exe") -PassThru -NoNewWindow `
+              -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP "lsmd-out4.log") `
+              -RedirectStandardError (Join-Path $env:RUNNER_TEMP "lsmd-err4.log")
+            if (-not (Wait-DaemonHealth $daemon)) {
+              Get-Content (Join-Path $env:RUNNER_TEMP "lsmd-err4.log") -Tail 30 -ErrorAction SilentlyContinue
+              throw "lsmd did not answer /api/health after interrupted-import restart"
+            }
+            $progress = Invoke-RestMethod "http://127.0.0.1:17499/api/setup/progress"
+            if ($progress.mode -ne "import" -or $progress.state -ne "failed" -or
+                -not $progress.failed -or $progress.running -or
+                -not $progress.resumable -or
+                $progress.title -ne "Import interrupted") {
+              throw "interrupted import not restored as failed: $($progress | ConvertTo-Json -Compress)"
+            }
+            Write-Host "import job persistence across daemon restarts OK"
           } finally {
             if (-not $daemon.HasExited) { Stop-Process -Id $daemon.Id -Force -ErrorAction SilentlyContinue }
             Remove-Item Env:WSM_ROOT, Env:WSM_MANAGER_PORT -ErrorAction SilentlyContinue
