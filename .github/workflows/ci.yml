@@ -671,13 +671,47 @@ jobs:
             Invoke-RestMethod "http://127.0.0.1:17499/api/settings/display-scale" `
               -Method Post -Body "auto`n" | Out-Null
             Write-Host "display-scale OK"
-            # Fresh-install parity (queue item 13): custom account refused.
-            $badSetup = Invoke-WebRequest "http://127.0.0.1:17499/api/setup/begin" `
+            # Fresh-install parity (queue item 13): a custom account/locale
+            # is applied like Linux, never refused as "fixed LSM account".
+            # These probes stop before any install starts: no license,
+            # invalid settings, locale without an account, and an
+            # additional-VM name that already exists.
+            $noLicense = Invoke-WebRequest "http://127.0.0.1:17499/api/setup/begin" `
               -Method Post -ContentType "application/json" `
-              -Body '{"license_accepted":true,"username":"alice","password":"secret123"}' `
+              -Body '{"license_accepted":false,"username":"alice","password":"fixture-pw-1","language":"en-GB","region":"GB","timezone":"Europe/London"}' `
               -SkipHttpErrorCheck -UseBasicParsing
-            if ($badSetup.StatusCode -ne 400 -or $badSetup.Content -notmatch "fixed LSM account") {
-              throw "custom account setup should be refused honestly: $($badSetup.Content)"
+            if ($noLicense.StatusCode -ne 400 -or $noLicense.Content -match "fixed LSM account" -or $noLicense.Content -notmatch "license") {
+              throw "custom account setup should reach license validation: $($noLicense.Content)"
+            }
+            $badUser = Invoke-WebRequest "http://127.0.0.1:17499/api/setup/begin" `
+              -Method Post -ContentType "application/json" `
+              -Body '{"license_accepted":true,"username":"Root","password":"fixture-pw-1"}' `
+              -SkipHttpErrorCheck -UseBasicParsing
+            if ($badUser.StatusCode -ne 400 -or $badUser.Content -notmatch "Account name") {
+              throw "invalid custom username should 400: $($badUser.Content)"
+            }
+            $localeOnly = Invoke-WebRequest "http://127.0.0.1:17499/api/setup/begin" `
+              -Method Post -ContentType "application/json" `
+              -Body '{"license_accepted":true,"language":"en-GB","region":"GB"}' `
+              -SkipHttpErrorCheck -UseBasicParsing
+            if ($localeOnly.StatusCode -ne 400) {
+              throw "locale without account should 400, not be dropped: $($localeOnly.Content)"
+            }
+            $dupCustom = Invoke-WebRequest "http://127.0.0.1:17499/api/vm/install" `
+              -Method Post -ContentType "application/json" `
+              -Body '{"os":"tahoe","vm_name":"importedvm","license_accepted":true,"username":"alice","password":"fixture-pw-1","language":"en-GB","region":"GB","timezone":"Europe/London"}' `
+              -SkipHttpErrorCheck -UseBasicParsing
+            if ($dupCustom.StatusCode -ne 400 -or $dupCustom.Content -match "fixed LSM account" -or $dupCustom.Content -notmatch "already exists") {
+              throw "custom additional install should reach existing-VM check: $($dupCustom.Content)"
+            }
+            # CLI: --password is never an argument (same refusal as Linux).
+            $pwOut = & (Join-Path $app "bin\lsm.exe") setup --username alice --password 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 2 -or $pwOut -notmatch "prompted on the terminal") {
+              throw "lsm setup --password should refuse: $pwOut"
+            }
+            $pwOut2 = & (Join-Path $app "bin\lsm.exe") vm install --os tahoe --username alice --password 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 2 -or $pwOut2 -notmatch "prompted on the terminal") {
+              throw "lsm vm install --password should refuse: $pwOut2"
             }
             $progress = Invoke-RestMethod "http://127.0.0.1:17499/api/setup/progress"
             if ($null -eq $progress) { throw "setup progress missing" }

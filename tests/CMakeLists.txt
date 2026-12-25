@@ -1,4 +1,7 @@
 if(NOT WIN32)
+    add_executable(lsm_fresh_install_tests lsm_fresh_install_tests.cpp)
+    target_link_libraries(lsm_fresh_install_tests PRIVATE lsm-appman)
+    add_test(NAME lsm_fresh_install_tests COMMAND lsm_fresh_install_tests)
     add_executable(lsm_smbios_disk_import_tests lsm_smbios_disk_import_tests.cpp)
     target_link_libraries(lsm_smbios_disk_import_tests PRIVATE lsm-appman)
     add_test(NAME lsm_smbios_disk_import_tests COMMAND lsm_smbios_disk_import_tests)
@@ -82,6 +85,10 @@ if(NOT WIN32)
     endif()
     return()
 endif()
+
+add_executable(lsm_fresh_install_tests lsm_fresh_install_tests.cpp)
+target_link_libraries(lsm_fresh_install_tests PRIVATE lsm-appman)
+add_test(NAME lsm_fresh_install_tests COMMAND lsm_fresh_install_tests)
 
 add_executable(lsm_core_tests lsm_core_tests.cpp)
 target_link_libraries(lsm_core_tests PRIVATE

@@ -30,10 +30,12 @@ inline bool account_recovery_due(int64_t seconds) { return seconds >= 30; }
 inline bool window_watcher_timed_out(int64_t quiet_ms, bool received_output) {
     return quiet_ms >= (received_output ? 15000 : 120000);
 }
-inline const char* desktop_probe_command() {
+// Console user is the install account (user-chosen on a fresh
+// install, "lsm" on historical fixed-account installs).
+inline std::string desktop_probe_command(const std::string& user = "lsm") {
     return "P=$(pgrep -x UserAccountUpdater | head -n 1); "
            "if [ -n \"$P\" ]; then printf 'UAU %s ' \"$P\"; ps -p \"$P\" -o etime=; "
-           "elif [ \"$(stat -f %Su /dev/console)\" = lsm ]; then "
+           "elif [ \"$(stat -f %Su /dev/console)\" = " + user + " ]; then "
            "pgrep -x Dock >/dev/null || launchctl kickstart gui/$(id -u)/com.apple.Dock.agent 2>/dev/null; "
            "pgrep -x Finder >/dev/null || launchctl kickstart gui/$(id -u)/com.apple.Finder 2>/dev/null; "
            "if pgrep -x Dock >/dev/null && pgrep -x Finder >/dev/null; then echo READY; else echo BOOTING; fi; "

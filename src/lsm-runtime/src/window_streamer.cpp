@@ -10,6 +10,8 @@
 #include "lsm/window_focus.hpp"
 #include "lsm/ssh_port.hpp"
 #include "lsm/runtime_ready.hpp"
+#include "lsm/guest_user.hpp"
+#include "lsm/paths.hpp"
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -71,6 +73,14 @@ int64_t now_ms() {
         std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
+// Account the streamer logs in to for the served VM: the one chosen
+// at fresh install (recorded in guest-ssh-<vm>.conf / fresh-install
+// state), else the historical fixed "lsm" account. Resolved per call
+// so a VM switch (daemon restart) or a just-finished install is seen.
+std::string streamer_guest_user(const std::string& root) {
+    return resolve_guest_user(root, lsm::core::resolve_vm_name());
+}
+
 // Runtime-side window reporter. Prints "S <w> <h>" once, then "W <list>" whenever the set of
 // windows or their geometry changes ("K" as a keepalive otherwise). Entries are
 // wid|pid|layer|x|y|w|h|owner|bundle, separated by ';'. Runs until the SSH session closes.
@@ -81,7 +91,7 @@ function out(s) { so.writeData($(s + "\n").dataUsingEncoding($.NSUTF8StringEncod
 // The runtime's desktop is one flat colour. Nothing else is ever shown, and the host turns
 // that colour transparent where it shows through a window's rounded corners.
 try {
-  var dir = "/Users/lsm/Library/Application Support/LSM", png = dir + "/backdrop.png";
+  var dir = ObjC.unwrap($.NSHomeDirectory()) + "/Library/Application Support/LSM", png = dir + "/backdrop.png";
   var fm = $.NSFileManager.defaultManager;
   fm.createDirectoryAtPathWithIntermediateDirectoriesAttributesError(dir, true, $(), null);
   if (!fm.fileExistsAtPath(png)) {
@@ -250,9 +260,11 @@ WindowStreamer::WindowStreamer(compositor::RootlessCompositor& compositor, std::
 WindowStreamer::~WindowStreamer() { stop(); }
 
 std::string WindowStreamer::ssh_base() const {
+    const std::string vm = lsm::core::resolve_vm_name();
     return ssh_tool_command("ssh") + " -i " + quote_arg(ssh_private_key_path(root_)) +
-           " -p " + std::to_string(runtime_ssh_port(root_)) + " -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o LogLevel=ERROR"
-           " -o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 lsm@127.0.0.1 ";
+           " -p " + std::to_string(runtime_ssh_port(root_, vm)) + " -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o LogLevel=ERROR"
+           " -o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 " +
+           resolve_guest_user(root_, vm) + "@127.0.0.1 ";
 }
 
 int WindowStreamer::guest_exec(const std::string& command, std::string* out, uint32_t timeout_ms,
@@ -303,7 +315,7 @@ int WindowStreamer::guest_exec(const std::string& command, std::string* out, uin
 int WindowStreamer::scp(const std::string& from, const std::string& to, uint32_t timeout_ms) const {
     std::string cmd = ssh_tool_command("scp") + " -q -i " +
                       quote_arg(ssh_private_key_path(root_)) +
-                      " -P " + std::to_string(runtime_ssh_port(root_)) + " -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL"
+                      " -P " + std::to_string(runtime_ssh_port(root_, lsm::core::resolve_vm_name())) + " -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL"
                       " -o LogLevel=ERROR -o ConnectTimeout=10 " + quote_arg(from) + " " + quote_arg(to);
     Proc p;
     if (!spawn(cmd, p)) return -1;
@@ -322,11 +334,11 @@ int WindowStreamer::scp(const std::string& from, const std::string& to, uint32_t
 }
 
 bool WindowStreamer::copy_to_guest(const std::string& local, const std::string& remote_rel) const {
-    return scp(local, "lsm@127.0.0.1:" + remote_rel, 120 * 60 * 1000) == 0;   // a 12 GB Xcode archive on a slow disk
+    return scp(local, streamer_guest_user(root_) + "@127.0.0.1:" + remote_rel, 120 * 60 * 1000) == 0;   // a 12 GB Xcode archive on a slow disk
 }
 
 bool WindowStreamer::copy_from_guest(const std::string& remote, const std::string& local) const {
-    return scp("lsm@127.0.0.1:" + remote, local, 120000) == 0;
+    return scp(streamer_guest_user(root_) + "@127.0.0.1:" + remote, local, 120000) == 0;
 }
 
 void WindowStreamer::kick() {
@@ -666,7 +678,7 @@ void WindowStreamer::watch_loop() {
         }
         setup_detection_known_.store(false);
         std::string desktop;
-        if (guest_exec(desktop_probe_command(), &desktop, 15000) != 0) { Sleep(2000); continue; }
+        if (guest_exec(desktop_probe_command(streamer_guest_user(root_)), &desktop, 15000) != 0) { Sleep(2000); continue; }
         if (desktop.rfind("UAU ", 0) == 0) {
             std::istringstream probe(desktop.substr(4));
             uint32_t pid = 0; std::string elapsed;
@@ -699,7 +711,7 @@ void WindowStreamer::watch_loop() {
         Proc p;
         // SSH can answer during boot, before a GUI session exists. AppKit calls
         // can block indefinitely there; wait for this runtime user's console.
-        if (!spawn(ssh_base() + quote_arg("test \"$(stat -f %Su /dev/console)\" = lsm && exec osascript -l JavaScript -"), p)) { Sleep(2000); continue; }
+        if (!spawn(ssh_base() + quote_arg("test \"$(stat -f %Su /dev/console)\" = " + streamer_guest_user(root_) + " && exec osascript -l JavaScript -"), p)) { Sleep(2000); continue; }
         watch_proc_ = p.process;
         DWORD wr = 0;
         WriteFile(p.in_w, kWindowScript, static_cast<DWORD>(std::strlen(kWindowScript)), &wr, nullptr);

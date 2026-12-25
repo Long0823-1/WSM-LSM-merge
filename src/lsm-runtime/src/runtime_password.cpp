@@ -4,6 +4,8 @@
 #include "lsm/ssh_private_key.hpp"
 #include "lsm/ssh_tools.hpp"
 #include "lsm/ssh_port.hpp"
+#include "lsm/guest_user.hpp"
+#include "lsm/paths.hpp"
 #include <windows.h>
 #include <filesystem>
 #include <fstream>
@@ -14,6 +16,12 @@ namespace lsm::runtime {
 namespace {
 std::string path_for(const std::string& root, const char* name) {
     return root + "\\runtime\\config\\guest\\" + name;
+}
+
+// Account whose password this is: the one chosen at fresh install for
+// the selected VM, else the historical fixed "lsm" account.
+std::string runtime_guest_user(const std::string& root) {
+    return resolve_guest_user(root, lsm::core::resolve_vm_name());
 }
 
 // macOS auto-login expects this obfuscated, padded representation in /etc/kcpassword.
@@ -36,9 +44,10 @@ int run_guest_script(const std::string& root, const std::string& script) {
     if (nul == INVALID_HANDLE_VALUE) { CloseHandle(read_pipe); CloseHandle(write_pipe); return -1; }
     std::string key = ssh_private_key_path(root);
     if (key.empty()) { CloseHandle(read_pipe); CloseHandle(write_pipe); CloseHandle(nul); return -1; }
+    const std::string vm = lsm::core::resolve_vm_name();
     std::string cmd = ssh_tool_command("ssh") + " -T -i \"" + key +
-        "\" -p " + std::to_string(runtime_ssh_port(root)) + " -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL"
-        " -o LogLevel=ERROR -o ConnectTimeout=8 lsm@127.0.0.1 /bin/sh -s";
+        "\" -p " + std::to_string(runtime_ssh_port(root, vm)) + " -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL"
+        " -o LogLevel=ERROR -o ConnectTimeout=8 " + resolve_guest_user(root, vm) + "@127.0.0.1 /bin/sh -s";
     STARTUPINFOA si{}; si.cb = sizeof(si); si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
     si.wShowWindow = SW_HIDE; si.hStdInput = read_pipe; si.hStdOutput = nul; si.hStdError = nul;
     PROCESS_INFORMATION pi{};
@@ -108,7 +117,7 @@ bool reconcile_runtime_password_with_runner(const std::string& root, std::string
     // Exit 0: macOS accepts the pending password (the change went through); 1: it doesn't.
     const std::string script =
         "# lsm-reconcile\nset -u\npw=$(printf %s '" + guest_command_base64(proposed) + "' | /usr/bin/base64 -D)\n"
-        "/usr/bin/dscl . -authonly lsm \"$pw\" >/dev/null 2>&1 && exit 0\nexit 1\n";
+        "/usr/bin/dscl . -authonly " + runtime_guest_user(root) + " \"$pw\" >/dev/null 2>&1 && exit 0\nexit 1\n";
     const int rc = runner(root, script);
     std::error_code ec;
     if (rc == 0) {
@@ -146,20 +155,21 @@ bool change_runtime_password_with_runner(const std::string& root, const std::str
                        written == password.size() && FlushFileBuffers(file);
     CloseHandle(file);
     if (!saved) { DeleteFileA(pending.c_str()); error = "Could not save the pending password."; return false; }
+    const std::string user = runtime_guest_user(root);
     const std::string script =
         "set -u\nold=$(printf %s '" + guest_command_base64(old) + "' | /usr/bin/base64 -D)\n"
         "new=$(printf %s '" + guest_command_base64(password) + "' | /usr/bin/base64 -D)\n"
         "sudo -n /usr/bin/true >/dev/null 2>&1 || exit 12\n"
-        "old_ok=0; [ -n \"$old\" ] && /usr/bin/dscl . -authonly lsm \"$old\" >/dev/null 2>&1 && old_ok=1\n"
+        "old_ok=0; [ -n \"$old\" ] && /usr/bin/dscl . -authonly " + user + " \"$old\" >/dev/null 2>&1 && old_ok=1\n"
         "tmp=$(/usr/bin/mktemp /tmp/lsm-password.XXXXXX) || exit 13\n"
         "dest=/private/etc/.lsm-kcpassword-$$\n"
         "trap 'rm -f \"$tmp\"; sudo -n rm -f \"$dest\"' EXIT\n"
         "printf %s '" + guest_command_base64(kc_password(password)) + "' | /usr/bin/base64 -D > \"$tmp\" || exit 13\n"
         "sudo -n /bin/cp \"$tmp\" \"$dest\" && sudo -n /bin/chmod 600 \"$dest\" && "
         "sudo -n /usr/sbin/chown root:wheel \"$dest\" || exit 13\n"
-        "sudo -n /usr/bin/dscl . -passwd /Users/lsm \"$new\" || exit 15\n"
+        "sudo -n /usr/bin/dscl . -passwd /Users/" + user + " \"$new\" || exit 15\n"
         "if ! sudo -n /bin/mv -f \"$dest\" /private/etc/kcpassword; then\n"
-        "  [ \"$old_ok\" = 1 ] && sudo -n /usr/bin/dscl . -passwd /Users/lsm \"$old\" && exit 14\n"
+        "  [ \"$old_ok\" = 1 ] && sudo -n /usr/bin/dscl . -passwd /Users/" + user + " \"$old\" && exit 14\n"
         "  exit 15\nfi\n"
         // Keep the login keychain unlockable with the new password (no prompt for the old one).
         "if [ \"$old_ok\" = 1 ]; then /usr/bin/security set-keychain-password -o \"$old\" -p \"$new\" "
