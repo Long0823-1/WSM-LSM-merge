@@ -1172,6 +1172,31 @@ Linux packaging scripts only.
     unchanged, no host `sh`/WSL2 added. Real Golden Gate assembly
     🔬.
 
+50. ✅ Windows agent-iso follows the served VM
+    (fixed-name/env-alias audit, continuing items 42-49). The
+    daemon and CLI pass the resolved VM to `agent-iso.ps1`, but the
+    installed script itself resolved only `-Vm` /
+    `WSM_VM_NAME` / `LSM_VM_NAME` and otherwise fell back to
+    `lsm-default`, ignoring the persisted Manager selection
+    (`runtime\config\selected-vm`) that `resolve_vm_name` honours —
+    so running the script directly after selecting another VM
+    mounted, ejected, registered and reported `lsm-default`. An
+    invalid env name was also used raw as a path component. The
+    script now resolves exactly like the daemon/CLI (explicit
+    `-Vm` validated, invalid env falls back to the compatibility
+    default, then a valid `selected-vm` naming an existing VM
+    folder, then `lsm-default`), and its share/reims-ctl overrides
+    take the Windows spelling primary (`WSM_AGENT_SHARE`,
+    `WSM_RUNTIME_CTL`, `WSM_REIMS_CTL`; `LSM_*` alias, empty =
+    unset) instead of `LSM_*` only. Windows CI runs the installed
+    script's `status` against a fake selected VM and an invalid
+    `WSM_VM_NAME`, proves `WSM_RUNTIME_CTL` with a fake ctl, and
+    builds from a lone script copy via `WSM_AGENT_SHARE`; a
+    contract test pins the resolution and forbids the `LSM_*`-only
+    reads returning. Linux behaviour/strings unchanged, no host
+    `sh`/WSL2 added. Real-hardware mount/eject on a selected
+    non-default VM 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
