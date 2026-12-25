@@ -176,7 +176,7 @@ Linux packaging scripts only.
 | Golden Gate / ARM64 guest (hao-embed, identity bridge) | ⚠️ PowerShell host plumbing shipped (item 15); daemon install still refuses Golden Gate, real assembly 🔬 | 15 ⚠️ |
 | Shared folders | ⚠️ daemon serving + guest mount sync wired (served VM mounts; other VM config saved-only, item 22) 🔬 | 10 ✅, 22 ✅ |
 | Clipboard, audio | ✅ code present 🔬 | verify on hardware (item 12) |
-| USB passthrough | ⚠️ any device kind enumerated (hubs/Billboard excluded, Linux kind strings), remembered selection done 🔬 | real-device attach per kind (item 12) |
+| USB passthrough | ⚠️ any device kind enumerated (hubs/Billboard excluded, Linux kind strings), PnP device name/manufacturer reported (item 29), remembered selection done 🔬 | real-device attach per kind (item 12) |
 | Updater | ✅ wired to this repo's releases (item 24) 🔬; installer is the delivery vehicle | verify with first release |
 | Installer | ✅ Inno Setup + first-run setup; CI silent install/uninstall; no release yet | real-hardware setup verification pending (`docs/WINDOWS.md`) |
 | Code signing | ❌ | before any public release |
@@ -570,6 +570,33 @@ Linux packaging scripts only.
     still shells out to mcopy for its amfi boot-args strip, so
     Linux keeps mtools as a documented dependency for that path.
     Real ESP apply on hardware 🔬.
+
+29. ✅ Windows USB device name/manufacturer (the USB row's remaining
+    limit: "Device name strings are not read, so the list shows the
+    kind label instead of a product name"). The Linux daemon reports
+    the sysfs product/manufacturer strings; Windows enumeration must
+    not open the device (libusb listing is cache-only and opening
+    would need a driver), so the daemon now reads the PnP friendly
+    name / device description / manufacturer through SetupAPI
+    (`SetupDiGetClassDevsW` over present USB nodes, read-only: no
+    open, rebind, or driver change) and matches them to the libusb
+    enumeration by vendor:product. The matching/cleanup rules are
+    shared header-only `lsm/usb_device_name.hpp`: hardware-id parsing
+    (`VID_`/`PID_`/`MI_xx`), the device node wins over composite
+    interface nodes (lowest MI_xx otherwise), friendly name over
+    class description, generic class descriptions ("USB Composite
+    Device", "USB Input Device", …) and placeholder manufacturers
+    ("(Standard …)") dropped so the Manager/CLI keep their kind-label
+    fallback, a manufacturer already carried by the name is not
+    repeated, and two different names under one vendor:product are
+    never guessed (empty fields, like the duplicate-attach refusal).
+    `/api/usb/devices` now emits the real `name`/`manufacturer`, and
+    a remembered selection stores the "manufacturer name" label like
+    Linux (kind label only when PnP has nothing better; selections
+    stored by earlier builds are unchanged). Both-OS
+    `lsm_usb_cli_tests` pin the parsing/choice/cleanup/label rules;
+    the contract test pins the SetupAPI wiring. Linux enumeration and
+    JSON are unchanged. Real-device names in the Manager/CLI 🔬.
 
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not

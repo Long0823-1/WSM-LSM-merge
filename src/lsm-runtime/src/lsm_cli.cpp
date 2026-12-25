@@ -83,7 +83,7 @@ static void print_usage() {
               << "  lsm runtime [args...]  Pass through to reims-ctl (default: doctor)\n"
               << "  lsm share list|add <folder> [--read-only]|remove <id> [--vm NAME]\n"
               << "                          Shared folders (served by the daemon at ~/Linux in macOS)\n"
-              << "  lsm usb list            List Apple/Bluetooth USB devices the daemon can pass through\n"
+              << "  lsm usb list            List host USB devices the daemon can pass through\n"
               << "  lsm usb attach <vvvv:pppp|bus:address>  Give that USB device to macOS (remembered; reconnects on VM start/replug)\n"
               << "  lsm usb detach <vvvv:pppp|bus:address>  Return that USB device to Windows\n"
               << "  lsm guest-agent btm-profile [path]  Write a notifications-only profile that suppresses BTM advisories (manual install in macOS, admin password; never staged automatically)\n"

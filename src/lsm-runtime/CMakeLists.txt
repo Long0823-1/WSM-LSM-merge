@@ -54,6 +54,7 @@ target_link_libraries(lsmd PRIVATE
     lsm-services
     lsm-appman
     ws2_32
+    setupapi
 )
 
 add_executable(LsmManager WIN32 src/lsm_manager_launcher.cpp src/runtime_password.cpp)

@@ -3111,10 +3111,12 @@ int main() {
                 resp = http_response(503, "Service Unavailable", "{\"ok\":false,\"error\":\"USB support is unavailable in this runtime.\"}");
             } else if (method == "GET") {
                 // Same fields the shared Manager UI / CLI read from the
-                // Linux daemon; Windows has no device names yet (kind
-                // is classified from descriptors, as on Linux), and
-                // writability is a driver question, not a permission
-                // the daemon can grant, so permission_needed stays off.
+                // Linux daemon: kind is classified from descriptors, as
+                // on Linux, and name/manufacturer come from the PnP
+                // properties Windows knows the device by (empty when
+                // only a generic class description exists). Writability
+                // is a driver question, not a permission the daemon can
+                // grant, so permission_needed stays off.
                 std::ostringstream out;
                 out << "{\"ok\":true,\"vm_running\":" << (pid.empty() ? "false" : "true")
                     << ",\"devices\":[";
@@ -3126,7 +3128,9 @@ int main() {
                     out << "{\"bus\":" << d.bus << ",\"address\":" << d.address
                         << ",\"product\":" << d.product << ",\"vendor\":" << d.vendor
                         << ",\"kind\":\"" << d.kind << "\""
-                        << ",\"name\":\"\",\"manufacturer\":\"\""
+                        << ",\"name\":\"" << json_escape_str(d.name)
+                        << "\",\"manufacturer\":\""
+                        << json_escape_str(d.manufacturer) << "\""
                         << ",\"key\":\"" << key << "\""
                         << ",\"writable\":true"
                         << ",\"selected\":" << (usb_selected.count(key) ? "true" : "false")
@@ -3195,7 +3199,8 @@ int main() {
                         resp = http_response(400, "Bad Request", "{\"ok\":false,\"error\":\"Device unavailable. Refresh the list and start macOS.\"}");
                     } else {
                         const auto& d = devices[matches[0]];
-                        usb_selected[key] = lsm::runtime::usb_kind_label(d.kind);
+                        usb_selected[key] = lsm::runtime::usb_selection_label(
+                            {d.name, d.manufacturer}, d.kind);
                         usb_save_selection();
                         usb_retry_after.erase(key);
                         if (pid.empty() ||

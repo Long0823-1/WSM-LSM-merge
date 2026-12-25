@@ -4,6 +4,7 @@
 #include "lsm/btm_profile.hpp"
 #include "lsm/usb_cli.hpp"
 #include "lsm/usb_device_class.hpp"
+#include "lsm/usb_device_name.hpp"
 #include "lsm/usb_selection.hpp"
 #ifndef _WIN32
 #include "lsm/usb_devices_linux.hpp"
@@ -213,6 +214,60 @@ int main() {
     CHECK(usb_kind_label("bluetooth") == "Bluetooth adapter");
     CHECK(usb_kind_label("storage") == "USB storage device");
     CHECK(usb_kind_label("other") == "USB device");
+
+    // Windows PnP device names (lsm/usb_device_name.hpp, parity item
+    // 29): hardware-id parsing, candidate choice, generic-description
+    // and placeholder-manufacturer cleanup, duplicate ambiguity.
+    unsigned vid = 0, pid = 0;
+    int mi = -2;
+    CHECK(usb_parse_hardware_id("USB\\VID_046D&PID_C52B", vid, pid, mi));
+    CHECK(vid == 0x046d && pid == 0xc52b && mi == -1);
+    CHECK(usb_parse_hardware_id("usb\\vid_05ac&pid_12ab&mi_02", vid, pid, mi));
+    CHECK(vid == 0x05ac && pid == 0x12ab && mi == 2);
+    CHECK(!usb_parse_hardware_id("USB\\Class_03&SubClass_01", vid, pid, mi));
+    CHECK(!usb_parse_hardware_id("USB\\VID_046&PID_C52B", vid, pid, mi));
+    CHECK(!usb_parse_hardware_id("", vid, pid, mi));
+
+    const std::vector<UsbNameCandidate> pnp = {
+        // Composite receiver: interface nodes plus the device node.
+        {0x046d, 0xc52b, 1, "Logitech USB Input Device", "USB Input Device",
+         "Logitech"},
+        {0x046d, 0xc52b, 0, "", "USB Input Device", "Logitech"},
+        {0x046d, 0xc52b, -1, "Logitech  USB Receiver", "USB Composite Device",
+         "Logitech"},
+        // Generic class description only: no name is invented.
+        {0x0781, 0x5581, -1, "", "USB Mass Storage Device",
+         "(Standard USB Host Controller)"},
+        // Description used when there is no friendly name.
+        {0x0a12, 0x0001, -1, "", "Generic Bluetooth Radio", "Cambridge Silicon Radio"},
+        // Two different devices sharing one vendor:product.
+        {0x1234, 0x5678, -1, "Widget A", "", "Acme"},
+        {0x1234, 0x5678, -1, "Widget B", "", "Acme"},
+        // Same device node reported twice with the same name.
+        {0x05ac, 0x12ab, -1, "iPhone", "", "Apple Inc."},
+        {0x05ac, 0x12ab, -1, "iPhone", "", "Apple Inc."},
+    };
+    UsbDeviceName chosen = usb_choose_device_name(pnp, 0x046d, 0xc52b);
+    CHECK(chosen.name == "Logitech USB Receiver");
+    // The name already carries the manufacturer; do not repeat it.
+    CHECK(chosen.manufacturer.empty());
+    CHECK(usb_selection_label(chosen, "hid") == "Logitech USB Receiver");
+    chosen = usb_choose_device_name(pnp, 0x0781, 0x5581);
+    CHECK(chosen.name.empty() && chosen.manufacturer.empty());
+    CHECK(usb_selection_label(chosen, "storage") == "USB storage device");
+    chosen = usb_choose_device_name(pnp, 0x0a12, 0x0001);
+    CHECK(chosen.name == "Generic Bluetooth Radio");
+    CHECK(chosen.manufacturer == "Cambridge Silicon Radio");
+    CHECK(usb_selection_label(chosen, "bluetooth") ==
+          "Cambridge Silicon Radio Generic Bluetooth Radio");
+    chosen = usb_choose_device_name(pnp, 0x1234, 0x5678);
+    CHECK(chosen.name.empty() && chosen.manufacturer.empty());
+    chosen = usb_choose_device_name(pnp, 0x05ac, 0x12ab);
+    CHECK(chosen.name == "iPhone" && chosen.manufacturer == "Apple Inc.");
+    CHECK(usb_selection_label(chosen, "apple") == "Apple Inc. iPhone");
+    chosen = usb_choose_device_name(pnp, 0x9999, 0x9999);
+    CHECK(chosen.name.empty() && chosen.manufacturer.empty());
+    CHECK(usb_selection_label(chosen, "other") == "USB device");
 
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
