@@ -1041,6 +1041,69 @@ int main() {
     auto err_json = [](const std::string& message) {
         return std::string("{\"ok\":false,\"error\":\"") + json_escape_str(message) + "\"}";
     };
+    auto csr_hex = [](uint32_t v) {
+        char buf[16];
+        std::snprintf(buf, sizeof(buf), "0x%X", v);
+        return std::string(buf);
+    };
+    auto csr_profile_for = [](uint32_t v) {
+        if (v == 0) return std::string("sip");
+        if (v == 0x2) return std::string("minimal");
+        if (v == 0xFFF) return std::string("oclp");
+        return std::string("custom");
+    };
+    // Same shape as Linux sip_status_json (lsmd_linux.cpp).
+    auto sip_status_json = [&](const std::string& name, bool running) {
+        const std::string oc = vm_dir_for(name) + "\\opencore.qcow2";
+        uint32_t csr = 0; bool present = false;
+        std::string boot_args, err;
+        bool ok = lsm::runtime::opencore_read_csr_qcow2(oc, csr, present, err);
+        bool boot_present = false;
+        if (ok) ok = lsm::runtime::opencore_read_boot_args_qcow2(
+            oc, boot_args, boot_present, err);
+        lsm::runtime::TemporaryCsrState st;
+        const bool have_state =
+            lsm::runtime::load_temporary_csr_state(lsm_root, name, st);
+        std::string backup = have_state ? st.backup_path : "";
+        std::error_code ec;
+        if (backup.empty() || !std::filesystem::exists(backup, ec)) {
+            std::string newest;
+            std::filesystem::file_time_type newest_time{};
+            for (auto& e : std::filesystem::directory_iterator(vm_dir_for(name), ec)) {
+                const std::string fn = e.path().filename().string();
+                if (fn.rfind("opencore.qcow2.bak", 0) != 0) continue;
+                auto t = e.last_write_time(ec);
+                if (ec) continue;
+                if (newest.empty() || t > newest_time) {
+                    newest = e.path().string(); newest_time = t;
+                }
+            }
+            backup = newest;
+        }
+        lsm::runtime::CsrOptions cur;
+        cur.profile = csr_profile_for(csr); cur.value = csr;
+        cur.temporary = have_state ? st.temporary : true;
+        cur.boot_args = boot_args; cur.boot_args_set = true;
+        std::ostringstream o;
+        o << "{\"ok\":" << (ok ? "true" : "false")
+          << ",\"error\":\"" << json_escape_str(ok ? "" : err) << "\""
+          << ",\"csr_value\":" << csr << ",\"csr_value_hex\":\"" << csr_hex(csr) << "\""
+          << ",\"csr_present\":" << (present ? "true" : "false")
+          << ",\"profile\":\"" << csr_profile_for(csr) << "\""
+          << ",\"boot_args\":\"" << json_escape_str(boot_args) << "\""
+          << ",\"running\":" << (running ? "true" : "false")
+          << ",\"temporary_active\":" << (have_state && st.temporary && !st.pending_apply ? "true" : "false")
+          << ",\"pending_apply\":" << (have_state && st.pending_apply ? "true" : "false")
+          << ",\"pending_restore\":" << (have_state && st.pending_restore ? "true" : "false")
+          << ",\"pending_csr_hex\":\"" << (have_state && st.pending_apply ? csr_hex(st.pending_csr) : "") << "\""
+          << ",\"original_csr_hex\":\"" << (have_state ? csr_hex(st.original_csr) : "") << "\""
+          << ",\"original_boot_args\":\"" << json_escape_str(have_state ? st.original_boot_args : "") << "\""
+          << ",\"backup_path\":\"" << json_escape_str(backup) << "\""
+          << ",\"can_restore\":" << ((have_state || !backup.empty()) ? "true" : "false")
+          << ",\"options\":" << lsm::runtime::csr_options_json(cur)
+          << ",\"applies\":\"next-start\"}";
+        return o.str();
+    };
     auto vm_settings_json = [&](const std::string& name, int& code) {
         if (!valid_vm_name(name)) { code = 400; return err_json("invalid VM name"); }
         const std::string dir = vm_dir_for(name);
@@ -1131,10 +1194,7 @@ int main() {
           << ",\"disk_file_bytes\":" << (disk_ok ? disk.file_bytes : 0)
           << ",\"disk_format\":\"" << json_escape_str(disk_ok ? disk.format : "") << "\""
           << ",\"smbios\":" << smbios
-          << ",\"sip\":{\"ok\":false,\"error\":\"SIP state layer is not ported to Windows yet (parity queue item 9).\""
-          << ",\"pending_apply\":false,\"pending_csr_hex\":\"\",\"pending_restore\":false"
-          << ",\"temporary_active\":false,\"original_csr_hex\":\"\",\"csr_value_hex\":\"\""
-          << ",\"profile\":\"sip\",\"boot_args\":\"\",\"backup_path\":\"\",\"can_restore\":false}"
+          << ",\"sip\":" << sip_status_json(name, running)
           << ",\"agent_iso\":{\"path\":\"" << json_escape_str(iso) << "\""
           << ",\"built\":" << (std::filesystem::exists(iso) ? "true" : "false")
           << ",\"mounted\":" << (iso_mounted ? "true" : "false")
@@ -1152,7 +1212,7 @@ int main() {
           << ",\"rootless_backend\":\"directcomposition-only\""
           << ",\"rootless_scale\":\"immediately-ui-scale\""
           << ",\"cpus\":\"next-start\",\"memory_mib\":\"next-start\""
-          << ",\"hdd\":\"stopped-only\",\"smbios\":\"next-start\",\"sip\":\"not-ported\""
+          << ",\"hdd\":\"stopped-only\",\"smbios\":\"next-start\",\"sip\":\"next-start\""
           << ",\"agent_iso\":\"next-start\",\"guest_resolution\":\"next-start\""
           << ",\"guest_refresh_rate\":\"next-start\""
           << ",\"guest_performance\":\"saved-per-vm\""
@@ -3274,6 +3334,153 @@ int main() {
             } else {
                 resp = http_response(200, "OK",
                     "{\"ok\":true,\"note\":\"" + json_escape_str(note) + "\"}");
+            }
+        } else if (method == "GET" && path == "/api/vm/sip") {
+            std::string name = query_get(query, "name");
+            if (name.empty()) name = current_vm;
+            if (!valid_vm_name(name)) {
+                resp = http_response(400, "Bad Request", err_json("invalid VM name"));
+            } else if (!std::filesystem::is_directory(vm_dir_for(name))) {
+                resp = http_response(404, "Not Found", err_json("VM not found: " + name));
+            } else {
+                resp = http_response(200, "OK",
+                    "{\"ok\":true,\"name\":\"" + json_escape_str(name) +
+                    "\",\"sip\":" + sip_status_json(name, vm_running(name)) + "}");
+            }
+        } else if (method == "POST" && path == "/api/vm/sip") {
+            std::string name = query_get(query, "name");
+            if (name.empty()) name = current_vm;
+            const std::string body = extract_http_body(req);
+            const std::string oc = vm_dir_for(name) + "\\opencore.qcow2";
+            lsm::runtime::CsrOptions csr; std::string err;
+            std::string apply_when = json_string_value(body, "apply_when");
+            if (apply_when.empty()) apply_when = "next_start";
+            if (!valid_vm_name(name)) {
+                resp = http_response(400, "Bad Request", err_json("invalid VM name"));
+            } else if (!std::filesystem::is_directory(vm_dir_for(name))) {
+                resp = http_response(404, "Not Found", err_json("VM not found: " + name));
+            } else if (!std::filesystem::exists(oc)) {
+                resp = http_response(409, "Conflict", err_json(
+                    "VM '" + name + "' has no opencore.qcow2; SIP settings cannot be changed."));
+            } else if (!lsm::runtime::parse_csr_options_json(body, csr, err)) {
+                resp = http_response(400, "Bad Request", err_json(err));
+            } else if (apply_when != "now" && apply_when != "next_start") {
+                resp = http_response(400, "Bad Request",
+                    err_json("apply_when must be now or next_start"));
+            } else if (vm_running(name)) {
+                if (apply_when == "now") {
+                    resp = http_response(409, "Conflict",
+                        "{\"ok\":false,\"needs_stop\":true,\"error\":\"VM '" +
+                        json_escape_str(name) + "' is running. Stop it to apply SIP "
+                        "settings now, or queue them for the next start.\"}");
+                } else {
+                    lsm::runtime::TemporaryCsrState st;
+                    resp = lsm::runtime::queue_temporary_csr(lsm_root, name, oc, csr, st, err)
+                        ? http_response(200, "OK",
+                              "{\"ok\":true,\"queued\":true,\"applies\":\"next-start\",\"sip\":" +
+                              sip_status_json(name, true) + "}")
+                        : http_response(409, "Conflict", err_json(
+                              "Could not queue SIP settings for " + name + ": " + err));
+                }
+            } else {
+                lsm::runtime::TemporaryCsrState st;
+                resp = lsm::runtime::apply_temporary_csr(lsm_root, name, oc, csr, st, err)
+                    ? http_response(200, "OK",
+                          "{\"ok\":true,\"queued\":false,\"applies\":\"next-start\",\"backup_path\":\"" +
+                          json_escape_str(st.backup_path) + "\",\"sip\":" +
+                          sip_status_json(name, false) + "}")
+                    : http_response(409, "Conflict", err_json(
+                          "Could not apply SIP settings to " + name + ": " + err));
+            }
+        } else if (method == "POST" && path == "/api/vm/sip/restore") {
+            std::string name = query_get(query, "name");
+            if (name.empty()) name = current_vm;
+            const std::string body = extract_http_body(req);
+            std::string apply_when = json_string_value(body, "apply_when");
+            if (apply_when.empty()) apply_when = "next_start";
+            const std::string oc = vm_dir_for(name) + "\\opencore.qcow2";
+            std::string err;
+            if (!valid_vm_name(name)) {
+                resp = http_response(400, "Bad Request", err_json("invalid VM name"));
+            } else if (!std::filesystem::is_directory(vm_dir_for(name))) {
+                resp = http_response(404, "Not Found", err_json("VM not found: " + name));
+            } else if (vm_running(name)) {
+                if (apply_when == "now") {
+                    resp = http_response(409, "Conflict",
+                        "{\"ok\":false,\"needs_stop\":true,\"error\":\"VM '" +
+                        json_escape_str(name) + "' is running. Stop it to restore SIP "
+                        "settings now, or queue the restore for the next start.\"}");
+                } else {
+                    lsm::runtime::TemporaryCsrState st;
+                    resp = lsm::runtime::queue_csr_restore(lsm_root, name, oc, st, err)
+                        ? http_response(200, "OK",
+                              "{\"ok\":true,\"queued\":true,\"applies\":\"next-start\",\"sip\":" +
+                              sip_status_json(name, true) + "}")
+                        : http_response(409, "Conflict", err_json(
+                              "Could not queue SIP restore for " + name + ": " + err));
+                }
+            } else {
+                bool restored = false;
+                lsm::runtime::TemporaryCsrState st;
+                bool ok = true;
+                if (lsm::runtime::load_temporary_csr_state(lsm_root, name, st)) {
+                    ok = lsm::runtime::restore_recorded_csr(lsm_root, name, err, restored);
+                } else {
+                    uint32_t target_csr = 0; std::string target_boot;
+                    bool have_target = false;
+                    std::error_code ec; std::string newest;
+                    std::filesystem::file_time_type newest_time{};
+                    for (auto& e : std::filesystem::directory_iterator(vm_dir_for(name), ec)) {
+                        const std::string fn = e.path().filename().string();
+                        if (fn.rfind("opencore.qcow2.bak", 0) != 0) continue;
+                        auto t = e.last_write_time(ec);
+                        if (ec) continue;
+                        if (newest.empty() || t > newest_time) {
+                            newest = e.path().string(); newest_time = t;
+                        }
+                    }
+                    if (!newest.empty()) {
+                        bool present = false;
+                        if (lsm::runtime::opencore_read_csr_qcow2(newest, target_csr, present, err) &&
+                            lsm::runtime::opencore_read_boot_args_qcow2(newest, target_boot, present, err))
+                            have_target = true;
+                    }
+                    lsm::runtime::CsrOptions csr;
+                    csr.profile = csr_profile_for(target_csr); csr.value = target_csr;
+                    csr.temporary = false; csr.boot_args = target_boot;
+                    csr.boot_args_set = have_target; csr.boot_args_confirmed = true;
+                    ok = lsm::runtime::apply_temporary_csr(lsm_root, name, oc, csr, st, err);
+                    if (ok) {
+                        lsm::runtime::clear_temporary_csr_state(lsm_root, name);
+                        restored = true;
+                    }
+                }
+                resp = ok
+                    ? http_response(200, "OK",
+                          std::string("{\"ok\":true,\"queued\":false,\"restored\":") +
+                          (restored ? "true" : "false") +
+                          ",\"applies\":\"next-start\",\"sip\":" +
+                          sip_status_json(name, false) + "}")
+                    : http_response(409, "Conflict", err_json(
+                          "Could not restore SIP settings for " + name + ": " + err));
+            }
+        } else if (method == "POST" && path == "/api/setup/csr/restore") {
+            lsm::runtime::TemporaryCsrState st;
+            if (!lsm::runtime::load_temporary_csr_state(lsm_root, st)) {
+                resp = http_response(200, "OK",
+                    "{\"ok\":true,\"restored\":false,\"detail\":\"No temporary csr "
+                    "options are pending.\"}");
+            } else if (vm_running(st.vm_name)) {
+                resp = http_response(409, "Conflict", err_json(
+                    "Stop the VM before restoring csr-active-config; temporary "
+                    "options are also restored automatically after the first boot ends."));
+            } else {
+                std::string err; bool restored = false;
+                resp = lsm::runtime::restore_temporary_csr(lsm_root, err, restored)
+                    ? http_response(200, "OK",
+                          std::string("{\"ok\":true,\"restored\":") +
+                          (restored ? "true" : "false") + "}")
+                    : http_response(409, "Conflict", err_json(err));
             }
         } else if (method == "GET" && path == "/api/setup/plan") {
             auto p = provisioner.plan();

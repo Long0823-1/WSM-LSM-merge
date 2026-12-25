@@ -230,8 +230,12 @@ Linux packaging scripts only.
    desktop raise is current-VM only; deleting the current VM selects
    the next VM for restart (`restart_required`); real VM
    export/delete/action 🔬. CI exports/deletes fake VMs.
-9. ✅ SIP apply/restore state layer + CLI (daemon endpoint remains); `/api/vm/sip` (+restore),
-   `/api/setup/csr/restore`.
+9. ✅ SIP apply/restore state layer + CLI (PR #25) and daemon
+   `/api/vm/sip` GET/POST + `/api/vm/sip/restore` +
+   `/api/setup/csr/restore`; VM settings `sip` object is the real
+   Linux-shaped status. Queue-while-running and restore-from-backup
+   mirror Linux. Limits: csr during import/install still refused
+   (adjust after via VM Settings); real OpenCore apply 🔬.
 10. ✅ Shared-folder daemon serving + guest mount sync;
     `/api/vm/shared-folders*` (single VM; real-hardware 🔬).
 11. `display-scale` semantics on Windows (vs `ui-scale`): guest
