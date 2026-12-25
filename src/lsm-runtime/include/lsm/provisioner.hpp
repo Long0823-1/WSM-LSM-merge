@@ -152,9 +152,11 @@ private:
     // recognised as ready instead of keeping the constructor's idle
     // state for the default VM name.
     void refresh_initial_snapshot();
-    // Windows (parity item 48): after a repair/additional-VM job,
-    // point back at the served VM (env/selected-vm resolution, the
-    // daemon's current VM) instead of a hardcoded lsm-default.
+    // Windows (parity items 48/52): after a repair/additional-VM
+    // job, point back at the pinned served VM recorded by
+    // set_vm_name -- not a hardcoded lsm-default and not a fresh
+    // selected-vm resolution (a selection made during the job is
+    // for the next daemon start).
     void restore_served_target();
     // Account this job logs in to: the fresh-install settings being
     // applied, else the VM's recorded account (guest-ssh/fresh-install
@@ -238,6 +240,7 @@ private:
     mutable std::string runtime_ok_root_;
 #ifdef _WIN32
     std::string vm_ = "lsm-default";
+    std::string served_vm_;  // pinned by set_vm_name (parity item 52)
     int ssh_port_ = 2222;
 #else
     std::string vm_ = core::resolve_vm_name();

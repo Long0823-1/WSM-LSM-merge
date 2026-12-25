@@ -783,7 +783,7 @@ int main() {
 
     lsm::runtime::GuestBridge guest_bridge(compositor, clipboard, audio);
     // Mac app windows on the Windows desktop (window list over SSH, pixels and input over QMP).
-    lsm::runtime::WindowStreamer streamer(compositor, lsm_root);
+    lsm::runtime::WindowStreamer streamer(compositor, lsm_root, current_vm);
     std::mutex apps_mu;  // the registry is shared by HTTP requests and the installer thread
     lsm::runtime::AppInstaller installer(lsm_root, current_vm, runtime, streamer, apps, apps_mu);
     lsm::runtime::Updater updater(lsm_root);
@@ -3419,7 +3419,7 @@ int main() {
     // the guest comes up, with the Linux daemon's retry backoff.
     // This daemon serves/mounts one VM; another VM's shared-folder
     // config is saved-only via the API below (item 22).
-    const std::string shared_vm = lsm::core::resolve_vm_name();
+    const std::string shared_vm = current_vm;  // pinned served VM (parity item 52)
     const std::string shared_token_file =
         lsm_root + "\\runtime\\config\\webdav-token-" + shared_vm + ".txt";
     std::string shared_token;

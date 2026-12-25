@@ -177,7 +177,9 @@ class WindowsInstallerContract(unittest.TestCase):
         self.assertNotIn("vms\\\\lsm-default\\\\qmp.sock", qmp)
         streamer = read("src/lsm-runtime/src/window_streamer.cpp")
         self.assertNotIn("vms\\\\lsm-default", streamer)
-        self.assertIn("lsm::core::resolve_vm_name()", streamer)
+        # Item 52 pins the served VM in the streamer instead of
+        # re-resolving the selection per call.
+        self.assertIn("served_vm_or_default(vm)", streamer)
         # USB QMP/pid follow the daemon's current VM; the setup
         # wizard endpoints drive the provisioner's VM explicitly.
         self.assertNotIn("vms\\\\lsm-default\\\\qmp.sock", self.daemon)
@@ -837,3 +839,25 @@ class WindowsNativeParityContract(unittest.TestCase):
             "51. \u2705 Windows provision-guest follows the served VM",
             self.parity)
         self.assertIn("parity item 51", self.docs)
+    def test_served_vm_pinned_in_running_daemon(self):
+        # Parity item 52: selecting another VM records selected-vm
+        # for the next start (409 restart_required), but the
+        # streamer re-resolved it per SSH/scp call and the
+        # provisioner re-resolved it after a repair/additional job,
+        # so both silently drove the newly selected VM while the
+        # daemon still served the old one. The served VM is pinned.
+        streamer = read("src/lsm-runtime/src/window_streamer.cpp")
+        self.assertNotIn("resolve_vm_name", streamer)
+        self.assertIn("served_vm_or_default(vm)", streamer)
+        self.assertIn(
+            "WindowStreamer streamer(compositor, lsm_root, current_vm)",
+            self.daemon)
+        self.assertIn("const std::string shared_vm = current_vm",
+                      self.daemon)
+        self.assertNotIn("resolve_vm_name", self.provisioner)
+        self.assertIn("served_vm_restore(served_vm_, vm_)",
+                      self.provisioner)
+        self.assertIn(
+            "52. \u2705 Windows served VM pinned in the running daemon",
+            self.parity)
+        self.assertIn("parity item 52", self.docs)

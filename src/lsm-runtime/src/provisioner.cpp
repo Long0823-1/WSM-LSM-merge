@@ -14,6 +14,7 @@
 #include "lsm/vm_health.hpp"
 #include "lsm/ssh_port.hpp"
 #include "lsm/provisioner_target.hpp"
+#include "lsm/served_vm.hpp"
 #include "lsm/drive_kind.hpp"
 #include "lsm/runtime_ready.hpp"
 #include "lsm/app_registry.hpp"
@@ -138,6 +139,9 @@ Provisioner::~Provisioner() { if (worker_.joinable()) worker_.detach(); }
 // setup path created/resumed that VM whatever was selected. A
 // no-op while a job runs: the job keeps its target.
 void Provisioner::set_vm_name(std::string vm) {
+    // Pin the daemon's served VM even when the re-point itself is a
+    // no-op (unchanged name): restore_served_target returns here.
+    if (!running_.load() && !vm.empty()) served_vm_ = vm;
     if (!provisioner_repoint_allowed(running_.load(), vm_, vm)) return;
     const ProvisionerTarget t =
         provisioner_target(root_, vm, runtime_ssh_port(root_, vm), '\\');
@@ -154,7 +158,7 @@ void Provisioner::set_vm_name(std::string vm) {
 }
 
 void Provisioner::restore_served_target() {
-    const std::string vm = lsm::core::resolve_vm_name();
+    const std::string vm = served_vm_restore(served_vm_, vm_);
     const ProvisionerTarget t =
         provisioner_target(root_, vm, runtime_ssh_port(root_, vm), '\\');
     vm_ = t.vm; vm_dir_ = t.vm_dir; ssh_port_ = t.ssh_port;
