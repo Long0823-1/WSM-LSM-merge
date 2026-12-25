@@ -1,4 +1,5 @@
 #include "lsm/host_probe.hpp"
+#include "lsm/paths.hpp"
 #include "lsm/protocol.hpp"
 #include "lsm/compositor.hpp"
 #include "lsm/services.hpp"
@@ -195,6 +196,42 @@ int main() {
         LSM_CHECK(std::filesystem::file_size(tmp + "\\test.ico") == 22 + 16);
     }
 
-    std::cout << "[test] ALL 8 CORE & INTEGRATION TESTS PASSED!\n";
+    std::cout << "[test] 9. WSM install root / Manager UI discovery...\n";
+    {
+        namespace fs = std::filesystem;
+        // Source/build tree: exe four levels below the tree root
+        // (build\windows\bin\Release). The ancestor search used to
+        // stop one level short, fell back to %LOCALAPPDATA%\LSM with
+        // no UI, and the Manager window stayed black.
+        const fs::path tree = tmp_dir / "wsm-tree";
+        fs::remove_all(tree);
+        fs::create_directories(tree / "src" / "lsm-manager");
+        { std::ofstream(tree / "src" / "lsm-manager" / "index.html") << "<html></html>"; }
+        const fs::path exe_dir = tree / "build" / "windows" / "bin" / "Release";
+        fs::create_directories(exe_dir);
+        LSM_CHECK(lsm::core::find_install_root_from(exe_dir) == tree.string());
+        LSM_CHECK(lsm::core::manager_ui_dir_under(tree) ==
+                  (tree / "src" / "lsm-manager").string());
+        // Installed tree: <root>\ui beside <root>\bin.
+        const fs::path installed = tmp_dir / "wsm-installed";
+        fs::remove_all(installed);
+        fs::create_directories(installed / "ui");
+        { std::ofstream(installed / "ui" / "index.html") << "<html></html>"; }
+        fs::create_directories(installed / "bin");
+        LSM_CHECK(lsm::core::find_install_root_from(installed / "bin") ==
+                  installed.string());
+        LSM_CHECK(lsm::core::manager_ui_dir_under(installed) ==
+                  (installed / "ui").string());
+        // A same-named folder without the entry page is not a root.
+        const fs::path decoy = tmp_dir / "wsm-decoy";
+        fs::remove_all(decoy);
+        fs::create_directories(decoy / "ui");
+        fs::create_directories(decoy / "bin");
+        LSM_CHECK(lsm::core::manager_ui_dir_under(decoy).empty());
+        LSM_CHECK(lsm::core::find_install_root_from(decoy / "bin").empty() ||
+                  lsm::core::find_install_root_from(decoy / "bin") != decoy.string());
+    }
+
+    std::cout << "[test] ALL 9 CORE & INTEGRATION TESTS PASSED!\n";
     return 0;
 }

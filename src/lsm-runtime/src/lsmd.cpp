@@ -182,6 +182,51 @@ std::string http_response(int code, const std::string& status, const std::string
     return oss.str();
 }
 
+// Visible error page for a missing Manager UI. Plain-text 404s render
+// black-on-black inside the Manager window (transparent WebView2 over
+// the dark window background), which looked like a hung black screen;
+// carry our own dark background and light text instead.
+std::string ui_not_found_page(const std::string& page, const std::string& ui_dir) {
+    std::string shown_dir;
+    for (char c : ui_dir) {
+        if (c == '&') shown_dir += "&amp;";
+        else if (c == '<') shown_dir += "&lt;";
+        else if (c == '>') shown_dir += "&gt;";
+        else shown_dir += c;
+    }
+    return "<!doctype html><html><head><meta charset=\"utf-8\">"
+           "<title>WSM</title></head>"
+           "<body style=\"background:#10121a;color:#f3f5fb;"
+           "font-family:'Segoe UI',system-ui,sans-serif;margin:48px\">"
+           "<h1>WSM Manager UI not found</h1>"
+           "<p>The " + page + " page could not be loaded. The UI files "
+           "were expected in:</p><p><code>" + shown_dir + "</code></p>"
+           "<p>Reinstall WSM, or run the Manager from the folder that "
+           "contains the <code>ui</code> folder.</p>"
+           "</body></html>";
+}
+
+// The Manager UI sources are shared with the Linux build, where the
+// product is LSM (Linux Subsystem for macOS); on Windows it is WSM
+// (Windows Subsystem for macOS). Rewrite the product name while
+// serving, leaving identifiers such as window.LSM_LOCALE_CATALOG and
+// paths such as ~/Linux untouched.
+std::string wsm_branding(std::string text) {
+    const std::string from = "Linux Subsystem for macOS";
+    const std::string to = "Windows Subsystem for macOS";
+    for (size_t pos = 0; (pos = text.find(from, pos)) != std::string::npos; pos += to.size())
+        text.replace(pos, from.size(), to);
+    for (size_t pos = 0; (pos = text.find("LSM", pos)) != std::string::npos; pos += 3) {
+        const bool prev_ok = pos == 0 ||
+            !(std::isalnum(static_cast<unsigned char>(text[pos - 1])) || text[pos - 1] == '_');
+        const size_t after = pos + 3;
+        const bool next_ok = after >= text.size() ||
+            !(std::isalnum(static_cast<unsigned char>(text[after])) || text[after] == '_');
+        if (prev_ok && next_ok) text.replace(pos, 3, "WSM");
+    }
+    return text;
+}
+
 std::string url_decode(const std::string& s) {
     std::string out;
     for (size_t i = 0; i < s.size(); ++i) {
@@ -554,9 +599,11 @@ int main() {
             return 1;
         }
     }
-    const std::string ui_dir = std::filesystem::exists(lsm_root + "\\src\\lsm-manager\\index.html")
-        ? (lsm_root + "\\src\\lsm-manager")
-        : (lsm_root + "\\ui");
+    // The UI may live in the install/source tree while lsm_root is a
+    // user-chosen storage folder; resolve it independently so the
+    // Manager is never served a 404 from a root that has no UI.
+    const std::string ui_dir = lsm::core::resolve_manager_ui_dir(lsm_root);
+    std::cerr << "[lsmd] WSM root: " << lsm_root << ", Manager UI: " << ui_dir << "\n";
 
     lsm::core::VmManager vm;
     lsm::core::VmConfig vm_cfg;
@@ -1042,12 +1089,12 @@ int main() {
             resp = http_response(204, "No Content", "");
         } else if (method == "GET" && (path == "/" || path == "/index.html")) {
             std::string html = read_file_text(ui_dir + "\\index.html");
-            resp = html.empty() ? http_response(404, "Not Found", "UI not found", "text/plain")
-                                : http_response(200, "OK", html, "text/html; charset=utf-8");
+            resp = html.empty() ? http_response(404, "Not Found", ui_not_found_page("Manager", ui_dir), "text/html; charset=utf-8")
+                                : http_response(200, "OK", wsm_branding(html), "text/html; charset=utf-8");
         } else if (method == "GET" && (path == "/setup" || path == "/setup.html")) {
             std::string html = read_file_text(ui_dir + "\\setup.html");
-            resp = html.empty() ? http_response(404, "Not Found", "Setup not found", "text/plain")
-                                : http_response(200, "OK", html, "text/html; charset=utf-8");
+            resp = html.empty() ? http_response(404, "Not Found", ui_not_found_page("setup", ui_dir), "text/html; charset=utf-8")
+                                : http_response(200, "OK", wsm_branding(html), "text/html; charset=utf-8");
         } else if ((method == "GET" && path == "/api/usb/devices") ||
                    (method == "POST" && (path == "/api/usb/attach" || path == "/api/usb/detach"))) {
             // These QMP devices last only for the current QEMU process.
@@ -1177,9 +1224,10 @@ int main() {
                            : ext == ".png" ? "image/png"
                            : ext == ".svg" ? "image/svg+xml"
                            : ext == ".webp" ? "image/webp" : "application/octet-stream";
+            if (ext == ".js" || ext == ".html") data = wsm_branding(data);
             resp = http_response(200, "OK", data, ct);
         } else if (method == "GET" && path == "/ui/setup.js") {
-            resp = http_response(200, "OK", read_file_text(ui_dir + "\\setup.js"), "application/javascript; charset=utf-8");
+            resp = http_response(200, "OK", wsm_branding(read_file_text(ui_dir + "\\setup.js")), "application/javascript; charset=utf-8");
         } else if (method == "GET" && path == "/api/apps/icon") {
             std::string id = query.rfind("id=", 0) == 0 ? url_decode(query.substr(3)) : "";
             lsm::runtime::AppBundleInfo info;
@@ -1195,7 +1243,7 @@ int main() {
         } else if (method == "GET" && path == "/ui/styles.css") {
             resp = http_response(200, "OK", read_file_text(ui_dir + "\\styles.css"), "text/css; charset=utf-8");
         } else if (method == "GET" && path == "/ui/app.js") {
-            resp = http_response(200, "OK", read_file_text(ui_dir + "\\app.js"), "application/javascript; charset=utf-8");
+            resp = http_response(200, "OK", wsm_branding(read_file_text(ui_dir + "\\app.js")), "application/javascript; charset=utf-8");
         } else if (method == "GET" && path == "/api/health") {
             resp = http_response(200, "OK", "{\"status\":\"ok\",\"version\":\"0.1.0\",\"service\":\"lsmd\"}");
         } else if (method == "GET" && path == "/api/share") {

@@ -8,12 +8,50 @@
 
 namespace lsm::core {
 
-// Portable, machine-agnostic LSM path resolver.
+// Portable, machine-agnostic WSM path resolver.
 // Priority:
-//   1. %LSM_ROOT% environment variable (if set)
-//   2. %LOCALAPPDATA%\LSM\root.txt (user-selected storage folder in LSM Manager)
-//   3. Directory containing the executable if it contains a `runtime` or `ui` sibling
-//   4. %LOCALAPPDATA%\LSM (universal default on any Windows 10/11 PC)
+//   1. %LSM_ROOT% environment variable (if set; legacy name kept for
+//      compatibility with existing installs and scripts)
+//   2. %LOCALAPPDATA%\LSM\root.txt (user-selected storage folder in the
+//      WSM Manager; the LSM folder name is kept for compatibility so an
+//      existing install's settings keep being found)
+//   3. An ancestor of the executable that contains the Manager UI
+//      (`src\lsm-manager\index.html` in a source/build tree, or
+//      `ui\index.html` in an installed tree)
+//   4. %LOCALAPPDATA%\LSM (universal default on any Windows 10/11 PC;
+//      legacy folder name, see 2)
+
+// Manager UI directory under a candidate tree root, or "" when the
+// tree holds no UI. Require the entry page itself, not just a
+// same-named folder, so an unrelated ancestor cannot be mistaken for
+// the WSM root.
+inline std::string manager_ui_dir_under(const std::filesystem::path& tree_root) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    if (fs::is_regular_file(tree_root / "src" / "lsm-manager" / "index.html", ec))
+        return (tree_root / "src" / "lsm-manager").string();
+    if (fs::is_regular_file(tree_root / "ui" / "index.html", ec))
+        return (tree_root / "ui").string();
+    return {};
+}
+
+// Nearest ancestor of `start` (including `start` itself) that holds
+// the Manager UI, or "" when none does. The search must reach the
+// tree root from every supported exe location: an installed
+// <root>\bin\lsmd.exe is 1 level down, but a build tree puts the exe
+// at <root>\build\windows\bin\Release\lsmd.exe (4 levels) or
+// <root>\build\ci-windows\bin\Release\lsmd.exe. Stopping one level
+// short silently fell back to %LOCALAPPDATA%\LSM, which has no UI,
+// so lsmd answered 404 and the Manager window stayed black.
+inline std::string find_install_root_from(std::filesystem::path start) {
+    for (int up = 0; up < 8; ++up) {
+        if (!manager_ui_dir_under(start).empty()) return start.string();
+        if (!start.has_parent_path() || start == start.parent_path()) break;
+        start = start.parent_path();
+    }
+    return {};
+}
+
 inline std::string resolve_lsm_root() {
     namespace fs = std::filesystem;
 
@@ -38,17 +76,12 @@ inline std::string resolve_lsm_root() {
         }
     }
 
-    // 3. Portable layout relative to exe (e.g. <root>\bin\lsmd.exe or <root>\build\native\bin\lsmd.exe)
+    // 3. Portable layout relative to exe (see find_install_root_from).
     char exe_buf[MAX_PATH] = {};
     if (GetModuleFileNameA(nullptr, exe_buf, MAX_PATH) > 0) {
-        fs::path p = fs::path(exe_buf).parent_path();
-        for (int up = 0; up < 4; ++up) {
-            if (fs::exists(p / "src" / "lsm-manager") || fs::exists(p / "ui")) {
-                return p.string();
-            }
-            if (!p.has_parent_path() || p == p.parent_path()) break;
-            p = p.parent_path();
-        }
+        std::string install_root =
+            find_install_root_from(fs::path(exe_buf).parent_path());
+        if (!install_root.empty()) return install_root;
     }
 
     // 4. Universal fallback: %LOCALAPPDATA%\LSM
@@ -56,6 +89,27 @@ inline std::string resolve_lsm_root() {
         return (fs::path(local_app) / "LSM").string();
     }
     return "C:\\LSM";
+}
+
+// Directory holding the WSM Manager web UI (index.html/setup.html).
+// The data root and the install/source tree are not always the same
+// folder: a user-chosen storage root (root.txt) contains runtime data
+// but no UI, while the UI sits beside the executables. Search the root
+// first (installed layout: <root>\ui; source layout:
+// <root>\src\lsm-manager), then the executable's ancestors, so the
+// Manager is served in both cases. Returns the conventional
+// <root>\ui when nothing is found, so the caller's 404 names the
+// expected location.
+inline std::string resolve_manager_ui_dir(const std::string& root) {
+    namespace fs = std::filesystem;
+    if (std::string ui = manager_ui_dir_under(root); !ui.empty()) return ui;
+    char exe_buf[MAX_PATH] = {};
+    if (GetModuleFileNameA(nullptr, exe_buf, MAX_PATH) > 0) {
+        std::string install_root =
+            find_install_root_from(fs::path(exe_buf).parent_path());
+        if (!install_root.empty()) return manager_ui_dir_under(install_root);
+    }
+    return (fs::path(root) / "ui").string();
 }
 
 inline bool save_lsm_root(const std::string& new_root) {
