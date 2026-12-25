@@ -1368,6 +1368,29 @@ Linux packaging scripts only.
     behaviour/strings unchanged, no host `sh`/WSL2 added.
     Real-hardware password change after a VM selection 🔬.
 
+57. ✅ Windows `register-shell` targets the installed launcher
+    (fixed-name audit, continuing items 42-56). The Explorer
+    double-click handler for .dmg/.pkg/.app is
+    `lsmlaunch.exe --install "%1"` — the GUI launcher beside
+    `lsm.exe`/`lsmd.exe`, which is what the daemon registers.
+    The CLI `lsm register-shell` instead registered
+    `<data root>\build\native\bin\lsm.exe --install "%1"`: an
+    installed PC's data root has no build tree, and `lsm.exe`
+    does not handle `--install` at all, so running the CLI
+    overwrote the daemon's working associations with a handler
+    that cannot run. The CLI now derives the `lsmlaunch.exe`
+    sibling of its own executable, refuses (without touching the
+    registry) when that launcher is missing, and prints the
+    registered target. The derivation is the shared header-only
+    `lsm/shell_association_target.hpp`, also used by the daemon's
+    association/startup registration and the shortcut launcher
+    path so the three cannot drift apart again, pinned by
+    both-OS `lsm_shell_association_target_tests` and a contract
+    test forbidding the build-tree path returning. Linux
+    behaviour/strings unchanged (its XDG handler runs `lsm
+    open`), no host `sh`/WSL2 added. Real-hardware Explorer
+    double-click after `register-shell` 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

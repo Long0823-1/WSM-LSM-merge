@@ -23,6 +23,7 @@
 #include "lsm/setup_repair_contract.hpp"
 #include "lsm/reims_registry.hpp"
 #include "lsm/guest_app_sync.hpp"
+#include "lsm/shell_association_target.hpp"
 #include "lsm/version.hpp"
 #include <cstdint>
 #include <cstdio>
@@ -1792,12 +1793,39 @@ int main(int argc, char** argv) {
     }
 
     if (cmd == "register-shell") {
+        // The handler is lsmlaunch.exe --install beside this
+        // executable (parity item 57), the same target the daemon
+        // registers -- never a build-tree lsm.exe under the data
+        // root, which an installed PC does not have and which
+        // does not handle --install. Refuse to overwrite working
+        // associations when the launcher is missing.
+        wchar_t me[32768]{};
+        const DWORD n = GetModuleFileNameW(nullptr, me, 32768);
+        // Same narrow conversion the daemon registers, so the
+        // registry value is byte-identical either way.
+        const std::string self =
+            (n > 0 && n < 32768)
+                ? std::filesystem::path(me).string()
+                : std::string{};
+        const std::string launcher =
+            lsm::runtime::shell_association_launcher_path(self);
+        std::error_code ec;
+        if (launcher.empty() ||
+            !std::filesystem::is_regular_file(launcher, ec)) {
+            std::cerr << "Shell registration failed: lsmlaunch.exe "
+                         "not found next to lsm.exe: "
+                      << (launcher.empty() ? std::string("(unknown)")
+                                           : launcher)
+                      << "\n";
+            return 1;
+        }
         std::string err;
-        if (!lsm::runtime::register_windows_shell_associations(lsm::core::resolve_lsm_root() + "\\build\\native\\bin\\lsm.exe", err)) {
+        if (!lsm::runtime::register_windows_shell_associations(launcher, err)) {
             std::cerr << "Shell registration failed: " << err << "\n";
             return 1;
         }
-        std::cout << "Registered Windows Explorer double-click handlers for .dmg, .pkg, and .app (HKCU).\n";
+        std::cout << "Registered Windows Explorer double-click handlers for .dmg, .pkg, and .app (HKCU): "
+                  << launcher << " --install\n";
         return 0;
     }
 
