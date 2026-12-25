@@ -377,6 +377,47 @@ jobs:
             throw "agent-iso.ps1 build did not honour WSM_AGENT_SHARE"
           }
           Write-Host "agent-iso served-VM/env spelling OK"
+          # Parity item 51: provision-guest.ps1 resolves the VM,
+          # guest account, and SSH port like the daemon/CLI and
+          # finds the agent sources in the installed payload
+          # (share\lsm\guest-agent), instead of hardcoding
+          # lsm-default / "user" / 2222 and a source-checkout path.
+          # -Check prints the resolution and changes nothing.
+          $provPs1 = Join-Path $app "scripts\provision-guest.ps1"
+          $provRoot = Join-Path $env:RUNNER_TEMP "WSM-provision-test"
+          New-Item -ItemType Directory -Force -Path (Join-Path $provRoot "runtime\config"), (Join-Path $provRoot "runtime\reims-ctl\vms\testvm") | Out-Null
+          Set-Content -Path (Join-Path $provRoot "runtime\config\selected-vm") -Value "testvm"
+          Set-Content -Path (Join-Path $provRoot "runtime\reims-ctl\vms\testvm\vm.toml") -Value "ssh_port = 2233"
+          Set-Content -Path (Join-Path $provRoot "runtime\config\guest-ssh-testvm.conf") -Value @("vm=testvm", "user=alice")
+          Remove-Item Env:WSM_VM_NAME, Env:LSM_VM_NAME, Env:WSM_SSH_PORT, Env:LSM_SSH_PORT, Env:REIMS_CTL_CONFIG_DIR -ErrorAction SilentlyContinue
+          $provCheck = & powershell.exe -ExecutionPolicy Bypass -File $provPs1 -Check -WsmRoot $provRoot | Out-String
+          Write-Host $provCheck
+          if ($LASTEXITCODE -ne 0 -or $provCheck -notmatch "vm: testvm" -or
+              $provCheck -notmatch "guest_user: alice" -or
+              $provCheck -notmatch "ssh_port: 2233" -or
+              $provCheck -notmatch "agent_dir: .*share\\lsm\\guest-agent" -or
+              $provCheck -notmatch "registry: \(shared\)") {
+            throw "provision-guest.ps1 -Check did not follow selected-vm/vm.toml/recorded user"
+          }
+          $env:WSM_VM_NAME = "..\evil"
+          $provBad = & powershell.exe -ExecutionPolicy Bypass -File $provPs1 -Check -WsmRoot $provRoot | Out-String
+          Remove-Item Env:WSM_VM_NAME -ErrorAction SilentlyContinue
+          if ($LASTEXITCODE -ne 0 -or $provBad -notmatch "vm: lsm-default" -or
+              $provBad -notmatch "guest_user: lsm" -or
+              $provBad -notmatch "ssh_port: 2222") {
+            throw "provision-guest.ps1 -Check did not reject an invalid WSM_VM_NAME"
+          }
+          $env:WSM_RUNTIME_CTL = $fakeCtl
+          $provExplicit = & powershell.exe -ExecutionPolicy Bypass -File $provPs1 -Check -WsmRoot $provRoot -VmName othervm -GuestUser bob -SshPort 2200 | Out-String
+          Remove-Item Env:WSM_RUNTIME_CTL -ErrorAction SilentlyContinue
+          Write-Host $provExplicit
+          if ($LASTEXITCODE -ne 0 -or $provExplicit -notmatch "vm: othervm" -or
+              $provExplicit -notmatch "guest_user: bob" -or
+              $provExplicit -notmatch "ssh_port: 2200" -or
+              $provExplicit -notmatch [regex]::Escape("reims_ctl: $fakeCtl")) {
+            throw "provision-guest.ps1 -Check explicit values / WSM_RUNTIME_CTL not honoured"
+          }
+          Write-Host "provision-guest served-VM resolution OK"
           # Display-mode endpoint (WindowMode standard): run the
           # installed daemon against a temp root and toggle modes.
           $env:WSM_ROOT = Join-Path $env:RUNNER_TEMP "WSM-daemon-test"
