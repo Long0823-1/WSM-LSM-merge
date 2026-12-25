@@ -160,7 +160,7 @@ of opening the wrong VM's app.
 | `packaging/linux/install*.sh`, `installer.sh`, `build-user.sh`, `preserve-settings.sh` | Linux host | 🐧 Linux install path; Windows equivalent is the Inno Setup installer + first-run setup |
 | `packaging/linux/goldengate-*.sh/.py`, `fetch-hao-embed-toolchain.sh` | Linux host | ⚠️ host entry ported as `scripts/goldengate-install.ps1` (item 15); bundled Python boot driver + guest sh remain; real assembly 🔬 |
 | `src/lsm-guest/**`, `src/lsm-guest-agent/install-in-guest*.sh`, ISO `install.command` | 🍎 macOS guest | ✅ `sh` stays |
-| `scripts/lsm-*.sh` (electron/vscode/homebrew launchers) | Linux host/guest helpers | ⚠️ audit per script when its feature is ported; guest-side parts stay `sh` |
+| `scripts/lsm-*.sh` (electron/vscode/homebrew launchers) | 🍎 macOS guest (audited, item 26) | ✅ all three run inside the guest only, so `sh` stays and no host `ps1` equivalent exists; the Windows installer ships them under `share\lsm\guest\` |
 
 WSL2 remaining surface after the agent-iso port: **none required**.
 Optional installer task (off by default) for the legacy fallback and
@@ -497,6 +497,25 @@ Linux packaging scripts only.
     endpoints, non-default csr reaching license/existing-VM
     validation, and a fake-VM oclp import failing at the csr-apply
     stage. Real ESP apply + first-boot restore on hardware 🔬.
+
+26. ✅ `scripts/lsm-*.sh` audit (the Host scripts table's remaining
+    ⚠️). All three helpers run inside the macOS guest only:
+    `lsm-electron-launch.sh` (PlistBuddy/codesign, jitless +
+    VS Code `--no-sandbox` flags — the same flags the in-guest
+    preparer already applies via `electron_launch_args`, so host
+    app launch needs no equivalent), `lsm-vscode-cli-jitless.sh`
+    (guest VS Code CLI as jitless Node) and
+    `lsm-homebrew-arm64.sh` (installs/repairs ARM64 Homebrew in
+    the guest). No Manager/daemon/CLI code calls them on either
+    OS; they are manual in-guest helpers, so they stay `sh` and
+    no PowerShell port is made (excluded by design, not pending).
+    The one Windows gap was distribution: Linux users take them
+    from the repo checkout, but the Windows installer did not
+    ship them at all. The installer now stages all three under
+    `share\lsm\guest\` with required-payload anchors, CI
+    syntax-checks all three, and the contract test pins the
+    guest-only markers so a future host-side use reopens the
+    audit. Running them in a real guest 🔬 (unchanged from Linux).
 
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
