@@ -312,6 +312,7 @@ class WindowsNativeParityContract(unittest.TestCase):
         cls.agent_iso = read("scripts/agent-iso.ps1")
         cls.cli = read("src/lsm-runtime/src/lsm_cli.cpp")
         cls.daemon = read("src/lsm-runtime/src/lsmd.cpp")
+        cls.provisioner = read("src/lsm-runtime/src/provisioner.cpp")
         cls.paths = read("src/lsm-core/include/lsm/paths.hpp")
         cls.ci = read(".github/workflows/ci.yml")
 
@@ -746,3 +747,17 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.assertIn(needle, self.ci)
         self.assertIn("39. \u2705 Signing residuals", self.parity)
         self.assertIn("parity item 39", self.docs)
+
+    def test_provisioner_follows_served_vm(self):
+        # Parity item 48: the Windows provisioner was constructed
+        # for a hardcoded lsm-default, set_vm_name was declared but
+        # never defined/called, and repair/additional threads reset
+        # it to lsm-default/2222 -- so main setup created/resumed
+        # lsm-default whatever VM was selected.
+        self.assertIn("provisioner.set_vm_name(current_vm)", self.daemon)
+        self.assertIn("void Provisioner::set_vm_name", self.provisioner)
+        self.assertIn("restore_served_target()", self.provisioner)
+        self.assertNotIn('vm_ = "lsm-default"', self.provisioner)
+        self.assertIn("48. \u2705 Windows provisioner follows the served VM",
+                      self.parity)
+        self.assertIn("parity item 48", self.docs)

@@ -13,6 +13,7 @@
 #include "lsm/ssh_tools.hpp"
 #include "lsm/vm_health.hpp"
 #include "lsm/ssh_port.hpp"
+#include "lsm/provisioner_target.hpp"
 #include "lsm/drive_kind.hpp"
 #include "lsm/runtime_ready.hpp"
 #include "lsm/app_registry.hpp"
@@ -129,6 +130,35 @@ Provisioner::Provisioner(std::string root) : root_(std::move(root)) {
 }
 
 Provisioner::~Provisioner() { if (worker_.joinable()) worker_.detach(); }
+
+// Parity item 48: the daemon re-points the provisioner at the
+// served VM (env/selected-vm), like Linux build_cfg's
+// set_vm_name(current). Without this the Windows provisioner
+// stayed on its constructor's hardcoded lsm-default, so the main
+// setup path created/resumed that VM whatever was selected. A
+// no-op while a job runs: the job keeps its target.
+void Provisioner::set_vm_name(std::string vm) {
+    if (!provisioner_repoint_allowed(running_.load(), vm_, vm)) return;
+    const ProvisionerTarget t =
+        provisioner_target(root_, vm, runtime_ssh_port(root_, vm), '\\');
+    vm_ = t.vm; vm_dir_ = t.vm_dir; ssh_port_ = t.ssh_port;
+    std::lock_guard<std::mutex> l(mu_);
+    if (snap_.state == ProvState::Idle || snap_.state == ProvState::Ready) {
+        if (lsm::core::runtime_ready(root_)) {
+            snap_.state = ProvState::Ready; snap_.percent = 100;
+            snap_.title = "macOS is ready";
+        } else {
+            snap_.state = ProvState::Idle; snap_.percent = 0; snap_.title.clear();
+        }
+    }
+}
+
+void Provisioner::restore_served_target() {
+    const std::string vm = lsm::core::resolve_vm_name();
+    const ProvisionerTarget t =
+        provisioner_target(root_, vm, runtime_ssh_port(root_, vm), '\\');
+    vm_ = t.vm; vm_dir_ = t.vm_dir; ssh_port_ = t.ssh_port;
+}
 
 void Provisioner::log(const std::string& line) const {
     fs::create_directories(root_ + "\\logs");
@@ -576,7 +606,12 @@ bool Provisioner::step_create_runtime() {
         : " --macos tahoe --offline";
     SYSTEM_INFO si{}; GetSystemInfo(&si);
     const int setup_cpus = si.dwNumberOfProcessors >= 16 ? 8 : si.dwNumberOfProcessors >= 12 ? 6 : 4;
-    const int ssh_port = vm_ == "lsm-default" ? pick_free_ssh_port(kDefaultSshPort) : ssh_port_;
+    // Prefer this VM's configured/allocated forward (vm.toml via
+    // set_vm_name, or the additional-VM allocation); move only when
+    // another program already holds it (parity item 48: this used
+    // to re-pick from 2222 for lsm-default, ignoring vm.toml).
+    ssh_port_ = pick_free_ssh_port(ssh_port_);
+    const int ssh_port = ssh_port_;
     // Installer language follows the chosen locale, as on Linux
     // (--prev-lang <language>:0); absent settings keep the default.
     const std::string prev_lang = has_fresh_settings_
@@ -1545,9 +1580,7 @@ bool Provisioner::repair_first_boot(const std::string& vm, int ssh_port, std::st
             if (!fs::exists(root_ + "\\runtime\\config\\runtime-ready.json")) step_finish();
             else set(ProvState::Ready, 100, "macOS is set up for LSM");
         }
-        vm_ = "lsm-default";
-        ssh_port_ = 2222;
-        vm_dir_ = root_ + "\\runtime\\reims-ctl\\vms\\lsm-default";
+        restore_served_target();
         running_ = false;
     });
     return true;
@@ -1880,11 +1913,7 @@ bool Provisioner::start_setup(bool license_accepted, bool has_settings,
     worker_ = std::thread([this, additional] {
         SetupLock lock(root_);
         run();
-        if (additional) {
-            vm_ = "lsm-default";
-            ssh_port_ = 2222;
-            vm_dir_ = root_ + "\\runtime\\reims-ctl\\vms\\lsm-default";
-        }
+        if (additional) restore_served_target();
         running_ = false;
     });
     return true;

@@ -753,6 +753,9 @@ int main() {
     ProvisionState provision;
     const std::string current_vm = lsm::core::resolve_vm_name();
     lsm::runtime::Provisioner provisioner(lsm_root);
+    // Parity item 48: setup/resume/repair drive the served VM,
+    // not the provisioner constructor's lsm-default.
+    provisioner.set_vm_name(current_vm);
     lsm::runtime::RuntimeHost runtime(lsm_root, current_vm);
     lsm::compositor::RootlessCompositor compositor;
     lsm::services::ClipboardBridge clipboard;

@@ -1122,6 +1122,30 @@ Linux packaging scripts only.
     registry isolation; behaviour/strings unchanged, no host
     `sh`/WSL2 added. Real-hardware registry behaviour 🔬.
 
+
+48. ✅ Windows provisioner follows the served VM
+    (fixed-name audit, continuing items 42-47). The Linux daemon
+    re-points the provisioner at the configured VM
+    (`set_vm_name(current)`, a no-op while setup runs), but the
+    Windows provisioner never got `set_vm_name` — it was declared,
+    never defined or called — so it stayed on its constructor's
+    hardcoded `lsm-default`, and the repair/additional-VM threads
+    reset it to `lsm-default`/2222 when they finished. With
+    another VM selected (env or persisted `selected-vm`) the main
+    setup path created/resumed `lsm-default` instead of the
+    served VM, and VM creation re-picked the SSH forward from
+    2222, ignoring the VM's configured `vm.toml` port. The daemon
+    now calls `set_vm_name(current_vm)` (folder + `vm.toml`
+    `ssh_port` follow, snapshot recomputed), repair/additional
+    jobs restore the served-VM target, and creation prefers the
+    configured/allocated forward, moving only when it is taken.
+    Pure target arithmetic is the shared header-only
+    `lsm/provisioner_target.hpp`; both-OS
+    `lsm_provisioner_target_tests` pin it and a contract test
+    forbids the `lsm-default` reset returning. Linux behaviour/
+    strings unchanged, no host `sh`/WSL2 added. Real-hardware
+    setup/resume with a non-default VM selected 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
