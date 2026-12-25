@@ -795,6 +795,34 @@ Linux packaging scripts only.
     erased, job persisted). Real Golden Gate assembly +
     first-boot verification on Windows hardware 🔬.
 
+36. ✅ Runtime-asset carry links instead of copying (the
+    disk-image/VM import row's "directory symlinks need
+    privileges" limit). Linux carries each runtime asset into a
+    fresh destination root as a symlink, so importing a VM never
+    duplicates the multi-GB QEMU tree; Windows copied the whole
+    tree (and charged its size against the import free-space
+    check) because directory symlinks need a privilege there. A
+    directory junction needs none, so Windows now junctions an
+    absent/empty destination tree to the canonical source like
+    Linux symlinks it, merge-copies when the destination already
+    holds files (existing entries win), replaces a dangling
+    link, and falls back to copying if a junction is refused
+    (e.g. a network destination). The import free-space check no
+    longer counts the carried runtime, matching Linux. The
+    Windows carry list also covers `runtime/reims-ctl/installers`
+    and every reims-ctl location the completeness check accepts
+    (`runtime/reims-ctl/bin`, `bin`), which the old copy list
+    missed: a source root complete only via `bin\reims-ctl.exe`
+    could not repair a destination. Decision table + asset list
+    are shared header-only `lsm/runtime_asset_carry.hpp`; Linux
+    carry behaviour and strings are unchanged. Both-OS
+    `lsm_runtime_asset_carry_tests` pin the decision table and
+    list; both-OS `lsm_vm_import_tests` repair an empty root and
+    assert the trees arrive as links (junction on Windows),
+    merge-copy keeps destination entries, and a bin-only source
+    root repairs a destination. Real import into a fresh root on
+    Windows hardware 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
