@@ -1848,9 +1848,9 @@ int main() {
     // ---- setup import job (queue item 4) -------------------------------
     // Same contract as Linux: POST /api/setup/import starts a background
     // job and GET /api/setup/progress reports it with mode:"import".
-    // The source is never modified. csr/boot-args application is queue
-    // item 9; a non-default csr choice is refused explicitly instead of
-    // being silently dropped. The job is persisted to
+    // The source is never modified. csr/boot-args chosen for the
+    // import are applied to the imported VM's OpenCore inside the
+    // job (queue item 25). The job is persisted to
     // runtime\config\install-job.state (the Linux daemon's file and
     // format, queue item 17) so it survives a daemon restart: a job
     // running when lsmd stopped comes back failed + interrupted, a
@@ -2001,6 +2001,52 @@ int main() {
         }
         persist_import_job();
     };
+    // Temporary csr (import/install/setup/VM Settings): once the VM
+    // has been started and stops again, restore the original
+    // csr/boot-args automatically, mirroring the Linux daemon's
+    // csr_restore_tick. Queued changes apply once stopped (the
+    // runtime host also applies them before the next start).
+    // Setup/import jobs apply and restore csr themselves, so the
+    // tick stays out of their way.
+    auto csr_restore_tick = [&]() {
+        if (provisioner.busy() || import_running()) return;
+        std::vector<std::string> names;
+        std::error_code ec;
+        for (const auto& e : std::filesystem::directory_iterator(
+                 lsm_root + "\\runtime\\reims-ctl\\vms", ec)) {
+            std::error_code entry_ec;
+            if (!e.is_directory(entry_ec)) continue;
+            const std::string name = e.path().filename().string();
+            if (valid_vm_name(name)) names.push_back(name);
+        }
+        lsm::runtime::TemporaryCsrState legacy;
+        if (lsm::runtime::load_temporary_csr_state(lsm_root, legacy) &&
+            std::find(names.begin(), names.end(), legacy.vm_name) == names.end())
+            names.push_back(legacy.vm_name);
+        for (const auto& name : names) {
+            lsm::runtime::TemporaryCsrState st;
+            if (!lsm::runtime::load_temporary_csr_state(lsm_root, name, st))
+                continue;
+            if (vm_running(name)) {
+                if (st.temporary && !st.pending_apply && !st.boot_seen) {
+                    st.boot_seen = true;
+                    std::string e;
+                    lsm::runtime::save_temporary_csr_state(lsm_root, st, e);
+                }
+                continue;
+            }
+            std::string e;
+            bool applied = false;
+            if (st.pending_apply || st.pending_restore) {
+                lsm::runtime::apply_pending_csr(lsm_root, name, e, applied);
+                continue;
+            }
+            if (st.temporary && st.boot_seen) {
+                bool restored = false;
+                lsm::runtime::restore_temporary_csr(lsm_root, name, e, restored);
+            }
+        }
+    };
     auto import_progress_json = [&]() {
         std::lock_guard<std::mutex> lk(import_job.mu);
         const long long now = static_cast<long long>(std::time(nullptr));
@@ -2113,7 +2159,8 @@ int main() {
                    : std::string("Agent ISO mount failed (retry from VM Settings).");
     };
     auto finish_import = [&](const std::string& name, const std::string& display,
-                             bool agent_iso, const std::string& detail_prefix) {
+                             bool agent_iso, const std::string& detail_prefix,
+                             bool csr_temporary = false) {
         save_selected_vm(name);
         save_vm_setting(name, "display_mode", display);
         import_set(6, "offline-provisioning", "Preparing guest integration",
@@ -2136,7 +2183,11 @@ int main() {
             import_job.detail = detail_prefix +
                 " Restart WSM to switch to it, then boot it from Mac Apps or VM Settings. "
                 "macOS does not auto-run the agent ISO: after login, double-click "
-                "install.command on the LSM_AGENT volume, or use SSH. " + iso_note;
+                "install.command on the LSM_AGENT volume, or use SSH. " +
+                (csr_temporary
+                     ? "Temporary csr/boot-args are restored automatically after the first boot ends. "
+                     : "") +
+                iso_note;
         }
         persist_import_job();
     };
@@ -2161,19 +2212,36 @@ int main() {
         }
         return true;
     };
+    // Apply the csr/boot-args chosen for an import to the imported
+    // VM's OpenCore, at the same stage and with the same failure text
+    // as the Linux daemon. A default "sip" choice (or no csr fields)
+    // does not touch the ESP, preserving the historical Windows
+    // behaviour; see csr_options_non_default.
+    auto apply_import_csr = [&](const std::string& name,
+                                const lsm::runtime::CsrOptions& csr) {
+        if (!lsm::runtime::csr_options_non_default(csr)) return true;
+        import_set(5, "macos-install", "Applying OpenCore options",
+                   csr.temporary
+                       ? "csr/boot-args apply temporarily and are restored after first boot"
+                       : "csr/boot-args kept by explicit choice");
+        lsm::runtime::TemporaryCsrState cst;
+        std::string cerr;
+        const std::string oc = vm_dir_for(name) + "\\opencore.qcow2";
+        if (!lsm::runtime::apply_temporary_csr(lsm_root, name, oc, csr, cst,
+                                               cerr)) {
+            import_fail(lsm::runtime::csr_apply_error(cerr));
+            return false;
+        }
+        return true;
+    };
     auto start_import = [&](const std::string& body, std::string& error) {
         std::lock_guard<std::mutex> start_lk(import_start_mu);
         const std::string source_kind = json_string_value(body, "source_kind");
         const std::string path = json_string_value(body, "path");
         if (path.empty()) { error = "Choose a disk image or an LSM VM folder first."; return false; }
-        const std::string csr_profile = json_string_value(body, "csr_profile");
-        if ((!csr_profile.empty() && csr_profile != "sip") ||
-            !json_string_value(body, "boot_args").empty()) {
-            error = "Applying csr-active-config/boot-args during import is not ported "
-                    "to Windows yet (parity item 9); import with SIP enabled, or adjust "
-                    "it later from VM Settings once that lands.";
+        lsm::runtime::CsrOptions csr;
+        if (!lsm::runtime::parse_csr_options_json(body, csr, error))
             return false;
-        }
         if (provisioner.busy()) { error = "macOS setup is already running."; return false; }
         if (import_running()) { error = "An import is already running."; return false; }
         std::error_code ec;
@@ -2245,7 +2313,7 @@ int main() {
             if (vm_running(name)) { error = "Stop VM '" + name + "' before importing into it."; return false; }
             if (!import_capacity_ok(cand.total_bytes, error)) return false;
             begin_job("vm", "Checking the LSM VM");
-            import_thread = std::thread([&, cand, name, cpus, memory, display, agent_iso] {
+            import_thread = std::thread([&, cand, name, cpus, memory, display, agent_iso, csr] {
                 import_set(4, "installer-prep", "Copying the VM",
                            "Copying disk, OpenCore/SMBIOS, OVMF/NVRAM and settings; the source VM stays unchanged");
                 lsm::runtime::VmImportOptions opt;
@@ -2262,7 +2330,10 @@ int main() {
                     import_fail(err);
                     return;
                 }
-                finish_import(name, display, agent_iso, res.note);
+                if (!apply_import_csr(name, csr)) return;
+                finish_import(name, display, agent_iso, res.note,
+                              lsm::runtime::csr_options_non_default(csr) &&
+                                  csr.temporary);
             });
             return true;
         }
@@ -2293,7 +2364,7 @@ int main() {
             if (!import_capacity_ok(required, error)) return false;
         }
         begin_job("disk", "Checking the disk image");
-        import_thread = std::thread([&, path, name, cpus, memory, display, agent_iso, info] {
+        import_thread = std::thread([&, path, name, cpus, memory, display, agent_iso, csr, info] {
             const std::string vm_dir = vm_dir_for(name);
             const std::string dest = vm_dir + "\\imported";
             std::error_code ec2;
@@ -2356,7 +2427,10 @@ int main() {
               provisioner.reims("set " + name + " --cpus " + std::to_string(cpus) +
                                 " --memory " + std::to_string(memory) + "M" +
                                 " --ssh-port " + std::to_string(ssh_port), &out); }
-            finish_import(name, display, agent_iso, res.note);
+            if (!apply_import_csr(name, csr)) return;
+            finish_import(name, display, agent_iso, res.note,
+                          lsm::runtime::csr_options_non_default(csr) &&
+                              csr.temporary);
         });
         return true;
     };
@@ -2465,6 +2539,7 @@ int main() {
         int64_t idle_paused_at = 0;   // when the idle rule below paused the runtime
         for (;;) {
             Sleep(5000);
+            csr_restore_tick();
             auto st = runtime.status().state;
             // Settings > "Free memory when idle": a pause keeps macOS's memory reserved; on PCs
             // with little RAM the user can have LSM shut macOS down instead, 10 minutes after it
@@ -3320,10 +3395,6 @@ int main() {
             const std::string requested = json_string_value(body, "vm_name");
             const bool accepted =
                 body.find("\"license_accepted\":true") != std::string::npos;
-            const std::string csr_profile = json_string_value(body, "csr_profile");
-            const bool csr_non_default =
-                (!csr_profile.empty() && csr_profile != "sip") ||
-                !json_string_value(body, "boot_args").empty();
             // Account/locale fields, when present, are applied exactly
             // as Linux; absent fields keep the fixed-account install.
             const bool has_account = !json_string_value(body, "username").empty() ||
@@ -3355,10 +3426,6 @@ int main() {
                 resp = http_response(400, "Bad Request", err_json(
                     std::string(os.label) + " cannot be installed by WSM yet. " + os.note +
                     " Official route: " + os.route));
-            } else if (csr_non_default) {
-                resp = http_response(400, "Bad Request", err_json(
-                    "Applying csr-active-config/boot-args during install is not ported "
-                    "to Windows yet (parity item 9)."));
             } else if (provisioner.busy() || import_running()) {
                 resp = http_response(400, "Bad Request", err_json(
                     "macOS setup or an import is already running."));
@@ -3383,6 +3450,9 @@ int main() {
                     std::string err;
                     if (has_account &&
                         !lsm::runtime::parse_fresh_install_settings_json(body, settings, err)) {
+                        resp = http_response(400, "Bad Request", err_json(err));
+                    } else if (!lsm::runtime::parse_csr_options_json(body, csr, err)) {
+                        settings.wipe_password();
                         resp = http_response(400, "Bad Request", err_json(err));
                     } else if (!provisioner.begin_additional(check.vm_name, accepted, std::move(settings),
                                                       csr, allocate_ssh_port(check.vm_name), err)) {
@@ -4165,16 +4235,10 @@ int main() {
             } else if (err.empty() &&
                        !lsm::runtime::parse_csr_options_json(body, csr, err)) {
                 settings.wipe_password();
-            } else if (err.empty() &&
-                       ((csr.profile != "sip") || csr.boot_args_set)) {
-                err = "Applying csr-active-config/boot-args during setup is not "
-                      "applied on Windows yet; adjust after install from VM Settings "
-                      "(/api/vm/sip).";
-                settings.wipe_password();
             } else if (err.empty()) {
                 const bool ok = has_account
                     ? provisioner.begin(accepted, std::move(settings), csr, err)
-                    : provisioner.begin(accepted, err);
+                    : provisioner.begin(accepted, csr, err);
                 resp = ok ? http_response(200, "OK", "{\"ok\":true}")
                           : http_response(400, "Bad Request", err_json(err));
             }

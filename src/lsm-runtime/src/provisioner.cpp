@@ -186,7 +186,30 @@ void Provisioner::record_setup_result(bool ready, const std::string& why) {
     fresh_settings_.wipe_password();
 }
 
+bool Provisioner::restore_applied_csr(const char* why, bool stop_first) {
+    TemporaryCsrState st;
+    if (!load_temporary_csr_state(root_, vm_, st) || !st.temporary)
+        return true;
+    if (stop_first && vm_running()) {
+        reims("stop " + vm_ + " --force");
+        for (int i = 0; i < 30 && vm_running(); ++i) Sleep(1000);
+    }
+    std::string e;
+    bool restored = false;
+    const bool ok = restore_temporary_csr(root_, vm_, e, restored);
+    log(std::string("temporary csr restore (") + why + "): " +
+        (ok ? (restored ? "restored" : "kept by explicit choice")
+            : "FAILED " + e));
+    return ok;
+}
+
 void Provisioner::fail(const std::string& why) {
+    // A failed setup must not leave temporary csr/boot-args applied,
+    // exactly as the Linux provisioner's finish_fail restores them.
+    if (csr_applied_ && csr_options_.temporary) {
+        restore_applied_csr("setup failed", true);
+        csr_applied_ = false;
+    }
     {
         std::lock_guard<std::mutex> l(mu_);
         snap_.state = ProvState::Failed; snap_.error = why;
@@ -1501,6 +1524,7 @@ bool Provisioner::repair_first_boot(const std::string& vm, int ssh_port, std::st
     fresh_settings_.wipe_password();
     has_fresh_settings_ = false;
     fresh_additional_ = false;
+    csr_applied_ = false;
     vm_ = vm;
     ssh_port_ = ssh_port;
     vm_dir_ = root_ + "\\runtime\\reims-ctl\\vms\\" + vm;
@@ -1543,6 +1567,62 @@ bool Provisioner::step_finish() {
         if (host_mib >= 24 * 1024 && read_all(vm_dir_ + "\\vm.toml").find("memory_mib = 8192") != std::string::npos)
             reims("set " + vm_ + " --memory " + std::to_string(setup_memory_mib(host_mib)) + "M");
     }
+    if (csr_applied_) {
+        TemporaryCsrState cst;
+        if (load_temporary_csr_state(root_, vm_, cst) && cst.temporary &&
+            (cst.applied_csr != cst.original_csr ||
+             cst.applied_boot_args != cst.original_boot_args)) {
+            // Temporary csr/boot-args return to their original values
+            // before the VM is reported ready, as on Linux: shut macOS
+            // down, restore, restart and verify the desktop returns.
+            set(ProvState::Finishing, 99, "Restoring OpenCore security settings",
+                "Returning csr-active-config and boot-args to their original values");
+            const std::string key = ssh_private_key_path(root_);
+            if (!key.empty()) {
+                const std::string cmd =
+                    ssh_tool_command("ssh") + " -i \"" + key + "\"" +
+                    " -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o LogLevel=ERROR"
+                    " -o ConnectTimeout=8 -p " +
+                    std::to_string(runtime_ssh_port(root_, vm_)) +
+                    " " + guest_user() + "@127.0.0.1 \"sudo -n shutdown -h now\"";
+                run_quiet(cmd, 15000);
+            }
+            for (int t = 0; t < 120 && vm_running(); ++t) Sleep(1000);
+            if (vm_running()) {
+                reims("stop " + vm_ + " --force");
+                for (int t = 0; t < 30 && vm_running(); ++t) Sleep(1000);
+            }
+            if (!restore_applied_csr("setup complete", false)) {
+                csr_applied_ = false;
+                fail("Setup completed but restoring the original csr-active-config failed. The relaxed value is still applied; restore it from VM Settings before trusting this VM.");
+                return false;
+            }
+            csr_applied_ = false;
+            if (reims("start " + vm_) != 0) {
+                fail("macOS did not restart after restoring the original csr-active-config.");
+                return false;
+            }
+            bool desktop = false;
+            for (int t = 0; t < 900; t += 10) {
+                if (ssh_ok(8000)) { desktop = true; break; }
+                if (!vm_running()) reims("start " + vm_);
+                Sleep(10000);
+            }
+            if (!desktop) {
+                fail("macOS did not return to the desktop after restoring the original csr-active-config.");
+                return false;
+            }
+        } else if (load_temporary_csr_state(root_, vm_, cst) &&
+                   !cst.temporary) {
+            std::string e;
+            bool restored = false;
+            restore_temporary_csr(root_, vm_, e, restored);
+            log("csr options kept by explicit choice");
+            csr_applied_ = false;
+        } else {
+            csr_applied_ = false;
+        }
+    }
     // Any VM name counts: recording readiness only for lsm-default
     // left roots whose VM is named e.g. "Tahoe" stuck in the setup
     // wizard. mark_runtime_ready also selects this VM when it is the
@@ -1581,6 +1661,7 @@ bool Provisioner::start_setup(bool license_accepted, bool has_settings,
     // running job's settings or retain this password.
     fresh_settings_ = std::move(settings);
     csr_options_ = csr;
+    csr_applied_ = false;
     has_fresh_settings_ = has_settings;
     fresh_additional_ = additional;
     if (has_settings) {
@@ -1623,6 +1704,11 @@ bool Provisioner::start_setup(bool license_accepted, bool has_settings,
 }
 
 bool Provisioner::begin(bool license_accepted, std::string& err) {
+    return begin(license_accepted, CsrOptions{}, err);
+}
+
+bool Provisioner::begin(bool license_accepted, CsrOptions csr,
+                        std::string& err) {
     // No account fields: the historical fixed-account setup. A VM
     // whose fresh install chose an account must re-enter it (the
     // password is not stored), exactly as on Linux; never silently
@@ -1638,7 +1724,7 @@ bool Provisioner::begin(bool license_accepted, std::string& err) {
         return false;
     }
     return start_setup(license_accepted, false, FreshInstallSettings{},
-                       CsrOptions{}, false, err);
+                       csr, false, err);
 }
 
 bool Provisioner::begin(bool license_accepted, FreshInstallSettings settings,
@@ -1653,7 +1739,6 @@ bool Provisioner::begin(bool license_accepted, FreshInstallSettings settings,
 bool Provisioner::begin_additional(const std::string& vm_name, bool license_accepted,
                                    FreshInstallSettings settings, CsrOptions csr,
                                    int ssh_port, std::string& err) {
-    // csr during install still refused by daemon; adjust via /api/vm/sip.
     // Account fields are optional only for the legacy fixed-account
     // install; when present they are validated and applied like Linux.
     const bool has_settings = !settings.username.empty() || !settings.password.empty();
@@ -1743,6 +1828,36 @@ void Provisioner::run() {
         }
     }
     if (!step_create_runtime()) return;
+    // OpenCore csr/boot-args options chosen in the Manager, applied
+    // to this VM's OpenCore before the installer boots, as on Linux.
+    // A default "sip" choice (or no csr fields) does not touch the
+    // ESP, preserving the historical Windows behaviour; temporary
+    // choices are restored after setup (or on failure), keeping a
+    // relaxed value requires the explicit csr_temporary=false.
+    if (csr_options_non_default(csr_options_)) {
+        const std::string oc = vm_dir_ + "\\opencore.qcow2";
+        if (fs::exists(oc)) {
+            if (vm_running()) {
+                reims("stop " + vm_ + " --force");
+                for (int i = 0; i < 30 && vm_running(); ++i) Sleep(1000);
+            }
+            TemporaryCsrState cst;
+            std::string cerr;
+            // Mark before applying: a half-applied change still has
+            // persisted state, and fail() must restore it (Linux
+            // finish_fail does the same).
+            csr_applied_ = true;
+            if (!apply_temporary_csr(root_, vm_, oc, csr_options_, cst,
+                                     cerr)) {
+                fail(csr_apply_error(cerr));
+                return;
+            }
+            log("csr options applied: profile=" + csr_options_.profile +
+                (csr_options_.temporary
+                     ? " (temporary; restored after setup)"
+                     : " (kept by explicit choice)"));
+        }
+    }
     if (!fs::exists(vm_dir_ + "\\lsm-installing") &&
         (vm_ != "lsm-default" || !fs::exists(root_ + "\\runtime\\config\\runtime-ready.json")) &&
         legacy_install_needs_resume(read_all(root_ + "\\logs\\provision.log"))) {

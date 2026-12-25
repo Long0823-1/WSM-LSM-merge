@@ -93,6 +93,9 @@ public:
     bool begin(bool license_accepted, FreshInstallSettings settings, std::string& err);
     bool begin(bool license_accepted, FreshInstallSettings settings,
                CsrOptions csr, std::string& err);
+    // Windows fixed-account setup with csr/boot-args options but no
+    // account fields (the historical no-account install path).
+    bool begin(bool license_accepted, CsrOptions csr, std::string& err);
     // Install an additional Tahoe VM beside the existing ones. The
     // target VM must not exist yet; existing VMs are never touched.
     // ssh_port 0 keeps the configured port (caller allocates a free
@@ -173,6 +176,10 @@ private:
     bool step_wait_first_boot();
     bool step_first_boot_setup();   // user, SSH, auto-login, sudo: from the disk's own Recovery
     bool step_finish();
+    // Restore temporary csr options applied by this job (setup
+    // complete/failure), mirroring the Linux provisioner. Assumes
+    // the VM is stopped or stops it first when stop_first is set.
+    bool restore_applied_csr(const char* why, bool stop_first);
 
     // first-boot setup helpers
     bool make_payload(std::string& dir, std::string& err);
@@ -238,6 +245,7 @@ private:
     std::atomic<bool> running_{false};
     FreshInstallSettings fresh_settings_;
     CsrOptions csr_options_;
+    bool csr_applied_ = false;  // this job applied csr_options_ to OpenCore
     bool has_fresh_settings_ = false;
     bool fresh_additional_ = false;  // job came from begin_additional()
     std::thread worker_;
