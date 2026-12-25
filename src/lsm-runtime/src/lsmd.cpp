@@ -10,6 +10,7 @@
 #include "lsm/app_registry.hpp"
 #include "lsm/guest_bridge.hpp"
 #include "lsm/guest_session_policy.hpp"
+#include "lsm/guest_app_sync.hpp"
 #include "lsm/shell_integration.hpp"
 #include "lsm/protocol.hpp"
 #include "lsm/provisioner.hpp"
@@ -1615,6 +1616,40 @@ int main() {
             }
         } else if (method == "GET" && path == "/api/apps") {
             resp = http_response(200, "OK", apps.to_json());
+        } else if (method == "GET" && path == "/api/apps/status") {
+            // Same status JSON as the Linux daemon; this is what the
+            // Manager Refresh row reads. Single apps.json library for
+            // this daemon's VM only: a ?vm= naming another VM is
+            // refused explicitly (per-VM libraries are not wired into
+            // the Windows daemon yet).
+            int code = 200;
+            std::string body = lsm::runtime::apps_library_status_response(
+                apps, query, lsm::core::resolve_vm_name(),
+                streamer.watching(), code);
+            resp = http_response(code, code == 200 ? "OK" : code == 400 ? "Bad Request" : "Conflict", body);
+        } else if (method == "POST" && path == "/api/apps/sync-guest") {
+            // Manager Refresh apps: same endpoint and JSON as Linux,
+            // driving the sync core the Windows `lsm apps-sync` CLI
+            // already uses (ssh.exe/scp.exe, tar.exe icons, no
+            // shortcuts). SSH route: per-VM guest-ssh-<vm>.conf first,
+            // then WSM_GUEST_SSH_TARGET/WSM_GUEST_SSH_KEY (LSM_*
+            // aliases), because the fresh-install backfill is not
+            // ported. No request body is read, so no password can be
+            // accepted here. apps_mu/api_mutex are already held for
+            // this request, as the Linux daemon holds its lock across
+            // the sync.
+            int code = 200;
+            std::string body = lsm::runtime::apps_sync_guest_response(
+                apps, lsm_root, query, lsm::core::resolve_vm_name(),
+                streamer.watching(),
+                [](lsm::runtime::AppRegistry& reg, int port,
+                   const std::string& target, const std::string& key,
+                   int& synced, std::string& err) {
+                    return lsm::runtime::sync_guest_apps(reg, port, target,
+                                                         key, synced, err);
+                },
+                code);
+            resp = http_response(code, code == 200 ? "OK" : code == 400 ? "Bad Request" : "Conflict", body);
         } else if (method == "POST" && path == "/api/apps/import") {
             std::string app_path = extract_http_body(req);
             lsm::runtime::AppBundleInfo info;

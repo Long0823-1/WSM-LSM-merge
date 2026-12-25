@@ -903,20 +903,11 @@ struct Daemon{
  std::string apps_status_json(const std::string& name){
    build_cfg();
    std::lock_guard<std::recursive_mutex> lk(mu);auto reg=apps_for(name);reg.load();
-   std::string last;int icons=0;
-   for(auto&app:reg.list()){
-     if(app.last_synced_at>last)last=app.last_synced_at;
-     if(!app.icon_path.empty()&&fs::exists(app.icon_path))++icons;
-   }
-   std::ostringstream o;
-   o<<"{\"ok\":true,\"vm_name\":\""<<esc(name)<<"\""
-    <<",\"current\":"<<(name==cfg.name?"true":"false")
-    <<",\"count\":"<<reg.list().size()
-    <<",\"icon_count\":"<<icons
-    <<",\"last_synced_at\":\""<<esc(last)<<"\""
-    <<",\"guest_connected\":"<<(bridge_for(name)?"true":"false")
-    <<",\"cache_available\":"<<(reg.list().empty()?"false":"true")<<"}";
-   return o.str();
+   // Shared with the Windows daemon; the JSON is byte-identical to
+   // what this daemon returned before (asserted in
+   // tests/lsm_guest_app_sync_tests.cpp).
+   return lsm::runtime::apps_library_status_json(
+       reg,name,name==cfg.name,bridge_for(name));
  }
  std::string icon_png(const std::string& name,const std::string& id){
    lsm::runtime::AppBundleInfo info;bool found=false;
@@ -3600,21 +3591,24 @@ struct Daemon{
      code=409;return err_json(err);
    }
    if(method=="POST"&&path=="/api/apps/sync-guest"){
+     // Shared JSON/error text with the Windows daemon (byte-identical
+     // here); the per-VM library and fresh-install SSH backfill stay
+     // Linux-side. No request body is read.
      std::string name=apps_vm();
-     if(!valid_vm_name(name)){code=400;return err_json("invalid VM name");}
+     if(!valid_vm_name(name)){code=400;return lsm::runtime::apps_sync_error_json("invalid VM name");}
      int port=vm_ssh_port(name);
      std::string target,key;
      if(port<=0||!guest_ssh_for(name,target,key)){
        code=409;
-       return err_json("App sync is not connected for "+name+
-         " yet. Start that VM and use Repair guest integration, or enable Remote Login in it. Cached apps for "+name+" remain available.");
+       return lsm::runtime::apps_sync_error_json(
+           lsm::runtime::apps_sync_not_connected_error(name));
      }
      int synced=0;std::string err;bool ok=false;
      {std::lock_guard<std::recursive_mutex> lk(mu);
       auto reg=apps_for(name);
       ok=lsm::runtime::sync_guest_apps(reg,port,target,key,synced,err);}
-     if(!ok){code=409;return err_json(err);}
-     return ok_json(true,",\"vm_name\":\""+esc(name)+"\",\"synced\":"+std::to_string(synced)+",\"status\":"+apps_status_json(name));
+     if(!ok){code=409;return lsm::runtime::apps_sync_error_json(err);}
+     return lsm::runtime::apps_sync_success_json(name,synced,apps_status_json(name));
    }
    if(method=="POST"&&path=="/api/apps/shortcut"){
      // Explicit per-app request from the launcher: the only route

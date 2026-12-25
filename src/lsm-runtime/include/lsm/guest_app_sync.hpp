@@ -1,5 +1,6 @@
 #pragma once
 #include "lsm/app_registry.hpp"
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -26,5 +27,67 @@ bool sync_guest_apps(AppRegistry& registry, int ssh_port, int& synced,
 // Explicit target/key form used by fresh-install provisioning (no env needed).
 bool sync_guest_apps(AppRegistry& registry, int ssh_port, const std::string& target,
                      const std::string& key_path, int& synced, std::string& error);
+
+// ---- Daemon app-library endpoints (shared JSON / routing) ----
+// POST /api/apps/sync-guest and GET /api/apps/status serve the same
+// JSON on both daemons. Linux keeps its per-VM libraries and the
+// fresh-install SSH backfill; the Windows daemon serves its single
+// apps.json library for its own VM only (per-VM libraries are not
+// wired there yet) and resolves the SSH route exactly like the
+// Windows `lsm apps-sync` CLI. No request body is read by either
+// endpoint, so no password can be accepted through them.
+
+// Same rule the Linux daemon applies to ?vm= names.
+bool apps_sync_valid_vm_name(const std::string& name);
+// ?vm= wins over ?name=, as on Linux; fallback when neither is given.
+std::string apps_sync_vm_from_query(const std::string& query,
+                                    const std::string& fallback);
+// GET /api/apps/status body for an already-loaded registry. Byte-
+// identical to what the Linux daemon returned before this was shared.
+std::string apps_library_status_json(const AppRegistry& registry,
+                                     const std::string& vm_name,
+                                     bool current, bool guest_connected);
+std::string apps_sync_error_json(const std::string& error);
+std::string apps_sync_success_json(const std::string& vm_name, int synced,
+                                   const std::string& status_json);
+// 409 text when no SSH route is configured. Only the guidance differs
+// per platform (Repair guest integration / fresh install on Linux,
+// WSM_GUEST_SSH_TARGET naming on Windows); the Linux text is byte-
+// identical to before.
+std::string apps_sync_not_connected_error(const std::string& vm_name);
+
+struct GuestAppsSyncRoute {
+    int ssh_port = 2222;
+    std::string target;
+    std::string key;
+};
+// SSH route for one VM without the Linux fresh-install backfill: the
+// per-VM guest-ssh-<vm>.conf first, then the environment target/key
+// (WSM_* first on Windows, LSM_* first on Linux, the other name as
+// alias). Port: WSM_SSH_PORT/LSM_SSH_PORT (platform order, default
+// 2222), overridden by ssh_port in the VM's vm.toml when valid.
+GuestAppsSyncRoute resolve_guest_apps_sync_route(const std::string& root,
+                                                 const std::string& vm_name);
+
+using GuestAppsSyncFn = std::function<bool(
+    AppRegistry&, int ssh_port, const std::string& target,
+    const std::string& key, int& synced, std::string& error)>;
+// Single-library daemon endpoints (the Windows daemon): the registry
+// is reloaded from disk so a CLI sync shows up, a ?vm= naming another
+// VM is refused explicitly instead of syncing it into the wrong
+// library, and sync_fn is injectable for tests. Returns the JSON body
+// and sets http_code (200/400/409, as on Linux).
+std::string apps_library_status_response(AppRegistry& registry,
+                                         const std::string& query,
+                                         const std::string& current_vm,
+                                         bool guest_connected,
+                                         int& http_code);
+std::string apps_sync_guest_response(AppRegistry& registry,
+                                     const std::string& root,
+                                     const std::string& query,
+                                     const std::string& current_vm,
+                                     bool guest_connected,
+                                     const GuestAppsSyncFn& sync_fn,
+                                     int& http_code);
 
 } // namespace lsm::runtime

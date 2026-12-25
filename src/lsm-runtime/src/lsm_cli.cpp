@@ -1031,40 +1031,12 @@ int main(int argc, char** argv) {
         lsm::runtime::AppRegistry reg;
         int synced = 0;
         std::string err;
-        int port = guest_session_env_port("WSM_SSH_PORT", "LSM_SSH_PORT", 2222);
-        {
-            std::ifstream toml(std::filesystem::path(root) / "runtime" /
-                               "reims-ctl" / "vms" / vm / "vm.toml");
-            std::string line;
-            while (std::getline(toml, line)) {
-                auto eq = line.find('=');
-                if (eq == std::string::npos) continue;
-                std::string k = line.substr(0, eq);
-                while (!k.empty() && (k.back() == ' ' || k.back() == '\t'))
-                    k.pop_back();
-                if (k == "ssh_port") {
-                    try { port = std::stoi(line.substr(eq + 1)); } catch (...) {}
-                }
-            }
-        }
-        std::string target, key;
-        {
-            lsm::runtime::GuestSshConfig cfg;
-            if (lsm::runtime::load_guest_ssh_config(root, vm, cfg)) {
-                target = cfg.target;
-                key = cfg.key;
-            }
-        }
-        if (target.empty()) {
-            if (const char* v = std::getenv("WSM_GUEST_SSH_TARGET"); v && *v)
-                target = v;
-            else if (const char* v = std::getenv("LSM_GUEST_SSH_TARGET"); v && *v)
-                target = v;
-            if (const char* v = std::getenv("WSM_GUEST_SSH_KEY"); v && *v)
-                key = v;
-            else if (const char* v = std::getenv("LSM_GUEST_SSH_KEY"); v && *v)
-                key = v;
-        }
+        // Same route resolution the daemon's /api/apps/sync-guest
+        // endpoint uses (per-VM config first, then the environment;
+        // vm.toml ssh_port overrides the environment port).
+        auto route = lsm::runtime::resolve_guest_apps_sync_route(root, vm);
+        int port = route.ssh_port;
+        std::string target = route.target, key = route.key;
         bool ok = !target.empty()
             ? lsm::runtime::sync_guest_apps(reg, port, target, key, synced, err)
             : (err = "App sync is not connected for " + vm +
