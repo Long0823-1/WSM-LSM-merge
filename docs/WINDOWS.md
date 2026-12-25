@@ -115,7 +115,7 @@ rows are 🔬 until a Windows machine test happens).
 
 | Feature | Linux | Windows |
 |---|---|---|
-| CLI (`lsm`) | ✅ full command set | ⚠️ upstream commands plus Linux-era `smbios`, `disk`, `vm inspect|import|export|delete`, `agent-iso` (WSL2), `launch`, `help`/`--version`; `setup`, the rest of `vm …` (catalog/install/sip), `apps-sync`, `usb`, `display-*`, `guest-*` not yet ported |
+| CLI (`lsm`) | ✅ full command set | ⚠️ upstream commands plus Linux-era `smbios`, `disk`, `vm inspect\|import\|export\|delete`, `agent-iso` (WSL2), `launch`, `share`, `usb list\|attach\|detach`, `guest-agent btm-profile`, `help`/`--version`; `setup`, the rest of `vm …` (catalog/install/sip), `apps-sync`, `display-*`, `guest-session`, `guest-agent install\|offline-repair` not yet ported (the last two fail with an explicit not-ported error) |
 | Daemon (`lsmd`) | ✅ | ✅ upstream implementation, 🔬 |
 | Manager GUI | ✅ Qt6 | ✅ WebView2 (`LsmManager.exe`), 🔬 |
 | App launcher / shortcuts | ✅ `.desktop` | ✅ `lsmlaunch.exe` + shell integration, 🔬 |
@@ -129,14 +129,17 @@ rows are 🔬 until a Windows machine test happens).
 | Disk-image / VM import-export | ✅ | ⚠️ `disk_import.cpp` compiled on Windows: inspect/import/resize, conversion via `qemu-img` on `PATH`. Gzip-compressed images need `gzip.exe` on `PATH` — Windows does not ship gzip (and `tar.exe` only unpacks tar archives, not a bare gzip stream), so without it (e.g. from Git for Windows/MSYS2) they fail with a clear "gzip is not installed" error. `vm_import.cpp` (VM folder import/export/delete) compiled on Windows with `lsm vm inspect|import|export|delete`: disk copied as-is (sparse-aware), runtime assets carried from the source root by copying (directory symlinks need privileges on Windows), running-VM detection via `qemu.pid`/disk lock instead of a `/proc` scan. The Linux daemon's VM import/export HTTP endpoints are not yet wired into the Windows daemon, 🔬 |
 | Shared folders | ✅ | ⚠️ WebDAV server present (`webdav_server.cpp`) and the per-VM shared-folder configuration layer is compiled on Windows with `lsm share list\|add\|remove` (same config format as Linux); the Windows daemon does not yet serve these folders or sync the guest mount, and the CLI says so on every change |
 | Guest-agent ISO | ✅ | ⚠️ `lsm agent-iso build\|mount\|unmount\|status` runs `packaging/linux/agent-iso.sh` inside WSL2 on the same machine (paths via `wslpath`, `LSM_ROOT`/`LSM_VM_NAME` (compatibility names the script reads) via `WSLENV`); clear error without WSL2 or the script. Mount still needs the Linux runtime assets (`reims-ctl`) the script drives, 🔬 |
+| USB passthrough | ✅ any device kind, remembered selection reconnects on VM start/replug, udev `grant-permission` | ⚠️ `lsm usb list\|attach\|detach <vvvv:pppp\|bus:address>` drives the Windows daemon's existing `/api/usb/*` endpoints, but the daemon only enumerates Apple devices and Bluetooth adapters, attach works only while macOS is running, and the selection is not remembered across VM restarts/replug yet. `usb grant-permission` is a Linux udev step and errors explicitly on Windows (attach needs a compatible WinUSB/UsbDk driver instead), 🔬 |
+| Guest-agent BTM profile | ✅ `lsm guest-agent btm-profile` | ⚠️ same command, byte-identical profile text shared via `lsm/btm_profile.hpp`; manual install in macOS, never staged automatically, 🔬 |
 | App sync / icons | ✅ verified | ⚠️ `app_registry.cpp` present; Linux `guest_app_sync_linux.cpp` not ported |
 | Updater | ✅ | ⚠️ `updater.cpp` present, 🔬 |
 | Installer | ✅ one-line `install.sh` | ❌ none yet (no release) |
 
 Parity work remaining, in rough order: the rest of the Linux-era CLI
-(`setup`, `vm …`, `apps-sync`, `usb`, `display-*`, `guest-*`) and daemon
-features, fresh-install and Golden Gate host plumbing, VM import/export
-wiring in the Windows daemon, shared-folder sync wiring in the Windows daemon, then a
+(`setup`, `vm catalog|install|sip`, `apps-sync`, `display-*`,
+`guest-session`, `guest-agent install|offline-repair`, remembered
+USB selection) and daemon features, fresh-install and Golden Gate
+host plumbing, shared-folder sync wiring in the Windows daemon, then a
 Windows installer — each verified on real Windows hardware before it
 is claimed.
 

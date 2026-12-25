@@ -12,6 +12,8 @@
 #include "lsm/disk_import.hpp"
 #include "lsm/vm_import.hpp"
 #include "lsm/shared_folders_linux.hpp"
+#include "lsm/usb_cli.hpp"
+#include "lsm/btm_profile.hpp"
 #include "lsm/version.hpp"
 #include <cstdlib>
 
@@ -48,6 +50,10 @@ static void print_usage() {
               << "                          Guest-agent ISO via WSL2 (docs/WINDOWS.md)\n"
               << "  lsm share list|add <folder> [--read-only]|remove <id> [--vm NAME]\n"
               << "                          Shared-folder configuration (daemon sync pending)\n"
+              << "  lsm usb list            List Apple/Bluetooth USB devices the daemon can pass through\n"
+              << "  lsm usb attach <vvvv:pppp|bus:address>  Give that USB device to macOS (VM must be running)\n"
+              << "  lsm usb detach <vvvv:pppp|bus:address>  Return that USB device to Windows\n"
+              << "  lsm guest-agent btm-profile [path]  Write a notifications-only profile that suppresses BTM advisories (manual install in macOS, admin password; never staged automatically)\n"
               << "  lsm help | --version\n";
 }
 
@@ -504,13 +510,15 @@ static int run_share_cli(int argc, char** argv) {
     std::cerr << "usage: lsm share list|add <folder> [--read-only]|remove <id> [--vm NAME]\n";
     return 2;
 }
-// POST to the running lsmd (same endpoint the Linux CLI uses). The daemon
-// is not auto-started here: on Windows the Manager owns its lifecycle.
-static int run_launch_cli(const std::string& bundle_id) {
+// HTTP to the running lsmd (same endpoints the Linux CLI uses). The
+// daemon is not auto-started here: on Windows the Manager owns its
+// lifecycle, so a refused connection is a clear error, not a spawn.
+static bool daemon_http(const std::string& method, const std::string& path,
+                        const std::string& body, std::string& resp_body) {
     WSADATA wsa{};
-    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return 1;
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return false;
     SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (s == INVALID_SOCKET) { WSACleanup(); return 1; }
+    if (s == INVALID_SOCKET) { WSACleanup(); return false; }
     DWORD timeout_ms = 5000;
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof(timeout_ms));
     setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof(timeout_ms));
@@ -524,11 +532,11 @@ static int run_launch_cli(const std::string& bundle_id) {
                   << "; start WSM Manager first.\n";
         closesocket(s);
         WSACleanup();
-        return 1;
+        return false;
     }
-    std::string req = "POST /api/apps/launch HTTP/1.1\r\nHost: 127.0.0.1\r\n"
-                      "Content-Length: " + std::to_string(bundle_id.size()) +
-                      "\r\nConnection: close\r\n\r\n" + bundle_id;
+    std::string req = method + " " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                      "Content-Length: " + std::to_string(body.size()) +
+                      "\r\nConnection: close\r\n\r\n" + body;
     send(s, req.data(), static_cast<int>(req.size()), 0);
     std::string resp;
     char buf[4096];
@@ -536,12 +544,113 @@ static int run_launch_cli(const std::string& bundle_id) {
     while ((n = recv(s, buf, sizeof(buf), 0)) > 0) resp.append(buf, static_cast<size_t>(n));
     closesocket(s);
     WSACleanup();
-    auto p = resp.find("\r\n\r\n");
-    std::string body = p == std::string::npos ? resp : resp.substr(p + 4);
+    auto pos = resp.find("\r\n\r\n");
+    resp_body = pos == std::string::npos ? resp : resp.substr(pos + 4);
+    return true;
+}
+static int run_launch_cli(const std::string& bundle_id) {
+    std::string body;
+    if (!daemon_http("POST", "/api/apps/launch", bundle_id, body)) return 1;
     std::cout << body << "\n";
     return body.find("\"ok\":true") != std::string::npos ? 0 : 1;
 }
-
+// USB passthrough via the daemon's existing /api/usb/* endpoints.
+// Honest limits vs Linux (docs/WINDOWS.md): the Windows daemon only
+// enumerates Apple devices and Bluetooth adapters, attach works only
+// while macOS is running, and there is no remembered selection that
+// reconnects on VM start/replug yet.
+static int run_usb_cli(int argc, char** argv) {
+    using namespace lsm::runtime;
+    std::string sub = argc >= 3 ? argv[2] : "list";
+    if (sub == "grant-permission") {
+        std::cerr << "Error: 'lsm usb grant-permission' is a Linux udev step and "
+                     "does not exist on Windows. Attach needs a compatible "
+                     "WinUSB/UsbDk driver for the device instead; if attach "
+                     "fails, install that driver, then retry 'lsm usb attach'.\n";
+        return 1;
+    }
+    if (sub != "list" && sub != "attach" && sub != "detach") {
+        std::cerr << "usage: lsm usb list|attach <vvvv:pppp|bus:address>|"
+                     "detach <vvvv:pppp|bus:address>\n";
+        return 2;
+    }
+    std::string json;
+    if (!daemon_http("GET", "/api/usb/devices", "", json)) return 1;
+    std::vector<UsbCliDevice> devices;
+    if (!usb_cli_parse_devices(json, devices)) {
+        std::cout << json << "\n";
+        return 1;
+    }
+    if (sub == "list") {
+        if (devices.empty())
+            std::cout << "No Apple or Bluetooth USB devices found "
+                         "(the Windows daemon lists only those kinds).\n";
+        for (auto& d : devices) std::cout << usb_cli_format(d);
+        return 0;
+    }
+    if (argc < 4) {
+        std::cerr << "usage: lsm usb " << sub << " <vvvv:pppp|bus:address>\n";
+        return 2;
+    }
+    UsbCliDevice dev;
+    std::string err;
+    if (!usb_cli_resolve(devices, argv[3], dev, err)) {
+        std::cerr << "Error: " << err << "\n";
+        return 1;
+    }
+    std::string resp;
+    if (!daemon_http("POST", "/api/usb/" + sub, usb_cli_windows_body(dev), resp))
+        return 1;
+    std::cout << resp << "\n";
+    if (resp.find("\"ok\":true") == std::string::npos) return 1;
+    std::cout << (sub == "attach"
+        ? "Connected to macOS for this VM run. Windows cannot use it meanwhile; "
+          "the selection is not remembered across VM restarts yet.\n"
+        : "Returned to Windows.\n");
+    return 0;
+}
+// Only btm-profile is ported: it is a pure file write (shared with
+// Linux via lsm/btm_profile.hpp). install/offline-repair depend on
+// guest SSH / Linux daemon repair paths that Windows does not have
+// yet, so they fail explicitly instead of pretending.
+static int run_guest_agent_cli(int argc, char** argv) {
+    std::string sub = argc >= 3 ? argv[2] : "";
+    if (sub == "btm-profile") {
+        std::filesystem::path out = argc >= 4
+            ? std::filesystem::path(argv[3])
+            : std::filesystem::path("com.lsm.btm-notifications.mobileconfig");
+        if (argc > 4) {
+            std::cerr << "usage: lsm guest-agent btm-profile [path]\n";
+            return 2;
+        }
+        std::error_code ec;
+        if (std::filesystem::exists(out, ec)) {
+            std::cerr << "Error: " << out.string() << " already exists; not overwriting.\n";
+            return 1;
+        }
+        std::ofstream f(out, std::ios::trunc);
+        if (!f) { std::cerr << "Error: cannot write " << out.string() << "\n"; return 1; }
+        f << lsm::runtime::btm_notifications_profile();
+        f.close();
+        if (!f) { std::cerr << "Error: cannot write " << out.string() << "\n"; return 1; }
+        std::cout << "Wrote " << out.string() << "\n"
+                  << "Copy it into macOS and double-click it to install "
+                     "(macOS asks for the admin password). WSM does not stage "
+                     "or install it automatically.\n";
+        return 0;
+    }
+    if (sub == "install" || sub == "offline-repair") {
+        std::cerr << "Error: 'lsm guest-agent " << sub << "' is not ported to "
+                     "Windows yet (it needs the guest-SSH / daemon repair "
+                     "path; see docs/WINDOWS.md). Mount the agent ISO "
+                     "('lsm agent-iso mount'), boot macOS, and double-click "
+                     "install.command on the LSM_AGENT volume instead; macOS "
+                     "does not auto-run it.\n";
+        return 1;
+    }
+    std::cerr << "usage: lsm guest-agent btm-profile [path]\n";
+    return 2;
+}
 int main(int argc, char** argv) {
     if (argc < 2) {
         print_usage();
@@ -873,6 +982,8 @@ int main(int argc, char** argv) {
     if (cmd == "agent-iso") return run_agent_iso_cli(argc, argv);
     if (cmd == "share") return run_share_cli(argc, argv);
     if (cmd == "launch" && argc >= 3) return run_launch_cli(argv[2]);
+    if (cmd == "usb") return run_usb_cli(argc, argv);
+    if (cmd == "guest-agent") return run_guest_agent_cli(argc, argv);
 
     print_usage();
     return 1;

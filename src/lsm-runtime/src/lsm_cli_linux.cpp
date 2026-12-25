@@ -1,5 +1,6 @@
 // LSM Linux CLI / app launcher / manager launcher (argv0-selected).
 #include "lsm/app_registry.hpp"
+#include "lsm/btm_profile.hpp"
 #include "lsm/compositor.hpp"
 #include "lsm/host_probe.hpp"
 #include "lsm/paths.hpp"
@@ -1165,13 +1166,8 @@ int main(int argc,char** argv){
      return 0;
    }
    if(sub=="btm-profile"){
-     // Notifications-only profile: com.apple.notificationsettings
-     // allows manual install, unlike com.apple.servicemanagement
-     // which macOS Tahoe rejects without a user-approved MDM
-     // server (measured 2026-12-08). LSM never stages this file
-     // into the guest; the user installs it explicitly in macOS
-     // (admin password) or not at all. Side effect: BTM advisories
-     // for every app are suppressed, not only LSM's.
+     // Shared with the Windows CLI (lsm/btm_profile.hpp):
+     // notifications-only, manual install, never staged.
      fs::path out=argc>=4?fs::path(argv[3])
                           :fs::path("com.lsm.btm-notifications.mobileconfig");
      if(argc>4){std::cerr<<"usage: lsm guest-agent btm-profile [path]\n";return 2;}
@@ -1179,54 +1175,7 @@ int main(int argc,char** argv){
        std::cerr<<"Error: "<<out<<" already exists; not overwriting.\n";return 1;}
      std::ofstream f(out,std::ios::trunc);
      if(!f){std::cerr<<"Error: cannot write "<<out<<"\n";return 1;}
-     f<<R"PROFILE(<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-	<key>PayloadContent</key>
-	<array>
-		<dict>
-			<key>NotificationSettings</key>
-			<array>
-				<dict>
-					<key>AlertType</key><integer>0</integer>
-					<key>BadgesEnabled</key><false/>
-					<key>BundleIdentifier</key>
-					<string>com.apple.btmnotificationagent</string>
-					<key>CriticalAlertEnabled</key><false/>
-					<key>NotificationsEnabled</key><false/>
-					<key>ShowInLockScreen</key><false/>
-					<key>ShowInNotificationCenter</key><false/>
-					<key>SoundsEnabled</key><false/>
-				</dict>
-			</array>
-			<key>PayloadDisplayName</key><string>Notifications</string>
-			<key>PayloadIdentifier</key>
-			<string>com.lsm.btm-notifications.notifications</string>
-			<key>PayloadType</key>
-			<string>com.apple.notificationsettings</string>
-			<key>PayloadUUID</key>
-			<string>4D6AD8A3-D87F-4A0A-97C1-792760217A7F</string>
-			<key>PayloadVersion</key><integer>1</integer>
-		</dict>
-	</array>
-	<key>PayloadDescription</key>
-	<string>Suppresses background-item advisory notifications. This affects advisories for every app, not only LSM.</string>
-	<key>PayloadDisplayName</key>
-	<string>Linux Subsystem for macOS Background Item Notifications</string>
-	<key>PayloadIdentifier</key>
-	<string>com.lsm.btm-notifications</string>
-	<key>PayloadOrganization</key>
-	<string>Linux Subsystem for macOS</string>
-	<key>PayloadRemovalDisallowed</key><false/>
-	<key>PayloadScope</key><string>System</string>
-	<key>PayloadType</key><string>Configuration</string>
-	<key>PayloadUUID</key>
-	<string>2CB05D74-E4FD-440E-8A61-AF1C49E30E2B</string>
-	<key>PayloadVersion</key><integer>1</integer>
-</dict>
-</plist>
-)PROFILE";
+     f<<lsm::runtime::btm_notifications_profile();
      f.close();
      if(!f){std::cerr<<"Error: cannot write "<<out<<"\n";return 1;}
      std::cout<<"Wrote "<<out<<"\n"
