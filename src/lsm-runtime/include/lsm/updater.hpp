@@ -1,16 +1,19 @@
 #pragma once
-// Updates for LSM itself.
+// Updates for the app itself.
 //
-// Once a day (and when Settings asks) the newest release of github.com/Long0823-1/Linux-Subsystem-for-macOS is read.
-// Installing an update:
-//   - LSM installed with winget: `winget upgrade --id mxhm11cr.LSM` (winget verifies the
-//     installer against its manifest);
-//   - otherwise the release's LSM-Setup-<version>.exe is downloaded, its size and (when GitHub
-//     publishes one) SHA-256 digest are checked, and it runs silently as an upgrade of this
-//     installation (/VERYSILENT /UPGRADE=1).
-// Either way the installer replaces LSM's program files only; the macOS runtime, apps and
-// settings stay. The runtime has to be stopped first (the installer refuses otherwise), and
-// LSM Manager is opened again afterwards.
+// Once a day (and when Settings asks) the newest GitHub release is read:
+// on Windows that is Long0823-1/WSM-LSM-merge (lsm/updater_release.hpp
+// pins the repo path and the WSM-Setup-<version>-x64.exe asset name);
+// on Linux the Linux repo, where self-update install is not available.
+// Installing an update on Windows downloads the release's
+// WSM-Setup-<version>-x64.exe, checks its size and (when GitHub
+// publishes one) SHA-256 digest, and runs it silently as an upgrade of
+// this installation (/VERYSILENT /UPGRADE=1). There is no winget
+// package for WSM-LSM-merge, so `winget` in the state JSON stays false
+// (kept for Manager compatibility). The installer replaces program
+// files only; the macOS runtime, apps and settings stay. The runtime
+// has to be stopped first (the installer refuses otherwise), and the
+// Manager is opened again afterwards.
 #include <atomic>
 #include <cstdint>
 #include <mutex>
@@ -25,14 +28,14 @@ int compare_versions(const std::string& a, const std::string& b);
 struct UpdateState {
     std::string current;
     std::string latest;          // newest release version, without a leading "v"
-    std::string installer_url;   // its LSM-Setup-*.exe
+    std::string installer_url;   // its WSM-Setup-<version>-x64.exe
     uint64_t installer_size = 0;
     std::string installer_sha256;  // lowercase hex, empty when GitHub has none
     bool available = false;
     bool checking = false;
     bool installing = false;
     bool automatic = false;      // install by itself when an update is found and macOS is stopped
-    bool winget = false;         // this installation is managed by winget
+    bool winget = false;         // always false (no winget package); kept for Manager JSON compatibility
     std::string error;
     int64_t checked_at = 0;      // seconds since 1970, 0 = never
 };

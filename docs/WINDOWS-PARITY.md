@@ -175,7 +175,7 @@ Linux packaging scripts only.
 | Shared folders | ⚠️ daemon serving + guest mount sync wired (served VM mounts; other VM config saved-only, item 22) 🔬 | 10 ✅, 22 ✅ |
 | Clipboard, audio | ✅ code present 🔬 | verify on hardware (item 12) |
 | USB passthrough | ⚠️ any device kind enumerated (hubs/Billboard excluded, Linux kind strings), remembered selection done 🔬 | real-device attach per kind (item 12) |
-| Updater | ⚠️ present 🔬; installer is the delivery vehicle | verify with first release |
+| Updater | ✅ wired to this repo's releases (item 24) 🔬; installer is the delivery vehicle | verify with first release |
 | Installer | ✅ Inno Setup + first-run setup; CI silent install/uninstall; no release yet | real-hardware setup verification pending (`docs/WINDOWS.md`) |
 | Code signing | ❌ | before any public release |
 
@@ -434,6 +434,25 @@ Linux packaging scripts only.
     failure, forges a foreign `WSM.lnk`, and checks the numbered
     Manager shortcut, its target, foreign-file preservation and
     idempotent re-run. Real Desktop appearance 🔬.
+
+24. ✅ Updater release target (the Updater row's remaining ⚠️). The
+    Windows updater still read the Linux repo's releases
+    (`Long0823-1/Linux-Subsystem-for-macOS`), looked for an
+    `LSM-Setup-<version>.exe` asset this repo never produces, and
+    offered a `winget upgrade --id mxhm11cr.LSM` path for a package
+    that is not this product — so no WSM update could ever be found
+    or installed. It now reads `Long0823-1/WSM-LSM-merge` releases
+    and installs exactly `WSM-Setup-<version>-x64.exe` (the Inno
+    Setup output name), with the existing size/SHA-256 checks and
+    silent `/UPGRADE=1` run; the winget path is removed (`winget`
+    stays `false` in the state JSON for Manager compatibility, as
+    no winget package exists). Repo path, asset name and the
+    release-JSON parsing live in shared `lsm/updater_release.hpp`,
+    pinned by both-OS `lsm_updater_release_tests` (decoy
+    `LSM-Setup` asset, checksum-file asset and foreign-host asset
+    all refused; size/digest extraction). The Linux updater still
+    reads its own repo, unchanged. Real update install 🔬 (needs
+    the first published release; none published by this item).
 
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
