@@ -17,6 +17,24 @@
 # installs it with Chocolatey instead. -StageOnly stops after staging
 # and manifest generation, without needing Inno Setup.
 #
+# Code signing (parity item 37) is optional but explicit. With
+# -SignCertThumbprint <thumbprint> (or WSM_SIGN_CERT_THUMBPRINT) the
+# staged payload executables/libraries and the final installer (and,
+# via Inno Setup's SignedUninstaller, the uninstaller) are Authenticode
+# signed with signtool.exe from the Windows SDK and then verified; a
+# missing signtool/certificate or a failed signature fails the build
+# loudly instead of shipping unsigned. -SignPfxPath <file.pfx> (or
+# WSM_SIGN_PFX_PATH) imports the PFX into the CurrentUser store for the
+# duration of the build; its password is read only from the
+# WSM_SIGN_PFX_PASSWORD environment variable, never from an argument,
+# and is never logged. -SignTimestampUrl (WSM_SIGN_TIMESTAMP_URL) adds
+# an RFC 3161 timestamp. With no certificate configured the build is
+# UNSIGNED and says so in a warning: never publish such a build as a
+# release. -RequireValidSignature additionally demands a trusted-chain
+# "Valid" status (a public release certificate); CI signs with a
+# self-signed certificate, whose chain is untrusted by design, so CI
+# verifies signer identity instead. See docs\WINDOWS.md.
+#
 # ASCII only on purpose: Windows PowerShell 5.1 misreads BOM-less
 # UTF-8 scripts.
 param(
@@ -25,6 +43,11 @@ param(
     [string]$OutputDir = "",
     [string]$Version = "",
     [string]$IsccPath = "",
+    [string]$SignCertThumbprint = "",
+    [string]$SignPfxPath = "",
+    [string]$SignTimestampUrl = "",
+    [string]$SignToolPath = "",
+    [switch]$RequireValidSignature,
     [switch]$StageOnly,
     [switch]$InstallInno
 )
@@ -45,6 +68,207 @@ function Get-Sha256Hex($path) {
     }
 }
 
+
+# --- Code signing configuration (parity item 37) -------------------------
+# Resolved before staging so a bad certificate fails fast, and so even
+# -StageOnly states plainly whether the payload will be signed.
+if ($SignCertThumbprint -eq "" -and $env:WSM_SIGN_CERT_THUMBPRINT) {
+    $SignCertThumbprint = $env:WSM_SIGN_CERT_THUMBPRINT
+}
+if ($SignPfxPath -eq "" -and $env:WSM_SIGN_PFX_PATH) {
+    $SignPfxPath = $env:WSM_SIGN_PFX_PATH
+}
+if ($SignTimestampUrl -eq "" -and $env:WSM_SIGN_TIMESTAMP_URL) {
+    $SignTimestampUrl = $env:WSM_SIGN_TIMESTAMP_URL
+}
+if ($SignToolPath -eq "" -and $env:WSM_SIGNTOOL) {
+    $SignToolPath = $env:WSM_SIGNTOOL
+}
+$SignCertThumbprint = ($SignCertThumbprint -replace "\s", "").ToUpper()
+if ($SignCertThumbprint -ne "" -and $SignPfxPath -ne "") {
+    throw "pass only one of -SignCertThumbprint and -SignPfxPath"
+}
+if ($SignCertThumbprint -ne "" -and $SignCertThumbprint -notmatch "^[0-9A-F]{40}$") {
+    throw "signing certificate thumbprint must be 40 hex characters: '$SignCertThumbprint'"
+}
+$script:SigningEnabled = ($SignCertThumbprint -ne "" -or $SignPfxPath -ne "")
+if ($RequireValidSignature -and -not $script:SigningEnabled) {
+    throw "-RequireValidSignature needs -SignCertThumbprint or -SignPfxPath"
+}
+if (-not $script:SigningEnabled) {
+    Write-Warning "UNSIGNED BUILD: no signing certificate configured (-SignCertThumbprint / WSM_SIGN_CERT_THUMBPRINT or -SignPfxPath / WSM_SIGN_PFX_PATH). The payload and installer will NOT be code-signed; do not publish this build as a release (SmartScreen will warn users)."
+} elseif ($SignTimestampUrl -eq "") {
+    Write-Warning "signing without a timestamp URL (-SignTimestampUrl / WSM_SIGN_TIMESTAMP_URL): signature validity ends when the certificate expires. Set one for release builds."
+}
+
+$script:ImportedSignCertThumbprints = @()
+$script:SignCertInMachineStore = $false
+# A PFX imported for this build must not linger in the user store when
+# a later step throws.
+function Remove-ImportedSigningCert {
+    foreach ($thumbprint in @($script:ImportedSignCertThumbprints)) {
+        if ($thumbprint) {
+            Remove-Item "Cert:\CurrentUser\My\$thumbprint" `
+                -Force -ErrorAction SilentlyContinue
+        }
+    }
+    $script:ImportedSignCertThumbprints = @()
+}
+trap {
+    Remove-ImportedSigningCert
+    break
+}
+
+function Find-SignTool {
+    # signtool.exe ships with the Windows SDK, not with Visual Studio's
+    # compiler tree: search an explicit path, PATH, then every Windows
+    # Kits 10 SDK version (newest first), like Find-Iscc searches the
+    # known Inno Setup locations instead of assuming one.
+    if ($SignToolPath -ne "" -and (Test-Path $SignToolPath)) {
+        return [IO.Path]::GetFullPath($SignToolPath)
+    }
+    if ($SignToolPath -ne "") {
+        throw "-SignToolPath '$SignToolPath' does not exist"
+    }
+    $onPath = Get-Command signtool.exe -ErrorAction SilentlyContinue
+    if ($onPath) { return $onPath.Source }
+    foreach ($kitsRoot in "${env:ProgramFiles(x86)}\Windows Kits\10\bin",
+                          "$env:ProgramFiles\Windows Kits\10\bin") {
+        if (-not $kitsRoot -or -not (Test-Path $kitsRoot)) { continue }
+        $versions = Get-ChildItem $kitsRoot -Directory -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match "^10\." } |
+            Sort-Object { [version]$_.Name } -Descending
+        foreach ($versionDir in $versions) {
+            $candidate = Join-Path $versionDir.FullName "x64\signtool.exe"
+            if (Test-Path $candidate) { return $candidate }
+        }
+        $candidate = Join-Path $kitsRoot "x64\signtool.exe"
+        if (Test-Path $candidate) { return $candidate }
+    }
+    return ""
+}
+
+function Resolve-SigningCertificate {
+    # Returns the certificate to sign with and records which store it
+    # lives in (signtool needs /sm for the machine store). Fails loudly
+    # on a missing certificate, a certificate without a private key, an
+    # expired/not-yet-valid certificate, or one whose EKU excludes code
+    # signing -- never falls back to an unsigned build.
+    if ($SignPfxPath -ne "") {
+        if (-not (Test-Path $SignPfxPath)) {
+            throw "signing PFX not found: $SignPfxPath"
+        }
+        if (-not $env:WSM_SIGN_PFX_PASSWORD) {
+            throw "WSM_SIGN_PFX_PASSWORD is not set; the PFX password is read from that environment variable only (never pass it as an argument)"
+        }
+        $password = ConvertTo-SecureString $env:WSM_SIGN_PFX_PASSWORD `
+            -AsPlainText -Force
+        # Imported non-exportable into CurrentUser\My so signing goes
+        # through the thumbprint like a store certificate; the password
+        # never reaches a signtool command line. Removed again by
+        # Remove-ImportedSigningCert / the trap above.
+        $imported = @(Import-PfxCertificate -FilePath $SignPfxPath `
+            -CertStoreLocation Cert:\CurrentUser\My -Password $password)
+        $script:ImportedSignCertThumbprints = @(
+            $imported | ForEach-Object { $_.Thumbprint.ToUpper() })
+        $leaf = $imported | Where-Object { $_.HasPrivateKey } |
+            Select-Object -First 1
+        if (-not $leaf) {
+            throw "signing PFX $SignPfxPath contains no certificate with a private key"
+        }
+        $script:SignCertThumbprint = $leaf.Thumbprint.ToUpper()
+        Say "imported signing certificate from PFX (thumbprint $($script:SignCertThumbprint)); it is removed from the user store after the build"
+    }
+    foreach ($store in "Cert:\CurrentUser\My", "Cert:\LocalMachine\My") {
+        $cert = Get-ChildItem $store -ErrorAction SilentlyContinue |
+            Where-Object { $_.Thumbprint -eq $script:SignCertThumbprint } |
+            Select-Object -First 1
+        if ($cert) {
+            $script:SignCertInMachineStore = ($store -eq "Cert:\LocalMachine\My")
+            break
+        }
+    }
+    if (-not $cert) {
+        throw "signing certificate $($script:SignCertThumbprint) not found in Cert:\CurrentUser\My or Cert:\LocalMachine\My; install it (with its private key) or fix -SignCertThumbprint"
+    }
+    if (-not $cert.HasPrivateKey) {
+        throw "signing certificate $($cert.Thumbprint) ($($cert.Subject)) has no private key in the store; signing is impossible"
+    }
+    $now = Get-Date
+    if ($now -lt $cert.NotBefore -or $now -gt $cert.NotAfter) {
+        throw "signing certificate $($cert.Thumbprint) ($($cert.Subject)) is not valid now (valid $($cert.NotBefore) to $($cert.NotAfter))"
+    }
+    $eku = @($cert.EnhancedKeyUsageList | ForEach-Object {
+        if ($_.ObjectId) { $_.ObjectId }
+        elseif ($_.Value) { $_.Value }
+        else { [string]$_ }
+    })
+    $ekuText = $eku -join ", "
+    if ($eku.Count -gt 0 -and $eku -notcontains "1.3.6.1.5.5.7.3.3" -and
+        $ekuText -notmatch "1\.3\.6\.1\.5\.5\.7\.3\.3" -and
+        $ekuText -notmatch "Code Signing") {
+        throw "signing certificate $($cert.Thumbprint) ($($cert.Subject)) does not allow code signing (EKU: $ekuText)"
+    }
+    Say "signing certificate: $($cert.Subject) (thumbprint $($cert.Thumbprint), expires $($cert.NotAfter))"
+    return $cert
+}
+
+function Assert-AuthenticodeSigned($path) {
+    $sig = Get-AuthenticodeSignature $path
+    if (-not $sig.SignerCertificate) {
+        throw "code signing verification failed: $path has no Authenticode signature"
+    }
+    if ($sig.SignerCertificate.Thumbprint -ne $script:SignCertThumbprint) {
+        throw "code signing verification failed: $path is signed by $($sig.SignerCertificate.Thumbprint), expected $($script:SignCertThumbprint)"
+    }
+    $status = [string]$sig.Status
+    if ($status -in "NotSigned", "HashMismatch", "NotSupportedFileFormat", "Incompatible") {
+        throw "code signing verification failed: $path signature status is $status ($($sig.StatusMessage))"
+    }
+    if ($RequireValidSignature -and $status -ne "Valid") {
+        throw "code signing verification failed: $path signature status is $status, not Valid ($($sig.StatusMessage)); -RequireValidSignature demands a trusted chain"
+    }
+    if ($status -ne "Valid") {
+        # Expected for a self-signed certificate (CI): the signature is
+        # present and is ours, but no trusted chain backs it. A public
+        # release certificate must report Valid here.
+        Say "signed (chain status $status, untrusted on this machine): $path"
+    } else {
+        Say "signed and verified (Valid): $path"
+    }
+}
+
+function Invoke-CodeSigning($files, $label) {
+    if (-not $files -or @($files).Count -eq 0) {
+        throw "no files to sign for $label"
+    }
+    $signArgs = @("sign", "/fd", "sha256", "/sha1", $script:SignCertThumbprint,
+                  "/d", "WSM (Windows Subsystem for macOS)",
+                  "/du", "https://github.com/Long0823-1/WSM-LSM-merge")
+    if ($script:SignCertInMachineStore) { $signArgs += "/sm" }
+    if ($SignTimestampUrl -ne "") {
+        $signArgs += @("/tr", $SignTimestampUrl, "/td", "sha256")
+    }
+    $signArgs += "/v"
+    $signArgs += @($files)
+    Say "signing $($files.Count) $label file(s) with signtool"
+    & $script:SignToolExe @signArgs
+    if ($LASTEXITCODE -ne 0) {
+        throw "signtool failed signing $label (exit $LASTEXITCODE); refusing to continue with unsigned files"
+    }
+    foreach ($file in $files) { Assert-AuthenticodeSigned $file }
+}
+
+$script:SignToolExe = ""
+if ($script:SigningEnabled) {
+    $script:SignToolExe = Find-SignTool
+    if ($script:SignToolExe -eq "") {
+        throw "signtool.exe not found (PATH or Windows Kits 10 SDK): install the Windows SDK signing tools or pass -SignToolPath; refusing to build unsigned when signing was requested"
+    }
+    Say "signtool: $($script:SignToolExe)"
+    $script:SignCertThumbprint = $SignCertThumbprint
+    Resolve-SigningCertificate | Out-Null
+}
 
 $repo = Split-Path $PSScriptRoot -Parent
 if ($StageDir -eq "") { $StageDir = Join-Path $repo "build\windows-installer\stage" }
@@ -210,6 +434,20 @@ foreach ($required in "bin\lsm.exe", "bin\lsmd.exe", "bin\LsmManager.exe",
     }
 }
 
+# Sign the staged payload before the manifest is written, so the
+# manifest hashes describe the signed files users actually install.
+# Scope: every staged .exe/.dll (today the four bin\ executables; the
+# guest-agent prebuilts are macOS Mach-O binaries, not PE files, and
+# are never Authenticode-signed).
+if ($script:SigningEnabled) {
+    $payloadBinaries = @(Get-ChildItem $StageDir -Recurse -File `
+        -Include "*.exe", "*.dll" | Sort-Object FullName |
+        ForEach-Object { $_.FullName })
+    Invoke-CodeSigning $payloadBinaries "payload"
+} else {
+    Say "payload is UNSIGNED (no signing certificate configured)"
+}
+
 $manifestLines = @("WSM $Version payload manifest (SHA-256)", "")
 $files = Get-ChildItem $StageDir -Recurse -File | Sort-Object FullName
 foreach ($file in $files) {
@@ -222,6 +460,7 @@ Say "staged $($files.Count) payload files into $StageDir"
 
 if ($StageOnly) {
     Say "stage-only: skipping Inno Setup compilation"
+    Remove-ImportedSigningCert
     return
 }
 
@@ -280,9 +519,46 @@ if ($IsccPath -eq "" -or -not (Test-Path $IsccPath)) {
 }
 Say "Inno Setup compiler: $IsccPath"
 $iss = Join-Path $repo "packaging\windows\wsm.iss"
-& $IsccPath "/DStageDir=$StageDir" "/DAppVersion=$Version" "/DOutputDir=$OutputDir" $iss
+$isccArgs = @("/DStageDir=$StageDir", "/DAppVersion=$Version",
+              "/DOutputDir=$OutputDir")
+if ($script:SigningEnabled) {
+    # Inno Setup signs the embedded uninstaller itself when the script
+    # declares SignTool + SignedUninstaller (packaging\windows\wsm.iss,
+    # under #ifdef SignUninstaller). The command carries only the
+    # thumbprint -- no password ever reaches it. $f is Inno Setup's
+    # placeholder for the file to sign.
+    $signToolForInno = $script:SignToolExe
+    try {
+        $fso = New-Object -ComObject Scripting.FileSystemObject
+        $signToolForInno = $fso.GetFile($script:SignToolExe).ShortPath
+    } catch {
+        # No 8.3 short path (disabled on this volume): fall back to
+        # the quoted full path; pwsh passes it through correctly.
+        $signToolForInno = "`"$($script:SignToolExe)`""
+    }
+    $innoSignCmd = "$signToolForInno sign /fd sha256 " +
+        "/sha1 $($script:SignCertThumbprint)"
+    if ($script:SignCertInMachineStore) { $innoSignCmd += " /sm" }
+    if ($SignTimestampUrl -ne "") {
+        $innoSignCmd += " /tr $SignTimestampUrl /td sha256"
+    }
+    $innoSignCmd += " `$f"
+    $isccArgs += "/DSignUninstaller=1"
+    $isccArgs += "/Swsm-sign=$innoSignCmd"
+}
+$isccArgs += $iss
+& $IsccPath @isccArgs
 if ($LASTEXITCODE -ne 0) { throw "ISCC failed (exit $LASTEXITCODE)" }
 $installer = Join-Path $OutputDir "WSM-Setup-$Version-x64.exe"
 if (-not (Test-Path $installer)) { throw "ISCC finished but $installer is missing" }
+if ($script:SigningEnabled) {
+    Invoke-CodeSigning @($installer) "installer"
+}
+Remove-ImportedSigningCert
 $hash = Get-Sha256Hex $installer
-Say "installer: $installer ($([math]::Round((Get-Item $installer).Length / 1MB, 2)) MB, sha256 $hash)"
+if ($script:SigningEnabled) {
+    Say "installer: $installer ($([math]::Round((Get-Item $installer).Length / 1MB, 2)) MB, sha256 $hash, code-signed by $($script:SignCertThumbprint))"
+} else {
+    Write-Warning "UNSIGNED installer: $installer -- do not publish this build as a release."
+    Say "installer: $installer ($([math]::Round((Get-Item $installer).Length / 1MB, 2)) MB, sha256 $hash, UNSIGNED)"
+}

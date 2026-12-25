@@ -80,8 +80,7 @@ Technology: **Inno Setup 6** (`packaging/windows/wsm.iss`), chosen
 because it builds on `windows-latest` CI (installed there with
 Chocolatey), supports silent install/uninstall, an install-folder
 page, task checkboxes, Start menu/Desktop shortcuts, and a real
-uninstaller, without a separate signing/MSIX packaging chain. The
-installer is not code-signed yet.
+uninstaller, without a separate signing/MSIX packaging chain.
 
 Build it from a Release build (above):
 
@@ -91,6 +90,53 @@ powershell -ExecutionPolicy Bypass -File scripts\build-wsm-installer.ps1
 # -StageOnly stages the payload + SHA-256 manifest without compiling.
 # output: build\windows-installer\out\WSM-Setup-<version>-x64.exe
 ```
+
+### Code signing
+
+Authenticode signing is wired into the installer build (parity item
+37) but no public release certificate exists yet, so no published
+build is signed with a trusted chain and SmartScreen behaviour is
+still unverified. Signing is opt-in and explicit:
+
+```powershell
+# Certificate-store thumbprint (primary route; CurrentUser\My or
+# LocalMachine\My, private key required):
+powershell -ExecutionPolicy Bypass -File scripts\build-wsm-installer.ps1 `
+    -SignCertThumbprint <40-hex-thumbprint> `
+    -SignTimestampUrl http://timestamp.digicert.com `
+    -RequireValidSignature
+# Environment equivalents: WSM_SIGN_CERT_THUMBPRINT,
+# WSM_SIGN_TIMESTAMP_URL, WSM_SIGNTOOL (explicit signtool.exe path).
+# PFX route: -SignPfxPath <file.pfx> (WSM_SIGN_PFX_PATH); the password
+# is read only from WSM_SIGN_PFX_PASSWORD, the PFX is imported
+# non-exportable into CurrentUser\My for the build and removed after,
+# and the password never appears in an argument or log.
+```
+
+When a certificate is configured, every staged payload `.exe`/`.dll`
+(today the four `bin\` executables; the macOS guest-agent prebuilts
+are Mach-O and are never Authenticode-signed) is signed with
+`signtool.exe` (Windows SDK, discovered on `PATH` or under
+`Windows Kits\10\bin`) **before** the payload manifest hashes it, the
+embedded uninstaller is signed by Inno Setup (`SignedUninstaller`),
+and the final `WSM-Setup-<version>-x64.exe` is signed last. Each
+signature is verified with `Get-AuthenticodeSignature` (signer
+thumbprint must match; `-RequireValidSignature` also demands a
+trusted-chain `Valid` status for release builds). A missing
+signtool/certificate/private key, an expired or non-code-signing
+certificate, or a failed signature **fails the build** — it never
+silently falls back to unsigned. With no certificate configured the
+build still works for development but prints an `UNSIGNED BUILD`
+warning, and such a build must not be published as a release.
+
+CI proves the wiring with a **self-signed** certificate created in
+the runner's `CurrentUser` store: the installer, the staged and
+installed payload executables, and the installed uninstaller must all
+carry that signer's signature, an unsigned build must warn, and a
+bogus thumbprint must fail. A self-signed CI signature is not a
+release signature (untrusted chain); signing a public release with a
+real certificate and checking SmartScreen remains to be done before
+the first public release.
 
 Payload layout under the install folder (default
 `C:\Program Files\WSM`, selectable in the wizard or with `/DIR=`):
@@ -309,7 +355,7 @@ rows are 🔬 until a Windows machine test happens).
 | Guest-agent BTM profile | ✅ `lsm guest-agent btm-profile` | ⚠️ same command, byte-identical profile text shared via `lsm/btm_profile.hpp`; manual install in macOS, never staged automatically, 🔬 |
 | App sync / icons | ✅ verified | ⚠️ `lsm apps-sync` discovers guest apps over SSH with the same enumeration, icon archive and registry format (`guest_app_sync_linux.cpp` is compiled on Windows; `ssh.exe`/`scp.exe` from the Windows OpenSSH client, `tar.exe` for the icon archive, clear error when OpenSSH is missing). No shortcuts are created. Per-VM app libraries use the Linux layout (`runtime\config\apps\<vm>.json`); the legacy single `apps.json` is migrated once to the VM current at first start and never inherited by another VM. The daemon's current VM is captured at startup from `WSM_VM_NAME`/`LSM_VM_NAME`, else the persisted `selected-vm`, else `lsm-default`. The SSH route may come from `WSM_GUEST_SSH_TARGET`/`WSM_GUEST_SSH_KEY` (`LSM_*` aliases accepted) for imported disks — a fresh install records `guest-ssh-<vm>.conf` with the chosen account, and that per-VM config file is honoured first. The Windows daemon serves `POST /api/apps/sync-guest`, `GET /api/apps/status`, `GET /api/apps` and `POST /api/apps/remove` per-VM (`?vm=`) with the same JSON as Linux (shared helpers in `guest_app_sync_linux.cpp`), so Manager Refresh apps works for the selected VM; it reads no request body (no password path). Launch/install/shortcut for a non-current VM answer 409 `restart_required` (the streamer/launcher serve one VM at a time); shortcuts are VM-scoped (`App (VM).lnk`, `lsmlaunch --vm`), 🔬 |
 | Updater | ✅ | ⚠️ `updater.cpp` reads this repo's (`Long0823-1/WSM-LSM-merge`) releases and installs exactly the `WSM-Setup-<version>-x64.exe` asset with size/SHA-256 checks and a silent `/UPGRADE=1` run (repo path/asset name/JSON parsing pinned by both-OS `lsm_updater_release_tests`); no winget package exists, so `winget` stays `false` in the state JSON. Real update install 🔬 (needs the first published release) |
-| Installer | ✅ one-line `install.sh` | ⚠️ Inno Setup installer + first-run environment setup (dependencies, WHPX, optional WSL2 off by default, QEMU/reims-vgpu runtime build); CI silent install/uninstall verified, full setup 🔬, no release published yet (see Installer) |
+| Installer | ✅ one-line `install.sh` | ⚠️ Inno Setup installer + first-run environment setup (dependencies, WHPX, optional WSL2 off by default, QEMU/reims-vgpu runtime build); CI silent install/uninstall verified, full setup 🔬, no release published yet. Authenticode code-signing wiring ✅ (parity item 37: payload exes + uninstaller + installer signed/verified when a certificate is configured, unsigned builds warn, bogus certificates fail; CI uses a self-signed certificate, not a release certificate), real-certificate signing + SmartScreen 🔬 (see Installer) |
 
 Parity work remaining, in rough order: the rest of the Linux-era CLI
 and daemon features, and real-hardware

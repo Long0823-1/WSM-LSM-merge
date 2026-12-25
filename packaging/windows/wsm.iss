@@ -70,6 +70,16 @@ MinVersion=10.0.19041
 CloseApplications=yes
 RestartApplications=no
 ChangesEnvironment=yes
+; Code signing (parity item 37): scripts\build-wsm-installer.ps1 passes
+; /DSignUninstaller=1 plus /Swsm-sign=<signtool command> when a signing
+; certificate is configured, and Inno Setup then signs the embedded
+; uninstaller during compilation. The payload executables and the
+; final installer are signed by the build script itself. Without the
+; define this script compiles exactly as before (unsigned).
+#ifdef SignUninstaller
+SignTool=wsm-sign
+SignedUninstaller=yes
+#endif
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
