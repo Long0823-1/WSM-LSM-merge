@@ -31,10 +31,26 @@ Linux machine.
   mostly download). **Verified: Windows WHPX + reims-vgpu boot into
   Recovery and installer start.** Not yet verified: install
   completion, first desktop boot, the WebView2 Manager GUI driving
-  this VM, rootless window streaming, and ISO `build`/`mount`.
+  this VM, WindowMode (rootless) window streaming, and ISO `build`/`mount`.
   CI success means "compiles and unit tests pass", nothing more.
-- No Windows installer, winget package, or release exists yet, and
-  none is produced by CI.
+- A Windows installer (Inno Setup) exists and CI builds it, silently
+  installs it, verifies the payload/shortcuts/PATH, runs the first-run
+  setup in check-only mode, and silently uninstalls it on
+  `windows-latest`, uploading `WSM-Setup-<version>-x64.exe` as a CI
+  artifact. That is **not a release**: no winget package or published
+  release exists yet, and the full first-run environment setup (WSL2
+  enable + reboot resume, WebView2/VC++ installation on a clean
+  machine, the QEMU/reims-vgpu runtime build through the installer)
+  is not yet verified on real Windows hardware. See "Installer"
+  below.
+- **WindowMode standard:** displaying macOS apps as individual
+  windows -- WindowMode (rootless) -- follows the **LSM
+  implementation standard** (macOSのアプリをウィンドウで表示する機能
+  = WindowMode（rootless）はLSM実装基準). The Windows port does not
+  redefine WindowMode behavior; it carries the LSM implementation
+  over, and the installer payload includes the WindowMode assets
+  (guest agent prebuilts, Manager UI, provisioning scripts) so they
+  are never dropped by packaging.
 
 ## Build
 
@@ -51,6 +67,121 @@ cmake --build build\windows --config Release --parallel
 ctest --test-dir build\windows -C Release --output-on-failure
 # binaries: build\windows\bin\Release\{lsm,lsmd,LsmManager,lsmlaunch}.exe
 ```
+
+## Installer
+
+Technology: **Inno Setup 6** (`packaging/windows/wsm.iss`), chosen
+because it builds on `windows-latest` CI (installed there with
+Chocolatey), supports silent install/uninstall, an install-folder
+page, task checkboxes, Start menu/Desktop shortcuts, and a real
+uninstaller, without a separate signing/MSIX packaging chain. The
+installer is not code-signed yet.
+
+Build it from a Release build (above):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build-wsm-installer.ps1
+# -InstallInno fetches Inno Setup via winget where missing;
+# -StageOnly stages the payload + SHA-256 manifest without compiling.
+# output: build\windows-installer\out\WSM-Setup-<version>-x64.exe
+```
+
+Payload layout under the install folder (default
+`C:\Program Files\WSM`, selectable in the wizard or with `/DIR=`):
+`bin\{lsm,lsmd,LsmManager,lsmlaunch}.exe`, `ui\` (Manager web UI;
+`ui\index.html` is the install-root anchor the path resolver looks
+for), `scripts\` (`build-wsm-runtime.ps1`,
+`wsm-first-run-setup.ps1`, `provision-guest.ps1`),
+`share\lsm\` (agent-iso and GoldenGate provisioning scripts,
+macrecovery, `guest\` and `guest-agent\` assets including both
+guest-agent prebuilts -- the WindowMode/rootless assets),
+`assets\brand\lsm.ico` (the WSM standard icon used by the installer
+and every shortcut), licenses/notices, and `payload-manifest.txt`
+(SHA-256 of every staged file). Shortcuts say **WSM**: Start menu
+`WSM`, `WSM Setup (environment setup)`, `WSM Command Prompt`,
+`Uninstall WSM`, plus an optional Desktop `WSM`. An optional task
+adds `bin\` to the system PATH (removed again on uninstall).
+
+The custom QEMU / reims-vgpu runtime is **not bundled**: its build
+peaks at roughly 20 GB and needs MSYS2, so bundling it would make a
+multi-GB installer that still could not skip the toolchain. Instead
+the installer's first-run setup step
+(`scripts\wsm-first-run-setup.ps1`, re-runnable any time from the
+Start menu "WSM Setup" entry) completes the environment, detecting
+each piece first and skipping what is already present:
+
+1. **Data root** pinned in `%LOCALAPPDATA%\LSM\root.txt` (only when
+   absent; an existing pin is never overwritten without `-ForceRoot`).
+   Default data root is `%LOCALAPPDATA%\LSM` (compatibility name),
+   separate from the install folder, holding `runtime\reims-ctl`
+   (QEMU, VMs), logs, and `setup-status.json`.
+2. **Dependencies**: WebView2 Runtime (official Evergreen
+   bootstrapper, silent) for the Manager GUI; Visual C++ 2015-2022
+   x64 redistributable (`aka.ms` download, quiet) for the native
+   exes; OpenSSH client Windows capability (best effort; needed for
+   guest-session/apps-sync SSH).
+3. **WHPX**: enables the Windows Hypervisor Platform feature where
+   disabled. Firmware virtualization (VT-x/AMD-V) must also be on;
+   `lsm doctor` reports the partition probe.
+4. **WSL2**: where no distribution exists, runs
+   `wsl --install -d Ubuntu` (with `--no-launch` where supported).
+   Enabling WSL2/the hypervisor feature can require a **reboot**;
+   setup then registers a one-time resume (HKCU `RunOnce`, at most
+   two attempts) and exits with code 2, so after reboot and sign-in
+   it continues by itself. A fresh Ubuntu still needs **one
+   interactive first launch** from the Start menu to create its user
+   account -- setup detects and reports that (exit code 3) instead of
+   faking it.
+5. **QEMU / reims-vgpu runtime**: clones
+   `steelbrain/reims-vgpu` at the pinned reference in
+   `THIRD_PARTY_NOTICES.md` into `<data root>\upstream\reims-vgpu`
+   (Git is installed via winget where missing; an existing checkout
+   is kept as-is, never overwritten) and builds/places it with the
+   existing `scripts\build-wsm-runtime.ps1` (MSYS2 CLANG64, MSYS2 via
+   winget where missing; 30 GB free required). Placement is verified:
+   the QEMU must list both `whpx` and `reims-graphics-pci`. If a
+   verified runtime is already placed, this step is skipped, which
+   also makes the post-reboot resume cheap.
+6. **`lsm doctor`** probe (read-only, non-fatal).
+
+Wizard task checkboxes select steps 2+3 (`setupdeps`), 4
+(`setupwsl`), 5 (`setupruntime`), PATH, and the Desktop shortcut; all
+setup tasks default on. A setup failure never fails the install
+itself: the summary lands in `<data root>\setup-status.json`, the
+transcript in `<data root>\logs\`, and "WSM Setup" re-runs it.
+macOS is never bundled; it is downloaded from Apple during VM setup.
+
+Silent install / uninstall (verification and deployment):
+
+```powershell
+WSM-Setup-<version>-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART `
+    /DIR="C:\Program Files\WSM" /TASKS="desktopicon,addtopath"
+# /MERGETASKS="!setupruntime" skips one setup step while keeping the
+# other defaults; /WSMROOT="D:\WSM-data" chooses the data root.
+& "C:\Program Files\WSM\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+# Check-only environment report (changes nothing):
+powershell -ExecutionPolicy Bypass -File `
+    "C:\Program Files\WSM\scripts\wsm-first-run-setup.ps1" -CheckOnly
+```
+
+Uninstall removes the program files, shortcuts, registry entry, and
+PATH entry. It deliberately **keeps** the data root (VMs, runtime,
+settings), WSL2/Ubuntu, MSYS2, WebView2, and the VC++
+redistributable; delete the data root manually to remove those.
+
+Installer completion conditions: silent install exit 0 with the full
+payload, WSM shortcuts, and PATH entry present; installed
+`lsm.exe --version` runs; setup `-CheckOnly` reports every component
+(webview2, vc-redist, openssh-client, whpx, wsl2, qemu-runtime,
+doctor); silent uninstall removes payload, shortcuts, and PATH.
+CI verifies exactly that on `windows-latest` and uploads the
+installer as the `wsm-windows-installer` artifact. **Not yet
+verified** (needs real Windows hardware, ideally a clean machine):
+the interactive wizard flow, WebView2/VC++ installation where
+absent, WHPX feature enable, WSL2 enable + reboot + resume, Ubuntu
+first launch, the runtime clone/build through the installer, and
+Manager launch after setup. No release is published until that
+verification is reported.
 
 ## QEMU / reims-vgpu placement
 
@@ -129,7 +260,7 @@ rows are 🔬 until a Windows machine test happens).
 | Manager GUI | ✅ Qt6 | ✅ WebView2 (`LsmManager.exe`), 🔬 |
 | App launcher / shortcuts | ✅ `.desktop` | ✅ `lsmlaunch.exe` + shell integration, 🔬 |
 | VM engine | QEMU/KVM | QEMU/WHPX (`-accel whpx`), 🔬 |
-| Rootless app windows | ✅ verified | ⚠️ `window_streamer.cpp` present, 🔬 |
+| WindowMode (rootless app windows) | ✅ verified | ⚠️ `window_streamer.cpp` present, 🔬. WindowMode is the LSM implementation standard (see Status); Windows carries that implementation over and the installer ships its guest-agent/UI assets |
 | Desktop mode | ✅ verified | ⚠️ present via compositor, 🔬 |
 | Clipboard sharing | ✅ verified | ⚠️ services code present, 🔬 |
 | Fresh macOS install / setup assistant | ✅ verified | ⚠️ `setup_assistant.cpp` + `provisioner.cpp` present; Linux-era fresh-install flow (`fresh_install_linux.cpp`) not ported |
@@ -144,13 +275,14 @@ rows are 🔬 until a Windows machine test happens).
 | Guest-agent BTM profile | ✅ `lsm guest-agent btm-profile` | ⚠️ same command, byte-identical profile text shared via `lsm/btm_profile.hpp`; manual install in macOS, never staged automatically, 🔬 |
 | App sync / icons | ✅ verified | ⚠️ `lsm apps-sync` discovers guest apps over SSH with the same enumeration, icon archive and registry format (`guest_app_sync_linux.cpp` is compiled on Windows; `ssh.exe`/`scp.exe` from the Windows OpenSSH client, `tar.exe` for the icon archive, clear error when OpenSSH is missing). No shortcuts are created. Differences: it writes the single `apps.json` the Windows CLI/daemon read (per-VM app libraries are not wired into the Windows daemon yet), and the SSH route may come from `WSM_GUEST_SSH_TARGET`/`WSM_GUEST_SSH_KEY` (`LSM_*` aliases accepted) because the fresh-install state layer that backfills `guest-ssh-<vm>.conf` is not ported — a copied per-VM config file is honoured first. The Windows daemon serves `POST /api/apps/sync-guest` and `GET /api/apps/status` with the same JSON as Linux (shared helpers in `guest_app_sync_linux.cpp`; the Linux daemon's status/success/error text is byte-identical), so Manager Refresh apps works for the daemon's VM: it drives the same sync core as the CLI, reads no request body (no password path), and a `?vm=` naming another VM is refused with 409 because per-VM app libraries are not wired into the Windows daemon yet, 🔬 |
 | Updater | ✅ | ⚠️ `updater.cpp` present, 🔬 |
-| Installer | ✅ one-line `install.sh` | ❌ none yet (no release) |
+| Installer | ✅ one-line `install.sh` | ⚠️ Inno Setup installer + first-run environment setup (dependencies, WHPX, WSL2, QEMU/reims-vgpu runtime build); CI silent install/uninstall verified, full setup 🔬, no release published yet (see Installer) |
 
 Parity work remaining, in rough order: the rest of the Linux-era CLI
 (`setup`, `vm install`, `vm sip apply|restore`, `display-*`,
 `guest-agent install|offline-repair`) and daemon features, fresh-install and Golden Gate
-host plumbing, shared-folder sync wiring in the Windows daemon, then a
-Windows installer — each verified on real Windows hardware before it
+host plumbing, shared-folder sync wiring in the Windows daemon, and
+real-hardware verification of the installer first-run setup — each
+verified on real Windows hardware before it
 is claimed.
 
 ## Naming
