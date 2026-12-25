@@ -65,6 +65,7 @@ static void print_usage() {
               << "  lsm agent-iso build|mount|unmount|status\n"
               << "                          Guest-agent ISO, Windows native (docs/WINDOWS.md)\n"
               << "  lsm display-mode [window|desktop]  WindowMode rootless app windows or full macOS desktop\n"
+              << "  lsm display-scale [auto|0.5-3]  Rootless display scale (auto = Windows display scaling)\n"
               << "  lsm share list|add <folder> [--read-only]|remove <id> [--vm NAME]\n"
               << "                          Shared folders (served by the daemon at ~/Linux in macOS)\n"
               << "  lsm usb list            List Apple/Bluetooth USB devices the daemon can pass through\n"
@@ -879,6 +880,17 @@ static int run_display_mode_cli(int argc, char** argv) {
 // Apple devices and Bluetooth adapters, and identity is
 // vendor:product only (no serial/port), so a duplicate
 // vendor:product is never auto-attached.
+static int run_display_scale_cli(int argc, char** argv) {
+    std::string body;
+    if (argc >= 3) {
+        if (!daemon_http("POST", "/api/settings/display-scale", argv[2], body)) return 1;
+        std::cout << body << "\n";
+        return body.find("\"ok\":true") != std::string::npos ? 0 : 1;
+    }
+    if (!daemon_http("GET", "/api/settings/display-scale", "", body)) return 1;
+    std::cout << body << "\n";
+    return 0;
+}
 static int run_usb_cli(int argc, char** argv) {
     using namespace lsm::runtime;
     std::string sub = argc >= 3 ? argv[2] : "list";
@@ -1507,6 +1519,7 @@ int main(int argc, char** argv) {
     if (cmd == "vm") return run_vm_cli(argc, argv);
     if (cmd == "agent-iso") return run_agent_iso_cli(argc, argv);
     if (cmd == "display-mode") return run_display_mode_cli(argc, argv);
+    if (cmd == "display-scale") return run_display_scale_cli(argc, argv);
     if (cmd == "share") return run_share_cli(argc, argv);
     if (cmd == "launch" && argc >= 3) return run_launch_cli(argv[2]);
     if (cmd == "usb") return run_usb_cli(argc, argv);

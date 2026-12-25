@@ -238,8 +238,12 @@ Linux packaging scripts only.
    (adjust after via VM Settings); real OpenCore apply 🔬.
 10. ✅ Shared-folder daemon serving + guest mount sync;
     `/api/vm/shared-folders*` (single VM; real-hardware 🔬).
-11. `display-scale` semantics on Windows (vs `ui-scale`): guest
-    density, per-monitor DPI.
+11. ✅ `display-scale` semantics: `/api/settings/display-scale` +
+    `lsm display-scale`, exact manual multiplier 0.5–3 (below 100%
+    allowed, no 25% rounding), persisted `runtime\config\display-scale`
+    with `ui-scale` percent migrated/kept as legacy alias; guest
+    density reports real frame density. Limit: auto follows the
+    primary monitor only (per-window monitor DPI is item 12 🔬).
 12. WindowMode real-hardware verification pass: IME composition,
     mixed-DPI/multi-monitor, clipboard/audio, desktop raise/park —
     fix what it finds.

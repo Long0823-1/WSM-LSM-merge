@@ -832,7 +832,7 @@ struct RootlessCompositor::Impl {
 RootlessCompositor::RootlessCompositor() : impl_(std::make_unique<Impl>()) {}
 
 void RootlessCompositor::set_ui_scale(float scale) {
-    const float k = std::clamp(scale, 1.0f, 3.0f);
+    const float k = std::clamp(scale, 0.5f, 3.0f);  // LSM display-scale range
     if (impl_->ui_scale.exchange(k) == k) return;
     if (impl_->control_hwnd) PostMessageW(impl_->control_hwnd, WM_LSM_RESCALE, 0, 0);
     else impl_->drawn_scale.store(k);   // before start(): no windows yet
@@ -855,7 +855,7 @@ void RootlessCompositor::set_scale_pref(const std::string& pref) {
 std::string RootlessCompositor::scale_pref() const { return "auto"; }
 double RootlessCompositor::host_scale() const { return impl_->drawn_scale.load(); }
 double RootlessCompositor::effective_scale() const { return impl_->drawn_scale.load(); }
-double RootlessCompositor::guest_density() const { return impl_->drawn_scale.load(); }
+double RootlessCompositor::guest_density() const { return impl_->frame_density.load(); }
 uint64_t RootlessCompositor::wl_buffer_busy_drops_total() const { return 0; }
 
 void RootlessCompositor::set_frame_density(float pixels_per_point) {

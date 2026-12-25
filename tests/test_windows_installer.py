@@ -226,6 +226,12 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertNotIn("SIP state layer is not ported", self.daemon)
         self.assertIn("/api/vm/sip", self.ci)
 
+    def test_display_scale_semantics(self):
+        self.assertIn('"/api/settings/display-scale"', self.daemon)
+        self.assertIn("display-scale", self.cli)
+        self.assertNotIn("parity queue item 11", self.daemon)
+        self.assertIn("/api/settings/display-scale", self.ci)
+
     def test_parity_inventory_and_policy(self):
         self.assertIn("WindowMode audit", self.parity)
         self.assertIn("one at a time", self.parity)

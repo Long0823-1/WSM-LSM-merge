@@ -763,21 +763,60 @@ int main() {
     // Settings > "Mac app size": "auto" (default) follows Windows' display scaling of the
     // primary monitor (150 % -> 1.5x), else a fixed percentage. Mac apps used to show at 100 %
     // on 150 %/200 % displays, with text far too small to read.
-    auto ui_scale_setting = [&]() {
-        std::ifstream f(lsm_root + "\\runtime\\config\\ui-scale");
+    // LSM display-scale semantics (parity item 11): "auto" follows the
+    // Windows primary-monitor DPI, or a manual multiplier 0.5-3 (exact,
+    // no 25% rounding, below 100% allowed like Linux). Persisted at
+    // runtime\config\display-scale; the older ui-scale percent file is
+    // migrated on first read and kept in sync as a legacy alias.
+    auto read_scale_file = [&](const char* name) {
+        std::ifstream f(lsm_root + "\\runtime\\config\\" + name);
         std::string v; std::getline(f, v);
         while (!v.empty() && (v.back() == '\r' || v.back() == ' ')) v.pop_back();
-        return v.empty() ? std::string("auto") : v;
+        return v;
+    };
+    auto display_scale_setting = [&]() {
+        std::string v = read_scale_file("display-scale");
+        if (!v.empty()) {
+            if (v == "auto") return v;
+            const double d = std::atof(v.c_str());
+            if (d >= 0.5 && d <= 3) return v;
+            return std::string("auto");
+        }
+        const std::string legacy = read_scale_file("ui-scale");
+        if (legacy == "auto" || legacy.empty()) return std::string("auto");
+        const int pct = std::atoi(legacy.c_str());
+        if (pct < 50 || pct > 300) return std::string("auto");
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "%g", pct / 100.0);
+        return std::string(buf);
+    };
+    auto save_display_scale = [&](const std::string& v) {
+        std::error_code sec;
+        std::filesystem::create_directories(lsm_root + "\\runtime\\config", sec);
+        std::ofstream(lsm_root + "\\runtime\\config\\display-scale") << v << "\n";
+        // Legacy alias for older Manager/CLI builds.
+        if (v == "auto") {
+            std::ofstream(lsm_root + "\\runtime\\config\\ui-scale") << "auto\n";
+        } else {
+            std::ofstream(lsm_root + "\\runtime\\config\\ui-scale")
+                << std::llround(std::atof(v.c_str()) * 100.0) << "\n";
+        }
+    };
+    auto host_dpi_scale = [&]() {
+        const UINT dpi = GetDpiForSystem();
+        return dpi > 0 ? static_cast<double>(dpi) / 96.0 : 1.0;
     };
     auto apply_ui_scale = [&]() {
-        const std::string v = ui_scale_setting();
-        float k = 0;
-        if (v != "auto") k = static_cast<float>(std::atoi(v.c_str())) / 100.0f;
-        if (k < 1.0f || k > 3.0f) {
-            const UINT dpi = GetDpiForSystem();
-            k = dpi > 96 ? std::round(dpi / 96.0f * 4.0f) / 4.0f : 1.0f;   // nearest 25 %
-        }
+        const std::string v = display_scale_setting();
+        float k = v == "auto" ? static_cast<float>(host_dpi_scale())
+                              : static_cast<float>(std::atof(v.c_str()));
         compositor.set_ui_scale(k);
+        compositor.set_scale_pref(v);
+    };
+    auto ui_scale_setting = [&]() {
+        const std::string v = display_scale_setting();
+        if (v == "auto") return v;
+        return std::to_string(std::llround(std::atof(v.c_str()) * 100.0));
     };
 
     std::string err;
@@ -1032,11 +1071,7 @@ int main() {
         return s.empty() ? std::string("1") : s;
     };
     auto rootless_scale_string = [&]() {
-        std::string v = ui_scale_setting();
-        if (v == "auto") return std::string("auto");
-        long long pct = 0;
-        if (!parse_ll(v, pct) || pct <= 0) return std::string("auto");
-        return format_scale(static_cast<double>(pct) / 100.0);
+        return display_scale_setting();
     };
     auto err_json = [](const std::string& message) {
         return std::string("{\"ok\":false,\"error\":\"") + json_escape_str(message) + "\"}";
@@ -1157,8 +1192,9 @@ int main() {
         }
         del_warnings += "]";
         const UINT dpi = GetDpiForSystem();
-        const double host_scale = dpi > 0 ? static_cast<double>(dpi) / 96.0 : 1.0;
-        const double effective_scale = compositor.ui_scale() > 0 ? compositor.ui_scale() : host_scale;
+        const double host_scale = host_dpi_scale();
+        const double effective_scale = compositor.effective_scale() > 0
+            ? compositor.effective_scale() : host_scale;
         const int screen_w = GetSystemMetrics(SM_CXSCREEN);
         const int screen_h = GetSystemMetrics(SM_CYSCREEN);
         std::string monitors = "[]";
@@ -1186,7 +1222,7 @@ int main() {
           << ",\"guest_refresh_rate\":\"" << json_escape_str(toml_value_from_text(toml, "refresh_rate")) << "\""
           << ",\"host_scale\":" << format_scale(host_scale)
           << ",\"effective_scale\":" << format_scale(effective_scale)
-          << ",\"guest_density\":" << format_scale(effective_scale)
+          << ",\"guest_density\":" << format_scale(compositor.guest_density())
           << ",\"monitors\":" << monitors
           << ",\"cpus\":" << cpus << ",\"memory_mib\":" << memory
           << ",\"disk_path\":\"" << json_escape_str(dir + "\\disk.qcow2") << "\""
@@ -1210,7 +1246,7 @@ int main() {
           << ",\"error\":\"" << json_escape_str(del_ok ? "" : del_err) << "\"}"
           << ",\"applies\":{\"display_mode\":\"immediately-current-or-next-select\""
           << ",\"rootless_backend\":\"directcomposition-only\""
-          << ",\"rootless_scale\":\"immediately-ui-scale\""
+          << ",\"rootless_scale\":\"immediately\""
           << ",\"cpus\":\"next-start\",\"memory_mib\":\"next-start\""
           << ",\"hdd\":\"stopped-only\",\"smbios\":\"next-start\",\"sip\":\"next-start\""
           << ",\"agent_iso\":\"next-start\",\"guest_resolution\":\"next-start\""
@@ -1318,17 +1354,10 @@ int main() {
                                 " backend is Linux-only.");
             }
         }
-        long long scale_pct = 0;
         if (has("rootless_scale") && get("rootless_scale") != "auto") {
             double v = 0;
             if (!parse_double(get("rootless_scale"), v) || v < 0.5 || v > 3) {
                 code = 400; return err_json("rootless scale must be auto or 0.5-3");
-            }
-            scale_pct = std::llround(v * 100.0 / 25.0) * 25;
-            if (scale_pct < 100 || scale_pct > 300) {
-                code = 409;
-                return err_json("Windows ui-scale supports 100%-300% in 25% steps; "
-                                "LSM display-scale semantics are parity queue item 11.");
             }
         }
         if (has("guest_performance")) {
@@ -1408,10 +1437,7 @@ int main() {
             if (name == current_vm) apply_display_mode(get("display_mode"), true);
         }
         if (has("rootless_scale")) {
-            std::error_code uec;
-            std::filesystem::create_directories(lsm_root + "\\runtime\\config", uec);
-            std::ofstream(lsm_root + "\\runtime\\config\\ui-scale")
-                << (get("rootless_scale") == "auto" ? "auto" : std::to_string(scale_pct)) << "\n";
+            save_display_scale(get("rootless_scale"));
             apply_ui_scale();
         }
         if (has("guest_performance")) {
@@ -3862,14 +3888,40 @@ int main() {
         } else if (method == "POST" && path == "/api/settings/ui-scale") {
             std::string value = extract_http_body(req);
             const int pct = std::atoi(value.c_str());
-            if (value == "auto" || (pct >= 100 && pct <= 300 && pct % 25 == 0)) {
-                std::error_code uec;
-                std::filesystem::create_directories(lsm_root + "\\runtime\\config", uec);
-                std::ofstream(lsm_root + "\\runtime\\config\\ui-scale") << (value == "auto" ? "auto" : std::to_string(pct)) << "\n";
+            if (value == "auto" || (pct >= 50 && pct <= 300)) {
+                char buf[32];
+                std::snprintf(buf, sizeof(buf), "%g", pct / 100.0);
+                save_display_scale(value == "auto" ? "auto" : buf);
                 apply_ui_scale();
                 resp = http_response(200, "OK", "{\"ok\":true}");
             } else {
                 resp = http_response(400, "Bad Request", "{\"ok\":false}");
+            }
+        } else if (method == "GET" && path == "/api/settings/display-scale") {
+            resp = http_response(200, "OK",
+                "{\"rootless_scale\":\"" + display_scale_setting() +
+                "\",\"host_scale\":" + format_scale(host_dpi_scale()) +
+                ",\"effective_scale\":" + format_scale(compositor.effective_scale()) +
+                ",\"guest_density\":" + format_scale(compositor.guest_density()) + "}");
+        } else if (method == "POST" && path == "/api/settings/display-scale") {
+            std::string scale = extract_http_body(req);
+            const std::string prefix = "rootless_scale=";
+            if (scale.rfind(prefix, 0) == 0) scale = scale.substr(prefix.size());
+            while (!scale.empty() && (scale.back() == '\n' || scale.back() == '\r' || scale.back() == ' '))
+                scale.pop_back();
+            const double v = std::atof(scale.c_str());
+            if (scale != "auto" && (v < 0.5 || v > 3)) {
+                resp = http_response(400, "Bad Request",
+                    err_json("rootless scale must be auto or 0.5-3"));
+            } else {
+                save_display_scale(scale);
+                apply_ui_scale();
+                resp = http_response(200, "OK",
+                    "{\"ok\":true,\"rootless_scale\":\"" + scale +
+                    "\",\"host_scale\":" + format_scale(host_dpi_scale()) +
+                    ",\"effective_scale\":" + format_scale(compositor.effective_scale()) +
+                    ",\"guest_density\":" + format_scale(compositor.guest_density()) +
+                    ",\"applies\":\"immediately\"}");
             }
         } else if (method == "GET" && path == "/api/settings/display-mode") {
             resp = http_response(200, "OK", "{\"display_mode\":\"" + display_mode_setting() +
