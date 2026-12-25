@@ -185,6 +185,25 @@ class WindowsInstallerContract(unittest.TestCase):
         self.assertIn("42. \u2705 Windows QMP target", self.parity)
         self.assertIn("parity item 42", self.docs)
 
+    def test_windows_diagnostics_follow_served_vm(self):
+        # Parity item 43: diagnostics read a hardcoded wsm-default
+        # folder (never created, so vm.toml/runtime log were always
+        # "(missing)") and lsm-default daemon logs; /api/vm/status
+        # read lsm-default's vm.toml for vcpus/ram. Both now follow
+        # the served VM via shared diagnostic_vm_paths helpers.
+        self.assertNotIn('"wsm-default"', self.daemon)
+        self.assertNotIn("lsm-default-qemu.log", self.daemon)
+        self.assertNotIn("lsm-default-serial.log", self.daemon)
+        self.assertIn("export_diagnostics(lsm_root, current_vm, out)",
+                      self.daemon)
+        self.assertIn("runtime_size(current_vm)", self.daemon)
+        self.assertIn("WSM diagnostic report", self.daemon)
+        header = read("src/lsm-runtime/include/lsm/diagnostic_output.hpp")
+        self.assertIn("diagnostic_vm_paths", header)
+        self.assertIn("WSM-diagnostics-", header)
+        self.assertIn("43. \u2705 Windows diagnostics", self.parity)
+        self.assertIn("parity item 43", self.docs)
+
 if __name__ == "__main__":
     unittest.main()
 

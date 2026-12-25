@@ -314,7 +314,8 @@ std::string icon_png_cached(const std::string& root, const lsm::runtime::AppBund
 }
 
 // Collects logs to the actual Desktop (which can be redirected to OneDrive), with fallbacks.
-bool export_diagnostics(const std::string& root, std::string& out_path) {
+bool export_diagnostics(const std::string& root, const std::string& vm,
+                        std::string& out_path) {
     namespace fs = std::filesystem;
     char user[256] = {}; DWORD n = sizeof(user); GetUserNameA(user, &n);
     char prof[MAX_PATH] = {}; GetEnvironmentVariableA("USERPROFILE", prof, MAX_PATH);
@@ -332,17 +333,18 @@ bool export_diagnostics(const std::string& root, std::string& out_path) {
         return d.size() > max ? d.substr(d.size() - max) : d;
     };
     std::ostringstream r;
-    r << "LSM diagnostic report\n\n";
+    r << "WSM diagnostic report\nVM: " << vm << "\n\n";
     r << "Daemon build: " << lsm::kLsmVersion << " / desktop-recovery / paced-input / system-apps (" << __DATE__ << " " << __TIME__ << ")\n";
     MEMORYSTATUSEX ms{}; ms.dwLength = sizeof(ms); GlobalMemoryStatusEx(&ms);
     r << "Host RAM: " << (ms.ullTotalPhys >> 20) << " MiB total, " << (ms.ullAvailPhys >> 20) << " MiB free\n";
     r << "Host commit: " << (ms.ullAvailPageFile >> 20) << " MiB available, " << (ms.ullTotalPageFile >> 20) << " MiB limit\n";
-    fs::path vmdir = fs::path(root) / "runtime" / "reims-ctl" / "vms" / "wsm-default";
-    r << "\n== vm.toml ==\n" << tail(vmdir / "vm.toml", 8192);
-    r << "\n== runtime log (tail) ==\n" << tail(vmdir / "logs" / "qemu.log", 64 * 1024);
+    // The served VM's files (parity item 43), not a hardcoded folder.
+    const auto vm_paths = lsm::runtime::diagnostic_vm_paths(fs::path(root), vm);
+    r << "\n== vm.toml ==\n" << tail(vm_paths.vm_toml, 8192);
+    r << "\n== runtime log (tail) ==\n" << tail(vm_paths.runtime_log, 64 * 1024);
     r << "\n== setup log (tail) ==\n" << tail(fs::path(root) / "logs" / "provision.log", 64 * 1024);
-    r << "\n== daemon runtime log (tail) ==\n" << tail(fs::path(root) / "logs" / "lsm-default-qemu.log", 32 * 1024);
-    r << "\n== serial (tail) ==\n" << tail(fs::path(root) / "logs" / "lsm-default-serial.log", 16 * 1024);
+    r << "\n== daemon runtime log (tail) ==\n" << tail(vm_paths.daemon_qemu_log, 32 * 1024);
+    r << "\n== serial (tail) ==\n" << tail(vm_paths.daemon_serial_log, 16 * 1024);
     {
         std::error_code aec;
         const fs::path apps_dir = fs::path(root) / "runtime" / "config" / "apps";
@@ -367,7 +369,7 @@ bool export_diagnostics(const std::string& root, std::string& out_path) {
     wchar_t temp[MAX_PATH]{};
     DWORD temp_len = GetTempPathW(MAX_PATH, temp);
     if (temp_len > 0 && temp_len < MAX_PATH) locations.emplace_back(temp);
-    const bool saved = lsm::runtime::write_diagnostic_report(locations, std::string("LSM-diagnostics-") + stamp + ".txt", redact(r.str()), out_path);
+    const bool saved = lsm::runtime::write_diagnostic_report(locations, lsm::runtime::diagnostic_report_filename(stamp), redact(r.str()), out_path);
     if (saved) {
         for (const char* screen : {"installer-error-screen", "last-installer-screen", "last-account-screen", "last-signin-screen"}) {
             std::vector<uint8_t> bmp;
@@ -696,15 +698,14 @@ LRESULT CALLBACK end_session_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 // cpus and memory (MB) of the runtime, as reims-ctl will start it.
-std::pair<int, int> runtime_size() {
-    int cpus = 4, mem = 4096;
-    std::ifstream f(lsm::core::resolve_lsm_root() + "\\runtime\\reims-ctl\\vms\\lsm-default\\vm.toml");
-    std::string line;
-    while (std::getline(f, line)) {
-        if (line.rfind("cpus = ", 0) == 0) cpus = std::atoi(line.c_str() + 7);
-        else if (line.rfind("memory_mib = ", 0) == 0) mem = std::atoi(line.c_str() + 13);
-    }
-    return {cpus, mem};
+// Size of the served VM (parity item 43), not a hardcoded lsm-default.
+std::pair<int, int> runtime_size(const std::string& vm) {
+    const auto paths = lsm::runtime::diagnostic_vm_paths(
+        std::filesystem::path(lsm::core::resolve_lsm_root()), vm);
+    std::ifstream f(paths.vm_toml);
+    std::string text((std::istreambuf_iterator<char>(f)),
+                     std::istreambuf_iterator<char>());
+    return lsm::runtime::parse_runtime_size_toml(text);
 }
 
 int main() {
@@ -4817,9 +4818,11 @@ int main() {
             body.clear(); body.shrink_to_fit();
         } else if (method == "POST" && path == "/api/setup/repair") {
             // Re-runs macOS's first-boot setup for LSM (account, key, auto-login, sudo) on an
-            // installed runtime. Body: "<vm> <ssh port>" (default "lsm-default 2222"); another
+            // installed runtime. Body: "<vm> <ssh port>" (default: the
+            // served VM, port 2222; parity item 43 -- it used to name a
+            // wsm-default VM no install creates); another
             // VM is for testing the step on a copy. Progress: GET /api/setup/progress.
-            std::string body = extract_http_body(req), vm_name = "wsm-default";
+            std::string body = extract_http_body(req), vm_name = current_vm;
             int port = 2222;
             {
                 std::istringstream in(body);
@@ -4866,7 +4869,7 @@ int main() {
                                : http_response(200, "OK", png, "image/png");
         } else if (method == "POST" && path == "/api/diagnostics/export") {
             std::string out;
-            bool ok = export_diagnostics(lsm_root, out);
+            bool ok = export_diagnostics(lsm_root, current_vm, out);
             resp = http_response(200, "OK", std::string("{\"ok\":") + (ok ? "true" : "false") +
                                  ",\"path\":\"" + json_escape_str(out) + "\"}");
         } else if (method == "GET" && path == "/ui/styles.css") {
@@ -5022,8 +5025,8 @@ int main() {
                  << ",\"open_windows\":" << streamer.window_count()
                  << ",\"last_error\":\"" << json_escape_str(st.last_error) << "\""
                  << ",\"qemu_log_tail\":\"" << json_escape_str(vm.read_qemu_log_tail(25)) << "\""
-                 << ",\"vcpus\":" << runtime_size().first
-                 << ",\"ram_mb\":" << runtime_size().second
+                 << ",\"vcpus\":" << runtime_size(current_vm).first
+                 << ",\"ram_mb\":" << runtime_size(current_vm).second
                  << ",\"headless\":" << (vm_cfg.headless ? "true" : "false")
                  << ",\"reims_vgpu\":" << (vm_cfg.enable_reims_vgpu ? "true" : "false")
                  << ",\"compositor_gpu\":\"" << json_escape_str(compositor.gpu_adapter_name())
