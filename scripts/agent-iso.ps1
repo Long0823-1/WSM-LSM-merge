@@ -304,7 +304,8 @@ public static class WsmIsoWriter {
 # mounted | not-mounted | unknown (reims-ctl unavailable / VM not found)
 function Get-MountState {
     if (-not $Reims -or -not (Test-Path $Reims)) { return "unknown" }
-    $show = & $Reims show $Vm 2>$null | Out-String
+    try { $show = & $Reims show $Vm 2>$null | Out-String }
+    catch { return "unknown" }
     if ($LASTEXITCODE -ne 0) { return "unknown" }
     if ($show -match "lsm-guest-agent\.iso") { return "mounted" }
     return "not-mounted"
