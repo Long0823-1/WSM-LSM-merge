@@ -28,10 +28,13 @@
 #include <vector>
 
 namespace lsm::runtime {
-bool change_runtime_password_with_runner(const std::string&, const std::string&, std::string&,
-                                         int (*)(const std::string&, const std::string&));
-bool reconcile_runtime_password_with_runner(const std::string&, std::string&,
-                                            int (*)(const std::string&, const std::string&));
+bool change_runtime_password_with_runner(
+    const std::string&, const std::string&, const std::string&,
+    std::string&,
+    int (*)(const std::string&, const std::string&, const std::string&));
+bool reconcile_runtime_password_with_runner(
+    const std::string&, const std::string&, std::string&,
+    int (*)(const std::string&, const std::string&, const std::string&));
 bool create_app_shortcuts_in(const std::string&, const std::string&, const std::string&,
                              const std::filesystem::path&, const std::filesystem::path&, std::string&,
                              const std::string& = "");
@@ -40,7 +43,10 @@ namespace fs = std::filesystem;
 static int guest_result = 0;
 static int probe_result = 0;
 static std::string captured_script;
-int fake_guest(const std::string&, const std::string& script) {
+static std::string captured_vm;
+int fake_guest(const std::string&, const std::string& vm,
+               const std::string& script) {
+    captured_vm = vm;
     if (script == "exit 0\n") return probe_result;
     captured_script = script;
     if (const char* capture = std::getenv("WSM_TEST_CAPTURE_PATH")) std::ofstream(capture, std::ios::binary) << script;
@@ -468,44 +474,46 @@ int main() {
     const fs::path pending_file = root / "runtime" / "config" / "guest" / "password.pending";
     { std::ofstream f(password_file); f << "original123"; }
     std::string error, value;
-    CHECK(!change_runtime_password_with_runner(root.string(), "short", error, fake_guest));
+    CHECK(!change_runtime_password_with_runner(root.string(), "Tahoe", "short", error, fake_guest));
     CHECK(!fs::exists(pending_file));
     probe_result = 255; error.clear();
-    CHECK(!change_runtime_password_with_runner(root.string(), "new password 123", error, fake_guest));
+    CHECK(!change_runtime_password_with_runner(root.string(), "Tahoe", "new password 123", error, fake_guest));
     CHECK(!fs::exists(pending_file));
     probe_result = 0;
     guest_result = 12; error.clear();
-    CHECK(!change_runtime_password_with_runner(root.string(), "new password 123", error, fake_guest));
+    CHECK(!change_runtime_password_with_runner(root.string(), "Tahoe", "new password 123", error, fake_guest));
     CHECK(!fs::exists(pending_file));
     CHECK(read_runtime_password(root.string(), value, error) && value == "original123");
     // A saved password that macOS no longer accepts must not block a change (sudo resets it).
     CHECK(captured_script.find("authonly lsm \"$old\" >/dev/null 2>&1 || exit") == std::string::npos);
     guest_result = 255; error.clear();
-    CHECK(!change_runtime_password_with_runner(root.string(), "new password 123", error, fake_guest));
+    CHECK(!change_runtime_password_with_runner(root.string(), "Tahoe", "new password 123", error, fake_guest));
     CHECK(fs::exists(pending_file));
     // The saved password stays readable while a change is unresolved.
     CHECK(read_runtime_password(root.string(), value, error) && value == "original123");
     CHECK(captured_script.find("new password 123") == std::string::npos);
     // Interrupted change that macOS did apply: reconcile adopts the pending password.
     guest_result = 0; error.clear();
-    CHECK(reconcile_runtime_password_with_runner(root.string(), error, fake_guest));
+    CHECK(reconcile_runtime_password_with_runner(root.string(), "Tahoe", error, fake_guest));
     CHECK(!fs::exists(pending_file));
     CHECK(read_runtime_password(root.string(), value, error) && value == "new password 123");
     // Interrupted change that macOS did not apply: reconcile drops it, the next change proceeds.
     guest_result = 255; error.clear();
-    CHECK(!change_runtime_password_with_runner(root.string(), "third password 789", error, fake_guest));
+    CHECK(!change_runtime_password_with_runner(root.string(), "Tahoe", "third password 789", error, fake_guest));
     CHECK(fs::exists(pending_file));
     guest_result = 1; error.clear();
-    CHECK(reconcile_runtime_password_with_runner(root.string(), error, fake_guest));
+    CHECK(reconcile_runtime_password_with_runner(root.string(), "Tahoe", error, fake_guest));
     CHECK(!fs::exists(pending_file));
     CHECK(read_runtime_password(root.string(), value, error) && value == "new password 123");
     // A pending file left behind is resolved automatically by the next change.
     guest_result = 255; error.clear();
-    CHECK(!change_runtime_password_with_runner(root.string(), "third password 789", error, fake_guest));
+    CHECK(!change_runtime_password_with_runner(root.string(), "Tahoe", "third password 789", error, fake_guest));
     guest_result = 0; error.clear();
-    CHECK(change_runtime_password_with_runner(root.string(), "fourth password 000", error, fake_guest));
+    CHECK(change_runtime_password_with_runner(root.string(), "Tahoe", "fourth password 000", error, fake_guest));
     CHECK(!fs::exists(pending_file));
     CHECK(read_runtime_password(root.string(), value, error) && value == "fourth password 000");
+    // The SSH session targets the served VM passed in (item 56).
+    CHECK(captured_vm == "Tahoe");
     fs::remove(programs / "Sketch.lnk"); fs::remove(programs / "Sketch (macOS).lnk");
     fs::remove(desktop / "Sketch.lnk"); fs::remove(desktop / "Sketch (macOS).lnk");
     fs::remove(programs / L"Čarobnjak.lnk"); fs::remove(desktop / L"Čarobnjak.lnk");

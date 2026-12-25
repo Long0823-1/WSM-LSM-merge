@@ -14,6 +14,7 @@
 #include "lsm/paths.hpp"
 #include "lsm/runtime_ready.hpp"
 #include "lsm/runtime_password.hpp"
+#include "lsm/served_vm.hpp"
 
 #include <atomic>
 #include <filesystem>
@@ -104,6 +105,36 @@ void wake_runtime() {
         closesocket(s);
     }
     WSACleanup();
+}
+
+// The VM the running daemon serves (its pinned current_vm), from
+// GET /api/vms. Empty when the daemon does not answer; the caller
+// then falls back to the persisted selection, which is what the
+// next daemon start will serve (parity item 56).
+std::string daemon_served_vm() {
+    WSADATA wsa{};
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return {};
+    std::string body;
+    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s != INVALID_SOCKET) {
+        DWORD timeout = 3000;
+        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_port = htons(lsm::core::resolve_manager_port());
+        inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
+        if (connect(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0) {
+            const char req[] = "GET /api/vms HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+            send(s, req, static_cast<int>(sizeof(req) - 1), 0);
+            char buf[4096];
+            int n;
+            while ((n = recv(s, buf, sizeof(buf), 0)) > 0)
+                body.append(buf, static_cast<size_t>(n));
+        }
+        closesocket(s);
+    }
+    WSACleanup();
+    return lsm::runtime::served_vm_from_vms_json(body);
 }
 
 std::wstring exe_dir() {
@@ -293,8 +324,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
                                                     auto* result = new PasswordResult{};
                                                     result->get = true;
                                                     wake_runtime();
+                                                    const std::string vm = lsm::runtime::password_target_vm(
+                                                        daemon_served_vm(), lsm::core::resolve_vm_name());
                                                     std::string error, password;
-                                                    if (lsm::runtime::reconcile_runtime_password(root, error) &&
+                                                    if (lsm::runtime::reconcile_runtime_password(root, vm, error) &&
                                                         lsm::runtime::read_runtime_password(root, password, error)) {
                                                         result->ok = true; result->error = password;
                                                     } else {
@@ -325,7 +358,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
                                                     auto* result = new PasswordResult{};
                                                     try {
                                                         wake_runtime();
-                                                        result->ok = lsm::runtime::change_runtime_password(root, password, result->error);
+                                                        const std::string vm = lsm::runtime::password_target_vm(
+                                                            daemon_served_vm(), lsm::core::resolve_vm_name());
+                                                        result->ok = lsm::runtime::change_runtime_password(root, vm, password, result->error);
                                                     } catch (...) {
                                                         result->ok = false;
                                                         result->error = "The password change stopped unexpectedly. Check the runtime and any pending password file before retrying.";

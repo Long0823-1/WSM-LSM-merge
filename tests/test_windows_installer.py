@@ -955,3 +955,25 @@ class WindowsNativeParityContract(unittest.TestCase):
             "55. \u2705 Windows guest agent scripts resolve from the "
             "installed", self.parity)
         self.assertIn("parity item 55", self.docs)
+    def test_runtime_password_targets_served_vm(self):
+        # Parity item 56: the Manager runtime-password session
+        # wakes the daemon's served VM but resolved the guest
+        # account/ssh_port from a fresh selected-vm resolution, so
+        # a selection recorded for the next start retargeted the
+        # password SSH mid-run. The served VM is read from the
+        # daemon's /api/vms and passed in explicitly.
+        password = read("src/lsm-runtime/src/runtime_password.cpp")
+        self.assertNotIn("resolve_vm_name", password)
+        self.assertIn("runtime_ssh_port(root, vm)", password)
+        self.assertIn("resolve_guest_user(root, vm)", password)
+        launcher = read("src/lsm-runtime/src/lsm_manager_launcher.cpp")
+        self.assertIn("GET /api/vms", launcher)
+        self.assertIn("password_target_vm(", launcher)
+        self.assertIn("daemon_served_vm()", launcher)
+        header = read("src/lsm-runtime/include/lsm/served_vm.hpp")
+        self.assertIn("served_vm_from_vms_json", header)
+        self.assertIn("password_target_vm", header)
+        self.assertIn(
+            "56. ✅ Windows runtime-password SSH targets the "
+            "served VM", self.parity)
+        self.assertIn("parity item 56", self.docs)

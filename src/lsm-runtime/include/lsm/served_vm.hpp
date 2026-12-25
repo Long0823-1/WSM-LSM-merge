@@ -30,4 +30,54 @@ inline std::string served_vm_restore(const std::string& served,
     return served.empty() ? current : served;
 }
 
+// Parity item 56: the Manager's runtime-password SSH session wakes
+// the runtime through the daemon (which serves its pinned VM) but
+// then resolved the guest account and vm.toml ssh_port from a fresh
+// selected-vm resolution, so after selecting another VM the
+// password reconcile/change SSHed with the newly selected VM's
+// account/port against the still-served guest. The target is the
+// daemon's served VM, read from its /api/vms "current" field; a
+// missing/unreadable answer falls back to the caller's resolution
+// (daemon not running: the next start serves the selection).
+inline bool served_vm_name_valid(const std::string& s) {
+    if (s.empty() || s.size() > 63 || s.front() == '-' ||
+        s.front() == '.')
+        return false;
+    if (s.find("..") != std::string::npos) return false;
+    for (unsigned char c : s) {
+        const bool ok = (c >= 'a' && c <= 'z') ||
+                        (c >= 'A' && c <= 'Z') ||
+                        (c >= '0' && c <= '9') || c == '-' ||
+                        c == '_' || c == '.';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+inline std::string served_vm_from_vms_json(const std::string& body) {
+    const std::string needle = "\"current\"";
+    size_t pos = body.find(needle);
+    if (pos == std::string::npos) return {};
+    pos = body.find(':', pos + needle.size());
+    if (pos == std::string::npos) return {};
+    pos = body.find('"', pos + 1);
+    if (pos == std::string::npos) return {};
+    std::string out;
+    for (size_t i = pos + 1; i < body.size(); ++i) {
+        if (body[i] == '\\' && i + 1 < body.size()) {
+            out.push_back(body[++i]);
+            continue;
+        }
+        if (body[i] == '"') break;
+        out.push_back(body[i]);
+    }
+    return served_vm_name_valid(out) ? out : std::string{};
+}
+
+inline std::string password_target_vm(const std::string& daemon_current,
+                                      const std::string& resolved) {
+    if (served_vm_name_valid(daemon_current)) return daemon_current;
+    return served_vm_or_default(resolved);
+}
+
 }  // namespace lsm::runtime

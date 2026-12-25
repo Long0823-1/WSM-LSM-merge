@@ -5,7 +5,6 @@
 #include "lsm/ssh_tools.hpp"
 #include "lsm/ssh_port.hpp"
 #include "lsm/guest_user.hpp"
-#include "lsm/paths.hpp"
 #include <windows.h>
 #include <filesystem>
 #include <fstream>
@@ -19,9 +18,10 @@ std::string path_for(const std::string& root, const char* name) {
 }
 
 // Account whose password this is: the one chosen at fresh install for
-// the selected VM, else the historical fixed "lsm" account.
-std::string runtime_guest_user(const std::string& root) {
-    return resolve_guest_user(root, lsm::core::resolve_vm_name());
+// the served VM, else the historical fixed "lsm" account.
+std::string runtime_guest_user(const std::string& root,
+                               const std::string& vm) {
+    return resolve_guest_user(root, vm);
 }
 
 // macOS auto-login expects this obfuscated, padded representation in /etc/kcpassword.
@@ -34,7 +34,8 @@ std::string kc_password(const std::string& password) {
 }
 
 // The script and secret are delivered on stdin, not in a command line or the local HTTP API.
-int run_guest_script(const std::string& root, const std::string& script) {
+int run_guest_script(const std::string& root, const std::string& vm,
+                     const std::string& script) {
     SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
     HANDLE read_pipe = nullptr, write_pipe = nullptr;
     if (!CreatePipe(&read_pipe, &write_pipe, &sa, 0)) return -1;
@@ -44,7 +45,6 @@ int run_guest_script(const std::string& root, const std::string& script) {
     if (nul == INVALID_HANDLE_VALUE) { CloseHandle(read_pipe); CloseHandle(write_pipe); return -1; }
     std::string key = ssh_private_key_path(root);
     if (key.empty()) { CloseHandle(read_pipe); CloseHandle(write_pipe); CloseHandle(nul); return -1; }
-    const std::string vm = lsm::core::resolve_vm_name();
     std::string cmd = ssh_tool_command("ssh") + " -T -i \"" + key +
         "\" -p " + std::to_string(runtime_ssh_port(root, vm)) + " -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL"
         " -o LogLevel=ERROR -o ConnectTimeout=8 " + resolve_guest_user(root, vm) + "@127.0.0.1 /bin/sh -s";
@@ -96,17 +96,21 @@ bool read_file_trimmed(const std::string& path, std::string& value) {
 // The macOS runtime may still be waking from an idle pause or finishing its boot: the first SSH
 // connection can fail although the next one, seconds later, succeeds. Users got "not responding"
 // with the runtime visibly running.
-bool runtime_reachable(const std::string& root, int (*runner)(const std::string&, const std::string&)) {
+bool runtime_reachable(const std::string& root, const std::string& vm,
+                       int (*runner)(const std::string&, const std::string&,
+                                     const std::string&)) {
     for (int attempt = 0; attempt < 3; ++attempt) {
-        if (runner(root, "exit 0\n") == 0) return true;
+        if (runner(root, vm, "exit 0\n") == 0) return true;
         if (attempt < 2) Sleep(2000);
     }
     return false;
 }
 } // namespace
 
-bool reconcile_runtime_password_with_runner(const std::string& root, std::string& error,
-                                            int (*runner)(const std::string&, const std::string&)) {
+bool reconcile_runtime_password_with_runner(
+    const std::string& root, const std::string& vm, std::string& error,
+    int (*runner)(const std::string&, const std::string&,
+                  const std::string&)) {
     const std::string pending = path_for(root, "password.pending");
     if (!runtime_password_pending(root)) return true;
     std::string proposed;
@@ -117,8 +121,8 @@ bool reconcile_runtime_password_with_runner(const std::string& root, std::string
     // Exit 0: macOS accepts the pending password (the change went through); 1: it doesn't.
     const std::string script =
         "# lsm-reconcile\nset -u\npw=$(printf %s '" + guest_command_base64(proposed) + "' | /usr/bin/base64 -D)\n"
-        "/usr/bin/dscl . -authonly " + runtime_guest_user(root) + " \"$pw\" >/dev/null 2>&1 && exit 0\nexit 1\n";
-    const int rc = runner(root, script);
+        "/usr/bin/dscl . -authonly " + runtime_guest_user(root, vm) + " \"$pw\" >/dev/null 2>&1 && exit 0\nexit 1\n";
+    const int rc = runner(root, vm, script);
     std::error_code ec;
     if (rc == 0) {
         if (!MoveFileExA(pending.c_str(), path_for(root, "password").c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
@@ -131,16 +135,19 @@ bool reconcile_runtime_password_with_runner(const std::string& root, std::string
     return false;
 }
 
-bool change_runtime_password_with_runner(const std::string& root, const std::string& password, std::string& error,
-                                         int (*runner)(const std::string&, const std::string&)) {
+bool change_runtime_password_with_runner(
+    const std::string& root, const std::string& vm,
+    const std::string& password, std::string& error,
+    int (*runner)(const std::string&, const std::string&,
+                  const std::string&)) {
     if (password.size() < 8 || password.size() > 128) { error = "Use 8 to 128 characters."; return false; }
     for (unsigned char c : password) if (c < 32 || c > 126) {
         error = "Use standard printable characters without line breaks."; return false;
     }
     // Do not create a pending transaction until an SSH session is actually reachable.
-    if (!runtime_reachable(root, runner)) { error = "The macOS runtime is not responding. Start it, then try again."; return false; }
+    if (!runtime_reachable(root, vm, runner)) { error = "The macOS runtime is not responding. Start it, then try again."; return false; }
     // Finish an earlier interrupted change first, instead of refusing every change forever.
-    if (!reconcile_runtime_password_with_runner(root, error, runner)) return false;
+    if (!reconcile_runtime_password_with_runner(root, vm, error, runner)) return false;
     // The saved password is only needed to keep the login keychain in step. The account itself
     // is reset with LSM's passwordless sudo, so a saved password that no longer matches macOS
     // (the "shown password doesn't work" reports) can always be replaced.
@@ -155,7 +162,7 @@ bool change_runtime_password_with_runner(const std::string& root, const std::str
                        written == password.size() && FlushFileBuffers(file);
     CloseHandle(file);
     if (!saved) { DeleteFileA(pending.c_str()); error = "Could not save the pending password."; return false; }
-    const std::string user = runtime_guest_user(root);
+    const std::string user = runtime_guest_user(root, vm);
     const std::string script =
         "set -u\nold=$(printf %s '" + guest_command_base64(old) + "' | /usr/bin/base64 -D)\n"
         "new=$(printf %s '" + guest_command_base64(password) + "' | /usr/bin/base64 -D)\n"
@@ -175,7 +182,7 @@ bool change_runtime_password_with_runner(const std::string& root, const std::str
         "if [ \"$old_ok\" = 1 ]; then /usr/bin/security set-keychain-password -o \"$old\" -p \"$new\" "
         "\"$HOME/Library/Keychains/login.keychain-db\" >/dev/null 2>&1 || true; fi\n"
         "exit 0\n";
-    const int rc = runner(root, script);
+    const int rc = runner(root, vm, script);
     if (rc != 0) {
         if (rc >= 11 && rc <= 14) {
             std::error_code ec; std::filesystem::remove(pending, ec);
@@ -193,11 +200,15 @@ bool change_runtime_password_with_runner(const std::string& root, const std::str
     return true;
 }
 
-bool change_runtime_password(const std::string& root, const std::string& password, std::string& error) {
-    return change_runtime_password_with_runner(root, password, error, run_guest_script);
+bool change_runtime_password(const std::string& root, const std::string& vm,
+                             const std::string& password, std::string& error) {
+    return change_runtime_password_with_runner(root, vm, password, error,
+                                               run_guest_script);
 }
 
-bool reconcile_runtime_password(const std::string& root, std::string& error) {
-    return reconcile_runtime_password_with_runner(root, error, run_guest_script);
+bool reconcile_runtime_password(const std::string& root, const std::string& vm,
+                                std::string& error) {
+    return reconcile_runtime_password_with_runner(root, vm, error,
+                                                  run_guest_script);
 }
 } // namespace lsm::runtime

@@ -1346,6 +1346,28 @@ Linux packaging scripts only.
     Real-hardware app install / post-setup cleanup from an
     installed payload 🔬.
 
+56. ✅ Windows runtime-password SSH targets the served VM
+    (fixed-name audit, continuing items 42-55). The Manager's
+    runtime-password reconcile/change wakes the runtime through
+    the daemon (which serves its pinned VM, item 52) but then
+    resolved the guest account and `vm.toml` `ssh_port` from a
+    fresh `resolve_vm_name()` — the persisted `selected-vm`. After
+    selecting another VM (recorded for the next start,
+    `restart_required`), the password session SSHed with the newly
+    selected VM's account/port against the still-served guest.
+    The Manager now reads the daemon's served VM from
+    `GET /api/vms` (`current`) and passes it explicitly into
+    `change/reconcile_runtime_password`; `runtime_password.cpp`
+    no longer resolves a VM itself. An unanswered daemon falls
+    back to the persisted selection, which is what the next start
+    serves. The parse/target arithmetic is the shared header-only
+    `lsm/served_vm.hpp` (`served_vm_from_vms_json`,
+    `password_target_vm`), pinned by both-OS
+    `lsm_served_vm_tests`; the Windows password-transaction tests
+    assert the served VM reaches the SSH runner. Linux
+    behaviour/strings unchanged, no host `sh`/WSL2 added.
+    Real-hardware password change after a VM selection 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

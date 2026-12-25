@@ -20,6 +20,24 @@ int main() {
     // No pin recorded: keep the current target, never re-resolve.
     assert(served_vm_restore("", "Tahoe") == "Tahoe");
 
+    // Parity item 56: the Manager runtime-password target is the
+    // daemon's served VM from /api/vms, not a fresh selection.
+    assert(served_vm_from_vms_json(
+               "{\"ok\":true,\"current\":\"Tahoe\",\"vms\":[]}") ==
+           "Tahoe");
+    assert(served_vm_from_vms_json(
+               "{\"ok\":true,\"current\":\"lsm-default\"}") ==
+           "lsm-default");
+    assert(served_vm_from_vms_json("").empty());
+    assert(served_vm_from_vms_json("{\"ok\":true}").empty());
+    assert(served_vm_from_vms_json(
+               "{\"current\":\"../escape\"}").empty());
+    assert(served_vm_from_vms_json(
+               "{\"current\":\"-bad\"}").empty());
+    assert(password_target_vm("Tahoe", "GoldenGate") == "Tahoe");
+    assert(password_target_vm("", "GoldenGate") == "GoldenGate");
+    assert(password_target_vm("", "") == "lsm-default");
+
     std::cout << "served vm tests passed\n";
     return 0;
 }
