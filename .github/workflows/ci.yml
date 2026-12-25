@@ -313,6 +313,48 @@ jobs:
           foreach ($needle in "webview2", "vc-redist", "wsl2", "whpx", "qemu-runtime") {
             if ($report -notmatch $needle) { throw "setup report missing $needle" }
           }
+          # Parity item 54: first-run setup must not let a differing
+          # WSM_ROOT in its own environment silently override the
+          # root.txt pin (the runtime would be built into the env
+          # root while later launches resolve to the pinned root).
+          # The pin's first line wins; -ForceRoot moves it.
+          $pinLocal = Join-Path $env:RUNNER_TEMP "WSM-pin-local"
+          $pinRoot = Join-Path $env:RUNNER_TEMP "WSM-pinned-root"
+          $envRoot = Join-Path $env:RUNNER_TEMP "WSM-env-root"
+          New-Item -ItemType Directory -Force -Path (Join-Path $pinLocal "LSM") | Out-Null
+          [IO.File]::WriteAllText((Join-Path $pinLocal "LSM\root.txt"),
+              $pinRoot + "`r`nsecond line is not part of the root`r`n")
+          $savedLocal = $env:LOCALAPPDATA
+          $savedWsmRoot = $env:WSM_ROOT
+          $savedLsmRoot = $env:LSM_ROOT
+          try {
+            $env:LOCALAPPDATA = $pinLocal
+            $env:WSM_ROOT = $envRoot
+            Remove-Item Env:LSM_ROOT -ErrorAction SilentlyContinue
+            $kept = & powershell.exe -ExecutionPolicy Bypass `
+              -File (Join-Path $app "scripts\wsm-first-run-setup.ps1") `
+              -InstallDir $app -CheckOnly 2>&1 | Out-String
+            Write-Host $kept
+            if ($LASTEXITCODE -ne 0) { throw "setup pin-keep -CheckOnly failed ($LASTEXITCODE)" }
+            if ($kept -notmatch [regex]::Escape("WSM data root:   $pinRoot (root.txt (existing, kept))")) {
+              throw "setup did not keep the pinned root against WSM_ROOT"
+            }
+            $forced = & powershell.exe -ExecutionPolicy Bypass `
+              -File (Join-Path $app "scripts\wsm-first-run-setup.ps1") `
+              -InstallDir $app -CheckOnly -ForceRoot 2>&1 | Out-String
+            Write-Host $forced
+            if ($LASTEXITCODE -ne 0) { throw "setup -ForceRoot -CheckOnly failed ($LASTEXITCODE)" }
+            if ($forced -notmatch [regex]::Escape("WSM data root:   $envRoot (%WSM_ROOT%)")) {
+              throw "setup -ForceRoot did not take the env root"
+            }
+            Write-Host "first-run root pin OK"
+          } finally {
+            $env:LOCALAPPDATA = $savedLocal
+            if ($null -eq $savedWsmRoot) { Remove-Item Env:WSM_ROOT -ErrorAction SilentlyContinue }
+            else { $env:WSM_ROOT = $savedWsmRoot }
+            if ($null -eq $savedLsmRoot) { Remove-Item Env:LSM_ROOT -ErrorAction SilentlyContinue }
+            else { $env:LSM_ROOT = $savedLsmRoot }
+          }
           # Windows-native agent-iso (PowerShell + IMAPI2FS, no WSL2):
           # build from the installed payload, verify ISO contents and
           # fresh status, and drive it through the installed CLI.

@@ -9,7 +9,9 @@
 # already satisfied (so re-runs and the post-reboot resume are cheap):
 #   1. Pins the WSM data root (%LOCALAPPDATA%\LSM\root.txt, only when
 #      absent -- an existing root.txt is never overwritten without
-#      -ForceRoot). The data root holds runtime\reims-ctl (custom QEMU,
+#      -ForceRoot, and a differing -WsmRoot or WSM_ROOT/LSM_ROOT
+#      keeps the existing pin instead of building into a root the
+#      pin does not name). The data root holds runtime\reims-ctl (custom QEMU,
 #      VMs); it is separate from the install folder.
 #   2. Dependencies: Microsoft Edge WebView2 Runtime (Manager GUI),
 #      Visual C++ 2015-2022 x64 redistributable (native exes),
@@ -131,25 +133,54 @@ if ($InstallDir -eq "") {
     # <repo>\scripts\this script. Either way the parent is the tree root.
     $InstallDir = Split-Path $PSScriptRoot -Parent
 }
-$rootTxtDir = Join-Path $env:LOCALAPPDATA "LSM"  # compatibility folder
+# Compatibility folder; C:\LSM when LOCALAPPDATA is unset, matching
+# the daemon/CLI fallback (lsm/root_resolution.hpp).
+$rootTxtDir = if ($env:LOCALAPPDATA) {
+    Join-Path $env:LOCALAPPDATA "LSM"
+} else { "C:\LSM" }
 $rootTxt = Join-Path $rootTxtDir "root.txt"
 $existingRoot = ""
 if (Test-Path $rootTxt) {
-    $existingRoot = ([IO.File]::ReadAllText($rootTxt)).Trim()
+    # First line only, trailing CR/space stripped: the same parse
+    # the daemon/CLI use (parse_recorded_root), not a whole-file
+    # trim that would fold extra lines into the path.
+    $existingRoot = (([IO.File]::ReadAllText($rootTxt) -split "`n")[0] `
+        -replace '[ \r]+$', '')
+}
+# Parity item 54: setup pins root.txt and builds the runtime into
+# the data root, so its choice must be the root later launches
+# resolve to. A differing -WsmRoot already kept the existing pin
+# unless -ForceRoot, but a differing WSM_ROOT/LSM_ROOT in this
+# process silently won for the setup run only, building the
+# runtime into the env root while root.txt still pinned the old
+# root. Env is treated like -WsmRoot: a differing candidate keeps
+# the pin unless -ForceRoot (then it wins and is re-pinned with a
+# backup below). Comparison ignores case and trailing separators.
+function Test-SameRoot($a, $b) {
+    $na = $a.TrimEnd('\', '/'); $nb = $b.TrimEnd('\', '/')
+    if ($na.Length -le 3) { $na = $a }
+    if ($nb.Length -le 3) { $nb = $b }
+    return $na -ieq $nb
+}
+$candidateRoot = ""; $candidateSource = ""
+if ($WsmRoot -ne "") {
+    $candidateRoot = $WsmRoot; $candidateSource = "-WsmRoot"
+} elseif ($env:WSM_ROOT) {
+    $candidateRoot = $env:WSM_ROOT; $candidateSource = "%WSM_ROOT%"
+} elseif ($env:LSM_ROOT) {
+    $candidateRoot = $env:LSM_ROOT
+    $candidateSource = "%LSM_ROOT% (compatibility)"
 }
 $rootSource = ""
-if ($WsmRoot -ne "") {
-    if ($existingRoot -ne "" -and $existingRoot -ne $WsmRoot -and -not $ForceRoot) {
+if ($candidateRoot -ne "") {
+    if ($existingRoot -ne "" -and -not $ForceRoot -and
+        -not (Test-SameRoot $candidateRoot $existingRoot)) {
         Say "root.txt already pins the data root to $existingRoot; keeping it (pass -ForceRoot to move it)"
         $WsmRoot = $existingRoot
         $rootSource = "root.txt (existing, kept)"
     } else {
-        $rootSource = "-WsmRoot"
+        $WsmRoot = $candidateRoot; $rootSource = $candidateSource
     }
-} elseif ($env:WSM_ROOT) {
-    $WsmRoot = $env:WSM_ROOT; $rootSource = "%WSM_ROOT%"
-} elseif ($env:LSM_ROOT) {
-    $WsmRoot = $env:LSM_ROOT; $rootSource = "%LSM_ROOT% (compatibility)"
 } elseif ($existingRoot -ne "") {
     $WsmRoot = $existingRoot; $rootSource = "root.txt (existing)"
 } else {

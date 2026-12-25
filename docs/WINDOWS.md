@@ -180,7 +180,12 @@ Start menu "WSM Setup" entry) completes the environment, detecting
 each piece first and skipping what is already present:
 
 1. **Data root** pinned in `%LOCALAPPDATA%\LSM\root.txt` (only when
-   absent; an existing pin is never overwritten without `-ForceRoot`).
+   absent; an existing pin is never overwritten without `-ForceRoot`,
+   and a differing `-WsmRoot` or `WSM_ROOT`/`LSM_ROOT` in the setup
+   environment keeps the existing pin instead of building the runtime
+   into a root the pin does not name — parity item 54; CI runs the
+   installed setup `-CheckOnly` against a fake pin and a differing
+   `WSM_ROOT`, with and without `-ForceRoot`).
    Default data root is `%LOCALAPPDATA%\LSM` (compatibility name),
    separate from the install folder, holding `runtime\reims-ctl`
    (QEMU, VMs), logs, and `setup-status.json`. The installed
