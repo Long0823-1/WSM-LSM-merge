@@ -613,6 +613,7 @@ jobs:
             if ($LASTEXITCODE -ne 3 -or $ggCheck -notmatch "Missing inputs") {
               throw "goldengate check should exit 3 with missing inputs: $ggCheck"
             }
+            $global:LASTEXITCODE = 0
             Write-Host "goldengate powershell plumbing OK"
           } finally {
             if (-not $daemon.HasExited) { Stop-Process -Id $daemon.Id -Force -ErrorAction SilentlyContinue }
