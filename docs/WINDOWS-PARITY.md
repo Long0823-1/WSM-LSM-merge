@@ -179,7 +179,7 @@ Linux packaging scripts only.
 | USB passthrough | ⚠️ any device kind enumerated (hubs/Billboard excluded, Linux kind strings incl. `wifi` from PnP Net-class/NDIS-medium evidence, item 33), PnP device name/manufacturer reported (item 29), serial/ECID remembered identity from the PnP instance id (item 34) 🔬 | real-device attach per kind (item 12) |
 | Updater | ✅ wired to this repo's releases (item 24) 🔬; installer is the delivery vehicle | verify with first release |
 | Installer | ✅ Inno Setup + first-run setup; CI silent install/uninstall; no release yet | real-hardware setup verification pending (`docs/WINDOWS.md`) |
-| Code signing | ❌ | before any public release |
+| Code signing | ⚠️ wiring ✅ (item 37): `build-wsm-installer.ps1` signs staged payload `.exe`/`.dll` (before the manifest hashes them), the Inno Setup uninstaller (`SignedUninstaller`), and the final installer with Windows SDK `signtool` when a certificate is configured (`-SignCertThumbprint`/`WSM_SIGN_CERT_THUMBPRINT`, or `-SignPfxPath` with the password only in `WSM_SIGN_PFX_PASSWORD`), verifies each signature's signer, and fails loudly on a missing signtool/certificate or failed signature; no certificate = explicit `UNSIGNED BUILD` warning. CI signs with a self-signed CurrentUser certificate (not a release certificate) and asserts signer identity on installer + staged/installed payload + uninstaller, plus the unsigned warning and bogus-thumbprint failure | real public-release certificate signing + SmartScreen evaluation 🔬 before any public release |
 
 ## Queue (one at a time, in order)
 
@@ -822,6 +822,45 @@ Linux packaging scripts only.
     merge-copy keeps destination entries, and a bin-only source
     root repairs a destination. Real import into a fresh root on
     Windows hardware 🔬.
+
+37. ✅ Authenticode code-signing wiring for the Windows installer
+    (the "Code signing ❌" row). `scripts/build-wsm-installer.ps1`
+    takes `-SignCertThumbprint` (`WSM_SIGN_CERT_THUMBPRINT`; store
+    certificate with private key, `CurrentUser\My` or
+    `LocalMachine\My` via signtool `/sm`) or `-SignPfxPath`
+    (`WSM_SIGN_PFX_PATH`; password only from
+    `WSM_SIGN_PFX_PASSWORD`, imported non-exportable into
+    `CurrentUser\My` for the build and removed afterwards, never in
+    an argument or log), plus optional `-SignTimestampUrl`
+    (`WSM_SIGN_TIMESTAMP_URL`, RFC 3161) and `-SignToolPath`
+    (`WSM_SIGNTOOL`; otherwise `signtool.exe` is discovered on `PATH`
+    or under `Windows Kits\10\bin`, newest SDK first, like the
+    `Find-Iscc` search). Scope: every staged payload `.exe`/`.dll`
+    (today the four `bin\` executables; guest-agent Mach-O prebuilts
+    are never Authenticode-signed) signed **before** the payload
+    manifest is hashed, the embedded uninstaller signed by Inno
+    Setup (`SignTool`/`SignedUninstaller` in `wsm.iss` under
+    `#ifdef SignUninstaller`, command carries only the thumbprint),
+    and the final installer signed last. Every signature is verified
+    with `Get-AuthenticodeSignature` (signer thumbprint must match;
+    `-RequireValidSignature` additionally demands trusted-chain
+    `Valid` for release builds). Missing signtool/certificate/private
+    key, expired or non-code-signing-EKU certificate, and failed
+    signatures fail the build loudly; with no certificate configured
+    the build is explicitly `UNSIGNED BUILD` (warning + final line),
+    never silently successful. Windows CI creates a **self-signed**
+    code-signing certificate in the runner's `CurrentUser` store
+    (explicitly not a release certificate), builds the installer
+    signed with it, and asserts that signer on the installer, the
+    staged and installed payload executables, and the installed
+    `unins000.exe`; it also asserts the unsigned-build warning and
+    that a bogus thumbprint fails (both via Windows PowerShell 5.1
+    subprocesses, so the signing code is exercised there too). The
+    existing silent install/uninstall verification is unchanged and
+    now runs against the signed installer. Linux behaviour and
+    strings are unchanged. Real public-release certificate signing,
+    timestamping against a public TSA, and SmartScreen evaluation
+    🔬 before any public release.
 
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not

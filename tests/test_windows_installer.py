@@ -439,3 +439,56 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn("WINDOWS-PARITY.md", self.docs)
         self.assertIn("Replace `sh` with `.ps1`/`.bat`", self.docs)
         self.assertIn("Guest-side scripts stay `sh`", self.docs)
+
+    def test_code_signing_wiring(self):
+        # Parity item 37: optional-but-explicit Authenticode signing.
+        # Certificate by store thumbprint (primary) or PFX whose
+        # password comes only from the environment; payload signed
+        # before the manifest hashes it; uninstaller via Inno Setup
+        # SignedUninstaller; installer signed last; every signature
+        # verified; unsigned builds warn, bad certificates fail.
+        for needle in ("SignCertThumbprint", "WSM_SIGN_CERT_THUMBPRINT",
+                       "SignPfxPath", "WSM_SIGN_PFX_PATH",
+                       "WSM_SIGN_PFX_PASSWORD", "SignTimestampUrl",
+                       "WSM_SIGN_TIMESTAMP_URL", "RequireValidSignature",
+                       "signtool.exe", "Windows Kits\\10\\bin",
+                       "Import-PfxCertificate", "HasPrivateKey",
+                       "Get-AuthenticodeSignature", "UNSIGNED BUILD",
+                       "refusing to build unsigned",
+                       '"*.exe", "*.dll"'):
+            self.assertIn(needle, self.build)
+        # The PFX password must never reach a signtool command line.
+        self.assertNotIn('"/p"', self.build)
+        self.assertNotIn("WSM_SIGN_PFX_PASSWORD)", self.build.replace(
+            "if (-not $env:WSM_SIGN_PFX_PASSWORD)", ""))
+        # Payload signing happens before manifest generation.
+        self.assertLess(self.build.index('Invoke-CodeSigning $payloadBinaries'),
+                        self.build.index("$manifestLines"))
+        # Inno Setup signs the embedded uninstaller only when the
+        # build script defines SignUninstaller.
+        self.assertIn("#ifdef SignUninstaller", self.iss)
+        self.assertIn("SignTool=wsm-sign", self.iss)
+        self.assertIn("SignedUninstaller=yes", self.iss)
+        self.assertIn("/DSignUninstaller=1", self.build)
+        self.assertIn("/Swsm-sign=", self.build)
+        # CI: self-signed certificate (not a release certificate),
+        # signer asserted on installer/payload/uninstaller, unsigned
+        # warning and bogus-thumbprint failure are mandatory checks.
+        for needle in ("New-SelfSignedCertificate", "CodeSigningCert",
+                       "not a release certificate",
+                       "WSM_CI_SIGN_THUMBPRINT",
+                       "Get-AuthenticodeSignature",
+                       "UNSIGNED BUILD",
+                       "bogus signing certificate",
+                       "unins000.exe"):
+            self.assertIn(needle, self.ci)
+        self.assertIn("-SignCertThumbprint $env:WSM_CI_SIGN_THUMBPRINT",
+                      self.ci)
+        # Docs state the wiring and the remaining real-certificate /
+        # SmartScreen gap honestly.
+        self.assertIn("Code signing", self.docs)
+        self.assertIn("self-signed", self.docs)
+        self.assertIn("SmartScreen", self.docs)
+        self.assertIn("37. ✅ Authenticode code-signing wiring",
+                      self.parity)
+        self.assertNotIn("| Code signing | ❌ |", self.parity)

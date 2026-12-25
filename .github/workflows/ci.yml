@@ -159,16 +159,88 @@ jobs:
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { throw "ISCC.exe missing at $iscc" }
           Write-Host "ISCC: $iscc"
-      - name: Build WSM installer
+      # Code signing wiring (parity item 37): CI signs with a
+      # self-signed certificate created in the runner's CurrentUser
+      # store. That proves the signtool wiring end to end (payload
+      # exes, SignedUninstaller uninstaller, installer) and that the
+      # signer identity is the configured certificate; it is NOT a
+      # public release certificate -- the chain is untrusted, so
+      # SmartScreen behaviour with a real certificate stays unverified
+      # until a release build is signed with one (-RequireValidSignature).
+      - name: Create CI self-signed code-signing certificate
         shell: pwsh
         run: |
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert `
+            -Subject "CN=WSM CI self-signed code signing (not a release certificate)" `
+            -CertStoreLocation Cert:\CurrentUser\My `
+            -KeyExportPolicy NonExportable -HashAlgorithm SHA256 `
+            -NotAfter (Get-Date).AddDays(2)
+          if (-not $cert.HasPrivateKey) { throw "CI signing certificate has no private key" }
+          Write-Host "CI signing certificate thumbprint: $($cert.Thumbprint)"
+          "WSM_CI_SIGN_THUMBPRINT=$($cert.Thumbprint)" |
+            Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Unsigned build warns, bogus certificate fails loudly
+        shell: pwsh
+        run: |
+          # Windows PowerShell 5.1 subprocess: also proves the signing
+          # code parses/runs there, and gives real exit codes.
+          $unsigned = & powershell.exe -ExecutionPolicy Bypass `
+            -File scripts\build-wsm-installer.ps1 `
+            -BuildDir build/ci-windows/bin/Release `
+            -StageDir build/windows-installer/stage-unsigned `
+            -StageOnly 2>&1 | Out-String
+          Write-Host $unsigned
+          if ($LASTEXITCODE -ne 0) { throw "unsigned -StageOnly build failed ($LASTEXITCODE)" }
+          if ($unsigned -notmatch "UNSIGNED BUILD") {
+            throw "unsigned build did not warn that it is unsigned"
+          }
+          $bogus = & powershell.exe -ExecutionPolicy Bypass `
+            -File scripts\build-wsm-installer.ps1 `
+            -BuildDir build/ci-windows/bin/Release `
+            -StageDir build/windows-installer/stage-bogus `
+            -SignCertThumbprint 0000000000000000000000000000000000000000 `
+            -StageOnly 2>&1 | Out-String
+          Write-Host $bogus
+          if ($LASTEXITCODE -eq 0) {
+            throw "bogus signing certificate thumbprint silently succeeded"
+          }
+          if ($bogus -notmatch "not found in Cert:") {
+            throw "bogus thumbprint failed for the wrong reason"
+          }
+          Write-Host "unsigned warning + bogus certificate failure OK"
+      - name: Build WSM installer (code-signed, CI self-signed certificate)
+        shell: pwsh
+        run: |
+          if (-not $env:WSM_CI_SIGN_THUMBPRINT) { throw "CI signing thumbprint missing" }
           ./scripts/build-wsm-installer.ps1 `
             -BuildDir build/ci-windows/bin/Release `
-            -OutputDir build/windows-installer/out
+            -OutputDir build/windows-installer/out `
+            -SignCertThumbprint $env:WSM_CI_SIGN_THUMBPRINT
           $installer = Get-ChildItem build/windows-installer/out/WSM-Setup-*-x64.exe
           if (@($installer).Count -ne 1) { throw "expected one installer, got $($installer.Count)" }
           Write-Host "installer: $($installer.FullName) ($($installer.Length) bytes)"
           Write-Host "sha256: $((Get-FileHash $installer.FullName -Algorithm SHA256).Hash)"
+          # The installer itself must carry our signature (status will
+          # be untrusted-chain for the self-signed CI certificate; the
+          # signer identity is the assertion).
+          $sig = Get-AuthenticodeSignature $installer.FullName
+          if (-not $sig.SignerCertificate -or
+              $sig.SignerCertificate.Thumbprint -ne $env:WSM_CI_SIGN_THUMBPRINT -or
+              [string]$sig.Status -eq "NotSigned") {
+            throw "installer Authenticode signature wrong: status=$($sig.Status) signer=$($sig.SignerCertificate.Thumbprint)"
+          }
+          Write-Host "installer signed by CI certificate (status $($sig.Status))"
+          # Staged payload executables are signed before the manifest
+          # hashes them; assert the same signer on each.
+          foreach ($exe in "lsm.exe", "lsmd.exe", "LsmManager.exe", "lsmlaunch.exe") {
+            $staged = Join-Path "build/windows-installer/stage/bin" $exe
+            $exeSig = Get-AuthenticodeSignature $staged
+            if (-not $exeSig.SignerCertificate -or
+                $exeSig.SignerCertificate.Thumbprint -ne $env:WSM_CI_SIGN_THUMBPRINT) {
+              throw "staged $exe not signed by the CI certificate"
+            }
+            Write-Host "staged $exe signed (status $($exeSig.Status))"
+          }
       - name: Silent install, verify payload, silent uninstall
         shell: pwsh
         run: |
@@ -205,6 +277,19 @@ jobs:
           $machinePath = [Environment]::GetEnvironmentVariable("Path", "Machine")
           if ($machinePath -notlike "*$app\bin*") { throw "system PATH missing $app\bin" }
           Write-Host "OK system PATH entry"
+          # Installed payload executables and the uninstaller carry
+          # the CI certificate's signature (parity item 37; the
+          # uninstaller is signed by Inno Setup SignedUninstaller).
+          foreach ($rel in "bin\lsm.exe", "bin\lsmd.exe",
+                           "bin\LsmManager.exe", "bin\lsmlaunch.exe",
+                           "unins000.exe") {
+            $installedSig = Get-AuthenticodeSignature (Join-Path $app $rel)
+            if (-not $installedSig.SignerCertificate -or
+                $installedSig.SignerCertificate.Thumbprint -ne $env:WSM_CI_SIGN_THUMBPRINT) {
+              throw "installed $rel not signed by the CI certificate (status $($installedSig.Status))"
+            }
+            Write-Host "OK signed $rel (status $($installedSig.Status))"
+          }
           $version = & (Join-Path $app "bin\lsm.exe") --version
           if ($LASTEXITCODE -ne 0 -or -not $version) { throw "installed lsm.exe --version failed" }
           Write-Host "installed lsm --version: $version"
