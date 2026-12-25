@@ -30,6 +30,7 @@
 #include "lsm/disk_import.hpp"
 #include "lsm/smbios.hpp"
 #include "lsm/vm_import.hpp"
+#include "lsm/setup_options.hpp"
 #include <shobjidl.h>
 
 #include <winsock2.h>
@@ -1421,6 +1422,402 @@ int main() {
         }
         return vm_settings_json(name, code);
     };
+
+    // ---- setup import job (queue item 4) -------------------------------
+    // Same contract as Linux: POST /api/setup/import starts a background
+    // job and GET /api/setup/progress reports it with mode:"import".
+    // The source is never modified. csr/boot-args application is queue
+    // item 9; a non-default csr choice is refused explicitly instead of
+    // being silently dropped.
+    struct ImportJob {
+        std::mutex mu;
+        bool active = false, running = false, ready = false, failed = false;
+        std::string state = "idle", stage = "preflight", title, detail, error;
+        std::string vm_name, source_kind, resume_hint;
+        int stage_index = 1;
+        long long started = 0, stage_started = 0;
+    };
+    ImportJob import_job;
+    std::thread import_thread;
+    std::mutex import_start_mu;
+    auto json_ll_value = [&](const std::string& body, const std::string& key,
+                             long long fallback) {
+        const std::string needle = "\"" + key + "\"";
+        auto pos = body.find(needle);
+        if (pos == std::string::npos) return fallback;
+        pos = body.find(':', pos + needle.size());
+        if (pos == std::string::npos) return fallback;
+        ++pos;
+        while (pos < body.size() && (body[pos] == ' ' || body[pos] == '\t')) ++pos;
+        char* end = nullptr;
+        const long long v = std::strtoll(body.c_str() + pos, &end, 10);
+        return end == body.c_str() + pos ? fallback : v;
+    };
+    auto json_bool_value = [&](const std::string& body, const std::string& key,
+                               bool fallback) {
+        const std::string needle = "\"" + key + "\"";
+        auto pos = body.find(needle);
+        if (pos == std::string::npos) return fallback;
+        pos = body.find(':', pos + needle.size());
+        if (pos == std::string::npos) return fallback;
+        const std::string rest = trim_copy(body.substr(pos + 1, 8));
+        if (rest.rfind("true", 0) == 0) return true;
+        if (rest.rfind("false", 0) == 0) return false;
+        return fallback;
+    };
+    auto import_running = [&]() {
+        std::lock_guard<std::mutex> lk(import_job.mu);
+        return import_job.running;
+    };
+    auto import_set = [&](int index, const std::string& stage,
+                          const std::string& title, const std::string& detail) {
+        std::lock_guard<std::mutex> lk(import_job.mu);
+        if (import_job.stage != stage)
+            import_job.stage_started = static_cast<long long>(std::time(nullptr));
+        import_job.stage_index = index;
+        import_job.stage = stage;
+        import_job.title = title;
+        import_job.detail = detail;
+        if (import_job.running && index >= 2) import_job.state = "installing";
+    };
+    auto import_fail = [&](const std::string& why) {
+        std::lock_guard<std::mutex> lk(import_job.mu);
+        import_job.running = false;
+        import_job.failed = true;
+        import_job.state = "failed";
+        import_job.title = "Import failed";
+        import_job.detail = why;
+        import_job.error = why;
+        import_job.resume_hint =
+            "Fix the cause and retry the import; the source is never modified.";
+    };
+    auto import_progress_json = [&]() {
+        std::lock_guard<std::mutex> lk(import_job.mu);
+        const long long now = static_cast<long long>(std::time(nullptr));
+        std::ostringstream o;
+        o << "{\"ok\":true,\"mode\":\"import\",\"platform\":\"windows\""
+          << ",\"state\":\"" << json_escape_str(import_job.state) << "\""
+          << ",\"stage\":\"" << json_escape_str(import_job.stage) << "\""
+          << ",\"stage_name\":\"" << json_escape_str(import_job.stage) << "\""
+          << ",\"stage_index\":" << import_job.stage_index
+          << ",\"stage_total\":10,\"stage_count\":10"
+          << ",\"percent\":" << (import_job.ready ? 100 : -1)
+          << ",\"title\":\"" << json_escape_str(import_job.title) << "\""
+          << ",\"detail\":\"" << json_escape_str(import_job.detail) << "\""
+          << ",\"current_activity\":\"" << json_escape_str(import_job.detail) << "\""
+          << ",\"error\":\"" << json_escape_str(import_job.error) << "\""
+          << ",\"resume_hint\":\"" << json_escape_str(import_job.resume_hint) << "\""
+          << ",\"busy\":" << (import_job.running ? "true" : "false")
+          << ",\"running\":" << (import_job.running ? "true" : "false")
+          << ",\"ready\":" << (import_job.ready ? "true" : "false")
+          << ",\"failed\":" << (import_job.failed ? "true" : "false")
+          << ",\"vm_name\":\"" << json_escape_str(import_job.vm_name) << "\""
+          << ",\"job_vm_name\":\"" << json_escape_str(import_job.vm_name) << "\""
+          << ",\"os_kind\":\"import\",\"source_kind\":\""
+          << json_escape_str(import_job.source_kind) << "\""
+          << ",\"input_locked\":false,\"qemu_visible\":false"
+          << ",\"bytes_done\":0,\"bytes_total\":0"
+          << ",\"started_at\":" << import_job.started
+          << ",\"started_epoch\":" << import_job.started
+          << ",\"stage_started_at\":" << import_job.stage_started
+          << ",\"elapsed_sec\":" << (import_job.started ? std::max<long long>(0, now - import_job.started) : 0)
+          << ",\"stage_elapsed_sec\":" << (import_job.stage_started ? std::max<long long>(0, now - import_job.stage_started) : 0)
+          << ",\"vm_exists\":" << (std::filesystem::exists(vm_dir_for(import_job.vm_name) + "\\vm.toml") ? "true" : "false")
+          << "}";
+        return o.str();
+    };
+    auto allocate_ssh_port = [&](const std::string& exclude_vm) {
+        std::set<int> used;
+        std::error_code ec;
+        const std::string vms = lsm_root + "\\runtime\\reims-ctl\\vms";
+        for (const auto& e : std::filesystem::directory_iterator(vms, ec)) {
+            if (!e.is_directory(ec)) continue;
+            const std::string name = e.path().filename().string();
+            if (name == exclude_vm) continue;
+            long long port = 0;
+            if (parse_ll(toml_value(name, "ssh_port"), port) && port > 0)
+                used.insert(static_cast<int>(port));
+        }
+        for (int port = 2222; port < 65536; ++port)
+            if (!used.count(port)) return port;
+        return 2222;
+    };
+    auto mount_agent_iso = [&](const std::string& name) {
+        char exe_buf[MAX_PATH]{};
+        GetModuleFileNameA(nullptr, exe_buf, MAX_PATH);
+        const std::filesystem::path exe_dir =
+            std::filesystem::path(exe_buf).parent_path();
+        const std::filesystem::path candidates[] = {
+            exe_dir / ".." / "scripts" / "agent-iso.ps1",
+            exe_dir / ".." / "share" / "lsm" / "agent-iso.ps1",
+            std::filesystem::path(lsm_root) / "share" / "lsm" / "agent-iso.ps1",
+            exe_dir / "agent-iso.ps1",
+        };
+        std::string script;
+        for (const auto& c : candidates) {
+            std::error_code ec;
+            if (std::filesystem::is_regular_file(c, ec)) {
+                script = std::filesystem::weakly_canonical(c, ec).string();
+                break;
+            }
+        }
+        if (script.empty())
+            return std::string("agent-iso.ps1 is not installed; mount it later from VM Settings.");
+        std::string cmd = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"" +
+                          script + "\" mount -Root \"" + lsm_root + "\" -Vm \"" + name + "\"";
+        STARTUPINFOA si{}; si.cb = sizeof(si);
+        si.dwFlags = STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE;
+        PROCESS_INFORMATION pi{};
+        std::vector<char> buf(cmd.begin(), cmd.end()); buf.push_back(0);
+        if (!CreateProcessA(nullptr, buf.data(), nullptr, nullptr, FALSE,
+                            CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi))
+            return std::string("Agent ISO mount could not start (retry from VM Settings).");
+        WaitForSingleObject(pi.hProcess, 180000);
+        DWORD code = 1; GetExitCodeProcess(pi.hProcess, &code);
+        CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+        return code == 0 ? std::string()
+                         : std::string("Agent ISO mount failed (retry from VM Settings).");
+    };
+    auto finish_import = [&](const std::string& name, const std::string& display,
+                             bool agent_iso, const std::string& detail_prefix) {
+        save_selected_vm(name);
+        save_vm_setting(name, "display_mode", display);
+        import_set(6, "offline-provisioning", "Preparing guest integration",
+                   agent_iso ? "Building and mounting the guest-agent ISO for first boot"
+                             : "Guest-agent ISO skipped by choice");
+        const std::string iso_note = agent_iso ? mount_agent_iso(name) : "";
+        import_set(8, "desktop-check", "Checking the VM",
+                   "Imported VM registered as '" + name + "'");
+        std::lock_guard<std::mutex> lk(import_job.mu);
+        import_job.running = false;
+        import_job.ready = true;
+        import_job.state = "ready";
+        import_job.stage_index = 10;
+        import_job.stage = "done";
+        import_job.error.clear();
+        import_job.resume_hint.clear();
+        import_job.title = "Imported macOS is ready";
+        import_job.detail = detail_prefix +
+            " Restart WSM to switch to it, then boot it from Mac Apps or VM Settings. "
+            "macOS does not auto-run the agent ISO: after login, double-click "
+            "install.command on the LSM_AGENT volume, or use SSH. " + iso_note;
+    };
+    auto import_capacity_ok = [&](uint64_t required, std::string& error) {
+        lsm::runtime::StorageInfo info; std::string e;
+        if (!lsm::runtime::inspect_storage_path(lsm_root, info, e)) {
+            error = "Storage location cannot be used: " + e;
+            return false;
+        }
+        const uint64_t need = required + (64ull << 20);
+        if (info.free_bytes < need) {
+            auto gb = [](uint64_t b) {
+                char buf[64];
+                std::snprintf(buf, sizeof buf, "%.1f GB", b / 1e9);
+                return std::string(buf);
+            };
+            error = "Not enough free space for this import: needs about " + gb(need) +
+                    " but only " + gb(info.free_bytes) + " is free at " + lsm_root +
+                    ". Change the storage location to a folder on a disk with enough "
+                    "space, then try again. The import was not started.";
+            return false;
+        }
+        return true;
+    };
+    auto start_import = [&](const std::string& body, std::string& error) {
+        std::lock_guard<std::mutex> start_lk(import_start_mu);
+        const std::string source_kind = json_string_value(body, "source_kind");
+        const std::string path = json_string_value(body, "path");
+        if (path.empty()) { error = "Choose a disk image or an LSM VM folder first."; return false; }
+        const std::string csr_profile = json_string_value(body, "csr_profile");
+        if ((!csr_profile.empty() && csr_profile != "sip") ||
+            !json_string_value(body, "boot_args").empty()) {
+            error = "Applying csr-active-config/boot-args during import is not ported "
+                    "to Windows yet (parity item 9); import with SIP enabled, or adjust "
+                    "it later from VM Settings once that lands.";
+            return false;
+        }
+        if (provisioner.busy()) { error = "macOS setup is already running."; return false; }
+        if (import_running()) { error = "An import is already running."; return false; }
+        std::error_code ec;
+        const bool vm_source = source_kind == "vm" ||
+            std::filesystem::is_directory(std::filesystem::u8path(path), ec);
+        std::string name = json_string_value(body, "vm_name");
+        std::string display = json_string_value(body, "display_mode");
+        if (display.empty()) display = "window";
+        if (display != "window" && display != "desktop") {
+            error = "Display mode must be window or desktop.";
+            return false;
+        }
+        const bool agent_iso = json_bool_value(body, "agent_iso", true);
+        if (import_thread.joinable()) import_thread.join();
+        auto begin_job = [&](const std::string& kind, const std::string& title) {
+            std::lock_guard<std::mutex> lk(import_job.mu);
+            import_job.active = true;
+            import_job.running = true;
+            import_job.ready = false;
+            import_job.failed = false;
+            import_job.state = "preparing";
+            import_job.stage = "preflight";
+            import_job.stage_index = 1;
+            import_job.title = title;
+            import_job.detail.clear();
+            import_job.error.clear();
+            import_job.resume_hint.clear();
+            import_job.vm_name = name;
+            import_job.source_kind = kind;
+            import_job.started = import_job.stage_started =
+                static_cast<long long>(std::time(nullptr));
+        };
+        if (vm_source) {
+            std::vector<lsm::runtime::VmImportCandidate> candidates;
+            if (!lsm::runtime::vm_import_inspect(path, candidates, error)) return false;
+            const std::string source_name = json_string_value(body, "source_vm_name");
+            const lsm::runtime::VmImportCandidate* chosen = nullptr;
+            for (const auto& c : candidates)
+                if (source_name.empty() || c.name == source_name) { chosen = &c; break; }
+            if (!chosen) { error = "Choose which VM to import from that LSM root."; return false; }
+            if (candidates.size() > 1 && source_name.empty()) {
+                error = "That LSM root contains " + std::to_string(candidates.size()) +
+                        " VMs; choose one to import.";
+                return false;
+            }
+            const lsm::runtime::VmImportCandidate cand = *chosen;
+            if (!cand.error.empty()) { error = cand.error; return false; }
+            if (cand.running) {
+                error = "Source VM '" + cand.name + "' appears to be running; stop it before importing.";
+                return false;
+            }
+            if (name.empty()) name = cand.name;
+            const long long cpus = json_ll_value(body, "cpus", cand.cpus > 0 ? cand.cpus : 4);
+            const long long memory = json_ll_value(body, "memory_mib", cand.memory_mib > 0 ? cand.memory_mib : 8192);
+            if (!valid_vm_name(name)) { error = "invalid VM name"; return false; }
+            if (cpus < 1 || cpus > 64 || memory < 1024 || memory > 262144) {
+                error = "CPU or memory value is out of range.";
+                return false;
+            }
+            if (std::filesystem::exists(vm_dir_for(name) + "\\vm.toml")) {
+                error = "VM '" + name + "' already exists and was not modified; choose another VM name.";
+                return false;
+            }
+            if (vm_running(name)) { error = "Stop VM '" + name + "' before importing into it."; return false; }
+            if (!import_capacity_ok(cand.total_bytes, error)) return false;
+            begin_job("vm", "Checking the LSM VM");
+            import_thread = std::thread([&, cand, name, cpus, memory, display, agent_iso] {
+                import_set(4, "installer-prep", "Copying the VM",
+                           "Copying disk, OpenCore/SMBIOS, OVMF/NVRAM and settings; the source VM stays unchanged");
+                lsm::runtime::VmImportOptions opt;
+                opt.dest_name = name;
+                opt.cpus = static_cast<int>(cpus);
+                opt.memory_mib = static_cast<int>(memory);
+                opt.ssh_port = allocate_ssh_port(name);
+                opt.display_mode = display;
+                opt.progress = [&](const std::string& line) {
+                    import_set(3, "vm-create", "Repairing WSM runtime components", line);
+                };
+                lsm::runtime::VmImportResult res; std::string err;
+                if (!lsm::runtime::vm_import_copy(cand, lsm_root, opt, res, err)) {
+                    import_fail(err);
+                    return;
+                }
+                finish_import(name, display, agent_iso, res.note);
+            });
+            return true;
+        }
+        // Disk image source.
+        if (name.empty()) name = current_vm;
+        const long long cpus = json_ll_value(body, "cpus", 4);
+        const long long memory = json_ll_value(body, "memory_mib", 8192);
+        if (!valid_vm_name(name)) { error = "invalid VM name"; return false; }
+        if (cpus < 1 || cpus > 64 || memory < 1024 || memory > 262144) {
+            error = "CPU or memory value is out of range.";
+            return false;
+        }
+        lsm::runtime::DiskImageInfo info;
+        if (!lsm::runtime::disk_inspect(path, info, error)) return false;
+        const std::string vm_dir = vm_dir_for(name);
+        const bool vm_exists = std::filesystem::exists(vm_dir + "\\vm.toml");
+        const bool resume = std::filesystem::exists(vm_dir + "\\imported\\" + name + ".qcow2") ||
+                            std::filesystem::exists(vm_dir + "\\lsm-import-state.conf");
+        if (vm_exists && !resume) {
+            error = "VM '" + name + "' already exists and was not created by this import. "
+                    "It was not modified; choose another VM name.";
+            return false;
+        }
+        if (vm_running(name)) { error = "Stop VM '" + name + "' before importing into it."; return false; }
+        if (!resume) {
+            uint64_t required = std::max(info.virtual_bytes, info.file_bytes);
+            if (info.gzip_compressed) required = std::max(required, info.uncompressed_bytes);
+            if (!import_capacity_ok(required, error)) return false;
+        }
+        begin_job("disk", "Checking the disk image");
+        import_thread = std::thread([&, path, name, cpus, memory, display, agent_iso, info] {
+            const std::string vm_dir = vm_dir_for(name);
+            const std::string dest = vm_dir + "\\imported";
+            std::error_code ec2;
+            std::filesystem::create_directories(dest, ec2);
+            import_set(2, "download", "Inspecting the disk image",
+                       info.format + " · " + info.classification + " · source image is never modified");
+            lsm::runtime::DiskImportResult res; std::string err;
+            const std::string converted = dest + "\\" + name + ".qcow2";
+            if (std::filesystem::exists(converted)) {
+                res.mode_used = "system";
+                res.output_path = converted;
+                res.note = "Reusing the previously converted disk (resume).";
+            } else {
+                import_set(4, "installer-prep", "Converting the disk image",
+                           "Copy-converting to qcow2; the source image stays unchanged");
+                if (!lsm::runtime::disk_import(path, dest, name,
+                        lsm::runtime::DiskImportMode::Auto, res, err)) {
+                    import_fail(err);
+                    return;
+                }
+                if (res.mode_used == "data") {
+                    import_fail("This image was classified as a data disk, not a bootable "
+                                "macOS system disk. " + res.note);
+                    return;
+                }
+            }
+            { std::ofstream st(vm_dir + "\\lsm-import-state.conf", std::ios::trunc);
+              st << "source=" << path << "\nconverted=" << res.output_path << "\n"; }
+            import_set(3, "vm-create", "Creating the VM",
+                       "OpenCore, firmware and VM settings for '" + name + "'");
+            const int ssh_port = allocate_ssh_port(name);
+            if (!std::filesystem::exists(vm_dir + "\\vm.toml")) {
+                std::string out;
+                const int rc = provisioner.reims(
+                    "create " + name + " --macos tahoe --offline --memory " +
+                    std::to_string(memory / 1024) + "G --cpus " + std::to_string(cpus) +
+                    " --ssh-port " + std::to_string(ssh_port) +
+                    " --network true --audio true", &out);
+                if (rc != 0) {
+                    import_fail("WSM runtime create failed (code " + std::to_string(rc) + "): " + out);
+                    return;
+                }
+            }
+            const std::string disk = vm_dir + "\\disk.qcow2";
+            if (std::filesystem::exists(disk) &&
+                !std::filesystem::exists(vm_dir + "\\disk.qcow2.pre-import")) {
+                std::filesystem::rename(disk, vm_dir + "\\disk.qcow2.pre-import", ec2);
+                if (ec2) { import_fail("could not set aside the empty VM disk: " + ec2.message()); return; }
+            }
+            if (!std::filesystem::exists(disk)) {
+                std::filesystem::rename(res.output_path, disk, ec2);
+                if (ec2) {
+                    ec2.clear();
+                    std::filesystem::copy_file(res.output_path, disk, ec2);
+                    if (ec2) { import_fail("could not install the imported disk: " + ec2.message()); return; }
+                    std::filesystem::remove(res.output_path, ec2);
+                }
+            }
+            { std::string out;
+              provisioner.reims("set " + name + " --cpus " + std::to_string(cpus) +
+                                " --memory " + std::to_string(memory) + "M" +
+                                " --ssh-port " + std::to_string(ssh_port), &out); }
+            finish_import(name, display, agent_iso, res.note);
+        });
+        return true;
+    };
+
     {
         // A selected VM's saved display mode becomes the global mode at
         // daemon start, mirroring Linux select_vm.
@@ -2210,6 +2607,11 @@ int main() {
         } else if (method == "GET" && path == "/api/setup/plan") {
             auto p = provisioner.plan();
             const auto storage_utf8 = lsm::runtime::runtime_storage_path(lsm_root).u8string();
+            lsm::runtime::StorageInfo sinfo; std::string serr;
+            lsm::runtime::inspect_storage_path(lsm_root, sinfo, serr);
+            long long plan_cpus = 4, plan_memory = 8192;
+            parse_ll(toml_value(current_vm, "cpus"), plan_cpus);
+            parse_ll(toml_value(current_vm, "memory_mib"), plan_memory);
             std::ostringstream o;
             o << "{\"reuse_installer\":" << (p.reuse_installer ? "true" : "false")
               << ",\"whpx_ready\":" << (p.whpx_ready ? "true" : "false")
@@ -2223,28 +2625,117 @@ int main() {
               << ",\"fast_drive_kind\":\"" << p.fast_drive_kind << "\""
               << ",\"fast_drive_free\":" << p.fast_drive_free
               << ",\"storage_path\":\"" << json_escape_str(std::string(reinterpret_cast<const char*>(storage_utf8.data()), storage_utf8.size())) << "\""
-              << ",\"minutes\":" << p.minutes << "}";
+              << ",\"minutes\":" << p.minutes
+              << ",\"vm_name\":\"" << json_escape_str(current_vm) << "\""
+              << ",\"cpus\":" << plan_cpus
+              << ",\"memory_mib\":" << plan_memory
+              << ",\"display_mode\":\"" << display_mode_setting() << "\""
+              << ",\"storage\":" << lsm::runtime::storage_info_json(sinfo) << "}";
             resp = http_response(200, "OK", o.str());
+        } else if (method == "POST" && path == "/api/setup/storage/validate") {
+            const std::string selected = json_string_value(extract_http_body(req), "path");
+            if (selected.empty()) {
+                resp = http_response(400, "Bad Request",
+                    "{\"ok\":false,\"error\":\"Enter a folder path or choose one.\"}");
+            } else {
+                lsm::runtime::StorageInfo info; std::string err;
+                if (!lsm::runtime::inspect_storage_path(selected, info, err)) {
+                    resp = http_response(400, "Bad Request",
+                        "{\"ok\":false,\"error\":\"" + json_escape_str(err) +
+                        "\",\"storage\":" + lsm::runtime::storage_info_json(info) + "}");
+                } else {
+                    resp = http_response(200, "OK",
+                        "{\"ok\":true,\"storage\":" +
+                        lsm::runtime::storage_info_json(info) + "}");
+                }
+            }
+        } else if (method == "POST" &&
+                   (path == "/api/setup/import/inspect" || path == "/api/vm/import/inspect")) {
+            const std::string img = json_string_value(extract_http_body(req), "path");
+            if (img.empty()) {
+                resp = http_response(400, "Bad Request",
+                    "{\"ok\":false,\"error\":\"Choose a disk image or an LSM VM folder first.\"}");
+            } else {
+                lsm::runtime::StorageInfo sinfo; std::string serr;
+                lsm::runtime::inspect_storage_path(lsm_root, sinfo, serr);
+                const std::string storage_tail =
+                    ",\"storage\":" + lsm::runtime::storage_info_json(sinfo) +
+                    ",\"storage_path\":\"" + json_escape_str(lsm_root) + "\"}";
+                std::error_code iec;
+                if (std::filesystem::is_directory(std::filesystem::u8path(img), iec)) {
+                    std::vector<lsm::runtime::VmImportCandidate> candidates;
+                    std::string err;
+                    if (!lsm::runtime::vm_import_inspect(img, candidates, err)) {
+                        resp = http_response(400, "Bad Request", err_json(err));
+                    } else {
+                        resp = http_response(200, "OK",
+                            "{\"ok\":true,\"kind\":\"vm-folder\",\"candidates\":" +
+                            lsm::runtime::vm_import_candidates_json(candidates) + storage_tail);
+                    }
+                } else {
+                    lsm::runtime::DiskImageInfo info; std::string err;
+                    if (!lsm::runtime::disk_inspect(img, info, err)) {
+                        resp = http_response(400, "Bad Request", err_json(err));
+                    } else {
+                        uint64_t required = std::max(info.virtual_bytes, info.file_bytes);
+                        if (info.gzip_compressed)
+                            required = std::max(required, info.uncompressed_bytes);
+                        resp = http_response(200, "OK",
+                            "{\"ok\":true,\"kind\":\"disk-image\",\"info\":" +
+                            lsm::runtime::disk_info_json(info) +
+                            ",\"required_bytes\":" + std::to_string(required) + storage_tail);
+                    }
+                }
+            }
+        } else if (method == "POST" &&
+                   (path == "/api/setup/import" || path == "/api/vm/import")) {
+            std::string err;
+            if (!start_import(extract_http_body(req), err)) {
+                resp = http_response(400, "Bad Request", err_json(err));
+            } else {
+                resp = http_response(200, "OK", "{\"ok\":true,\"mode\":\"import\"}");
+            }
         } else if (method == "POST" && path == "/api/setup/storage") {
             std::string error;
-            if (provisioner.busy() || runtime.status().pid || std::filesystem::exists(lsm_root + "\\runtime\\config\\setup-running")) {
+            if (provisioner.busy() || import_running() || runtime.status().pid || std::filesystem::exists(lsm_root + "\\runtime\\config\\setup-running")) {
                 error = "Stop setup before changing its storage location.";
             } else {
-                const auto selected = pick_storage_folder();
+                std::string selected = json_string_value(extract_http_body(req), "path");
+                if (selected.empty()) selected = pick_storage_folder();
                 if (selected.empty()) {
                     resp = http_response(200, "OK", "{\"ok\":false,\"cancelled\":true}");
-                } else if (lsm::runtime::select_runtime_storage(lsm_root, std::filesystem::u8path(selected) / "LSM-Runtime", error)) {
-                    resp = http_response(200, "OK", "{\"ok\":true}");
+                } else {
+                    std::filesystem::path dest = std::filesystem::u8path(selected);
+                    if (dest.filename() != "LSM-Runtime" &&
+                        !std::filesystem::is_directory(dest / "runtime"))
+                        dest /= "LSM-Runtime";
+                    if (lsm::runtime::select_runtime_storage(lsm_root, dest, error)) {
+                        lsm::runtime::StorageInfo info; std::string serr;
+                        lsm::runtime::inspect_storage_path(lsm_root, info, serr);
+                        const auto dest_utf8 = dest.u8string();
+                        resp = http_response(200, "OK",
+                            "{\"ok\":true,\"storage_path\":\"" +
+                            json_escape_str(std::string(
+                                reinterpret_cast<const char*>(dest_utf8.data()),
+                                dest_utf8.size())) +
+                            "\",\"storage\":" +
+                            lsm::runtime::storage_info_json(info) + "}");
+                    }
                 }
             }
             if (!error.empty()) resp = http_response(409, "Conflict", "{\"ok\":false,\"error\":\"" + json_escape_str(error) + "\"}");
         } else if (method == "GET" && path == "/api/setup/progress") {
-            resp = http_response(200, "OK", provisioner.to_json());
+            bool import_active = false;
+            { std::lock_guard<std::mutex> lk(import_job.mu);
+              import_active = import_job.active; }
+            resp = http_response(200, "OK",
+                import_active && !provisioner.busy()
+                    ? import_progress_json() : provisioner.to_json());
         } else if (method == "POST" && path == "/api/setup/begin") {
             std::string body = extract_http_body(req);
             bool accepted = body.find("\"license_accepted\":true") != std::string::npos;
-            std::string err;
-            if (provisioner.begin(accepted, err)) resp = http_response(200, "OK", "{\"ok\":true}");
+            std::string err = import_running() ? "An import is already running." : "";
+            if (err.empty() && provisioner.begin(accepted, err)) resp = http_response(200, "OK", "{\"ok\":true}");
             else resp = http_response(400, "Bad Request", "{\"ok\":false,\"error\":\"" + json_escape_str(err) + "\"}");
         } else if (method == "POST" && path == "/api/setup/repair") {
             // Re-runs macOS's first-boot setup for LSM (account, key, auto-login, sudo) on an
