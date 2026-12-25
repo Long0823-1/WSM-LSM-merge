@@ -556,6 +556,12 @@ class WindowsNativeParityContract(unittest.TestCase):
         # Validation runs before the PFX import it protects.
         self.assertLess(self.build.index("invalid -SignTimestampUrl"),
                         self.build.index("Import-PfxCertificate"))
+        # The cleanup trap fires for the early validation throws too,
+        # so its function must be defined before them (CI caught the
+        # trap masking the real message with CommandNotFound).
+        self.assertLess(
+            self.build.index("function Remove-ImportedSigningCert"),
+            self.build.index("invalid -SignTimestampUrl"))
         for needle in ("pre-existing store certificate copy kept",
                        "PFX cleanup deleted the pre-existing",
                        "timestamp URL without a certificate",

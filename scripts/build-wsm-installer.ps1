@@ -73,6 +73,28 @@ function Get-Sha256Hex($path) {
 }
 
 
+# Defined before the signing-configuration validation below: the trap
+# fires for throws anywhere in this scope (including the early
+# validation throws, parity item 39), so the cleanup function it calls
+# must already exist or it masks the real error message.
+$script:ImportedSignCertThumbprints = @()
+$script:SignCertInMachineStore = $false
+# A PFX imported for this build must not linger in the user store when
+# a later step throws.
+function Remove-ImportedSigningCert {
+    foreach ($thumbprint in @($script:ImportedSignCertThumbprints)) {
+        if ($thumbprint) {
+            Remove-Item "Cert:\CurrentUser\My\$thumbprint" `
+                -Force -ErrorAction SilentlyContinue
+        }
+    }
+    $script:ImportedSignCertThumbprints = @()
+}
+trap {
+    Remove-ImportedSigningCert
+    break
+}
+
 # --- Code signing configuration (parity items 37-39) -------------------------
 # Resolved before staging so a bad certificate fails fast, and so even
 # -StageOnly states plainly whether the payload will be signed.
@@ -125,24 +147,6 @@ if (-not $script:SigningEnabled) {
     Write-Warning "UNSIGNED BUILD: no signing certificate configured (-SignCertThumbprint / WSM_SIGN_CERT_THUMBPRINT or -SignPfxPath / WSM_SIGN_PFX_PATH). The payload and installer will NOT be code-signed; do not publish this build as a release (SmartScreen will warn users)."
 } elseif ($SignTimestampUrl -eq "") {
     Write-Warning "signing without a timestamp URL (-SignTimestampUrl / WSM_SIGN_TIMESTAMP_URL): signature validity ends when the certificate expires. Set one for release builds."
-}
-
-$script:ImportedSignCertThumbprints = @()
-$script:SignCertInMachineStore = $false
-# A PFX imported for this build must not linger in the user store when
-# a later step throws.
-function Remove-ImportedSigningCert {
-    foreach ($thumbprint in @($script:ImportedSignCertThumbprints)) {
-        if ($thumbprint) {
-            Remove-Item "Cert:\CurrentUser\My\$thumbprint" `
-                -Force -ErrorAction SilentlyContinue
-        }
-    }
-    $script:ImportedSignCertThumbprints = @()
-}
-trap {
-    Remove-ImportedSigningCert
-    break
 }
 
 function Find-SignTool {

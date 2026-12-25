@@ -913,7 +913,11 @@ Linux packaging scripts only.
     instead of being silently ignored on an unsigned build. CI
     asserts all three failure paths (no certificate; quote/space
     injection, non-http scheme, and schemeless values) fail with the
-    named message, import nothing, and leak no PFX password. Linux
+    named message, import nothing, and leak no PFX password. The
+    first CI run also caught the cleanup `trap` firing for these
+    early validation throws before its function was defined, masking
+    the real message; the cleanup function/trap now precede the
+    validation. Linux
     behaviour and strings are unchanged; no host `sh`/WSL2 added.
     Real public-release certificate signing (store or PFX),
     timestamping against a public TSA, and SmartScreen evaluation
