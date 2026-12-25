@@ -105,9 +105,11 @@ foreach ($exe in "lsm.exe", "lsmd.exe", "LsmManager.exe", "lsmlaunch.exe") {
 }
 Copy-PayloadTree (Join-Path $repo "src\lsm-manager") "ui"
 foreach ($script in "build-wsm-runtime.ps1", "build-lsm-runtime.ps1",
-                    "wsm-first-run-setup.ps1", "provision-guest.ps1") {
+                    "wsm-first-run-setup.ps1", "provision-guest.ps1",
+                    "agent-iso.ps1") {
     Copy-Payload (Join-Path $repo "scripts\$script") "scripts\$script"
 }
+Copy-Payload (Join-Path $repo "scripts\agent-iso.ps1") "share\lsm\agent-iso.ps1"
 Copy-PayloadDir (Join-Path $repo "packaging\linux") "share\lsm" "*.sh"
 Copy-PayloadDir (Join-Path $repo "packaging\linux") "share\lsm" "*.py"
 Copy-PayloadTree (Join-Path $repo "packaging\linux\patches") "share\lsm\patches"
@@ -151,6 +153,7 @@ foreach ($required in "bin\lsm.exe", "bin\lsmd.exe", "bin\LsmManager.exe",
                       "bin\lsmlaunch.exe", "ui\index.html", "ui\setup.html",
                       "scripts\build-wsm-runtime.ps1",
                       "scripts\wsm-first-run-setup.ps1",
+                      "share\lsm\agent-iso.ps1",
                       "share\lsm\agent-iso.sh",
                       "share\lsm\guest-agent\lsm-guest-agent",
                       "share\lsm\guest-agent\lsm-guest-agent-legacy",

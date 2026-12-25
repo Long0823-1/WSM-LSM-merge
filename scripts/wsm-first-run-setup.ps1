@@ -15,8 +15,12 @@
 #      Visual C++ 2015-2022 x64 redistributable (native exes),
 #      OpenSSH client (guest-session / apps-sync; best effort).
 #   3. Windows Hypervisor Platform feature (WHPX acceleration).
-#   4. WSL2 with a Linux distribution (guest provisioning / agent-iso
-#      shell scripts). Enabling it can require a reboot; when it does,
+#   4. Optional WSL2 with a Linux distribution. WSM itself does not
+#      need WSL2: host-side processing is Windows-native PowerShell
+#      (agent-iso.ps1 included). WSL2 remains only as a legacy
+#      fallback for pre-native installs and for running the Linux
+#      packaging scripts, so the installer leaves this step off by
+#      default (-SkipWsl). Enabling it can require a reboot; when it does,
 #      this script registers a one-time resume (HKCU RunOnce) and exits
 #      with code 2. A fresh Ubuntu still needs one interactive first
 #      launch to create its user account; that is reported, not faked.
@@ -327,7 +331,7 @@ function Get-WslDistros {
     return $names
 }
 if ($SkipWsl) {
-    Add-Result "wsl2" "skipped" "skipped by request; agent-iso and guest provisioning scripts run in WSL2"
+    Add-Result "wsl2" "skipped" "optional and skipped: WSM host processing is Windows-native (agent-iso.ps1); WSL2 is only a legacy fallback / Linux-script convenience"
 } else {
     $distros = Get-WslDistros
     if ($null -eq $distros) {

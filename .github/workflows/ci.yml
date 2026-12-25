@@ -176,6 +176,7 @@ jobs:
                            "bin\lsmlaunch.exe", "ui\index.html", "ui\setup.html",
                            "scripts\build-wsm-runtime.ps1",
                            "scripts\wsm-first-run-setup.ps1",
+                           "share\lsm\agent-iso.ps1",
                            "share\lsm\agent-iso.sh",
                            "share\lsm\guest-agent\lsm-guest-agent",
                            "share\lsm\guest-agent\lsm-guest-agent-legacy",
@@ -206,6 +207,60 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "setup -CheckOnly failed (exit $LASTEXITCODE)" }
           foreach ($needle in "webview2", "vc-redist", "wsl2", "whpx", "qemu-runtime") {
             if ($report -notmatch $needle) { throw "setup report missing $needle" }
+          }
+          # Windows-native agent-iso (PowerShell + IMAPI2FS, no WSL2):
+          # build from the installed payload, verify ISO contents and
+          # fresh status, and drive it through the installed CLI.
+          $isoRoot = Join-Path $env:RUNNER_TEMP "WSM-iso-test"
+          & powershell.exe -ExecutionPolicy Bypass `
+            -File (Join-Path $app "share\lsm\agent-iso.ps1") build -Root $isoRoot
+          if ($LASTEXITCODE -ne 0) { throw "agent-iso.ps1 build failed ($LASTEXITCODE)" }
+          $iso = Join-Path $isoRoot "agent\lsm-guest-agent.iso"
+          if (-not (Test-Path $iso)) { throw "agent ISO missing at $iso" }
+          $listing = & tar.exe -tf $iso | Out-String
+          Write-Host $listing
+          foreach ($needle in "install.command", "lsm-guest-agent", "README.txt") {
+            if ($listing -notmatch [regex]::Escape($needle)) { throw "ISO listing missing $needle" }
+          }
+          $env:WSM_ROOT = $isoRoot
+          $status = & (Join-Path $app "bin\lsm.exe") agent-iso status | Out-String
+          Write-Host $status
+          if ($LASTEXITCODE -ne 0 -or $status -notmatch "state: fresh") {
+            throw "lsm agent-iso status (native) did not report fresh"
+          }
+          Remove-Item Env:WSM_ROOT -ErrorAction SilentlyContinue
+          # Display-mode endpoint (WindowMode standard): run the
+          # installed daemon against a temp root and toggle modes.
+          $env:WSM_ROOT = Join-Path $env:RUNNER_TEMP "WSM-daemon-test"
+          $env:WSM_MANAGER_PORT = "17499"
+          New-Item -ItemType Directory -Force -Path $env:WSM_ROOT | Out-Null
+          $daemon = Start-Process (Join-Path $app "bin\lsmd.exe") -PassThru -NoNewWindow `
+            -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP "lsmd-out.log") `
+            -RedirectStandardError (Join-Path $env:RUNNER_TEMP "lsmd-err.log")
+          try {
+            $deadline = (Get-Date).AddSeconds(60)
+            $health = $null
+            while ((Get-Date) -lt $deadline -and -not $health) {
+              if ($daemon.HasExited) { break }
+              try { $health = Invoke-RestMethod "http://127.0.0.1:17499/api/health" -TimeoutSec 2 } catch { Start-Sleep -Seconds 1 }
+            }
+            if (-not $health) {
+              Get-Content (Join-Path $env:RUNNER_TEMP "lsmd-err.log") -Tail 30 -ErrorAction SilentlyContinue
+              throw "installed lsmd did not answer /api/health"
+            }
+            $mode = Invoke-RestMethod "http://127.0.0.1:17499/api/settings/display-mode"
+            if ($mode.display_mode -ne "window") { throw "default display_mode is $($mode.display_mode), expected window" }
+            $set = Invoke-RestMethod "http://127.0.0.1:17499/api/settings/display-mode" -Method Post -Body "desktop`n"
+            if (-not $set.ok -or $set.display_mode -ne "desktop" -or $set.rootless_visible) { throw "display-mode POST desktop failed" }
+            $mode = Invoke-RestMethod "http://127.0.0.1:17499/api/settings/display-mode"
+            if ($mode.display_mode -ne "desktop") { throw "display_mode did not persist as desktop" }
+            $cliMode = & (Join-Path $app "bin\lsm.exe") display-mode window | Out-String
+            Write-Host $cliMode
+            if ($LASTEXITCODE -ne 0 -or $cliMode -notmatch '"display_mode":"window"') { throw "lsm display-mode window failed" }
+            Write-Host "display-mode endpoint + CLI OK"
+          } finally {
+            if (-not $daemon.HasExited) { Stop-Process -Id $daemon.Id -Force -ErrorAction SilentlyContinue }
+            Remove-Item Env:WSM_ROOT, Env:WSM_MANAGER_PORT -ErrorAction SilentlyContinue
           }
           # Silent uninstall; the Inno uninstaller relaunches itself
           # from %TEMP%, so poll for the payload to disappear.

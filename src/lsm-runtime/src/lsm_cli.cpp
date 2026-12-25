@@ -55,7 +55,8 @@ static void print_usage() {
               << "  lsm vm catalog          List installable macOS versions with support levels\n"
               << "  lsm vm sip show <name>  Show SIP csr-active-config/boot-args from opencore.qcow2\n"
               << "  lsm agent-iso build|mount|unmount|status\n"
-              << "                          Guest-agent ISO via WSL2 (docs/WINDOWS.md)\n"
+              << "                          Guest-agent ISO, Windows native (docs/WINDOWS.md)\n"
+              << "  lsm display-mode [window|desktop]  WindowMode rootless app windows or full macOS desktop\n"
               << "  lsm share list|add <folder> [--read-only]|remove <id> [--vm NAME]\n"
               << "                          Shared-folder configuration (daemon sync pending)\n"
               << "  lsm usb list            List Apple/Bluetooth USB devices the daemon can pass through\n"
@@ -73,11 +74,11 @@ static void print_usage() {
 // --- Linux-era parity commands (mirror lsm_cli_linux.cpp) -------------------
 // smbios/disk/vm run natively: smbios.cpp, disk_import.cpp and
 // vm_import.cpp are compiled
-// into the Windows lsm-appman library. agent-iso is the documented WSL2
-// exception (docs/WINDOWS.md): the POSIX script runs inside WSL2 on the
-// same machine; paths are converted with wslpath and LSM_ROOT/LSM_VM_NAME
-// (compatibility names the POSIX script reads) are passed through the WSL environment. Without WSL2 or the script the
-// command fails with a clear message instead of pretending to work.
+// into the Windows lsm-appman library. agent-iso runs Windows-native:
+// scripts/agent-iso.ps1 (PowerShell + IMAPI2FS, no WSL2) is the primary
+// path. The Linux POSIX script under WSL2 remains only as a fallback for
+// installs that predate the .ps1; new installs never need WSL2 for this.
+// Guest-side scripts inside the ISO stay sh: they run inside macOS.
 static std::string cli_opt(int argc, char** argv, const char* name) {
     for (int i = 2; i + 1 < argc; ++i)
         if (std::string(argv[i]) == name) return argv[i + 1];
@@ -213,7 +214,7 @@ static int run_disk_cli(int argc, char** argv) {
                   << "Imported (" << res.mode_used << "): " << res.output_path << "\n"
                   << res.note << "\nSource image unchanged.\n";
         if (res.mode_used != "data" && !cli_flag(argc, argv, "--no-agent-iso"))
-            std::cout << "Guest-agent ISO: run 'lsm agent-iso mount' (WSL2) so it is "
+            std::cout << "Guest-agent ISO: run 'lsm agent-iso mount' so it is "
                          "present at the next VM start, then install the agent inside "
                          "macOS (SSH or double-click install.command; macOS never "
                          "auto-runs ISO content).\n";
@@ -300,7 +301,7 @@ static int run_vm_cli(int argc, char** argv) {
         std::cout << "Imported WSM VM '" << o.dest_name << "' to "
                   << res.dest_dir << "\n" << res.note << "\n";
         if (!cli_flag(argc, argv, "--no-agent-iso"))
-            std::cout << "Guest-agent ISO: run 'lsm agent-iso mount' (WSL2) "
+            std::cout << "Guest-agent ISO: run 'lsm agent-iso mount' "
                          "so it is attached on first start.\n";
         return 0;
     }
@@ -489,29 +490,55 @@ static int run_agent_iso_cli(int argc, char** argv) {
     char exe_buf[MAX_PATH] = {};
     GetModuleFileNameA(nullptr, exe_buf, MAX_PATH);
     fs::path exe_dir = fs::path(exe_buf).parent_path();
-    std::vector<fs::path> cand = {
+    auto find_script = [&](const std::vector<fs::path>& cand) {
+        for (auto& c : cand) {
+            std::error_code ec;
+            auto n = fs::weakly_canonical(c, ec);
+            if (fs::is_regular_file(n, ec)) return n;
+        }
+        return fs::path{};
+    };
+    // Windows-native first: agent-iso.ps1 (PowerShell + IMAPI2FS).
+    fs::path ps1 = find_script({
+        exe_dir / "agent-iso.ps1",
+        exe_dir / ".." / "share" / "lsm" / "agent-iso.ps1",
+        exe_dir / ".." / "scripts" / "agent-iso.ps1",
+        fs::path(root) / "share" / "lsm" / "agent-iso.ps1",
+        fs::current_path() / "scripts" / "agent-iso.ps1",
+    });
+    if (!ps1.empty()) {
+        SetEnvironmentVariableA("WSM_ROOT", root.c_str());
+        SetEnvironmentVariableA("WSM_VM_NAME", lsm::core::resolve_vm_name().c_str());
+        int rc = run_process_wait(
+            "powershell.exe -ExecutionPolicy Bypass -File " +
+                quote_arg(ps1.string()) + " " + sub + " -Root " + quote_arg(root),
+            nullptr);
+        if (rc < 0) {
+            std::cerr << "Error: could not start powershell.exe for agent-iso.ps1.\n";
+            return 1;
+        }
+        return rc;
+    }
+    // Fallback for installs predating the native script: the Linux
+    // POSIX script inside WSL2. New installs ship agent-iso.ps1 and
+    // never take this path.
+    fs::path script = find_script({
         exe_dir / "agent-iso.sh",
         exe_dir / ".." / "share" / "lsm" / "agent-iso.sh",
         fs::path(root) / "share" / "lsm" / "agent-iso.sh",
         fs::path(root) / "packaging" / "linux" / "agent-iso.sh",
         fs::current_path() / "packaging" / "linux" / "agent-iso.sh",
-    };
-    fs::path script;
-    for (auto& c : cand) {
-        std::error_code ec;
-        auto n = fs::weakly_canonical(c, ec);
-        if (fs::is_regular_file(n, ec)) { script = n; break; }
-    }
+    });
     if (script.empty()) {
-        std::cerr << "Error: agent-iso.sh is not installed next to lsm.exe or under "
+        std::cerr << "Error: agent-iso.ps1 is not installed next to lsm.exe or under "
                   << root << "\\share\\lsm; reinstall WSM.\n";
         return 1;
     }
     std::string wsl_script, wsl_root;
     if (!wsl_path(script.string(), wsl_script) || !wsl_path(root, wsl_root)) {
-        std::cerr << "Error: WSL2 is required for 'lsm agent-iso' on Windows "
-                     "(wsl.exe/wslpath not available). Install WSL2 with a Linux "
-                     "distribution, then retry. See docs/WINDOWS.md.\n";
+        std::cerr << "Error: agent-iso.ps1 is missing and the WSL2 fallback is "
+                     "unavailable (wsl.exe/wslpath not available). Reinstall "
+                     "WSM to get the Windows-native script. See docs/WINDOWS.md.\n";
         return 1;
     }
     // WSLENV forwards the two variables into the distribution.
@@ -617,6 +644,25 @@ static int run_launch_cli(const std::string& bundle_id) {
     if (!daemon_http("POST", "/api/apps/launch", bundle_id, body)) return 1;
     std::cout << body << "\n";
     return body.find("\"ok\":true") != std::string::npos ? 0 : 1;
+}
+// WindowMode (rootless app windows, the LSM implementation standard)
+// vs the full macOS desktop. Same daemon endpoint and responses as
+// Linux; the daemon is not auto-started here (Manager owns it).
+static int run_display_mode_cli(int argc, char** argv) {
+    std::string body;
+    if (argc >= 3) {
+        std::string mode = argv[2];
+        if (mode != "window" && mode != "desktop") {
+            std::cerr << "Error: display mode must be window or desktop\n";
+            return 2;
+        }
+        if (!daemon_http("POST", "/api/settings/display-mode", mode, body)) return 1;
+        std::cout << body << "\n";
+        return body.find("\"ok\":true") != std::string::npos ? 0 : 1;
+    }
+    if (!daemon_http("GET", "/api/settings/display-mode", "", body)) return 1;
+    std::cout << body << "\n";
+    return 0;
 }
 // USB passthrough via the daemon's /api/usb/* endpoints. The
 // selection is remembered (runtime\config\usb-passthrough.txt, same
@@ -1227,6 +1273,7 @@ int main(int argc, char** argv) {
     if (cmd == "disk") return run_disk_cli(argc, argv);
     if (cmd == "vm") return run_vm_cli(argc, argv);
     if (cmd == "agent-iso") return run_agent_iso_cli(argc, argv);
+    if (cmd == "display-mode") return run_display_mode_cli(argc, argv);
     if (cmd == "share") return run_share_cli(argc, argv);
     if (cmd == "launch" && argc >= 3) return run_launch_cli(argv[2]);
     if (cmd == "usb") return run_usb_cli(argc, argv);
