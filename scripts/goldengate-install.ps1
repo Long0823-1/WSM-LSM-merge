@@ -17,15 +17,29 @@ param(
     [switch]$Check
 )
 $ErrorActionPreference = "Continue"
+# Windows environment naming (parity item 49): WSM_* is primary and
+# LSM_* the compatibility alias, like every other Windows setting.
+# These inputs used to be read under LSM_GG_* / LSM_ROOT only, so the
+# Windows spelling (WSM_ROOT, WSM_GG_INSTALLER_IMG, ...) was silently
+# ignored. Empty counts as unset.
+function Env-First($wsmName, $lsmName) {
+    $v = [Environment]::GetEnvironmentVariable($wsmName)
+    if ($v) { return $v }
+    $v = [Environment]::GetEnvironmentVariable($lsmName)
+    if ($v) { return $v }
+    return ""
+}
 if (-not $Root) {
-    $Root = if ($env:LSM_ROOT) { $env:LSM_ROOT }
+    $envRoot = Env-First "WSM_ROOT" "LSM_ROOT"
+    $Root = if ($envRoot) { $envRoot }
             else { Join-Path $env:LOCALAPPDATA "LSM" }
 }
 if (-not $Disk) {
     $Disk = Join-Path $Root "runtime\reims-ctl\vms\$Vm\disk.qcow2"
 }
 $VmDir = Split-Path $Disk -Parent
-$WorkDir = if ($env:LSM_GG_WORK_DIR) { Join-Path $env:LSM_GG_WORK_DIR $Vm }
+$ggWorkDir = Env-First "WSM_GG_WORK_DIR" "LSM_GG_WORK_DIR"
+$WorkDir = if ($ggWorkDir) { Join-Path $ggWorkDir $Vm }
            else { $VmDir }
 $Work = Join-Path $WorkDir "work.qcow2"
 $ScriptDir = Split-Path $MyInvocation.MyCommand.Path -Parent
@@ -41,10 +55,10 @@ function First-Existing($candidates) {
 }
 
 $Installer = First-Existing @(
-    $env:LSM_GG_INSTALLER_IMG,
+    (Env-First "WSM_GG_INSTALLER_IMG" "LSM_GG_INSTALLER_IMG"),
     (Join-Path $Root "goldengate\installer.img"),
     (Join-Path $Root "goldengate\installer-fresh.img"))
-$BootCmd = $env:LSM_GG_BOOT_CMD
+$BootCmd = Env-First "WSM_GG_BOOT_CMD" "LSM_GG_BOOT_CMD"
 $BootScript = Join-Path $Root "goldengate\boot-install.ps1"
 $BundledDriver = First-Existing @(
     (Join-Path $ScriptDir "goldengate-boot-install.py"),
@@ -66,10 +80,10 @@ $Tesseract = (Get-Command tesseract.exe -ErrorAction SilentlyContinue).Source
 
 $missing = @()
 if (-not $Installer) {
-    $missing += "installer image (set LSM_GG_INSTALLER_IMG or place $Root\goldengate\installer.img). Prepare it in the ARM-Support repo (fetch-inputs.py, stage the hao-kit in a Tahoe guest, build-installer-kit.py --recovery-only, pack-installer-image.py --split-oversize)."
+    $missing += "installer image (set WSM_GG_INSTALLER_IMG, or LSM_GG_INSTALLER_IMG, or place $Root\goldengate\installer.img). Prepare it in the ARM-Support repo (fetch-inputs.py, stage the hao-kit in a Tahoe guest, build-installer-kit.py --recovery-only, pack-installer-image.py --split-oversize)."
 }
 if (-not $BootCmd -and -not (Test-Path $BootScript) -and -not $BundledDriver) {
-    $missing += "assembly boot driver (bundled goldengate-boot-install.py not found; reinstall WSM or set LSM_GG_BOOT_CMD)."
+    $missing += "assembly boot driver (bundled goldengate-boot-install.py not found; reinstall WSM or set WSM_GG_BOOT_CMD, or LSM_GG_BOOT_CMD)."
 }
 if (-not $Python) { $missing += "python.exe on PATH (runs the bundled Golden Gate boot driver; winget install Python.Python.3.12)." }
 if (-not (Test-Path $Qemu)) {
@@ -85,7 +99,8 @@ if ($AccountPayload) {
     }
 }
 if ($Installer -and -not $ResumeAccount -and -not $BootCmd -and
-    -not (Test-Path $BootScript) -and $env:LSM_GG_ALLOW_STALE_KIT -ne "1") {
+    -not (Test-Path $BootScript) -and
+    (Env-First "WSM_GG_ALLOW_STALE_KIT" "LSM_GG_ALLOW_STALE_KIT") -ne "1") {
     if (-not $KitCheck) {
         $missing += "goldengate-kit-check.py (bundled kit freshness checker not found; reinstall WSM)."
     } elseif ($Python) {
@@ -96,9 +111,10 @@ if ($Installer -and -not $ResumeAccount -and -not $BootCmd -and
         }
     }
 }
-if ($env:LSM_GG_REPO -and
-    -not (Test-Path (Join-Path $env:LSM_GG_REPO "scripts\recovery-install.sh"))) {
-    $missing += "ARM-Support repo at LSM_GG_REPO=$env:LSM_GG_REPO has no scripts/recovery-install.sh; clone https://github.com/Long0823-1/Linux-Subsystem-for-macOS-ARM-Support there."
+$ggRepo = Env-First "WSM_GG_REPO" "LSM_GG_REPO"
+if ($ggRepo -and
+    -not (Test-Path (Join-Path $ggRepo "scripts\recovery-install.sh"))) {
+    $missing += "ARM-Support repo at WSM_GG_REPO/LSM_GG_REPO=$ggRepo has no scripts/recovery-install.sh; clone https://github.com/Long0823-1/Linux-Subsystem-for-macOS-ARM-Support there."
 }
 
 if ($Check) {
@@ -170,8 +186,10 @@ if (-not (Test-Path $tomlFile)) {
             }
         while (($used -join "`n") -match "ssh_port = $sshPort") { $sshPort++ }
     }
-    $cpus = if ($env:LSM_GG_CPUS) { $env:LSM_GG_CPUS } else { 8 }
-    $memory = if ($env:LSM_GG_MEMORY_MIB) { $env:LSM_GG_MEMORY_MIB } else { 16384 }
+    $ggCpus = Env-First "WSM_GG_CPUS" "LSM_GG_CPUS"
+    $ggMemory = Env-First "WSM_GG_MEMORY_MIB" "LSM_GG_MEMORY_MIB"
+    $cpus = if ($ggCpus) { $ggCpus } else { 8 }
+    $memory = if ($ggMemory) { $ggMemory } else { 16384 }
     $toml = @"
 name = "$Vm"
 profile = "q35-x86_64"
@@ -265,7 +283,7 @@ if ($regText -notmatch "name = `"$Vm`"") {
     [IO.File]::AppendAllText($registry, "`n[[vm]]`nname = `"$Vm`"`ndir = `"$VmDir`"`n")
     Write-Output "Registered $Vm in $registry"
 }
-if ($env:LSM_GG_KEEP_WORK -ne "1" -and $Work -ne $Disk) {
+if ((Env-First "WSM_GG_KEEP_WORK" "LSM_GG_KEEP_WORK") -ne "1" -and $Work -ne $Disk) {
     Remove-Item $Work -Force -ErrorAction SilentlyContinue
 }
 Progress-Line "done" "macOS Golden Gate installed as $Vm"

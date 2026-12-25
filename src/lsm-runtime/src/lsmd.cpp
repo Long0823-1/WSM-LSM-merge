@@ -2166,14 +2166,20 @@ int main() {
             try { override_bytes = std::stoull(text); } catch (...) {}
         }
         std::error_code ec;
-        const std::string img = env_first({"LSM_GG_INSTALLER_IMG"});
+        const std::string img = lsm::runtime::goldengate_windows_env_value(
+            std::getenv("WSM_GG_INSTALLER_IMG"),
+            std::getenv("LSM_GG_INSTALLER_IMG"));
         const bool installer_present =
             (!img.empty() && std::filesystem::is_regular_file(img, ec)) ||
             std::filesystem::is_regular_file(
                 lsm_root + "\\goldengate\\installer.img", ec) ||
             std::filesystem::is_regular_file(
                 lsm_root + "\\goldengate\\installer-fresh.img", ec);
-        const bool work_offloaded = !env_first({"LSM_GG_WORK_DIR"}).empty();
+        const bool work_offloaded =
+            !lsm::runtime::goldengate_windows_env_value(
+                 std::getenv("WSM_GG_WORK_DIR"),
+                 std::getenv("LSM_GG_WORK_DIR"))
+                 .empty();
         return lsm::runtime::goldengate_windows_required_bytes(
             installer_present, work_offloaded, override_bytes);
     };
@@ -2299,7 +2305,8 @@ int main() {
         }
         fresh.wipe_password();
         // The VM folder always lands under runtime\reims-ctl\vms on
-        // Windows (the daemon's VM registry); LSM_GG_WORK_DIR still
+        // Windows (the daemon's VM registry); WSM_GG_WORK_DIR /
+        // LSM_GG_WORK_DIR still
         // offloads the work disk via the ps1. LSM_GG_VM_DIR and the
         // Linux secondary-mount placement do not exist here.
         const std::string vm_dir = vm_dir_for(check.vm_name);
@@ -2379,7 +2386,9 @@ int main() {
             import_set(5, "macos-install", "Installing macOS Golden Gate",
                        "Assembly runs in the background; existing VMs keep running");
             // Assembly sizing from host resources, like Linux (the
-            // ps1 reads LSM_GG_CPUS/LSM_GG_MEMORY_MIB for vm.toml).
+            // ps1 reads WSM_GG_CPUS/WSM_GG_MEMORY_MIB, LSM_ alias,
+            // for vm.toml; set both spellings so a stale user value
+            // in either cannot override the computed sizing).
             {
                 MEMORYSTATUSEX memory{}; memory.dwLength = sizeof(memory);
                 const uint64_t host_mib =
@@ -2388,7 +2397,12 @@ int main() {
                 const auto res = lsm::runtime::choose_install_resources(
                     std::thread::hardware_concurrency(), host_mib, 0, 0);
                 SetEnvironmentVariableA(
+                    "WSM_GG_CPUS", std::to_string(res.cpus).c_str());
+                SetEnvironmentVariableA(
                     "LSM_GG_CPUS", std::to_string(res.cpus).c_str());
+                SetEnvironmentVariableA(
+                    "WSM_GG_MEMORY_MIB",
+                    std::to_string(res.memory_mib).c_str());
                 SetEnvironmentVariableA(
                     "LSM_GG_MEMORY_MIB",
                     std::to_string(res.memory_mib).c_str());

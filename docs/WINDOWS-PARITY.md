@@ -1146,6 +1146,32 @@ Linux packaging scripts only.
     strings unchanged, no host `sh`/WSL2 added. Real-hardware
     setup/resume with a non-default VM selected 🔬.
 
+49. ✅ Windows Golden Gate env spelling
+    (env-alias audit, continuing items 42-48). Every other Windows
+    setting is `WSM_*` primary with `LSM_*` as the alias
+    (`WSM_ROOT`, `WSM_GOLDENGATE_INSTALL_CMD`, ports, ...), but the
+    Golden Gate inputs were read under `LSM_GG_*` only — and
+    `goldengate-install.ps1` resolved its root from `LSM_ROOT`
+    only — so `WSM_ROOT` / `WSM_GG_INSTALLER_IMG` /
+    `WSM_GG_WORK_DIR` set in the Windows spelling were silently
+    ignored by both the daemon's capacity check and the ps1
+    preflight. The ps1 now resolves `WSM_ROOT`, `WSM_GG_WORK_DIR`,
+    `WSM_GG_INSTALLER_IMG`, `WSM_GG_BOOT_CMD`,
+    `WSM_GG_ALLOW_STALE_KIT`, `WSM_GG_REPO`, `WSM_GG_CPUS`,
+    `WSM_GG_MEMORY_MIB` and `WSM_GG_KEEP_WORK` WSM-first (`LSM_*`
+    alias, empty = unset; preflight messages name the Windows
+    spelling), the daemon capacity check reads
+    `WSM_GG_INSTALLER_IMG` / `WSM_GG_WORK_DIR` the same way
+    (shared header-only `goldengate_windows_env_value`, both-OS
+    `lsm_goldengate_daemon_install_tests`), and the daemon sets
+    both spellings of the assembly sizing so a stale user value
+    cannot override it. Windows CI runs the installed ps1
+    `-Check` with only the `WSM_*` spellings set (root, installer
+    image, work disk must follow) and again with the `LSM_*`
+    alias. Linux keeps reading `LSM_GG_*` only; behaviour/strings
+    unchanged, no host `sh`/WSL2 added. Real Golden Gate assembly
+    🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

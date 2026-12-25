@@ -1075,6 +1075,35 @@ jobs:
             }
             $global:LASTEXITCODE = 0
             Write-Host "goldengate powershell plumbing OK"
+            # Parity item 49: the Windows spelling is primary for the
+            # Golden Gate inputs too. WSM_ROOT (no -Root) and
+            # WSM_GG_INSTALLER_IMG / WSM_GG_WORK_DIR must be honoured
+            # by goldengate-install.ps1 instead of silently ignored;
+            # the LSM_ spellings stay as aliases.
+            $ggImg = Join-Path $env:TEMP "wsm-gg-installer-fixture.img"
+            [IO.File]::WriteAllText($ggImg, "fixture")
+            $ggWork = Join-Path $env:TEMP "wsm-gg-work-fixture"
+            $env:WSM_GG_INSTALLER_IMG = $ggImg
+            $env:WSM_GG_WORK_DIR = $ggWork
+            $ggCheckWsm = & powershell.exe -NoProfile -ExecutionPolicy Bypass `
+              -File (Join-Path $app "scripts\goldengate-install.ps1") `
+              -Check 2>&1 | Out-String
+            Remove-Item Env:WSM_GG_INSTALLER_IMG, Env:WSM_GG_WORK_DIR
+            if ($ggCheckWsm -notmatch [regex]::Escape("root=$env:WSM_ROOT") -or
+                $ggCheckWsm -notmatch [regex]::Escape("installer image: $ggImg") -or
+                $ggCheckWsm -notmatch [regex]::Escape("work disk: $ggWork\GoldenGate\work.qcow2")) {
+              throw "goldengate WSM_ env spelling ignored: $ggCheckWsm"
+            }
+            $env:LSM_GG_INSTALLER_IMG = $ggImg
+            $ggCheckLsm = & powershell.exe -NoProfile -ExecutionPolicy Bypass `
+              -File (Join-Path $app "scripts\goldengate-install.ps1") `
+              -Check -Root $env:WSM_ROOT 2>&1 | Out-String
+            Remove-Item Env:LSM_GG_INSTALLER_IMG
+            if ($ggCheckLsm -notmatch [regex]::Escape("installer image: $ggImg")) {
+              throw "goldengate LSM_ env alias broken: $ggCheckLsm"
+            }
+            $global:LASTEXITCODE = 0
+            Write-Host "goldengate WSM_ env spelling OK"
             # Import job persistence across daemon restarts (queue
             # item 17): the ready import from earlier is still the
             # progress record after a restart, and a job recorded

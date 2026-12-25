@@ -106,6 +106,15 @@ int main() {
     CHECK(goldengate_windows_required_bytes(false, false, 12345) == 12345);
     CHECK(vm_install_required_bytes(VmOsKind::GoldenGate) == 160 * gib);
 
+    // Windows env naming (parity item 49): WSM_* primary, LSM_*
+    // alias, empty counts as unset.
+    CHECK(goldengate_windows_env_value("wsm", "lsm") == "wsm");
+    CHECK(goldengate_windows_env_value("", "lsm") == "lsm");
+    CHECK(goldengate_windows_env_value(nullptr, "lsm") == "lsm");
+    CHECK(goldengate_windows_env_value("wsm", nullptr) == "wsm");
+    CHECK(goldengate_windows_env_value("", "").empty());
+    CHECK(goldengate_windows_env_value(nullptr, nullptr).empty());
+
     // Job wording: Linux strings verbatim.
     CHECK(goldengate_ready_detail("GoldenGate", "alice", "") ==
           "VM 'GoldenGate' installed with account 'alice'; auto-login "
