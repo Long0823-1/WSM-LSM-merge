@@ -1,5 +1,8 @@
 // Disk image inspection and copy-convert import. Source is read-only.
 #include "lsm/disk_import.hpp"
+#ifdef _WIN32
+#include "lsm/gzip_inflate.hpp"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -295,20 +298,24 @@ bool publish_no_overwrite(const fs::path& tmp, const fs::path& final_path,
 
 // Stream-decompress a gzip file to dst (created O_EXCL, sparse for zero
 // chunks). With limit > 0 only the first limit bytes are written (prefix
-// inspection) and the child is stopped once the limit is reached; the
-// gzip CRC is then not verified. Without a limit the full stream and its
-// CRC are validated by gzip's exit status.
+// inspection) and decompression stops once the limit is reached; the
+// gzip CRC is then not verified. Without a limit the full stream and
+// its CRC are validated.
 //
 // Windows has no gzip in-box (tar.exe only unpacks tar archives, not a
-// bare gzip stream) and no zlib is vendored, so this uses an external
-// gzip.exe from PATH exactly like the POSIX branch; when none is present
-// the import fails with a clear "gzip is not installed" error instead of
-// silently mis-handling the image.
+// bare gzip stream), so the Windows branch uses the native inflate in
+// lsm/gzip_inflate.hpp (multi-member, CRC/ISIZE verified) and needs no
+// gzip.exe on PATH. The POSIX branch keeps using the system gzip.
 #ifdef _WIN32
 bool stream_gzip_decompress(const std::string& src, const fs::path& dst,
                             uint64_t limit, uint64_t& bytes_out,
                             std::string& error) {
   bytes_out = 0;
+  std::ifstream in(fs::path(widen_path(src)), std::ios::binary);
+  if (!in) {
+    error = "cannot open gzip image: " + src;
+    return false;
+  }
   HANDLE out_file = CreateFileW(dst.wstring().c_str(), GENERIC_WRITE, 0,
                                 nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL,
                                 nullptr);
@@ -323,101 +330,35 @@ bool stream_gzip_decompress(const std::string& src, const fs::path& dst,
   DWORD returned = 0;
   DeviceIoControl(out_file, FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0,
                   &returned, nullptr);
-  SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
-  HANDLE rd = nullptr, wr = nullptr;
-  if (!CreatePipe(&rd, &wr, &sa, 0)) {
-    CloseHandle(out_file);
-    error = "cannot create pipe for gzip decompression";
-    return false;
-  }
-  SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
-  HANDLE nul = CreateFileW(L"NUL", GENERIC_WRITE,
-                           FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
-                           OPEN_EXISTING, 0, nullptr);
-  STARTUPINFOW si{};
-  si.cb = sizeof(si);
-  si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
-  si.wShowWindow = SW_HIDE;
-  si.hStdInput = nul;
-  si.hStdOutput = wr;
-  si.hStdError = nul;
-  std::wstring cmdline = build_cmdline({"gzip", "-dc", "--", src});
-  PROCESS_INFORMATION pi{};
-  BOOL started = CreateProcessW(nullptr, cmdline.data(), nullptr, nullptr,
-                                TRUE, CREATE_NO_WINDOW, nullptr, nullptr,
-                                &si, &pi);
-  DWORD start_error = started ? ERROR_SUCCESS : GetLastError();
-  if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
-  CloseHandle(wr);
-  if (!started) {
-    CloseHandle(rd);
-    CloseHandle(out_file);
-    error = (start_error == ERROR_FILE_NOT_FOUND ||
-             start_error == ERROR_PATH_NOT_FOUND)
-                ? "gzip is not installed; it is required to import " + src +
-                      " (Windows does not ship gzip; put gzip.exe on PATH, "
-                      "e.g. from Git for Windows or MSYS2, or decompress "
-                      "the image first)"
-                : "cannot start gzip decompression: Win32 error " +
-                      std::to_string(start_error);
-    return false;
-  }
-  std::vector<char> buf(1 << 20);
-  bool write_failed = false, limit_reached = false;
   DWORD write_error = ERROR_SUCCESS;
-  for (;;) {
-    DWORD n = 0;
-    if (!ReadFile(rd, buf.data(), static_cast<DWORD>(buf.size()), &n,
-                  nullptr)) {
-      if (GetLastError() == ERROR_BROKEN_PIPE) break;
-      write_failed = true;
-      write_error = GetLastError();
-      break;
-    }
-    if (n == 0) break;
-    size_t chunk = n;
-    if (limit > 0 && bytes_out + chunk > limit) {
-      chunk = static_cast<size_t>(limit - bytes_out);
-      limit_reached = true;
-    }
-    if (chunk > 0) {
-      bool all_zero = true;
-      for (size_t i = 0; i < chunk; ++i)
-        if (buf[i] != 0) { all_zero = false; break; }
-      if (all_zero) {
-        LARGE_INTEGER step{};
-        step.QuadPart = static_cast<LONGLONG>(chunk);
-        if (!SetFilePointerEx(out_file, step, nullptr, FILE_CURRENT)) {
-          write_failed = true;
-          write_error = GetLastError();
-          break;
-        }
-      } else {
-        size_t off = 0;
-        while (off < chunk) {
-          DWORD w = 0;
-          if (!WriteFile(out_file, buf.data() + off,
-                         static_cast<DWORD>(chunk - off), &w, nullptr)) {
-            write_failed = true;
-            write_error = GetLastError();
-            break;
-          }
-          off += w;
-        }
-        if (write_failed) break;
+  auto sink = [&](const uint8_t* data, size_t n) {
+    bool all_zero = true;
+    for (size_t i = 0; i < n; ++i)
+      if (data[i] != 0) { all_zero = false; break; }
+    if (all_zero) {
+      LARGE_INTEGER step{};
+      step.QuadPart = static_cast<LONGLONG>(n);
+      if (!SetFilePointerEx(out_file, step, nullptr, FILE_CURRENT)) {
+        write_error = GetLastError();
+        return false;
       }
-      bytes_out += chunk;
+      return true;
     }
-    if (limit_reached) break;
-  }
-  CloseHandle(rd);
-  if (limit_reached) TerminateProcess(pi.hProcess, 1);
-  WaitForSingleObject(pi.hProcess, INFINITE);
-  DWORD code = 1;
-  GetExitCodeProcess(pi.hProcess, &code);
-  CloseHandle(pi.hThread);
-  CloseHandle(pi.hProcess);
-  bool ok = !write_failed;
+    size_t off = 0;
+    while (off < n) {
+      DWORD w = 0;
+      if (!WriteFile(out_file, data + off, static_cast<DWORD>(n - off),
+                     &w, nullptr)) {
+        write_error = GetLastError();
+        return false;
+      }
+      off += w;
+    }
+    return true;
+  };
+  auto result = gzip_inflate::decompress(in, limit, sink);
+  bytes_out = result.bytes_out;
+  bool ok = result.ok;
   if (ok) {
     LARGE_INTEGER end{};
     end.QuadPart = static_cast<LONGLONG>(bytes_out);
@@ -429,17 +370,17 @@ bool stream_gzip_decompress(const std::string& src, const fs::path& dst,
   }
   CloseHandle(out_file);
   if (!ok) {
-    error = write_error == ERROR_DISK_FULL
-                ? "not enough free space to decompress " + src +
-                      " (ran out after " + std::to_string(bytes_out) +
-                      " bytes); temporary file removed"
-                : "failed writing decompressed image: Win32 error " +
-                      std::to_string(write_error);
-    return false;
-  }
-  if (!limit_reached && code != 0) {
-    error = "gzip decompression failed (rc=" + std::to_string(code) +
-            "); the source may be truncated or corrupt";
+    if (result.sink_failed || write_error != ERROR_SUCCESS) {
+      error = write_error == ERROR_DISK_FULL
+                  ? "not enough free space to decompress " + src +
+                        " (ran out after " + std::to_string(bytes_out) +
+                        " bytes); temporary file removed"
+                  : "failed writing decompressed image: Win32 error " +
+                        std::to_string(write_error);
+    } else {
+      error = "gzip decompression failed (" + result.error +
+              "); the source may be truncated or corrupt";
+    }
     return false;
   }
   if (bytes_out == 0) {

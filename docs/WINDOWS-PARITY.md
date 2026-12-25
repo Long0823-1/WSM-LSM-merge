@@ -102,7 +102,7 @@ the LSM standard:
 | Command | Linux | Windows | Notes / queue |
 |---|---|---|---|
 | `doctor`, `vm-cmd`, `inspect`, `apps`, `apps-sync`, `import`, `open`, `launch`, `register-shell`, `bench`, `compositor-verify`, `audio-verify`, `qmp-reset-hold` | ✅ | ✅ 🔬 | upstream Windows commands |
-| `smbios …`, `disk inspect\|import\|resize`, `vm inspect\|import\|export\|delete`, `vm catalog`, `vm sip show`, `share …`, `usb list\|attach\|detach`, `guest-agent btm-profile`, `guest-session …` | ✅ | ✅/⚠️ 🔬 | ported; limits in `docs/WINDOWS.md` table (shared-folder daemon sync, gzip dependency) |
+| `smbios …`, `disk inspect\|import\|resize`, `vm inspect\|import\|export\|delete`, `vm catalog`, `vm sip show`, `share …`, `usb list\|attach\|detach`, `guest-agent btm-profile`, `guest-session …` | ✅ | ✅/⚠️ 🔬 | ported; limits in `docs/WINDOWS.md` table (shared-folder daemon sync) |
 | `agent-iso build\|mount\|unmount\|status` | ✅ sh | ✅ 🔬 | **ported to `scripts/agent-iso.ps1`** (IMAPI2FS, no WSL2); `.sh`+WSL2 is fallback only for pre-native installs. Joliet has no Unix exec bit: `install.command` double-click 🔬, SSH route unaffected |
 | `display-mode [window\|desktop]` | ✅ | ✅ 🔬 | added with this inventory (daemon endpoint + CLI) |
 | `display-backend` | ✅ | 🐧 | x11/wayland selection; Windows has one backend (DirectComposition) |
@@ -377,6 +377,22 @@ Linux packaging scripts only.
     forges a legacy `.lnk`, and checks both are removed with the
     app while other-VM shortcut creation still 409s. Real
     Desktop/Start-menu appearance 🔬.
+
+21. ✅ Native gzip decompression for disk import (the `gzip.exe`
+    dependency in the disk-import row). Windows ships no gzip and
+    `tar.exe` only unpacks tar archives, so `.img.gz` import/inspect
+    used to fail without gzip on PATH; the Windows branch now uses
+    the OS-free `lsm/gzip_inflate.hpp` (RFC 1952/1951: stored, fixed
+    and dynamic Huffman blocks, multi-member streams, FEXTRA/FNAME/
+    FCOMMENT/FHCRC headers, CRC32+ISIZE verification, trailing
+    garbage refused, sparse zero-chunk output and the same prefix
+    limit semantics as stopping the gzip child). Linux keeps using
+    the system gzip binary, byte-identical. Both-OS
+    `lsm_gzip_inflate_tests` pin the decoder against zlib-generated
+    fixtures (stored/dynamic/fixed/multi-member/flagged headers,
+    limit, corrupt CRC, truncation, trailing garbage), and the
+    Windows disk-import test now requires gzip inspect to succeed
+    with no gzip.exe present. Real `.img.gz` import on hardware 🔬.
 
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
