@@ -4407,6 +4407,65 @@ int main() {
                                      : std::string("{\"ok\":false,\"error\":\"LSM is busy adding another app. Try again when it finishes.\"}"));
         } else if (method == "GET" && path == "/api/apps/install/status") {
             resp = http_response(200, "OK", installer.status_json());
+        } else if (method == "GET" &&
+                   (path == "/api/runtime/doctor" || path == "/api/runtime/list" ||
+                    path == "/api/runtime/show" || path == "/api/runtime/command" ||
+                    path == "/api/reims/doctor" || path == "/api/reims/list" ||
+                    path == "/api/reims/show" || path == "/api/reims/command")) {
+            const std::string sub = path.substr(path.rfind('/') + 1);
+            std::string vm = query_get(query, "vm");
+            if (vm.empty()) vm = current_vm;
+            if (!valid_vm_name(vm)) {
+                resp = http_response(400, "Bad Request", err_json("invalid VM name"));
+            } else {
+                const std::string args =
+                    (sub == "doctor" || sub == "list") ? sub : sub + " " + vm;
+                std::string out;
+                const int rc = provisioner.reims(args, &out);
+                if (rc == 127) {
+                    resp = http_response(409, "Conflict", err_json(
+                        "The WSM runtime is not installed; run WSM Setup "
+                        "(environment setup) from the Start menu."));
+                } else {
+                    resp = http_response(200, "OK",
+                        std::string("{\"ok\":") + (rc == 0 ? "true" : "false") +
+                        ",\"exit_code\":" + std::to_string(rc) +
+                        ",\"output\":\"" + json_escape_str(out) + "\"}");
+                }
+            }
+        } else if (method == "POST" && path == "/api/stream/input-test") {
+            const std::string body = extract_http_body(req);
+            auto geti = [&](const char* k) -> long long {
+                const std::string pat = std::string("\"") + k + "\":";
+                auto pos = body.find(pat);
+                if (pos == std::string::npos) return 0;
+                return std::strtoll(body.c_str() + pos + pat.size(), nullptr, 10);
+            };
+            const std::string action = json_string_value(body, "action");
+            if (action == "text") {
+                const std::string text = json_string_value(body, "text");
+                if (text.empty()) {
+                    resp = http_response(400, "Bad Request",
+                        err_json("text action needs a text field"));
+                } else if (!streamer.watching()) {
+                    resp = http_response(409, "Conflict", err_json(
+                        "input-test failed: guest not connected"));
+                } else {
+                    streamer.set_guest_clipboard(text);
+                    resp = http_response(200, "OK",
+                        "{\"ok\":true,\"action\":\"text\",\"via\":\"clipboard\"}");
+                }
+            } else {
+                const bool ok = compositor.inject_input_for_test(
+                    static_cast<uint64_t>(geti("window_id")), action,
+                    static_cast<int>(geti("x")), static_cast<int>(geti("y")),
+                    static_cast<int>(geti("arg")));
+                resp = ok
+                    ? http_response(200, "OK",
+                          "{\"ok\":true,\"action\":\"" + json_escape_str(action) + "\"}")
+                    : http_response(409, "Conflict", err_json(
+                          "input-test failed: unknown window or action '" + action + "'"));
+            }
         } else if (method == "GET" && path == "/api/stream/status") {
             resp = http_response(200, "OK", std::string("{\"watching\":") + (streamer.watching() ? "true" : "false") +
                                  ",\"launching\":" + (streamer.launching() ? "true" : "false") +
