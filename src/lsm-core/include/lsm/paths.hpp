@@ -126,18 +126,39 @@ inline std::string resolve_manager_ui_dir(const std::string& root) {
 // Windows counterparts of the Linux resolvers in the #else branch below:
 // same environment names and validation, so CLI/daemon code and the
 // WSL2 agent-iso invocation agree on VM name and Manager port.
+inline bool valid_vm_name_windows(const std::string& s) {
+    if (s.empty() || s.size() > 63 || s.front() == '-' || s.front() == '.') return false;
+    if (s.find("..") != std::string::npos) return false;
+    for (unsigned char c : s)
+        if (!(std::isalnum(c) || c == '-' || c == '_' || c == '.')) return false;
+    return true;
+}
 inline std::string resolve_vm_name() {
     char buf[128] = {};
     DWORD n = GetEnvironmentVariableA("WSM_VM_NAME", buf, sizeof(buf));
     if (n == 0 || n >= sizeof(buf))
         n = GetEnvironmentVariableA("LSM_VM_NAME", buf, sizeof(buf));
-    if (n == 0 || n >= sizeof(buf)) return "lsm-default";
-    std::string s(buf, n);
-    if (s.size() > 63 || s.front() == '-' || s.front() == '.') return "lsm-default";
-    for (unsigned char c : s)
-        if (!(std::isalnum(c) || c == '-' || c == '_' || c == '.')) return "lsm-default";
-    if (s.find("..") != std::string::npos) return "lsm-default";
-    return s;
+    if (n > 0 && n < sizeof(buf)) {
+        std::string s(buf, n);
+        return valid_vm_name_windows(s) ? s : std::string("lsm-default");
+    }
+    // Persisted Manager selection (/api/vm/select). It takes effect on
+    // the next daemon/CLI start; a deleted or invalid selection falls
+    // back to the compatibility default instead of pointing at nothing.
+    namespace fs = std::filesystem;
+    const fs::path root = resolve_lsm_root();
+    std::ifstream f(root / "runtime" / "config" / "selected-vm");
+    std::string s;
+    if (std::getline(f, s)) {
+        while (!s.empty() && (s.back() == '\r' || s.back() == '\n' || s.back() == ' ' || s.back() == '\t')) s.pop_back();
+        size_t first = s.find_first_not_of(" \t");
+        if (first != std::string::npos) s = s.substr(first);
+        std::error_code ec;
+        if (valid_vm_name_windows(s) &&
+            fs::is_directory(root / "runtime" / "reims-ctl" / "vms" / s, ec))
+            return s;
+    }
+    return "lsm-default";
 }
 inline uint16_t resolve_manager_port() {
     char buf[16] = {};
