@@ -319,7 +319,7 @@ class FatEspTest(unittest.TestCase):
         self.run_esp(32, plistlib.dumps(cfg), check)
 
     def test_driver_never_shells_out_to_mcopy(self):
-        source = DRIVER.read_text()
+        source = DRIVER.read_text(encoding="utf-8")
         self.assertNotIn('"mcopy"', source)
         self.assertNotIn("'mcopy'", source)
 
