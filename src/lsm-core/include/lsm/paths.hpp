@@ -2,6 +2,9 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <shlobj.h>
+#include <cctype>
+#include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -56,6 +59,34 @@ inline std::string resolve_lsm_root() {
         return (fs::path(local_app) / "LSM").string();
     }
     return "C:\\LSM";
+}
+
+// Windows counterparts of the Linux resolvers in the #else branch below:
+// same environment names and validation, so CLI/daemon code and the
+// WSL2 agent-iso invocation agree on VM name and Manager port.
+inline std::string resolve_vm_name() {
+    char buf[128] = {};
+    DWORD n = GetEnvironmentVariableA("LSM_VM_NAME", buf, sizeof(buf));
+    if (n == 0 || n >= sizeof(buf)) return "lsm-default";
+    std::string s(buf, n);
+    if (s.size() > 63 || s.front() == '-' || s.front() == '.') return "lsm-default";
+    for (unsigned char c : s)
+        if (!(std::isalnum(c) || c == '-' || c == '_' || c == '.')) return "lsm-default";
+    if (s.find("..") != std::string::npos) return "lsm-default";
+    return s;
+}
+inline uint16_t resolve_manager_port() {
+    char buf[16] = {};
+    DWORD n = GetEnvironmentVariableA("LSM_MANAGER_PORT", buf, sizeof(buf));
+    if (n == 0 || n >= sizeof(buf)) return 17421;
+    char* end = nullptr;
+    long v = std::strtol(buf, &end, 10);
+    if (!end || *end || v < 1024 || v > 65535) return 17421;
+    return static_cast<uint16_t>(v);
+}
+inline std::string resolve_vm_dir(const std::string& root) {
+    return (std::filesystem::path(root) / "runtime" / "reims-ctl" / "vms" /
+            resolve_vm_name()).string();
 }
 
 inline bool save_lsm_root(const std::string& new_root) {

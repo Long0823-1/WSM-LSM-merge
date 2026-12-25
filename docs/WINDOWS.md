@@ -57,7 +57,7 @@ rows are 🔬 until a Windows machine test happens).
 
 | Feature | Linux | Windows |
 |---|---|---|
-| CLI (`lsm`) | ✅ full command set | ⚠️ smaller upstream command set (`lsm_cli.cpp` vs `lsm_cli_linux.cpp`); LSM-era commands not yet ported |
+| CLI (`lsm`) | ✅ full command set | ⚠️ upstream commands plus LSM-era `smbios`, `disk`, `agent-iso` (WSL2), `launch`, `help`/`--version`; `setup`, `vm …`, `apps-sync`, `usb`, `display-*`, `guest-*` not yet ported |
 | Daemon (`lsmd`) | ✅ | ✅ upstream implementation, 🔬 |
 | Manager GUI | ✅ Qt6 | ✅ WebView2 (`LsmManager.exe`), 🔬 |
 | App launcher / shortcuts | ✅ `.desktop` | ✅ `lsmlaunch.exe` + shell integration, 🔬 |
@@ -70,13 +70,14 @@ rows are 🔬 until a Windows machine test happens).
 | SMBIOS editing | ✅ | ✅ `smbios.cpp` compiled on Windows: generate/validate plus `config.plist` read/apply (with backup). ESP-in-qcow2 access additionally needs `qemu-img` and `mcopy` (mtools) on `PATH`, 🔬 |
 | Disk-image / VM import-export | ✅ | ⚠️ `disk_import.cpp` compiled on Windows: inspect/import/resize, conversion via `qemu-img` on `PATH`. Gzip-compressed images need `gzip.exe` on `PATH` — Windows does not ship gzip (and `tar.exe` only unpacks tar archives, not a bare gzip stream), so without it (e.g. from Git for Windows/MSYS2) they fail with a clear "gzip is not installed" error. `vm_import_linux.cpp` (VM folder import/export) not ported, 🔬 |
 | Shared folders | ✅ | ⚠️ WebDAV server present (`webdav_server.cpp`); LSM shared-folder sync not ported |
-| Guest-agent ISO | ✅ | ❌ `packaging/linux/agent-iso.sh` only (WSL2 candidate) |
+| Guest-agent ISO | ✅ | ⚠️ `lsm agent-iso build\|mount\|unmount\|status` runs `packaging/linux/agent-iso.sh` inside WSL2 on the same machine (paths via `wslpath`, `LSM_ROOT`/`LSM_VM_NAME` via `WSLENV`); clear error without WSL2 or the script. Mount still needs the Linux runtime assets (`reims-ctl`) the script drives, 🔬 |
 | App sync / icons | ✅ verified | ⚠️ `app_registry.cpp` present; LSM `guest_app_sync_linux.cpp` not ported |
 | Updater | ✅ | ⚠️ `updater.cpp` present, 🔬 |
 | Installer | ✅ one-line `install.sh` | ❌ none yet (no release) |
 
-Parity work remaining, in rough order: port the LSM-era CLI/daemon
+Parity work remaining, in rough order: the rest of the LSM-era CLI
+(`setup`, `vm …`, `apps-sync`, `usb`, `display-*`, `guest-*`) and daemon
 features, fresh-install and Golden Gate host plumbing, VM folder
-import/export, shared folders, guest-agent ISO (or its WSL2 form), then a
+import/export, shared-folder sync wiring in the Windows daemon, then a
 Windows installer — each verified on real Windows hardware before it
 is claimed.
