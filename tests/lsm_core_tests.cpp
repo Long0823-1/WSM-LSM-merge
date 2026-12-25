@@ -6,6 +6,7 @@
 #include "lsm/app_registry.hpp"
 #include "lsm/guest_bridge.hpp"
 #include "lsm/shell_integration.hpp"
+#include "lsm/vm_manager.hpp"
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -232,6 +233,32 @@ int main() {
                   lsm::core::find_install_root_from(decoy / "bin") != decoy.string());
     }
 
-    std::cout << "[test] ALL 9 CORE & INTEGRATION TESTS PASSED!\n";
+    std::cout << "[test] 10. WSM VM config environment overrides...\n";
+    {
+        // WSM_* names win; LSM_* remain compatibility aliases. The
+        // Windows GPU is reims-vgpu always (no stock-VGA fallback).
+        SetEnvironmentVariableA("WSM_ROOT", "C:\\WSM-root");
+        SetEnvironmentVariableA("WSM_VM_NAME", "Tahoe");
+        SetEnvironmentVariableA("WSM_QEMU_BINARY", "C:\\custom\\qemu-system-x86_64.exe");
+        lsm::core::VmConfig cfg;
+        LSM_CHECK(cfg.name == "Tahoe");
+        LSM_CHECK(cfg.qemu_binary == "C:\\custom\\qemu-system-x86_64.exe");
+        LSM_CHECK(cfg.system_disk ==
+                  "C:\\WSM-root\\runtime\\reims-ctl\\vms\\Tahoe\\disk.qcow2");
+        LSM_CHECK(cfg.enable_reims_vgpu);
+        lsm::core::VmManager vm;
+        const std::string cmd = vm.build_qemu_command(cfg);
+        LSM_CHECK(cmd.find("-accel whpx") != std::string::npos);
+        LSM_CHECK(cmd.find("-device reims-graphics-pci") != std::string::npos);
+        LSM_CHECK(cmd.find("Windows Subsystem for macOS") != std::string::npos);
+        SetEnvironmentVariableA("WSM_ROOT", nullptr);
+        SetEnvironmentVariableA("WSM_VM_NAME", "..\\evil");
+        SetEnvironmentVariableA("WSM_QEMU_BINARY", nullptr);
+        lsm::core::VmConfig fallback;
+        LSM_CHECK(fallback.name == "lsm-default");  // compatibility default
+        SetEnvironmentVariableA("WSM_VM_NAME", nullptr);
+    }
+
+    std::cout << "[test] ALL 10 CORE & INTEGRATION TESTS PASSED!\n";
     return 0;
 }
