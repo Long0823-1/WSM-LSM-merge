@@ -1519,6 +1519,12 @@ int main(){
    const uint64_t gib=1024ull*1024*1024;
    auto ok=check_vm_install(VmOsKind::Tahoe,"",existing,500*gib);
    CHECK(ok.ok&&ok.vm_name=="Tahoe-3");
+   // Tahoe requirement is the measured install peak (70 GiB), not the
+   // 128 GiB virtual disk size: 100 GiB free installs, 60 GiB refuses.
+   CHECK(vm_install_required_bytes(VmOsKind::Tahoe)==70*gib);
+   CHECK(check_vm_install(VmOsKind::Tahoe,"",existing,100*gib).ok);
+   auto tahoe_small=check_vm_install(VmOsKind::Tahoe,"",existing,60*gib);
+   CHECK(!tahoe_small.ok&&tahoe_small.error.find("Not enough free space")!=std::string::npos);
    auto dup=check_vm_install(VmOsKind::Tahoe,"Tahoe",existing,500*gib);
    CHECK(!dup.ok&&dup.error.find("already exists")!=std::string::npos);
    auto small=check_vm_install(VmOsKind::GoldenGate,"",existing,10*gib);

@@ -218,7 +218,11 @@ Linux packaging scripts only.
    SSH port, existing VMs never overwritten, progress via
    `/api/setup/progress`. Limits: account/locale fields not applied
    (fixed LSM account, item 13); real additional-VM install 🔬.
-   CI checks catalog + refusal paths (no real install).
+   CI checks catalog + refusal paths (no real install). Tahoe
+   `required_bytes` is 70 GiB on both OSes (measured install peak:
+   19.7 GB installer download + ~40 GB sparse disk growth +
+   installer image/margin), not the 128 GiB virtual disk size; the
+   old 140 GiB blocked a G83 install with 133.8 GB free.
 7. ✅ `/api/guest/permissions` (honest `unknown` + `required:false`:
    Windows WindowMode uses QMP, not guest TCC; Manager banner hidden),
    `/api/guest/offline-repair` (first-boot repair via provisioner,
