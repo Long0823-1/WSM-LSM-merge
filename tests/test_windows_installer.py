@@ -207,6 +207,17 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn('sub == "offline-repair"', cli)
         self.assertIn("/api/guest/permissions", self.ci)
 
+    def test_vm_export_delete_action_disk(self):
+        for needle in ('"/api/vm/action"', '"/api/vm/export"',
+                       '"/api/vm/export-info"', '"/api/vm/export/progress"',
+                       '"/api/vm/delete"', '"/api/vm/delete-info"',
+                       '"/api/vm/agent-iso"', '"/api/disk/inspect"',
+                       '"/api/disk/import"', '"/api/disk/resize"',
+                       "vm_export_copy", "vm_delete"):
+            self.assertIn(needle, self.daemon)
+        self.assertIn("/api/vm/export", self.ci)
+        self.assertIn("/api/vm/delete", self.ci)
+
     def test_parity_inventory_and_policy(self):
         self.assertIn("WindowMode audit", self.parity)
         self.assertIn("one at a time", self.parity)

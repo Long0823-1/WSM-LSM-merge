@@ -514,6 +514,51 @@ jobs:
               throw "guest permissions wrong: $($perms | ConvertTo-Json -Compress)"
             }
             Write-Host "guest permissions OK"
+            # VM export/delete/action/disk/agent-iso (queue item 8).
+            $action = Invoke-RestMethod "http://127.0.0.1:17499/api/vm/action?name=testvm" `
+              -Method Post -Body "action=stop`n"
+            if (-not $action.ok -or $action.action -ne "already_stopped") {
+              throw "vm action stop failed: $($action | ConvertTo-Json -Compress)"
+            }
+            $exportDest = Join-Path $env:RUNNER_TEMP "wsm-export-dest"
+            New-Item -ItemType Directory -Force -Path $exportDest | Out-Null
+            $exportInfo = Invoke-RestMethod ("http://127.0.0.1:17499/api/vm/export-info?name=importedvm&dest=" +
+              [uri]::EscapeDataString($exportDest) + "&include_runtime=0")
+            if (-not $exportInfo.ok -or $exportInfo.required_bytes -le 0) {
+              throw "export-info failed: $($exportInfo | ConvertTo-Json -Compress)"
+            }
+            $export = Invoke-RestMethod "http://127.0.0.1:17499/api/vm/export?name=importedvm" `
+              -Method Post -ContentType "application/json" `
+              -Body (@{ dest = $exportDest; include_runtime = $false } | ConvertTo-Json)
+            if (-not $export.ok) { throw "export not accepted" }
+            $exportProgress = $null
+            for ($i = 0; $i -lt 60; $i++) {
+              $exportProgress = Invoke-RestMethod "http://127.0.0.1:17499/api/vm/export/progress"
+              if (-not $exportProgress.running) { break }
+              Start-Sleep -Seconds 1
+            }
+            if (-not $exportProgress.ready -or
+                -not (Test-Path (Join-Path $exportProgress.dest_dir "vm.toml"))) {
+              throw "export did not finish ready: $($exportProgress | ConvertTo-Json -Compress)"
+            }
+            $diskInfo = Invoke-RestMethod ("http://127.0.0.1:17499/api/disk/inspect?path=" +
+              [uri]::EscapeDataString((Join-Path $destVm "disk.qcow2")))
+            if ($diskInfo.format -ne "qcow2") { throw "disk inspect failed" }
+            $isoStatus = Invoke-RestMethod "http://127.0.0.1:17499/api/vm/agent-iso?name=importedvm" `
+              -Method Post -Body "action=status`n"
+            if (-not $isoStatus.ok) { throw "agent-iso status failed" }
+            $deleteInfo = Invoke-RestMethod "http://127.0.0.1:17499/api/vm/delete-info?name=testvm"
+            if (-not $deleteInfo.ok -or $deleteInfo.bytes -le 0) { throw "delete-info failed" }
+            $badDelete = Invoke-WebRequest "http://127.0.0.1:17499/api/vm/delete?name=testvm" `
+              -Method Post -Body "confirm_name=wrong`n" -SkipHttpErrorCheck -UseBasicParsing
+            if ($badDelete.StatusCode -ne 400) { throw "delete without confirm should 400" }
+            $deleted = Invoke-RestMethod "http://127.0.0.1:17499/api/vm/delete?name=testvm" `
+              -Method Post -Body "confirm_name=testvm`nstop_if_running=false`n"
+            if (-not $deleted.ok -or $deleted.deleted -ne "testvm" -or
+                (Test-Path (Join-Path $env:WSM_ROOT "runtime\reims-ctl\vms\testvm"))) {
+              throw "vm delete failed: $($deleted | ConvertTo-Json -Compress)"
+            }
+            Write-Host "vm export/delete/action/disk/agent-iso OK"
           } finally {
             if (-not $daemon.HasExited) { Stop-Process -Id $daemon.Id -Force -ErrorAction SilentlyContinue }
             Remove-Item Env:WSM_ROOT, Env:WSM_MANAGER_PORT -ErrorAction SilentlyContinue

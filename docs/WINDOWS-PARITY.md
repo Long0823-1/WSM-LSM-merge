@@ -224,8 +224,12 @@ Linux packaging scripts only.
    stages the agent ISO natively, `offline-repair` posts to the
    daemon. Limits: TCC state not read on Windows; Recovery TCC grant
    path not ported; real repair 🔬.
-8. `/api/vm/export|import|delete` (+info/progress), `/api/disk/*`,
-   `/api/vm/action`, `/api/vm/agent-iso`.
+8. ✅ `/api/vm/export|delete` (+info/progress; import landed item 4),
+   `/api/disk/inspect|import|resize`, `/api/vm/action`,
+   `/api/vm/agent-iso` (native `agent-iso.ps1`). Limits: other-VM
+   desktop raise is current-VM only; deleting the current VM selects
+   the next VM for restart (`restart_required`); real VM
+   export/delete/action 🔬. CI exports/deletes fake VMs.
 9. ✅ SIP apply/restore state layer + CLI (daemon endpoint remains); `/api/vm/sip` (+restore),
    `/api/setup/csr/restore`.
 10. ✅ Shared-folder daemon serving + guest mount sync;
