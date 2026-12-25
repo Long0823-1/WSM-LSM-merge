@@ -888,3 +888,25 @@ class WindowsNativeParityContract(unittest.TestCase):
             "53. \u2705 Windows installed scripts follow the "
             "recorded data root", self.parity)
         self.assertIn("parity item 53", self.docs)
+
+    def test_first_run_setup_keeps_root_pin(self):
+        # Parity item 54: first-run setup kept an existing root.txt
+        # pin against a differing -WsmRoot but let a differing
+        # WSM_ROOT/LSM_ROOT in its own environment win for that run
+        # only, building the runtime into a root the pin does not
+        # name. Env is now treated like the explicit parameter.
+        setup = self.setup
+        self.assertIn("function Test-SameRoot", setup)
+        self.assertIn("$candidateRoot", setup)
+        self.assertIn("root.txt (existing, kept)", setup)
+        # Whole-file trim folded extra root.txt lines into the
+        # path; the daemon parse is first-line only.
+        self.assertNotIn("ReadAllText($rootTxt)).Trim()", setup)
+        header = read("src/lsm-core/include/lsm/root_resolution.hpp")
+        self.assertIn("resolve_first_run_root", header)
+        self.assertIn("kept_recorded", header)
+        self.assertIn("first-run root pin OK", self.ci)
+        self.assertIn(
+            "54. \u2705 Windows first-run setup keeps the recorded "
+            "data-root pin", self.parity)
+        self.assertIn("parity item 54", self.docs)

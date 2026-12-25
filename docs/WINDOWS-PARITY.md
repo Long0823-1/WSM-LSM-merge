@@ -1291,6 +1291,34 @@ Linux packaging scripts only.
     Real-hardware direct script run against a pinned custom
     root 🔬.
 
+54. ✅ Windows first-run setup keeps the recorded data-root pin
+    (fixed-name audit, continuing items 42-53). First-run setup
+    (`wsm-first-run-setup.ps1`) is the step that pins
+    `%LOCALAPPDATA%\LSM\root.txt` and builds the runtime into the
+    data root, so its choice must be the root later
+    daemon/Manager launches resolve to. A differing `-WsmRoot`
+    already kept an existing pin unless `-ForceRoot`, but a
+    differing `WSM_ROOT`/`LSM_ROOT` in the setup process
+    environment silently won for that run only: the runtime was
+    built into the env root while `root.txt` still pinned the old
+    root, so the next launch without the env served a root with
+    no runtime. Env is now treated like the explicit parameter
+    (differing candidate keeps the pin with a warning;
+    `-ForceRoot` takes it and re-pins with a backup; comparison
+    ignores case and trailing separators). The pin is also parsed
+    first-line-only like the daemon (`parse_recorded_root`)
+    instead of a whole-file trim that folded extra lines into
+    the path, and an unset `LOCALAPPDATA` falls back to `C:\LSM`
+    like the daemon instead of failing on a null join. The
+    decision is the shared header-only `resolve_first_run_root`
+    in `lsm/root_resolution.hpp`, pinned by both-OS
+    `lsm_root_resolution_tests`; Windows CI runs the installed
+    setup `-CheckOnly` with a fake `LOCALAPPDATA` pin (extra
+    second line included) against a differing `WSM_ROOT`, proves
+    the pin is kept, and proves `-ForceRoot` takes the env root.
+    Linux behaviour/strings unchanged, no host `sh`/WSL2 added.
+    Real-hardware setup against a pinned custom root 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
