@@ -17,6 +17,8 @@
 #include "lsm/runtime_ready.hpp"
 #include "lsm/app_registry.hpp"
 #include "lsm/guest_user.hpp"
+#include "lsm/guest_script_lookup.hpp"
+#include "lsm/recovery_screen_wake.hpp"
 #include "lsm/setup_options.hpp"
 
 #include <ctime>
@@ -58,6 +60,42 @@ constexpr const char* kColourFns =
 
 enum class Verdict { None, Green, Red };
 std::string read_all(const std::string& path);
+
+// Guest provisioning scripts live in the installed payload under
+// share\lsm\guest, not only in a source checkout's
+// src\lsm-guest\provision; search the same candidates in the same
+// order as Linux (lsm/guest_script_lookup.hpp).
+fs::path exe_dir() {
+    wchar_t buf[4096]{};
+    DWORD n = GetModuleFileNameW(nullptr, buf, 4096);
+    if (n == 0) return fs::current_path();
+    return fs::path(std::wstring(buf, n)).parent_path();
+}
+std::string env_or_empty(const char* name) {
+    const char* v = std::getenv(name);
+    return v && *v ? v : "";
+}
+fs::path find_guest_script_path(const std::string& root, const char* script_name) {
+    GuestScriptSearch search;
+    search.asset_dir = guest_script_asset_dir(
+        env_or_empty("LSM_FRESH_INSTALL_ASSET_DIR"),
+        env_or_empty("WSM_FRESH_INSTALL_ASSET_DIR"));
+    search.exe_dir = exe_dir();
+    search.root = root;
+    search.home = env_or_empty("USERPROFILE");
+    std::error_code ec;
+    search.current_path = fs::current_path(ec);
+    return find_guest_script(search, script_name);
+}
+
+// Wake a slept Recovery display: pointer move (no click), then
+// Shift (types nothing), as in wait_verdict / step_wait_first_boot.
+void wake_recovery_screen(const std::string& vm_dir) {
+    lsm::core::QmpUnixClient q(vm_dir + "\\qmp.sock");
+    std::string response;
+    q.execute(recovery_wake_pointer_event_cmd(), response);
+    q.send_key_qcode("shift");
+}
 
 } // namespace
 
@@ -430,12 +468,7 @@ static Verdict wait_verdict(Provisioner* self, const std::function<bool(std::vec
                 }
             if (n && lit * 20 <= n && t - last_wake >= 30) {
                 last_wake = t;
-                lsm::core::QmpUnixClient q(self->vm_dir() + "\\qmp.sock");
-                std::string response;
-                q.execute("{\"execute\":\"input-send-event\",\"arguments\":{\"events\":["
-                          "{\"type\":\"abs\",\"data\":{\"axis\":\"x\",\"value\":1000}},"
-                          "{\"type\":\"abs\",\"data\":{\"axis\":\"y\",\"value\":1000}}]}}", response);
-                q.send_key_qcode("shift");
+                wake_recovery_screen(self->vm_dir());
                 Sleep(1500);
                 continue;   // re-read the woken screen at once
             }
@@ -561,6 +594,7 @@ bool Provisioner::step_boot_recovery(bool* setup_detected) {
     // Recovery's desktop is a mostly-dark full-screen picture; wait until it has drawn and settled.
     // On a retry of an already-installed macOS, sshd can answer while the screen is still on the
     // Apple boot logo (< 2% lit); detect that here so retries never time out at 42%.
+    int last_wake = -60;
     for (int t = 0; t < 600; t += 5) {
         if (recover_paused_setup_vm()) {
             if (snapshot().state == ProvState::Failed) return false;
@@ -569,6 +603,15 @@ bool Provisioner::step_boot_recovery(bool* setup_detected) {
         if (t > 0 && t % 15 == 0 && ssh_ok(5000, false)) break;
         double lit = screen_fraction_nonblack();
         if (lit > 0.02) { Sleep(15000); break; }
+        // Recovery sleeps its display after ~10 idle minutes; on a
+        // resumed install the screen can already be dark when this
+        // wait starts and then never lights up on its own (G83
+        // 2026-12-25: lit stayed 0.0 until a manual wake). Wake it
+        // periodically, as wait_verdict does.
+        if (recovery_wake_due(lit, t, last_wake)) {
+            last_wake = t;
+            wake_recovery_screen(vm_dir_);
+        }
         Sleep(5000);
         if (t >= 595) { fail("The macOS installer didn't finish starting within 10 minutes."); return false; }
     }
@@ -651,9 +694,10 @@ bool Provisioner::step_install() {
     if (verdict(60, "disk selection", nullptr) != Verdict::Green) { fail("The prepared disk wasn't available to the installer."); return false; }
 
     set(ProvState::CopyingInstaller, 50, "Copying the installer", "This takes a few minutes");
-    auto stage_script = read_all(root_ + "\\src\\lsm-guest\\provision\\lsm-stage-installer.sh");
+    const fs::path stage_path = find_guest_script_path(root_, "lsm-stage-installer.sh");
+    auto stage_script = stage_path.empty() ? std::string() : read_all(stage_path.string());
     stage_script.erase(std::remove(stage_script.begin(), stage_script.end(), '\r'), stage_script.end());
-    if (stage_script.empty()) { fail("The installer preparation script is missing. Repair the LSM installation."); return false; }
+    if (stage_script.empty()) { fail("The installer preparation script is missing. Repair the WSM installation."); return false; }
     if (!guest_shell("(\n" + pick_target + " &&\n" + recovery_script_transfer(stage_script, "/tmp/lsm-stage-installer.sh") +
                 " &&\nsh /tmp/lsm-stage-installer.sh \"$V\"\n) > /tmp/lsm-copy.log 2>&1",
                 "/tmp/lsm-copy.log")) {
@@ -796,12 +840,7 @@ bool Provisioner::step_wait_first_boot() {
             last_wake = t;
             // Some Tahoe screens ignore Shift alone while asleep. Move the pointer without
             // clicking anything, then wake the keyboard, as confirmed in issue #42.
-            lsm::core::QmpUnixClient q(vm_dir_ + "\\qmp.sock");
-            std::string response;
-            q.execute("{\"execute\":\"input-send-event\",\"arguments\":{\"events\":["
-                      "{\"type\":\"abs\",\"data\":{\"axis\":\"x\",\"value\":1000}},"
-                      "{\"type\":\"abs\",\"data\":{\"axis\":\"y\",\"value\":1000}}]}}", response);
-            q.send_key_qcode("shift");
+            wake_recovery_screen(vm_dir_);
         }
     }
     fail("Installing macOS took longer than 4 hours and was stopped.");
@@ -947,9 +986,11 @@ bool Provisioner::make_payload(std::string& dir, std::string& err) {
     std::ofstream(dir + "\\password", std::ios::binary) << pw;
     std::string kc = kcpassword(pw);
     std::ofstream(dir + "\\kcpassword", std::ios::binary).write(kc.data(), static_cast<std::streamsize>(kc.size()));
-    fs::copy_file(root_ + "\\src\\lsm-guest\\provision\\lsm-offline-setup.sh", dir + "\\lsm-offline-setup.sh",
-                  fs::copy_options::overwrite_existing, ec);
-    if (ec) { err = "LSM's setup files are missing. Reinstall LSM."; return false; }
+    const fs::path offline_path = find_guest_script_path(root_, "lsm-offline-setup.sh");
+    if (!offline_path.empty())
+        fs::copy_file(offline_path, dir + "\\lsm-offline-setup.sh",
+                      fs::copy_options::overwrite_existing, ec);
+    if (offline_path.empty() || ec) { err = "WSM's setup files are missing. Reinstall WSM."; return false; }
     return true;
 }
 
@@ -1330,12 +1371,7 @@ bool Provisioner::wait_for_first_sign_in() {
                 current_step = recognize_setup_assistant(pixels.data(), w, h).step;
                 if (now_s - last_wake >= 60 && screen_fraction_nonblack() <= 0.05) {
                     last_wake = now_s;
-                    lsm::core::QmpUnixClient q(vm_dir_ + "\\qmp.sock");
-                    std::string response;
-                    q.execute("{\"execute\":\"input-send-event\",\"arguments\":{\"events\":["
-                              "{\"type\":\"abs\",\"data\":{\"axis\":\"x\",\"value\":1000}},"
-                              "{\"type\":\"abs\",\"data\":{\"axis\":\"y\",\"value\":1000}}]}}", response);
-                    q.send_key_qcode("shift");
+                    wake_recovery_screen(vm_dir_);
                 }
             }
         }

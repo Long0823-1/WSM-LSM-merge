@@ -1,0 +1,133 @@
+// Guest provisioning script lookup + Recovery screen wake rule,
+// shared by both provisioners. The Windows provisioner used to
+// read lsm-stage-installer.sh / lsm-offline-setup.sh only from
+// <root>/src/lsm-guest/provision, which an installed payload
+// (share/lsm/guest, no src tree) does not have, and its
+// boot-recovery wait never woke a slept Recovery display; both
+// broke a G83 fresh install on 2026-12-25. These tests pin the
+// candidate order (same as Linux) and the wake predicate.
+#include "lsm/guest_script_lookup.hpp"
+#include "lsm/recovery_screen_wake.hpp"
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <vector>
+static int failures = 0;
+#define CHECK(x) do { if (!(x)) { std::cerr << "FAIL " << __LINE__ << ": " #x "\n"; ++failures; } } while (0)
+
+namespace fs = std::filesystem;
+using namespace lsm::runtime;
+
+static std::string generic(const fs::path& p) { return p.generic_string(); }
+
+static void touch(const fs::path& p) {
+  std::error_code ec;
+  fs::create_directories(p.parent_path(), ec);
+  std::ofstream(p) << "#!/bin/sh\n";
+}
+
+int main() {
+  // Env resolution: LSM name wins, WSM name is the fallback, an
+  // empty LSM value does not mask a set WSM one.
+  CHECK(guest_script_asset_dir("/a", "/b") == "/a");
+  CHECK(guest_script_asset_dir("", "/b") == "/b");
+  CHECK(guest_script_asset_dir("/a", "") == "/a");
+  CHECK(guest_script_asset_dir("", "").empty());
+
+  GuestScriptSearch s;
+  s.asset_dir = "/assets";
+  s.exe_dir = "/opt/wsm/bin";
+  s.root = "/data/root";
+  s.home = "/home/user";
+  s.current_path = "/work/checkout";
+
+  // Candidate order: env, installed share trees (lsm before the
+  // wsm compat tree), home share, then source-checkout paths.
+  auto cand = guest_script_candidates(s, "lsm-stage-installer.sh");
+  std::vector<std::string> got;
+  for (auto& c : cand) got.push_back(generic(c));
+  const std::vector<std::string> want = {
+      "/assets/guest/lsm-stage-installer.sh",
+      "/opt/wsm/bin/../share/lsm/guest/lsm-stage-installer.sh",
+      "/opt/wsm/bin/../share/wsm/guest/lsm-stage-installer.sh",
+      "/data/root/share/lsm/guest/lsm-stage-installer.sh",
+      "/data/root/share/wsm/guest/lsm-stage-installer.sh",
+      "/home/user/.local/share/lsm/guest/lsm-stage-installer.sh",
+      "/home/user/.local/share/wsm/guest/lsm-stage-installer.sh",
+      "/data/root/src/lsm-guest/provision/lsm-stage-installer.sh",
+      "/opt/wsm/bin/../../src/lsm-guest/provision/lsm-stage-installer.sh",
+      "/work/checkout/src/lsm-guest/provision/lsm-stage-installer.sh",
+  };
+  CHECK(got == want);
+
+  // Without env/home those candidates drop out, order otherwise same.
+  GuestScriptSearch bare;
+  bare.exe_dir = "/opt/wsm/bin";
+  bare.root = "/data/root";
+  bare.current_path = "/work/checkout";
+  auto bare_cand = guest_script_candidates(bare, "lsm-offline-setup.sh");
+  CHECK(bare_cand.size() == 7);
+  CHECK(generic(bare_cand.front()) ==
+        "/opt/wsm/bin/../share/lsm/guest/lsm-offline-setup.sh");
+  CHECK(generic(bare_cand.back()) ==
+        "/work/checkout/src/lsm-guest/provision/lsm-offline-setup.sh");
+
+  // Existence: first existing regular file wins; the installed
+  // share/lsm/guest payload (the G83 layout, no src tree) is found
+  // for both scripts, and a higher-priority candidate shadows it.
+  std::error_code ec;
+  fs::path tmp = fs::temp_directory_path(ec) / "lsm-guest-script-lookup-tests";
+  fs::remove_all(tmp, ec);
+  GuestScriptSearch t;
+  t.exe_dir = tmp / "bin";
+  t.root = tmp / "root";
+  t.current_path = tmp / "cwd";
+  CHECK(find_guest_script(t, "lsm-stage-installer.sh").empty());
+  touch(t.root / "share" / "lsm" / "guest" / "lsm-stage-installer.sh");
+  touch(t.root / "share" / "lsm" / "guest" / "lsm-offline-setup.sh");
+  CHECK(generic(find_guest_script(t, "lsm-stage-installer.sh")) ==
+        generic(fs::weakly_canonical(
+            t.root / "share" / "lsm" / "guest" / "lsm-stage-installer.sh")));
+  CHECK(!find_guest_script(t, "lsm-offline-setup.sh").empty());
+  // Source-checkout copy does not shadow the installed payload.
+  touch(t.root / "src" / "lsm-guest" / "provision" / "lsm-stage-installer.sh");
+  CHECK(generic(find_guest_script(t, "lsm-stage-installer.sh"))
+            .find("share/lsm/guest") != std::string::npos);
+  // Env asset dir shadows everything.
+  t.asset_dir = (tmp / "assets").string();
+  touch(tmp / "assets" / "guest" / "lsm-stage-installer.sh");
+  CHECK(generic(find_guest_script(t, "lsm-stage-installer.sh"))
+            .find("assets/guest") != std::string::npos);
+  // A directory with the script's name is not a script.
+  fs::create_directories(tmp / "assets" / "guest" / "lsm-offline-setup.sh", ec);
+  CHECK(generic(find_guest_script(t, "lsm-offline-setup.sh"))
+            .find("share/lsm/guest") != std::string::npos);
+  fs::remove_all(tmp, ec);
+
+  // Wake rule: dark screen wakes at the interval, lit screen and
+  // failed dumps never do.
+  CHECK(recovery_wake_due(0.0, 0, -60));        // resumed onto a slept display
+  CHECK(recovery_wake_due(0.0, 30, 0));
+  CHECK(!recovery_wake_due(0.0, 29, 0));        // too soon after last wake
+  CHECK(recovery_wake_due(0.05, 60, 0));
+  CHECK(!recovery_wake_due(0.051, 600, -60));   // Recovery UI is lit
+  CHECK(!recovery_wake_due(0.5, 600, -60));
+  CHECK(!recovery_wake_due(-1.0, 600, -60));    // screendump failed
+  CHECK(recovery_wake_due(0.0, 60, 0, 60));     // 60 s interval form
+  CHECK(!recovery_wake_due(0.0, 59, 0, 60));
+
+  // The wake pointer command is the exact QMP JSON both
+  // provisioners already sent (move only, no buttons).
+  CHECK(recovery_wake_pointer_event_cmd() ==
+        "{\"execute\":\"input-send-event\",\"arguments\":{\"events\":["
+        "{\"type\":\"abs\",\"data\":{\"axis\":\"x\",\"value\":1000}},"
+        "{\"type\":\"abs\",\"data\":{\"axis\":\"y\",\"value\":1000}}]}}");
+
+  if (failures) {
+    std::cerr << failures << " failure(s)\n";
+    return 1;
+  }
+  std::cout << "all guest script lookup / wake tests passed\n";
+  return 0;
+}
