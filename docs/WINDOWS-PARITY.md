@@ -1261,6 +1261,36 @@ Linux packaging scripts only.
     no host `sh`/WSL2 added. Real-hardware selection-then-use
     🔬.
 
+
+53. ✅ Windows installed scripts follow the recorded data root
+    (fixed-name audit, continuing items 42-52). The daemon/CLI
+    resolve the data root as `WSM_ROOT`/`LSM_ROOT`, then the
+    recorded storage root pinned in `%LOCALAPPDATA%\LSM\root.txt`
+    (first-run setup / Manager choice), then an install-tree
+    ancestor holding the Manager UI, then `%LOCALAPPDATA%\LSM`
+    (`resolve_lsm_root`). The installed PowerShell entry points
+    (`agent-iso.ps1`, `provision-guest.ps1`,
+    `goldengate-install.ps1`, `build-wsm-runtime.ps1`) stopped at
+    the env step and fell straight to `%LOCALAPPDATA%\LSM`, so
+    running one directly on a PC whose root was pinned elsewhere
+    silently operated on the empty default root — wrong VM
+    selection, wrong registry, runtime built where the daemon
+    never looks — while daemon/CLI invocations passed the root
+    explicitly and masked it. All four scripts now mirror the
+    daemon order exactly (explicit parameter first); the order
+    itself is the shared header-only `lsm/root_resolution.hpp`
+    that `paths.hpp` now delegates to, pinned by both-OS
+    `lsm_root_resolution_tests`. Windows CI runs the installed
+    scripts with a fake `LOCALAPPDATA` whose `root.txt` pins a
+    fake root (provision `-Check`, agent-iso `status`, Golden
+    Gate `-Check`, runtime-build `-DryRun` root line), proves
+    env still beats the pin, and proves the install-ancestor
+    fallback with no pin; a contract test forbids the
+    env-or-default resolution returning. Linux
+    behaviour/strings unchanged, no host `sh`/WSL2 added.
+    Real-hardware direct script run against a pinned custom
+    root 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
