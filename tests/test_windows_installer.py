@@ -260,6 +260,24 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn("goldengate-install.ps1", self.build)
         self.assertIn("goldengate-install.ps1", self.ci)
 
+    def test_existing_nondefault_vm_is_runtime_ready(self):
+        # A complete VM under a non-default name (e.g. "Tahoe") must
+        # open the Manager main UI, not the setup wizard: readiness is
+        # recognised from the VM on disk, provisioning records it for
+        # any VM name, and lsmd adopts pre-existing roots at startup.
+        ready = read("src/lsm-core/include/lsm/runtime_ready.hpp")
+        for needle in ("existing_runtime_vms", "lsm-installing",
+                       "adopt_existing_runtime", "mark_runtime_ready",
+                       "selected-vm", "setup-cleaned"):
+            self.assertIn(needle, ready)
+        launcher = read("src/lsm-runtime/src/lsm_manager_launcher.cpp")
+        self.assertIn("lsm::core::runtime_ready", launcher)
+        provisioner = read("src/lsm-runtime/src/provisioner.cpp")
+        self.assertIn("mark_runtime_ready(root_, vm_)", provisioner)
+        self.assertNotIn('"vm\\":\\"lsm-default', provisioner)
+        self.assertIn("adopt_existing_runtime(lsm_root)", self.daemon)
+        self.assertIn("lsm::core::runtime_ready(lsm_root)", self.daemon)
+
     def test_parity_inventory_and_policy(self):
         self.assertIn("WindowMode audit", self.parity)
         self.assertIn("one at a time", self.parity)

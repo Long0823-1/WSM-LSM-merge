@@ -12,6 +12,7 @@
 #include <WebView2.h>
 
 #include "lsm/paths.hpp"
+#include "lsm/runtime_ready.hpp"
 #include "lsm/runtime_password.hpp"
 
 #include <atomic>
@@ -255,7 +256,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
                             // Transparent WebView so the window's Mica backdrop shows through.
                             ComPtr<ICoreWebView2Controller2> c2;
                             if (SUCCEEDED(g_controller.As(&c2))) c2->put_DefaultBackgroundColor({0, 0, 0, 0});
-                            const bool ready = std::filesystem::exists(lsm::core::resolve_lsm_root() + "\\runtime\\config\\runtime-ready.json");
+                            // An existing non-default VM counts as ready too (see
+                            // runtime_ready.hpp); otherwise its root would show
+                            // the setup wizard forever.
+                            const bool ready = lsm::core::runtime_ready(lsm::core::resolve_lsm_root());
                             const std::wstring origin = L"http://127.0.0.1:" +
                                 std::to_wstring(lsm::core::resolve_manager_port()) + L"/";
                             std::wstring url = ready ? origin : origin + L"setup";

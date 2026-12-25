@@ -1,0 +1,175 @@
+#pragma once
+
+#include <algorithm>
+#include <cctype>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+namespace lsm::core {
+
+// "Runtime ready" means macOS setup has finished for at least one VM,
+// so the Manager opens its main UI instead of the setup wizard and the
+// daemon may run its post-setup work (app scan, idle pause, window
+// watching). Historically the only proof was the marker file
+// runtime/config/runtime-ready.json, and the provisioner wrote it only
+// for the lsm-default VM. A root whose only VM has another name (for
+// example an imported or additionally provisioned "Tahoe") therefore
+// looked unconfigured forever: the Manager showed the setup wizard
+// even though a complete, running VM was right there.
+//
+// The marker is still written when provisioning finishes (for any VM
+// name now), but readiness is also recognised from the VMs on disk,
+// and adopt_existing_runtime() backfills the marker (and the
+// selected-vm file, when it can do so without guessing) for roots
+// created before this fix. A VM still being installed does not count:
+// the provisioner leaves an "lsm-installing" file in its folder until
+// setup completes, and such a VM is excluded below.
+
+inline std::filesystem::path runtime_config_dir(const std::string& root) {
+    return std::filesystem::path(root) / "runtime" / "config";
+}
+
+inline std::filesystem::path runtime_ready_marker(const std::string& root) {
+    return runtime_config_dir(root) / "runtime-ready.json";
+}
+
+// Same name rules as the Windows VM-name validation in paths.hpp,
+// kept platform-independent so this header can be unit-tested anywhere.
+inline bool valid_runtime_vm_name(const std::string& s) {
+    if (s.empty() || s.size() > 63 || s.front() == '-' || s.front() == '.')
+        return false;
+    if (s.find("..") != std::string::npos) return false;
+    for (unsigned char c : s)
+        if (!(std::isalnum(c) || c == '-' || c == '_' || c == '.'))
+            return false;
+    return true;
+}
+
+// Names of VMs that are fully present on disk: a reims-ctl vm.toml and
+// its disk image, and no in-progress installation marker. Sorted.
+inline std::vector<std::string> existing_runtime_vms(const std::string& root) {
+    namespace fs = std::filesystem;
+    std::vector<std::string> names;
+    std::error_code ec;
+    const fs::path vms = fs::path(root) / "runtime" / "reims-ctl" / "vms";
+    for (const auto& e : fs::directory_iterator(vms, ec)) {
+        std::error_code entry_ec;
+        if (!e.is_directory(entry_ec)) continue;
+        const std::string name = e.path().filename().string();
+        if (!valid_runtime_vm_name(name)) continue;
+        if (!fs::is_regular_file(e.path() / "vm.toml", entry_ec)) continue;
+        if (!fs::is_regular_file(e.path() / "disk.qcow2", entry_ec)) continue;
+        if (fs::exists(e.path() / "lsm-installing", entry_ec)) continue;
+        names.push_back(name);
+    }
+    std::sort(names.begin(), names.end());
+    return names;
+}
+
+inline bool runtime_ready(const std::string& root) {
+    std::error_code ec;
+    if (std::filesystem::exists(runtime_ready_marker(root), ec)) return true;
+    return !existing_runtime_vms(root).empty();
+}
+
+inline bool write_runtime_ready_marker(const std::string& root,
+                                       const std::string& vm) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path marker = runtime_ready_marker(root);
+    if (fs::exists(marker, ec)) return true;
+    fs::create_directories(marker.parent_path(), ec);
+    if (ec) return false;
+    std::string esc;
+    for (char c : vm) {
+        if (c == '"' || c == '\\') esc.push_back('\\');
+        if (static_cast<unsigned char>(c) >= 0x20) esc.push_back(c);
+    }
+    std::ofstream out(marker, std::ios::trunc);
+    out << "{\"runtime\":\"full\",\"vm\":\"" << esc << "\"}\n";
+    return static_cast<bool>(out);
+}
+
+namespace runtime_ready_detail {
+
+inline std::string read_selected_vm(const std::string& root) {
+    std::ifstream f(runtime_config_dir(root) / "selected-vm");
+    std::string s;
+    if (!std::getline(f, s)) return {};
+    const size_t b = s.find_first_not_of(" \t\r\n");
+    if (b == std::string::npos) return {};
+    const size_t e = s.find_last_not_of(" \t\r\n");
+    return s.substr(b, e - b + 1);
+}
+
+inline bool contains(const std::vector<std::string>& names,
+                     const std::string& name) {
+    return std::find(names.begin(), names.end(), name) != names.end();
+}
+
+// Point selected-vm at `vm` only when nothing valid is selected and
+// the compatibility default VM does not exist, so an existing choice
+// (or a real lsm-default) is never overridden.
+inline bool ensure_selected_vm(const std::string& root, const std::string& vm,
+                               const std::vector<std::string>& existing) {
+    if (!valid_runtime_vm_name(vm) || vm == "lsm-default") return false;
+    if (contains(existing, "lsm-default")) return false;
+    const std::string selected = read_selected_vm(root);
+    if (valid_runtime_vm_name(selected) && contains(existing, selected))
+        return false;
+    std::error_code ec;
+    std::filesystem::create_directories(runtime_config_dir(root), ec);
+    if (ec) return false;
+    std::ofstream out(runtime_config_dir(root) / "selected-vm", std::ios::trunc);
+    out << vm << "\n";
+    return static_cast<bool>(out);
+}
+
+}  // namespace runtime_ready_detail
+
+// Provisioning of `vm` has finished: record readiness for any VM name
+// (not just lsm-default) and select it when it is the only usable VM.
+inline bool mark_runtime_ready(const std::string& root, const std::string& vm) {
+    const auto existing = existing_runtime_vms(root);
+    runtime_ready_detail::ensure_selected_vm(root, vm, existing);
+    return write_runtime_ready_marker(root, vm);
+}
+
+// Backfill readiness for a root that already holds a complete VM but
+// no marker (created by an older build, an import, or by hand).
+// Returns the VM recorded in the marker, or "" when there was nothing
+// to adopt. Post-setup cleanup is explicitly skipped for adopted VMs:
+// deleting their installer images or compacting their disk was never
+// asked for, unlike a VM this build just provisioned.
+inline std::string adopt_existing_runtime(const std::string& root) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    if (fs::exists(runtime_ready_marker(root), ec)) return {};
+    const auto existing = existing_runtime_vms(root);
+    if (existing.empty()) return {};
+    std::string chosen = existing.front();
+    const std::string selected = runtime_ready_detail::read_selected_vm(root);
+    if (valid_runtime_vm_name(selected) &&
+        runtime_ready_detail::contains(existing, selected))
+        chosen = selected;
+    else if (runtime_ready_detail::contains(existing, "lsm-default"))
+        chosen = "lsm-default";
+    else if (existing.size() == 1)
+        runtime_ready_detail::ensure_selected_vm(root, chosen, existing);
+    // setup-cleaned first: if the marker landed without it, the
+    // post-setup cleanup could delete this VM's installer images.
+    const fs::path cleaned = runtime_config_dir(root) / "setup-cleaned";
+    if (!fs::exists(cleaned, ec)) {
+        fs::create_directories(cleaned.parent_path(), ec);
+        std::ofstream out(cleaned, std::ios::trunc);
+        out << "adopted existing VM " << chosen
+            << "; post-setup cleanup skipped\n";
+        if (!out) return {};
+    }
+    if (!write_runtime_ready_marker(root, chosen)) return {};
+    return chosen;
+}
+
+}  // namespace lsm::core
