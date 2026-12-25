@@ -81,6 +81,30 @@ inline int resolve_setup_repair_port(const SetupRepairRequest& req,
     return req.port > 0 ? req.port : parse_ssh_port_toml(vm_toml_text);
 }
 
+// Parity item 46: the remaining Windows guest-SSH routes follow
+// the served VM too. `lsm guest-agent install`, `lsm guest-session
+// ...` and the daemon guest-session status/verify resolved their
+// SSH port from WSM_SSH_PORT/LSM_SSH_PORT with a hardcoded 2222
+// fallback, ignoring the served VM's vm.toml ssh_port -- the same
+// moved-forward defect item 45 fixed for setup/repair, so those
+// routes dialled whatever else listened on 2222. An explicit valid
+// env port still wins (WSM_* first, LSM_* alias, 1024-65535 as
+// before); unset or invalid env now falls back to the VM's
+// vm.toml port instead of 2222. Linux resolves its forward from
+// its configured ssh_forward_port and is unchanged.
+inline int resolve_guest_ssh_port(const char* wsm_env, const char* lsm_env,
+                                  const std::string& vm_toml_text) {
+    for (const char* v : {wsm_env, lsm_env}) {
+        if (!v || !*v) continue;
+        char* end = nullptr;
+        const long port = std::strtol(v, &end, 10);
+        if (end && !*end && port >= 1024 && port <= 65535)
+            return static_cast<int>(port);
+        break;  // first non-empty env wins, even when invalid
+    }
+    return parse_ssh_port_toml(vm_toml_text);
+}
+
 inline constexpr const char* kDeployAgentRetiredError =
     "Use 'lsm guest-agent install'.";
 

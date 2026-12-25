@@ -4883,13 +4883,18 @@ int main() {
         } else if (method == "GET" && path == "/api/health") {
             resp = http_response(200, "OK", "{\"status\":\"ok\",\"version\":\"0.1.0\",\"service\":\"lsmd\"}");
         } else if (method == "GET" && path == "/api/guest-session/status") {
+            // SSH port follows the served VM vm.toml (parity item 46).
             // Same status JSON as the Linux daemon (guest_session_policy
             // is compiled on Windows); this is what unhides the Manager
             // auto-login row. Host-only: the guest is not contacted and
             // no password path exists.
             auto rt = runtime.status();
             auto hs = lsm::runtime::guest_session_host_status(
-                lsm_root, lsm::core::resolve_ssh_port());
+                lsm_root,
+                lsm::runtime::resolve_guest_ssh_port(
+                    std::getenv("WSM_SSH_PORT"),
+                    std::getenv("LSM_SSH_PORT"),
+                    read_file_text(vm_dir_for(current_vm) + "\\vm.toml")));
             resp = http_response(200, "OK",
                 lsm::runtime::guest_session_status_json(
                     hs, guest_bridge.is_connected(), rt.pid,
@@ -4912,7 +4917,11 @@ int main() {
             // No body/password handling: nothing is read from the
             // request beyond the path.
             auto hs = lsm::runtime::guest_session_host_status(
-                lsm_root, lsm::core::resolve_ssh_port());
+                lsm_root,
+                lsm::runtime::resolve_guest_ssh_port(
+                    std::getenv("WSM_SSH_PORT"),
+                    std::getenv("LSM_SSH_PORT"),
+                    read_file_text(vm_dir_for(current_vm) + "\\vm.toml")));
             std::string err;
             if (lsm::runtime::guest_session_verify(
                     guest_bridge.is_connected(), hs,

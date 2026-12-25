@@ -20,6 +20,7 @@
 #include "lsm/btm_profile.hpp"
 #include "lsm/guest_agent_install.hpp"
 #include "lsm/guest_session_policy.hpp"
+#include "lsm/setup_repair_contract.hpp"
 #include "lsm/guest_app_sync.hpp"
 #include "lsm/version.hpp"
 #include <cstdint>
@@ -1171,6 +1172,7 @@ static int run_usb_cli(int argc, char** argv) {
 static int run_argv_wait(const std::vector<std::string>& argv);
 static int guest_session_env_port(const char* wsm_name,
                                   const char* lsm_name, int fallback);
+static int guest_ssh_port_for_served_vm(const std::string& root);
 
 // `guest-agent install` mirrors Linux (parity item 30): with an SSH
 // target configured it copies the payload into the booted guest and
@@ -1207,8 +1209,7 @@ static int run_guest_agent_install_ssh(const std::string& target) {
         std::cerr << "Error: guest-agent files not found; reinstall WSM.\n";
         return 1;
     }
-    int ssh_port = guest_session_env_port("WSM_SSH_PORT", "LSM_SSH_PORT",
-                                          2222);
+    int ssh_port = guest_ssh_port_for_served_vm(root);
     {
         // Best effort, as on Linux and in guest-session: add loopback
         // SSH/agent forwards to an already-running VM. The Windows
@@ -1364,6 +1365,21 @@ static int guest_session_env_port(const char* wsm_name, const char* lsm_name,
     }
     return fallback;
 }
+
+// Guest SSH port for the served VM (parity item 46): explicit
+// WSM_SSH_PORT/LSM_SSH_PORT wins, otherwise the resolved VM's
+// vm.toml ssh_port (the forward moves when 2222 is taken), not a
+// hardcoded 2222.
+static int guest_ssh_port_for_served_vm(const std::string& root) {
+    namespace fs = std::filesystem;
+    const fs::path toml = fs::path(root) / "runtime" / "reims-ctl" /
+                          "vms" / lsm::core::resolve_vm_name() / "vm.toml";
+    std::ifstream in(toml, std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(in)),
+                           std::istreambuf_iterator<char>());
+    return lsm::runtime::resolve_guest_ssh_port(
+        std::getenv("WSM_SSH_PORT"), std::getenv("LSM_SSH_PORT"), text);
+}
 static int run_argv_wait(const std::vector<std::string>& argv) {
     std::string cmdline;
     for (auto& a : argv) {
@@ -1399,7 +1415,7 @@ static int run_guest_session_cli(int argc, char** argv) {
         return 2;
     }
     std::string root = lsm::core::resolve_lsm_root();
-    int ssh_port = guest_session_env_port("WSM_SSH_PORT", "LSM_SSH_PORT", 2222);
+    int ssh_port = guest_ssh_port_for_served_vm(root);
     auto st = guest_session_host_status(root, ssh_port);
     if (sub == "script") {
         if (!st.script_present) {
