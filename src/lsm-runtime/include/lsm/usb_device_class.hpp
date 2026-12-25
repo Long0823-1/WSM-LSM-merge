@@ -5,10 +5,12 @@
 // daemons offer the same devices with the same "kind" strings:
 // every non-hub device kind is offered (storage, HID, audio, camera,
 // Apple devices, Bluetooth adapters, ...); hubs, root hubs and USB-C
-// Billboard devices never are. One Linux-only distinction cannot be
-// made from descriptors alone: Wi-Fi adapters are recognised on Linux
-// by their ieee80211 sysfs child, so on Windows a vendor-specific
-// Wi-Fi adapter classifies as "other" (it is still offered).
+// Billboard devices never are. One distinction cannot be made from
+// descriptors alone: Wi-Fi adapters are recognised on Linux by their
+// ieee80211 sysfs child, so the descriptor kind of a vendor-specific
+// Wi-Fi adapter is "other" here; the Windows enumeration then
+// upgrades it to "wifi" from PnP Net-class/NDIS-medium evidence
+// (usb_kind_with_pnp_wifi in usb_device_name.hpp, parity item 33).
 #include <algorithm>
 #include <string>
 #include <vector>
@@ -85,6 +87,7 @@ inline std::string usb_kind_from_classes(
 inline std::string usb_kind_label(const std::string& kind) {
     if (kind == "apple") return "Apple device";
     if (kind == "bluetooth") return "Bluetooth adapter";
+    if (kind == "wifi") return "Wi-Fi adapter";
     if (kind == "storage") return "USB storage device";
     if (kind == "hid") return "USB input device";
     if (kind == "audio") return "USB audio device";

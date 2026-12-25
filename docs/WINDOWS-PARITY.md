@@ -176,7 +176,7 @@ Linux packaging scripts only.
 | Golden Gate / ARM64 guest (hao-embed, identity bridge) | ⚠️ PowerShell host plumbing shipped (item 15), boot driver ESP edit native FAT with no mcopy/mtools (item 31); daemon install still refuses Golden Gate, real assembly 🔬 | 15 ⚠️ |
 | Shared folders | ⚠️ daemon serving + guest mount sync wired (served VM mounts; other VM config saved-only, item 22) 🔬 | 10 ✅, 22 ✅ |
 | Clipboard, audio | ✅ code present 🔬 | verify on hardware (item 12) |
-| USB passthrough | ⚠️ any device kind enumerated (hubs/Billboard excluded, Linux kind strings), PnP device name/manufacturer reported (item 29), remembered selection done 🔬 | real-device attach per kind (item 12) |
+| USB passthrough | ⚠️ any device kind enumerated (hubs/Billboard excluded, Linux kind strings incl. `wifi` from PnP Net-class/NDIS-medium evidence, item 33), PnP device name/manufacturer reported (item 29), remembered selection done 🔬 | real-device attach per kind (item 12) |
 | Updater | ✅ wired to this repo's releases (item 24) 🔬; installer is the delivery vehicle | verify with first release |
 | Installer | ✅ Inno Setup + first-run setup; CI silent install/uninstall; no release yet | real-hardware setup verification pending (`docs/WINDOWS.md`) |
 | Code signing | ❌ | before any public release |
@@ -676,6 +676,33 @@ Linux packaging scripts only.
     error cases, and an export → re-import → delete round trip
     against the installed daemon. Real VM import/export/delete on
     hardware 🔬 (unchanged).
+
+33. ✅ Windows USB Wi-Fi kind (the USB row's remaining
+    classification limit: "except Wi-Fi, which Linux recognises from
+    sysfs, so a vendor-specific Wi-Fi adapter reads as `other`
+    here"). Descriptors cannot distinguish a vendor-specific Wi-Fi
+    adapter, so the Windows daemon now uses the evidence its own
+    network stack does, read through the same read-only SetupAPI
+    pass as item 29: the PnP node is in the Net setup class
+    (`SPDRP_CLASS`) and its driver declares a wireless NDIS medium
+    in the driver registry key (`*PhysicalMediaType` 1/9, or
+    `*MediaType` 16 when no physical medium is declared) — the
+    counterpart of Linux's ieee80211 sysfs child. The rules are
+    shared header-only `usb_pnp_is_wifi`/`usb_kind_with_pnp_wifi`
+    in `lsm/usb_device_name.hpp`: nothing is guessed from device
+    names, a Net node declaring a wired medium (physical 14 /
+    media 0) or no medium keeps the descriptor kind, conflicting
+    definitive evidence under one vendor:product is not guessed,
+    and precedence matches Linux `usb_kind()` (Apple, then Wi-Fi —
+    a combo Wi-Fi/Bluetooth adapter reads `wifi` — else the
+    descriptor kind). `usb_kind_label("wifi")` is now
+    "Wi-Fi adapter" (the Manager's existing string), so a
+    remembered selection without a PnP name stores that instead of
+    "USB device". Both-OS `lsm_usb_cli_tests` pin the evidence
+    rules and precedence; the contract test pins the SetupAPI
+    wiring. Linux enumeration and JSON are unchanged. A Wi-Fi
+    adapter whose driver declares no medium still reads as its
+    descriptor kind, and real-device Wi-Fi listing 🔬.
 
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not

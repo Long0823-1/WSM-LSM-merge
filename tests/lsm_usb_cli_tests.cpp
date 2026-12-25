@@ -157,8 +157,8 @@ int main() {
     // non-hub kind is offered with the Linux daemon's kind strings.
     // Cases: vendor, device class/sub/protocol, interfaces, offered,
     // kind. On Linux the same inputs must classify byte-identically
-    // through usb_kind() (Wi-Fi excepted: Linux recognises it from
-    // sysfs, not descriptors, so it is not in this table).
+    // through usb_kind() (Wi-Fi excepted: neither OS recognises it
+    // from descriptors -- Linux uses sysfs, Windows PnP, item 33).
     struct ClassCase {
         unsigned vendor, cls, sub, proto;
         std::vector<UsbInterfaceClass> ifaces;
@@ -268,6 +268,53 @@ int main() {
     chosen = usb_choose_device_name(pnp, 0x9999, 0x9999);
     CHECK(chosen.name.empty() && chosen.manufacturer.empty());
     CHECK(usb_selection_label(chosen, "other") == "USB device");
+
+    // Windows PnP Wi-Fi recognition (lsm/usb_device_name.hpp, parity
+    // item 33): Net setup class plus a declared wireless NDIS medium
+    // is the counterpart of Linux's ieee80211 sysfs child. Names are
+    // never guessed from, wired Net evidence vetoes, and conflicting
+    // evidence under one vendor:product is not guessed either.
+    const std::vector<UsbNameCandidate> pnp_net = {
+        // Vendor-specific Wi-Fi adapter: Net class, Native802_11.
+        {0x0bda, 0x8812, -1, "802.11ac NIC", "", "Realtek", "Net", 9, 16},
+        // Legacy wireless medium declaration.
+        {0x148f, 0x7601, -1, "802.11n NIC", "", "MediaTek", "net", 1, -1},
+        // MediaType only (no physical medium declared).
+        {0x2357, 0x0101, -1, "Wireless Adapter", "", "TP-Link", "Net", -1, 16},
+        // Wired USB Ethernet: Net class, 802.3 medium.
+        {0x0bda, 0x8153, -1, "USB GbE", "", "Realtek", "Net", 14, 0},
+        // Net class but the driver declares no medium: unknown.
+        {0x1234, 0x0001, -1, "Mystery NIC", "", "Acme", "Net", -1, -1},
+        // Wireless medium values on a non-Net node prove nothing.
+        {0x1234, 0x0002, -1, "Widget", "", "Acme", "Bluetooth", 9, 16},
+        // Two physical devices, one vendor:product, conflicting media.
+        {0x1234, 0x0003, -1, "Wi-Fi dongle", "", "Acme", "Net", 9, 16},
+        {0x1234, 0x0003, -1, "Ethernet dongle", "", "Acme", "Net", 14, 0},
+        // Combo adapter: Wi-Fi interface node beside a Bluetooth one.
+        {0x0bda, 0xc811, 0, "802.11ac NIC", "", "Realtek", "Net", 9, 16},
+        {0x0bda, 0xc811, 1, "", "Generic Bluetooth Radio", "Realtek",
+         "Bluetooth", -1, -1},
+    };
+    CHECK(usb_pnp_is_wifi(pnp_net, 0x0bda, 0x8812));
+    CHECK(usb_pnp_is_wifi(pnp_net, 0x148f, 0x7601));
+    CHECK(usb_pnp_is_wifi(pnp_net, 0x2357, 0x0101));
+    CHECK(!usb_pnp_is_wifi(pnp_net, 0x0bda, 0x8153));
+    CHECK(!usb_pnp_is_wifi(pnp_net, 0x1234, 0x0001));
+    CHECK(!usb_pnp_is_wifi(pnp_net, 0x1234, 0x0002));
+    CHECK(!usb_pnp_is_wifi(pnp_net, 0x1234, 0x0003));
+    CHECK(usb_pnp_is_wifi(pnp_net, 0x0bda, 0xc811));
+    CHECK(!usb_pnp_is_wifi(pnp_net, 0x9999, 0x9999));
+    // Kind precedence matches Linux usb_kind(): Apple, then Wi-Fi
+    // (a combo adapter reads "wifi", not "bluetooth"), else the
+    // descriptor kind unchanged.
+    CHECK(usb_kind_with_pnp_wifi("other", 0x0bda, pnp_net, 0x8812) == "wifi");
+    CHECK(usb_kind_with_pnp_wifi("bluetooth", 0x0bda, pnp_net, 0xc811) ==
+          "wifi");
+    CHECK(usb_kind_with_pnp_wifi("network", 0x0bda, pnp_net, 0x8153) ==
+          "network");
+    CHECK(usb_kind_with_pnp_wifi("apple", 0x05ac, pnp_net, 0x8812) == "apple");
+    CHECK(usb_kind_label("wifi") == "Wi-Fi adapter");
+    CHECK(usb_selection_label({}, "wifi") == "Wi-Fi adapter");
 
     if (failures) {
         std::cerr << failures << " check(s) failed\n";

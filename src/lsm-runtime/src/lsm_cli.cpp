@@ -973,10 +973,9 @@ static int run_display_mode_cli(int argc, char** argv) {
 // USB passthrough via the daemon's /api/usb/* endpoints. The
 // selection is remembered (runtime\config\usb-passthrough.txt, same
 // format as Linux) and reconnects on VM start/replug. Honest limits
-// vs Linux (docs/WINDOWS.md): the Windows daemon only enumerates
-// Apple devices and Bluetooth adapters, and identity is
-// vendor:product only (no serial/port), so a duplicate
-// vendor:product is never auto-attached.
+// vs Linux (docs/WINDOWS.md): identity is vendor:product only (no
+// serial/port), so a duplicate vendor:product is never
+// auto-attached.
 static int run_display_scale_cli(int argc, char** argv) {
     std::string body;
     if (argc >= 3) {

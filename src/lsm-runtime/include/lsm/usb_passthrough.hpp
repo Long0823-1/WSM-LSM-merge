@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <setupapi.h>
 #include <cstdint>
+#include <cstring>
 #include <cwchar>
 #include <utility>
 #include <string>
@@ -54,6 +55,43 @@ inline std::wstring device_property(HDEVINFO set, SP_DEVINFO_DATA& data,
     return std::wstring(buffer.data());
 }
 
+// One integer driver-registry value ("*PhysicalMediaType" /
+// "*MediaType" on a Net-class node; drivers declare them as REG_SZ,
+// occasionally REG_DWORD). -1 when absent or unparseable. Read-only.
+inline int driver_registry_int(HDEVINFO set, SP_DEVINFO_DATA& data,
+                               const wchar_t* name) {
+    HKEY key = SetupDiOpenDevRegKey(set, &data, DICS_FLAG_GLOBAL, 0,
+                                    DIREG_DRV, KEY_READ);
+    if (key == INVALID_HANDLE_VALUE) return -1;
+    int value = -1;
+    DWORD type = 0, bytes = 0;
+    if (RegQueryValueExW(key, name, nullptr, &type, nullptr, &bytes) ==
+            ERROR_SUCCESS &&
+        bytes) {
+        if (type == REG_DWORD && bytes >= sizeof(DWORD)) {
+            DWORD dword = 0;
+            DWORD size = sizeof(dword);
+            if (RegQueryValueExW(key, name, nullptr, nullptr,
+                                 reinterpret_cast<PBYTE>(&dword), &size) ==
+                ERROR_SUCCESS)
+                value = static_cast<int>(dword);
+        } else if (type == REG_SZ) {
+            std::vector<wchar_t> buffer(bytes / sizeof(wchar_t) + 1, L'\0');
+            DWORD size = bytes;
+            if (RegQueryValueExW(key, name, nullptr, nullptr,
+                                 reinterpret_cast<PBYTE>(buffer.data()),
+                                 &size) == ERROR_SUCCESS) {
+                wchar_t* end = nullptr;
+                const long parsed = wcstol(buffer.data(), &end, 10);
+                if (end != buffer.data() && parsed >= 0 && parsed < 1000)
+                    value = static_cast<int>(parsed);
+            }
+        }
+    }
+    RegCloseKey(key);
+    return value;
+}
+
 // Present USB device nodes with their PnP names. This only reads PnP
 // properties: no device is opened, rebound, or given a driver, so
 // listing stays side-effect free like the libusb enumeration below.
@@ -94,6 +132,18 @@ inline std::vector<UsbNameCandidate> pnp_name_candidates() {
             wide_to_utf8(device_property(set, data, SPDRP_DEVICEDESC));
         candidate.manufacturer =
             wide_to_utf8(device_property(set, data, SPDRP_MFG));
+        // Wi-Fi recognition (parity item 33): a Net-class node's
+        // driver declares its NDIS medium in the registry; that is
+        // the Windows counterpart of Linux's ieee80211 sysfs child.
+        // Only Net nodes are probed, and only read.
+        candidate.device_class =
+            wide_to_utf8(device_property(set, data, SPDRP_CLASS));
+        if (_stricmp(candidate.device_class.c_str(), "Net") == 0) {
+            candidate.physical_media_type =
+                driver_registry_int(set, data, L"*PhysicalMediaType");
+            candidate.media_type =
+                driver_registry_int(set, data, L"*MediaType");
+        }
         out.push_back(std::move(candidate));
     }
     SetupDiDestroyDeviceInfoList(set);
@@ -198,6 +248,12 @@ inline bool enumerate_usb_windows(const std::string& root,
                 candidates, device.vendor, device.product);
             device.name = name.name;
             device.manufacturer = name.manufacturer;
+            // Descriptors cannot tell a vendor-specific Wi-Fi adapter
+            // from any other vendor device; PnP Net-class/NDIS-medium
+            // evidence upgrades the kind like Linux's ieee80211
+            // check does (parity item 33).
+            device.kind = usb_kind_with_pnp_wifi(
+                device.kind, device.vendor, candidates, device.product);
         }
     }
     return ok;

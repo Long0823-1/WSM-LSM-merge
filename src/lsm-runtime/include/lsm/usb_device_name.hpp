@@ -25,6 +25,13 @@ struct UsbNameCandidate {
     std::string friendly_name;  // SPDRP_FRIENDLYNAME, may be empty
     std::string description;    // SPDRP_DEVICEDESC, may be empty
     std::string manufacturer;   // SPDRP_MFG, may be empty
+    // Wi-Fi recognition (parity item 33): the PnP setup class
+    // (SPDRP_CLASS, e.g. "Net") and the NDIS media values from the
+    // driver registry key ("*PhysicalMediaType" / "*MediaType"),
+    // -1 when the driver does not declare them.
+    std::string device_class;
+    int physical_media_type = -1;
+    int media_type = -1;
 };
 
 struct UsbDeviceName {
@@ -179,6 +186,54 @@ inline UsbDeviceName usb_choose_device_name(
         lower(out.name).find(lower(out.manufacturer)) != std::string::npos)
         out.manufacturer.clear();
     return out;
+}
+
+// True when PnP definitively identifies the vendor:product as a
+// Wi-Fi adapter. Linux recognises Wi-Fi by the ieee80211 sysfs child;
+// descriptors alone cannot (vendor-specific Wi-Fi reads as "other"),
+// so Windows uses the same evidence its own network stack does: the
+// device node is in the Net setup class and its driver declares a
+// wireless NDIS medium -- "*PhysicalMediaType" 1 (WirelessLan) or 9
+// (Native802_11), or, when no physical medium is declared,
+// "*MediaType" 16 (Native802_11). A Net node declaring any other
+// medium (e.g. physical 14 / media 0, wired 802.3) is definitive
+// non-Wi-Fi evidence. Nothing is guessed from names: a Net node with
+// no declared medium, a non-Net node, and conflicting definitive
+// evidence under one vendor:product (two different physical devices
+// the vp identity cannot tell apart) all answer false, keeping the
+// descriptor kind.
+inline bool usb_pnp_is_wifi(const std::vector<UsbNameCandidate>& candidates,
+                            unsigned vendor, unsigned product) {
+    using namespace usb_name_detail;
+    bool wifi = false, non_wifi_net = false;
+    for (const auto& c : candidates) {
+        if (c.vendor != vendor || c.product != product) continue;
+        if (lower(clean(c.device_class)) != "net") continue;
+        if (c.physical_media_type >= 0) {
+            if (c.physical_media_type == 1 || c.physical_media_type == 9)
+                wifi = true;
+            else
+                non_wifi_net = true;
+        } else if (c.media_type >= 0) {
+            if (c.media_type == 16)
+                wifi = true;
+            else
+                non_wifi_net = true;
+        }
+    }
+    return wifi && !non_wifi_net;
+}
+
+// The kind to report once PnP Wi-Fi evidence is known, with the
+// Linux usb_kind() precedence: Apple first, then Wi-Fi (a combo
+// Wi-Fi/Bluetooth adapter reads "wifi" on Linux, where the ieee80211
+// check precedes the Bluetooth one), otherwise the descriptor kind.
+inline std::string usb_kind_with_pnp_wifi(
+        const std::string& descriptor_kind, unsigned vendor,
+        const std::vector<UsbNameCandidate>& candidates, unsigned product) {
+    if (vendor == 0x05ac) return descriptor_kind;
+    if (usb_pnp_is_wifi(candidates, vendor, product)) return "wifi";
+    return descriptor_kind;
 }
 
 // The label stored with a remembered selection: the device's own
