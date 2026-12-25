@@ -303,14 +303,14 @@ int main() {
       CHECK(no_import_temps(dest));
     }
     // Truncated gzip fails and leaves nothing behind.
-    fs::path bad = root / "apfs-bad.img.gz";
+    fs::path bad_gz = root / "apfs-bad.img.gz";
     {
-      std::ofstream f(bad, std::ios::binary);
+      std::ofstream f(bad_gz, std::ios::binary);
       f.write(reinterpret_cast<const char*>(kGz), 100);
     }
     fs::path dest2 = root / "imported-gz-bad";
     DiskImportResult r2;
-    CHECK(!disk_import(bad.string(), dest2.string(), "apfs-bad",
+    CHECK(!disk_import(bad_gz.string(), dest2.string(), "apfs-bad",
                        DiskImportMode::Auto, r2, e));
     CHECK(!fs::exists(dest2 / "apfs-bad.qcow2"));
     CHECK(!fs::exists(dest2 / "apfs-bad-wrapped.raw"));
