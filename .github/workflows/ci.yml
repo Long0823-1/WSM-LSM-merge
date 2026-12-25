@@ -242,6 +242,16 @@ jobs:
               "cpus = 4", "memory_mib = 5120", "", "[display]",
               'resolution = "1920x1080"', 'refresh_rate = "120"')
           }
+          # Fake registered app for /api/apps/shortcut.
+          $appsConfig = Join-Path $env:WSM_ROOT "runtime\config"
+          New-Item -ItemType Directory -Force -Path $appsConfig | Out-Null
+          Set-Content -Path (Join-Path $appsConfig "apps.json") -Value @(
+            '[', '  {',
+            '    "id": "com.example.WsmFakeApp",',
+            '    "name": "WSM Fake App",',
+            '    "bundle_path": "/Applications/WSM Fake App.app",',
+            '    "source": "guest"',
+            '  }', ']')
           function Wait-DaemonHealth($proc) {
             $deadline = (Get-Date).AddSeconds(60)
             while ((Get-Date) -lt $deadline) {
@@ -335,6 +345,33 @@ jobs:
             if ($select.StatusCode -ne 409 -or (Get-Content $selectedFile -Raw).Trim() -ne "lsm-default") {
               throw "select back to lsm-default did not persist + 409"
             }
+            # App shortcut (queue item 3): current VM is testvm here.
+            $shortcut = Invoke-RestMethod "http://127.0.0.1:17499/api/apps/shortcut?vm=testvm" `
+              -Method Post -Body "com.example.WsmFakeApp"
+            if (-not $shortcut.ok -or $shortcut.vm_name -ne "testvm" -or
+                -not (Test-Path $shortcut.path)) {
+              throw "apps/shortcut failed: $($shortcut | ConvertTo-Json -Compress)"
+            }
+            $desktopLnk = Join-Path ([Environment]::GetFolderPath("Desktop")) "WSM Fake App.lnk"
+            if (-not (Test-Path $desktopLnk)) { throw "desktop shortcut not created: $desktopLnk" }
+            Remove-Item $shortcut.path, $desktopLnk -Force -ErrorAction SilentlyContinue
+            $otherVm = Invoke-WebRequest "http://127.0.0.1:17499/api/apps/shortcut?vm=lsm-default" `
+              -Method Post -Body "com.example.WsmFakeApp" -SkipHttpErrorCheck -UseBasicParsing
+            if ($otherVm.StatusCode -ne 409) { throw "shortcut for other VM gave $($otherVm.StatusCode), expected 409" }
+            $noApp = Invoke-WebRequest "http://127.0.0.1:17499/api/apps/shortcut?vm=testvm" `
+              -Method Post -Body "com.example.NoSuchApp" -SkipHttpErrorCheck -UseBasicParsing
+            if ($noApp.StatusCode -ne 404) { throw "shortcut for unknown app gave $($noApp.StatusCode), expected 404" }
+            # Linux-only USB grant: explicit 409, button stays hidden.
+            $grant = Invoke-WebRequest "http://127.0.0.1:17499/api/usb/grant-permission" `
+              -Method Post -SkipHttpErrorCheck -UseBasicParsing
+            if ($grant.StatusCode -ne 409 -or $grant.Content -notmatch "WinUSB") {
+              throw "usb grant-permission should 409 with WinUSB guidance: $($grant.Content)"
+            }
+            $usb = Invoke-WebRequest "http://127.0.0.1:17499/api/usb/devices" -SkipHttpErrorCheck -UseBasicParsing
+            if ($usb.StatusCode -eq 200 -and ($usb.Content | ConvertFrom-Json).permission_needed) {
+              throw "permission_needed must stay false on Windows"
+            }
+            Write-Host "apps shortcut + usb grant-permission OK"
             Write-Host "vm list/settings/select endpoints OK"
           } finally {
             if (-not $daemon.HasExited) { Stop-Process -Id $daemon.Id -Force -ErrorAction SilentlyContinue }
