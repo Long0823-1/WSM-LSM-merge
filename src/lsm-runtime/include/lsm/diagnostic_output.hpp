@@ -24,6 +24,8 @@ struct DiagnosticVmPaths {
     std::filesystem::path runtime_log;      // <vm>/qemu.log (RuntimeHost)
     std::filesystem::path daemon_qemu_log;  // logs/<vm>-qemu.log
     std::filesystem::path daemon_serial_log;
+    std::filesystem::path disk;             // <vm>/disk.qcow2
+    std::filesystem::path ovmf_vars;        // <vm>/OVMF_VARS.fd
 };
 inline DiagnosticVmPaths diagnostic_vm_paths(const std::filesystem::path& root,
                                              const std::string& vm) {
@@ -33,7 +35,23 @@ inline DiagnosticVmPaths diagnostic_vm_paths(const std::filesystem::path& root,
     p.runtime_log = p.vm_dir / "qemu.log";
     p.daemon_qemu_log = root / "logs" / (vm + "-qemu.log");
     p.daemon_serial_log = root / "logs" / (vm + "-serial.log");
+    p.disk = p.vm_dir / "disk.qcow2";
+    p.ovmf_vars = p.vm_dir / "OVMF_VARS.fd";
     return p;
+}
+// Parity item 44: Linux reports vm_exists when ANY VM folder holds
+// a disk.qcow2 (provisioner_linux / lsmd_linux any_vm_installed);
+// the Windows legacy provision status checked only
+// lsm-default/vm.toml, so a root whose only VM has another name
+// reported no VM installed.
+inline bool any_vm_installed(const std::filesystem::path& root) {
+    std::error_code ec;
+    const auto vms = root / "runtime" / "reims-ctl" / "vms";
+    for (const auto& e : std::filesystem::directory_iterator(vms, ec))
+        if (e.is_directory(ec) &&
+            std::filesystem::exists(e.path() / "disk.qcow2", ec))
+            return true;
+    return false;
 }
 // cpus/memory_mib from a vm.toml text, with the historical defaults
 // when a key is absent (the Windows status report's old parsing).

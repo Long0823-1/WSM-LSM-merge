@@ -1025,6 +1025,31 @@ Linux packaging scripts only.
     Real-hardware diagnostics export with a non-default VM
     selected 🔬.
 
+44. ✅ Windows legacy provision/storage endpoints follow the served
+    VM (VM-selection audit, continuing items 42-43). The legacy
+    `GET /api/provision/status` reported `vm_exists` only for
+    `lsm-default/vm.toml`, so a root whose only VM has another name
+    reported no VM installed (Linux reports any VM folder holding
+    `disk.qcow2`); `GET /api/system/storage` probed and
+    `GET /api/setup/telemetry` measured hardcoded `lsm-default`'s
+    disk, and `POST /api/template/save` copied `lsm-default`'s disk
+    and NVRAM, whatever VM was selected. Worst, the unused
+    `POST /api/provision/delete` force-killed every
+    `qemu-system-x86_64` process on the host and deleted hardcoded
+    `lsm-default`. `vm_exists` now uses the Linux any-VM rule
+    (shared `any_vm_installed` in `lsm/diagnostic_output.hpp`),
+    storage/telemetry/template use the served VM's disk/NVRAM via
+    `diagnostic_vm_paths`, and `provision/delete` is retired with
+    410 like `provision/start`, pointing at `POST /api/vm/delete`
+    (the item 32 contract: named VM, confirmation, gates); Linux
+    has no such endpoint and the Manager never called it. Both-OS
+    `lsm_diagnostic_output_tests` pin the disk/NVRAM paths and the
+    any-VM rule, and a contract test forbids the hardcoded paths
+    and the blanket QEMU kill returning. Linux
+    behaviour/strings unchanged; no host `sh`/WSL2 added.
+    Real-hardware storage/telemetry/template behaviour with a
+    non-default VM selected 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
