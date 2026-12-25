@@ -31,6 +31,7 @@
 #include "lsm/smbios.hpp"
 #include "lsm/vm_import.hpp"
 #include "lsm/setup_options.hpp"
+#include "lsm/vm_install.hpp"
 #include <shobjidl.h>
 
 #include <winsock2.h>
@@ -2698,6 +2699,128 @@ int main() {
                     resp = http_response(409, "Conflict", err_json(err));
                 } else {
                     resp = http_response(200, "OK", lsm::runtime::smbios_to_json(id));
+                }
+            }
+        } else if (method == "GET" && path == "/api/vm/install/catalog") {
+            std::vector<std::string> existing;
+            std::error_code ec;
+            for (const auto& e : std::filesystem::directory_iterator(
+                     lsm_root + "\\runtime\\reims-ctl\\vms", ec)) {
+                if (!e.is_directory(ec)) continue;
+                const std::string name = e.path().filename().string();
+                if (valid_vm_name(name)) existing.push_back(name);
+            }
+            std::sort(existing.begin(), existing.end());
+            lsm::runtime::StorageInfo info; std::string serr;
+            lsm::runtime::inspect_storage_path(lsm_root, info, serr);
+            std::ostringstream o;
+            o << "{\"ok\":true,\"free_bytes\":" << info.free_bytes
+              << ",\"storage_path\":\"" << json_escape_str(lsm_root) << "\""
+              << ",\"existing_vms\":[";
+            for (size_t i = 0; i < existing.size(); ++i)
+                o << (i ? "," : "") << "\"" << json_escape_str(existing[i]) << "\"";
+            o << "],\"os\":[";
+            bool first = true;
+            for (const auto& os : lsm::runtime::vm_os_catalog()) {
+                if (!first) o << ",";
+                first = false;
+                const bool tahoe = os.kind == lsm::runtime::VmOsKind::Tahoe;
+                const bool installable =
+                    tahoe && os.support != lsm::runtime::VmOsSupport::Planned;
+                std::string note = os.note;
+                if (os.kind == lsm::runtime::VmOsKind::GoldenGate)
+                    note += " Not installable on Windows yet (parity item 15).";
+                o << "{\"id\":\"" << os.id << "\""
+                  << ",\"label\":\"" << json_escape_str(os.label) << "\""
+                  << ",\"version\":\"" << os.version << "\""
+                  << ",\"support\":\"" << lsm::runtime::vm_os_support_id(os.support) << "\""
+                  << ",\"installable\":" << (installable ? "true" : "false")
+                  << ",\"suggested_name\":\"" << json_escape_str(lsm::runtime::unique_vm_name(
+                         lsm::runtime::vm_os_default_name(os.kind), existing)) << "\""
+                  << ",\"required_bytes\":" << lsm::runtime::vm_install_required_bytes(os.kind)
+                  << ",\"smbios\":\"" << json_escape_str(os.smbios) << "\""
+                  << ",\"cpu\":\"" << json_escape_str(os.cpu) << "\""
+                  << ",\"gpu\":\"" << json_escape_str(os.gpu) << "\""
+                  << ",\"guest_agent\":\"" << json_escape_str(os.guest_agent) << "\""
+                  << ",\"route\":\"" << json_escape_str(os.route) << "\""
+                  << ",\"note\":\"" << json_escape_str(note) << "\""
+                  << ",\"macrecovery_command\":\""
+                  << json_escape_str(lsm::runtime::macrecovery_command(os.kind)) << "\"";
+                if (const auto* profile = lsm::runtime::vm_legacy_profile(os.kind)) {
+                    const auto plan = lsm::runtime::legacy_installer_plan(os.kind, ".");
+                    o << ",\"legacy_profile\":{\"qemu_cpu\":\"" << json_escape_str(profile->qemu_cpu)
+                      << "\",\"nic\":\"" << json_escape_str(profile->nic_device)
+                      << "\",\"gpu\":\"" << json_escape_str(profile->gpu_device)
+                      << "\",\"opencore\":\"" << json_escape_str(profile->opencore)
+                      << "\",\"agent_mode\":\"" << json_escape_str(profile->agent_mode)
+                      << "\",\"installer_url\":\"" << json_escape_str(plan.ok ? plan.url : "")
+                      << "\",\"promotion_blockers\":"
+                      << lsm::runtime::legacy_promotion_blockers(os.kind).size() << "}";
+                }
+                o << "}";
+            }
+            o << "]}";
+            resp = http_response(200, "OK", o.str());
+        } else if (method == "POST" && path == "/api/vm/install") {
+            std::string body = extract_http_body(req);
+            const std::string os_text = json_string_value(body, "os");
+            const std::string requested = json_string_value(body, "vm_name");
+            const bool accepted =
+                body.find("\"license_accepted\":true") != std::string::npos;
+            const std::string csr_profile = json_string_value(body, "csr_profile");
+            const bool csr_non_default =
+                (!csr_profile.empty() && csr_profile != "sip") ||
+                !json_string_value(body, "boot_args").empty();
+            // Body may hold a transient password; do not retain it.
+            std::fill(body.begin(), body.end(), '\0');
+            body.clear(); body.shrink_to_fit();
+            lsm::runtime::VmOsKind kind;
+            if (!lsm::runtime::parse_vm_os_kind(os_text, kind)) {
+                resp = http_response(400, "Bad Request", err_json(
+                    "Choose an OS: tahoe, goldengate, or a catalog id from /api/vm/install/catalog."));
+            } else if (kind == lsm::runtime::VmOsKind::GoldenGate) {
+                resp = http_response(400, "Bad Request", err_json(
+                    "Golden Gate installation is not ported to Windows yet (parity item 15)."));
+            } else if (kind != lsm::runtime::VmOsKind::Tahoe) {
+                const auto& os = lsm::runtime::vm_os_info(kind);
+                resp = http_response(400, "Bad Request", err_json(
+                    std::string(os.label) + " cannot be installed by WSM yet. " + os.note +
+                    " Official route: " + os.route));
+            } else if (csr_non_default) {
+                resp = http_response(400, "Bad Request", err_json(
+                    "Applying csr-active-config/boot-args during install is not ported "
+                    "to Windows yet (parity item 9)."));
+            } else if (provisioner.busy() || import_running()) {
+                resp = http_response(400, "Bad Request", err_json(
+                    "macOS setup or an import is already running."));
+            } else {
+                std::vector<std::string> existing;
+                std::error_code ec;
+                for (const auto& e : std::filesystem::directory_iterator(
+                         lsm_root + "\\runtime\\reims-ctl\\vms", ec)) {
+                    if (!e.is_directory(ec)) continue;
+                    const std::string name = e.path().filename().string();
+                    if (valid_vm_name(name)) existing.push_back(name);
+                }
+                lsm::runtime::StorageInfo info; std::string serr;
+                lsm::runtime::inspect_storage_path(lsm_root, info, serr);
+                const auto check = lsm::runtime::check_vm_install(
+                    kind, requested, existing, info.free_bytes);
+                if (!check.ok) {
+                    resp = http_response(400, "Bad Request", err_json(check.error));
+                } else {
+                    lsm::runtime::FreshInstallSettings settings;
+                    lsm::runtime::CsrOptions csr;
+                    std::string err;
+                    if (!provisioner.begin_additional(check.vm_name, accepted, settings,
+                                                      csr, allocate_ssh_port(check.vm_name), err)) {
+                        resp = http_response(400, "Bad Request", err_json(err));
+                    } else {
+                        save_selected_vm(check.vm_name);
+                        resp = http_response(200, "OK",
+                            "{\"ok\":true,\"vm_name\":\"" + json_escape_str(check.vm_name) +
+                            "\",\"progress\":\"/api/setup/progress\"}");
+                    }
                 }
             }
         } else if (method == "GET" && path == "/api/setup/plan") {

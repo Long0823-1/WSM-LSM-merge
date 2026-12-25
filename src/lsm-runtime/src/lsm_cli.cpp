@@ -55,6 +55,8 @@ static void print_usage() {
               << "  lsm vm inspect|import|export|delete ...\n"
               << "                          VM folder import/export (same options as Linux)\n"
               << "  lsm vm catalog          List installable macOS versions with support levels\n"
+              << "  lsm vm install --os tahoe [--name NAME] [--accept-license]\n"
+              << "                          Install an additional Tahoe VM via the daemon\n"
               << "  lsm vm sip show <name>  Show SIP csr-active-config/boot-args and pending state\n"
               << "  lsm vm sip apply <name> --profile sip|minimal|oclp|custom [--custom 0xFFF]\n"
               << "                          [--temporary|--permanent] [--boot-args TEXT --confirm-boot-args] [--queue]\n"
@@ -247,6 +249,8 @@ static int run_disk_cli(int argc, char** argv) {
 // VM folder import/export/delete, mirroring lsm_cli_linux.cpp. The
 // guest-agent ISO is not mounted automatically here (that is the WSL2
 // agent-iso command); the import prints the follow-up command instead.
+static bool daemon_http(const std::string& method, const std::string& path,
+                        const std::string& body, std::string& resp_body);
 static int run_vm_cli(int argc, char** argv) {
     using namespace lsm::runtime;
     std::string sub = argc >= 3 ? argv[2] : "";
@@ -368,13 +372,81 @@ static int run_vm_cli(int argc, char** argv) {
         std::cout << "Deleted VM '" << name << "'. This cannot be undone.\n";
         return 0;
     }
+    if (sub == "install") {
+        std::string os_text, name;
+        bool accepted = false;
+        for (int i = 3; i < argc; ++i) {
+            std::string a = argv[i];
+            auto need = [&](std::string& dst) {
+                if (i + 1 >= argc) {
+                    std::cerr << "Error: " << a << " requires a value\n";
+                    return false;
+                }
+                dst = argv[++i];
+                return true;
+            };
+            if (a == "--os") { if (!need(os_text)) return 2; }
+            else if (a == "--name") { if (!need(name)) return 2; }
+            else if (a == "--accept-license") accepted = true;
+            else if (a == "--password" || a == "--username" ||
+                     a == "--display-name" || a == "--language" ||
+                     a == "--region" || a == "--keyboard" || a == "--timezone") {
+                std::cerr << "Error: " << a << " is not applied on Windows yet; "
+                             "first-boot uses the fixed LSM account (parity item 13).\n";
+                return 2;
+            } else {
+                std::cerr << "Error: unknown vm install argument: " << a << "\n";
+                return 2;
+            }
+        }
+        VmOsKind kind;
+        if (os_text.empty() || !parse_vm_os_kind(os_text, kind)) {
+            std::cerr << "Error: --os must be a catalog id (see: lsm vm catalog)\n";
+            return 2;
+        }
+        if (kind != VmOsKind::Tahoe) {
+            std::cerr << "Error: only Tahoe is installable on Windows; "
+                      << vm_os_info(kind).label << " is catalog information only. "
+                      << vm_os_info(kind).note << "\n";
+            return 1;
+        }
+        if (!accepted) {
+            std::cout << "By continuing you agree to Apple's macOS Software License "
+                         "Agreement (https://www.apple.com/legal/sla/).\n"
+                         "Type yes to accept: ";
+            std::string answer;
+            std::getline(std::cin, answer);
+            accepted = (answer == "yes");
+        }
+        if (!accepted) {
+            std::cerr << "Error: Apple's license must be accepted before macOS can be installed.\n";
+            return 1;
+        }
+        auto esc = [](const std::string& v) {
+            std::string out;
+            for (char c : v) {
+                if (c == '"' || c == '\\') out += '\\';
+                out += c;
+            }
+            return out;
+        };
+        const std::string body = "{\"os\":\"tahoe\",\"vm_name\":\"" + esc(name) +
+                                 "\",\"license_accepted\":true}";
+        std::string resp;
+        if (!daemon_http("POST", "/api/vm/install", body, resp)) return 1;
+        std::cout << resp << "\n";
+        if (resp.find("\"ok\":true") == std::string::npos) return 1;
+        std::cout << "Install started in the background. Progress: GET /api/setup/progress\n";
+        return 0;
+    }
     if (sub == "catalog") {
         // vm_install.cpp is plain C++ and compiled on Windows too, so
         // the catalog text is identical to Linux. Installing from it
         // is not ported yet; say so instead of implying it works.
         std::cout << vm_catalog_cli_text()
-                  << "Note: 'lsm vm install' is not ported to Windows "
-                     "yet; this catalog is read-only information.\n";
+                  << "Note: on Windows only Tahoe is installable "
+                     "('lsm vm install --os tahoe'); Golden Gate and "
+                     "legacy releases are catalog information only.\n";
         return 0;
     }
     if (sub == "sip" && argc >= 5) {
@@ -543,6 +615,7 @@ static int run_vm_cli(int argc, char** argv) {
               << "       lsm vm export <name> <dest-folder> [--no-runtime]\n"
               << "       lsm vm delete <name> --confirm <name>\n"
               << "       lsm vm catalog\n"
+              << "       lsm vm install --os tahoe [--name NAME] [--accept-license]\n"
               << "       lsm vm sip show|apply|restore <name> ...\n";
     return 2;
 }

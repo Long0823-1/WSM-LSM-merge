@@ -190,6 +190,14 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn("/api/smbios/models", self.ci)
         self.assertIn("/api/smbios/esp-apply", self.ci)
 
+    def test_vm_install_catalog(self):
+        for needle in ('"/api/vm/install/catalog"', '"/api/vm/install"',
+                       "begin_additional", "check_vm_install"):
+            self.assertIn(needle, self.daemon)
+        cli = read("src/lsm-runtime/src/lsm_cli.cpp")
+        self.assertIn('sub == "install"', cli)
+        self.assertIn("/api/vm/install/catalog", self.ci)
+
     def test_parity_inventory_and_policy(self):
         self.assertIn("WindowMode audit", self.parity)
         self.assertIn("one at a time", self.parity)

@@ -487,6 +487,27 @@ jobs:
               throw "esp-apply without confirm gave $($noConfirm.StatusCode), expected 400"
             }
             Write-Host "smbios endpoints OK"
+            # VM install catalog (queue item 6): catalog + refusals only,
+            # no real install in CI.
+            $catalog = Invoke-RestMethod "http://127.0.0.1:17499/api/vm/install/catalog"
+            $tahoe = $catalog.os | Where-Object { $_.id -eq "tahoe" }
+            $gg = $catalog.os | Where-Object { $_.id -eq "goldengate" }
+            if (-not $catalog.ok -or -not $tahoe.installable -or $gg.installable) {
+              throw "vm install catalog wrong: $($catalog | ConvertTo-Json -Compress -Depth 4)"
+            }
+            $ggInstall = Invoke-WebRequest "http://127.0.0.1:17499/api/vm/install" `
+              -Method Post -ContentType "application/json" -SkipHttpErrorCheck -UseBasicParsing `
+              -Body '{"os":"goldengate","vm_name":"gg1","license_accepted":true}'
+            if ($ggInstall.StatusCode -ne 400 -or $ggInstall.Content -notmatch "item 15") {
+              throw "goldengate install should be refused: $($ggInstall.Content)"
+            }
+            $dupInstall = Invoke-WebRequest "http://127.0.0.1:17499/api/vm/install" `
+              -Method Post -ContentType "application/json" -SkipHttpErrorCheck -UseBasicParsing `
+              -Body '{"os":"tahoe","vm_name":"importedvm","license_accepted":true}'
+            if ($dupInstall.StatusCode -ne 400) {
+              throw "install over existing VM gave $($dupInstall.StatusCode), expected 400"
+            }
+            Write-Host "vm install catalog OK"
           } finally {
             if (-not $daemon.HasExited) { Stop-Process -Id $daemon.Id -Force -ErrorAction SilentlyContinue }
             Remove-Item Env:WSM_ROOT, Env:WSM_MANAGER_PORT -ErrorAction SilentlyContinue

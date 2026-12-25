@@ -132,7 +132,6 @@ start+status+stop, windows, desktop/open.
 
 | Missing endpoint | Manager uses it | Queue |
 |---|---|---|
-| `/api/vm/install`, `/api/vm/install/catalog` | yes | 6 |
 | `/api/guest/permissions`, `/api/guest/offline-repair` | yes | 7 |
 | `/api/vm/export` (+info/progress), `/api/vm/import` (+inspect), `/api/vm/delete` (+info), `/api/vm/action`, `/api/vm/agent-iso`, `/api/vm/shared-folders` (+add/pick/remove), `/api/vm/sip` (+restore) | partly | 8–10 |
 | `/api/disk/inspect`, `/api/disk/import`, `/api/disk/resize` | no (CLI exists) | 8 |
@@ -211,7 +210,14 @@ Linux packaging scripts only.
    `confirm=apply` guard as Linux. CI covers models/generate and
    config.plist show/apply with backup; ESP apply against a real
    opencore.qcow2 🔬 (needs qemu-img/mtools path on the host).
-6. `/api/vm/install` + catalog; `lsm vm install`.
+6. ✅ `/api/vm/install` + catalog; `lsm vm install --os tahoe`.
+   Catalog lists every OS with honest support; only Tahoe is
+   installable on Windows (Golden Gate item 15, legacy planned).
+   Provisioner VM name parameterised (`begin_additional`), allocated
+   SSH port, existing VMs never overwritten, progress via
+   `/api/setup/progress`. Limits: account/locale fields not applied
+   (fixed LSM account, item 13); real additional-VM install 🔬.
+   CI checks catalog + refusal paths (no real install).
 7. `/api/guest/permissions`, `/api/guest/offline-repair`;
    `lsm guest-agent install|offline-repair`.
 8. `/api/vm/export|import|delete` (+info/progress), `/api/disk/*`,
