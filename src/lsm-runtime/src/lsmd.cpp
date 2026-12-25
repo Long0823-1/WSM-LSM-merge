@@ -34,6 +34,7 @@
 #include "lsm/disk_import.hpp"
 #include "lsm/smbios.hpp"
 #include "lsm/vm_import.hpp"
+#include "lsm/vm_import_export_contract.hpp"
 #include "lsm/setup_options.hpp"
 #include "lsm/fresh_install.hpp"
 #include "lsm/vm_install.hpp"
@@ -2238,23 +2239,31 @@ int main() {
         std::lock_guard<std::mutex> start_lk(import_start_mu);
         const std::string source_kind = json_string_value(body, "source_kind");
         const std::string path = json_string_value(body, "path");
-        if (path.empty()) { error = "Choose a disk image or an LSM VM folder first."; return false; }
         lsm::runtime::CsrOptions csr;
         if (!lsm::runtime::parse_csr_options_json(body, csr, error))
             return false;
+        // Linux dispatch: an explicit VM-folder source is inspected
+        // as-is (empty path answers "Not a folder: "), anything else
+        // is the disk-image route and needs a path.
+        if (path.empty() && source_kind != "vm") {
+            error = lsm::runtime::vm_import_no_path_error();
+            return false;
+        }
         if (provisioner.busy()) { error = "macOS setup is already running."; return false; }
         if (import_running()) { error = "An import is already running."; return false; }
         std::error_code ec;
         const bool vm_source = source_kind == "vm" ||
             std::filesystem::is_directory(std::filesystem::u8path(path), ec);
         std::string name = json_string_value(body, "vm_name");
-        std::string display = json_string_value(body, "display_mode");
-        if (display.empty()) display = "window";
-        if (display != "window" && display != "desktop") {
-            error = "Display mode must be window or desktop.";
-            return false;
-        }
-        const bool agent_iso = json_bool_value(body, "agent_iso", true);
+        // Defaults resolve per source kind below, like Linux:
+        // request value, then the source VM's recorded value, then
+        // the daemon setting (disk route: request, then setting).
+        const std::string requested_display =
+            json_string_value(body, "display_mode");
+        const bool agent_iso_specified =
+            body.find("\"agent_iso\"") != std::string::npos;
+        const bool requested_agent_iso =
+            json_bool_value(body, "agent_iso", true);
         if (import_thread.joinable()) import_thread.join();
         auto begin_job = [&](const std::string& kind, const std::string& title) {
             {
@@ -2301,7 +2310,19 @@ int main() {
             if (name.empty()) name = cand.name;
             const long long cpus = json_ll_value(body, "cpus", cand.cpus > 0 ? cand.cpus : 4);
             const long long memory = json_ll_value(body, "memory_mib", cand.memory_mib > 0 ? cand.memory_mib : 8192);
-            if (!valid_vm_name(name)) { error = "invalid VM name"; return false; }
+            const std::string display = lsm::runtime::vm_import_display_mode(
+                requested_display, cand.display_mode, display_mode_setting());
+            const bool agent_iso = lsm::runtime::vm_import_agent_iso(
+                agent_iso_specified, requested_agent_iso,
+                cand.agent_iso_mounted);
+            if (!valid_vm_name(name)) {
+                error = lsm::runtime::vm_import_invalid_name_error();
+                return false;
+            }
+            if (display != "window" && display != "desktop") {
+                error = "Display mode must be window or desktop.";
+                return false;
+            }
             if (cpus < 1 || cpus > 64 || memory < 1024 || memory > 262144) {
                 error = "CPU or memory value is out of range.";
                 return false;
@@ -2341,7 +2362,17 @@ int main() {
         if (name.empty()) name = current_vm;
         const long long cpus = json_ll_value(body, "cpus", 4);
         const long long memory = json_ll_value(body, "memory_mib", 8192);
-        if (!valid_vm_name(name)) { error = "invalid VM name"; return false; }
+        const std::string display = lsm::runtime::vm_import_display_mode(
+            requested_display, "", display_mode_setting());
+        const bool agent_iso = requested_agent_iso;
+        if (!valid_vm_name(name)) {
+            error = lsm::runtime::vm_import_invalid_name_error();
+            return false;
+        }
+        if (display != "window" && display != "desktop") {
+            error = "Display mode must be window or desktop.";
+            return false;
+        }
         if (cpus < 1 || cpus > 64 || memory < 1024 || memory > 262144) {
             error = "CPU or memory value is out of range.";
             return false;
@@ -3734,28 +3765,45 @@ int main() {
                 resp = http_response(200, "OK", o.str());
             }
         } else if (method == "POST" && path == "/api/vm/delete") {
+            // Linux delete_vm contract (parity item 32): same
+            // decision order, status codes and error text via the
+            // shared vm_delete_gate; only the stop/cleanup mechanics
+            // are Windows-specific.
             std::string name = query_get(query, "name");
             if (name.empty()) name = current_vm;
             const auto kv = parse_kv(extract_http_body(req));
             const std::string confirm = kv.count("confirm_name") ? kv.at("confirm_name") : "";
             const bool stop_if_running =
                 kv.count("stop_if_running") && kv.at("stop_if_running") == "true";
-            if (!valid_vm_name(name)) {
-                resp = http_response(400, "Bad Request", err_json("invalid VM name"));
-            } else if (confirm != name) {
-                resp = http_response(400, "Bad Request", err_json(
-                    "confirm_name must exactly match the VM name; nothing was deleted."));
-            } else if (provisioner.busy() || import_running()) {
-                resp = http_response(409, "Conflict",
-                    err_json("macOS setup or an import is already running."));
+            bool importing_this_vm = false;
+            { std::lock_guard<std::mutex> lk(import_job.mu);
+              importing_this_vm =
+                  import_job.running && import_job.vm_name == name; }
+            const bool setup_busy = provisioner.busy();
+            lsm::runtime::VmDeleteInfo gate_info; std::string gate_err;
+            bool inspect_ok = false;
+            if (valid_vm_name(name) && confirm == name &&
+                !importing_this_vm && !setup_busy)
+                inspect_ok = lsm::runtime::vm_delete_inspect(
+                    lsm_root, name, gate_info, gate_err);
+            const bool running =
+                inspect_ok && (gate_info.running || vm_running(name));
+            const auto gate = lsm::runtime::vm_delete_gate(
+                name, valid_vm_name(name), confirm == name,
+                importing_this_vm, setup_busy, inspect_ok, gate_err,
+                running, stop_if_running);
+            if (!gate.proceed) {
+                const char* reason = gate.code == 400 ? "Bad Request"
+                    : gate.code == 404 ? "Not Found" : "Conflict";
+                resp = http_response(gate.code, reason,
+                    gate.needs_stop
+                        ? "{\"ok\":false,\"needs_stop\":true,\"error\":\"" +
+                              json_escape_str(gate.error) + "\"}"
+                        : err_json(gate.error));
             } else {
                 bool stopped = true;
-                if (vm_running(name)) {
-                    if (!stop_if_running) {
-                        stopped = false;
-                        resp = http_response(409, "Conflict", err_json(
-                            "VM '" + name + "' is running; stop it before deleting."));
-                    } else if (name == current_vm) {
+                if (running) {
+                    if (name == current_vm) {
                         if (streamer.watching())
                             streamer.quick("sudo shutdown -h now", nullptr, 5000);
                         std::string e;
@@ -3766,7 +3814,7 @@ int main() {
                         for (int i = 0; i < 30 && vm_running(name); ++i) Sleep(1000);
                         stopped = !vm_running(name);
                     }
-                    if (!stopped && resp.empty())
+                    if (!stopped)
                         resp = http_response(409, "Conflict", err_json(
                             "VM '" + name + "' did not stop in time; it was not deleted."));
                 }

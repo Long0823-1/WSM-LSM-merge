@@ -1,0 +1,95 @@
+// VM import/export/delete HTTP contract (parity item 32): the error
+// text, status codes and decision order the Manager sees must be
+// the Linux daemon's on both OSes. These tests pin the shared
+// header-only contract; the Windows daemon probe in CI exercises
+// the endpoints themselves against fake VM folders.
+#include "lsm/vm_import_export_contract.hpp"
+#include <iostream>
+#include <string>
+
+static int failures = 0;
+#define CHECK(x)                                                        \
+  do {                                                                  \
+    if (!(x)) {                                                         \
+      std::cerr << "FAIL " << __LINE__ << ": " #x "\n";                 \
+      ++failures;                                                       \
+    }                                                                   \
+  } while (0)
+
+using namespace lsm::runtime;
+
+int main() {
+  // Exact Linux strings.
+  CHECK(std::string(vm_import_invalid_name_error()) ==
+        "VM name may use letters, digits, '.', '-' and '_' (max 63).");
+  CHECK(std::string(vm_import_no_path_error()) ==
+        "Choose a disk image to import.");
+  CHECK(vm_delete_confirm_error("alpha") ==
+        "Deletion was not confirmed: type the VM name exactly "
+        "('alpha') to delete it.");
+  CHECK(vm_delete_importing_error("alpha") ==
+        "VM 'alpha' is being imported; wait for the import to "
+        "finish before deleting it.");
+  CHECK(std::string(vm_delete_setup_busy_error()) ==
+        "Setup is in progress; wait for it to finish before "
+        "deleting a VM.");
+  CHECK(vm_delete_running_error("alpha") ==
+        "VM 'alpha' is running. Stop it before deleting, or "
+        "confirm stopping it as part of deletion.");
+
+  // Delete gate, Linux decision order.
+  auto gate = [](bool valid, bool confirm, bool importing, bool busy,
+                 bool inspect_ok, const std::string& inspect_error,
+                 bool running, bool stop) {
+    return vm_delete_gate("alpha", valid, confirm, importing, busy,
+                          inspect_ok, inspect_error, running, stop);
+  };
+  auto g = gate(false, false, true, true, false, "VM not found: alpha",
+                true, false);
+  CHECK(!g.proceed && g.code == 400 && g.error == "invalid VM name");
+  g = gate(true, false, true, true, false, "VM not found: alpha",
+           true, false);
+  CHECK(!g.proceed && g.code == 400 &&
+        g.error == vm_delete_confirm_error("alpha"));
+  g = gate(true, true, true, true, false, "VM not found: alpha",
+           true, false);
+  CHECK(!g.proceed && g.code == 409 &&
+        g.error == vm_delete_importing_error("alpha"));
+  g = gate(true, true, false, true, false, "VM not found: alpha",
+           true, false);
+  CHECK(!g.proceed && g.code == 409 &&
+        g.error == vm_delete_setup_busy_error());
+  // Missing VM: 404 even though it also looks "running" to a stale
+  // pid/lock probe; existence is judged first.
+  g = gate(true, true, false, false, false, "VM not found: alpha",
+           true, false);
+  CHECK(!g.proceed && g.code == 404 &&
+        g.error == "VM not found: alpha" && !g.needs_stop);
+  g = gate(true, true, false, false, false, "disk is locked", false,
+           false);
+  CHECK(!g.proceed && g.code == 409 && g.error == "disk is locked");
+  g = gate(true, true, false, false, true, "", true, false);
+  CHECK(!g.proceed && g.code == 409 && g.needs_stop &&
+        g.error == vm_delete_running_error("alpha"));
+  g = gate(true, true, false, false, true, "", true, true);
+  CHECK(g.proceed && !g.needs_stop);
+  g = gate(true, true, false, false, true, "", false, false);
+  CHECK(g.proceed);
+
+  // VM-folder import defaults: request > candidate > setting.
+  CHECK(vm_import_display_mode("desktop", "window", "window") ==
+        "desktop");
+  CHECK(vm_import_display_mode("", "desktop", "window") == "desktop");
+  CHECK(vm_import_display_mode("", "", "desktop") == "desktop");
+  CHECK(vm_import_agent_iso(true, false, true) == false);
+  CHECK(vm_import_agent_iso(true, true, false) == true);
+  CHECK(vm_import_agent_iso(false, true, false) == false);
+  CHECK(vm_import_agent_iso(false, false, true) == true);
+
+  if (failures) {
+    std::cerr << failures << " failure(s)\n";
+    return 1;
+  }
+  std::cout << "vm import/export contract tests OK\n";
+  return 0;
+}
