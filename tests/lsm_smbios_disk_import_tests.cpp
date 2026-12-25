@@ -1,7 +1,7 @@
 // SMBIOS + disk-image import tests, portable across Linux and Windows.
 // Ported from the corresponding sections of lsm_linux_tests.cpp so the
 // Windows build of smbios.cpp / disk_import.cpp is exercised in CI.
-// External tools (qemu-img, gzip) are optional: when absent, the clear
+// External tools (qemu-img; gzip on Linux) are optional: when absent, the clear
 // "not installed" error path is asserted instead of skipping silently.
 // All identifiers below are dummy values.
 #include "lsm/disk_import.hpp"
@@ -316,9 +316,16 @@ int main() {
     CHECK(!fs::exists(dest2 / "apfs-bad-wrapped.raw"));
     CHECK(no_import_temps(dest2));
   } else {
-    // No gzip on PATH (the stock Windows case): clear error, no guessing.
+#ifdef _WIN32
+    // Windows decompresses natively (lsm/gzip_inflate.hpp): inspect
+    // must succeed with no gzip.exe on PATH.
+    std::cerr << "native gzip inspect failed: " << e << "\n";
+    CHECK(false);
+#else
+    // No gzip on PATH: clear error, no guessing.
     std::cerr << "gzip unavailable here: " << e << "\n";
     CHECK(e.find("gzip is not installed") != std::string::npos);
+#endif
   }
 
   // .gz suffix without gzip magic is rejected, not treated as raw.

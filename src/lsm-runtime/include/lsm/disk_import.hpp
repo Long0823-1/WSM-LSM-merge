@@ -60,8 +60,8 @@ struct DiskImportResult {
 // MoveFileExW without MOVEFILE_REPLACE_EXISTING on Windows) only after
 // every step succeeded; any failure removes all temporaries and leaves no
 // partial output behind. Conversion uses qemu-img from PATH; gzip
-// decompression uses gzip from PATH (not shipped with Windows: without
-// gzip.exe the import fails with a clear error).
+// decompression uses gzip from PATH on Linux and the native inflate
+// (lsm/gzip_inflate.hpp) on Windows, which ships no gzip.exe.
 bool disk_import(const std::string& path, const std::string& dest_dir,
                  const std::string& name, DiskImportMode mode,
                  DiskImportResult& out, std::string& error);
