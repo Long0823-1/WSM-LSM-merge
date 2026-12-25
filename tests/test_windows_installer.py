@@ -278,6 +278,20 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn("adopt_existing_runtime(lsm_root)", self.daemon)
         self.assertIn("lsm::core::runtime_ready(lsm_root)", self.daemon)
 
+    def test_iscc_discovery_covers_per_user_winget_install(self):
+        # winget installs Inno Setup per-user; -InstallInno used to
+        # assume Program Files afterwards and throw even though the
+        # install had succeeded (G83 verification).
+        self.assertIn("function Find-Iscc", self.build)
+        self.assertIn(r"$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
+                      self.build)
+        self.assertIn("CurrentVersion\\Uninstall", self.build)
+        # After winget, rediscover rather than hard-coding a location.
+        self.assertGreaterEqual(self.build.count("Find-Iscc"), 3)
+        self.assertNotIn(
+            '$IsccPath = "${env:ProgramFiles(x86)}\\Inno Setup 6\\ISCC.exe"',
+            self.build)
+
     def test_parity_inventory_and_policy(self):
         self.assertIn("WindowMode audit", self.parity)
         self.assertIn("one at a time", self.parity)

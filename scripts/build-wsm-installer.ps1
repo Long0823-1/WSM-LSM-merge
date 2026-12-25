@@ -197,14 +197,39 @@ if ($StageOnly) {
 }
 
 # --- Compile with Inno Setup ---------------------------------------------
-if ($IsccPath -eq "" -and $env:ISCC) { $IsccPath = $env:ISCC }
-if ($IsccPath -eq "") {
-    foreach ($candidate in "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
-                           "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
-                           "${env:ProgramFiles(x86)}\Inno Setup 5\ISCC.exe") {
-        if ($candidate -and (Test-Path $candidate)) { $IsccPath = $candidate; break }
+function Find-Iscc {
+    # winget installs Inno Setup per-user by default
+    # (%LOCALAPPDATA%\Programs\Inno Setup 6), while the standalone
+    # installer and Chocolatey use Program Files. Search every known
+    # location, the uninstall registry, and PATH; assuming Program
+    # Files after a winget install is what made -InstallInno throw on
+    # machines where winget had in fact succeeded.
+    $candidates = @(
+        "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+        "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+        "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
+        "${env:ProgramFiles(x86)}\Inno Setup 5\ISCC.exe",
+        "$env:LOCALAPPDATA\Programs\Inno Setup 5\ISCC.exe")
+    foreach ($candidate in $candidates) {
+        if ($candidate -and (Test-Path $candidate)) { return $candidate }
     }
+    foreach ($hive in "HKCU:", "HKLM:") {
+        foreach ($key in "Inno Setup 6_is1", "Inno Setup 5_is1") {
+            $props = Get-ItemProperty `
+                "$hive\Software\Microsoft\Windows\CurrentVersion\Uninstall\$key" `
+                -ErrorAction SilentlyContinue
+            if ($props -and $props.InstallLocation) {
+                $candidate = Join-Path $props.InstallLocation "ISCC.exe"
+                if (Test-Path $candidate) { return $candidate }
+            }
+        }
+    }
+    $onPath = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+    if ($onPath) { return $onPath.Source }
+    return ""
 }
+if ($IsccPath -eq "" -and $env:ISCC) { $IsccPath = $env:ISCC }
+if ($IsccPath -eq "" -or -not (Test-Path $IsccPath)) { $IsccPath = Find-Iscc }
 if (($IsccPath -eq "" -or -not (Test-Path $IsccPath)) -and $InstallInno) {
     if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
         throw "Inno Setup is missing and winget is too: install Inno Setup 6 yourself, then run this again"
@@ -212,8 +237,14 @@ if (($IsccPath -eq "" -or -not (Test-Path $IsccPath)) -and $InstallInno) {
     Say "installing Inno Setup with winget (JRSoftware.InnoSetup)"
     winget install --id JRSoftware.InnoSetup -e --accept-source-agreements `
         --accept-package-agreements --silent
-    if ($LASTEXITCODE -ne 0) { throw "winget could not install Inno Setup (exit $LASTEXITCODE)" }
-    $IsccPath = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+    $wingetExit = $LASTEXITCODE
+    # Rediscover instead of assuming a location: winget may have
+    # installed per-user, or reported "already installed" (non-zero)
+    # for a copy the first search somehow missed.
+    $IsccPath = Find-Iscc
+    if ($IsccPath -eq "" -or -not (Test-Path $IsccPath)) {
+        throw "winget could not install Inno Setup (exit $wingetExit) and ISCC.exe was not found afterwards"
+    }
 }
 if ($IsccPath -eq "" -or -not (Test-Path $IsccPath)) {
     throw "ISCC.exe (Inno Setup 6) not found: install Inno Setup 6, pass -IsccPath, or re-run with -InstallInno"
