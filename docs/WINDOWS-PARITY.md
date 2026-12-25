@@ -152,7 +152,7 @@ immediate live switching and per-VM app libraries remain unwired.
 | `scripts/build-wsm-runtime.ps1` + upstream `install-ctl.sh` | Windows host | ⚠️ wrapper is PowerShell; upstream reims-vgpu build itself is `sh` under **MSYS2** (not WSL2). Reason kept: forking upstream's QEMU/reims build logic into PowerShell would diverge from upstream; revisit only if upstream ships a native build. MSYS2 is a build toolchain, installed by setup, not a runtime dependency |
 | `scripts/wsm-first-run-setup.ps1`, `scripts/build-wsm-installer.ps1`, `scripts/provision-guest.ps1` | Windows host | ✅ PowerShell native |
 | `packaging/linux/install*.sh`, `installer.sh`, `build-user.sh`, `preserve-settings.sh` | Linux host | 🐧 Linux install path; Windows equivalent is the Inno Setup installer + first-run setup |
-| `packaging/linux/goldengate-*.sh/.py`, `fetch-hao-embed-toolchain.sh` | Linux host | ❌ GoldenGate host plumbing not ported — item 15; when ported, PowerShell first |
+| `packaging/linux/goldengate-*.sh/.py`, `fetch-hao-embed-toolchain.sh` | Linux host | ⚠️ host entry ported as `scripts/goldengate-install.ps1` (item 15); bundled Python boot driver + guest sh remain; real assembly 🔬 |
 | `src/lsm-guest/**`, `src/lsm-guest-agent/install-in-guest*.sh`, ISO `install.command` | 🍎 macOS guest | ✅ `sh` stays |
 | `scripts/lsm-*.sh` (electron/vscode/homebrew launchers) | Linux host/guest helpers | ⚠️ audit per script when its feature is ported; guest-side parts stay `sh` |
 
@@ -165,7 +165,7 @@ Linux packaging scripts only.
 | Area | Windows | Queue / notes |
 |---|---|---|
 | Fresh macOS install / setup assistant | ⚠️ setup_assistant+provisioner present, Linux fresh-install flow not ported | 13 |
-| Golden Gate / ARM64 guest (hao-embed, identity bridge) | ❌ host plumbing Linux-only; guest pieces OS-agnostic | 15 |
+| Golden Gate / ARM64 guest (hao-embed, identity bridge) | ⚠️ PowerShell host plumbing shipped (item 15); daemon install still refuses Golden Gate, real assembly 🔬 | 15 ⚠️ |
 | Shared folders | ⚠️ daemon serving + guest mount sync wired (single VM, other VM 409) 🔬 | 10 ✅ |
 | Clipboard, audio | ✅ code present 🔬 | verify on hardware (item 12) |
 | USB passthrough | ⚠️ Apple/Bluetooth enumeration, remembered selection done | widen enumeration later |
