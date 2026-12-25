@@ -78,7 +78,7 @@ the LSM standard:
   (queue item 2). Selecting another VM persists
   `runtime\config\selected-vm` and answers 409 `restart_required`:
   the Windows daemon still serves one VM at a time
-  (provisioner/streamer/app library), so the switch takes effect on
+  (provisioner/streamer), so the switch takes effect on
   the next daemon start instead of pretending to switch live.
   `guest_performance` is saved per-VM and applied into the guest
   (item 16); `cpu_pinning` pins QEMU vCPU threads like Linux
@@ -138,11 +138,13 @@ start+status+stop, windows, desktop/open.
 | `/api/stream/input-test`, `/api/reims/*`, `/api/runtime/*`, `/api/setup/csr/restore` | no | 14 |
 | `/api/usb/grant-permission` | yes | 🐧 (Manager button hidden on Windows: `permission_needed:false`; endpoint answers explicit 409) |
 
-Per-VM app libraries: the Windows daemon serves one VM's apps;
-`?vm=` naming another VM is refused where wired. VM list/settings
-cover every VM folder, and select persists the next-start VM
-(`selected-vm`, env `WSM_VM_NAME`/`LSM_VM_NAME` still wins), but
-immediate live switching and per-VM app libraries remain unwired.
+Per-VM app libraries are wired (item 19): `?vm=` names that VM's
+library for list/status/icon/sync/remove, like Linux. VM
+list/settings cover every VM folder, and select persists the
+next-start VM (`selected-vm`, env `WSM_VM_NAME`/`LSM_VM_NAME`
+still wins); immediate live switching of the served VM
+(provisioner/streamer/launcher) remains unwired, so
+launch/install/shortcut for another VM answer an explicit 409.
 
 ### Host scripts: `sh` → PowerShell inventory
 
@@ -181,7 +183,8 @@ Linux packaging scripts only.
    display_mode/guest_performance/resources, Linux
    `lsm-settings.conf` format). Limits kept explicit: select of
    another VM persists `selected-vm` + 409 `restart_required`
-   (one-VM daemon; live switching/per-VM app libraries unwired),
+   (one-VM daemon; live switching unwired, per-VM app libraries
+   landed later as item 19),
    guest_performance delivery landed later as item 16,
    cpu_pinning landed later as item 18, x11/wayland backend explicit
    409, SIP object reports
@@ -318,6 +321,25 @@ Linux packaging scripts only.
     (Linux value) and the Manager select is enabled. CI checks
     the endpoint contract (default on, global across VMs, persisted
     file, Linux 400 string); real QEMU thread affinity/FPS 🔬.
+
+19. ✅ Per-VM app libraries (the app-library half of item 2's
+    remaining limit). Windows uses the Linux layout
+    `runtime\config\apps\<vm>.json` (+ `<vm>\icons`): the legacy
+    single `apps.json` is migrated once to the VM current at first
+    start (`.legacy-owner` recorded, other VMs never inherit it),
+    `hidden-apps.txt` became `hidden-apps-<vm>.txt`, and the
+    daemon/CLI read and write the named VM's library —
+    `GET /api/apps`, `/api/apps/status`, `/api/apps/icon`,
+    `POST /api/apps/sync-guest` (that VM's SSH route) and
+    `/api/apps/remove` honour `?vm=` like Linux; VM delete removes
+    that VM's library/icons/hidden list (shortcuts only for apps
+    no remaining library lists). Limits: launch/install/shortcut
+    for another VM still 409 (streamer/launcher serve the current
+    VM; live switching unwired), and Windows shortcut naming is
+    not VM-scoped. CI seeds a legacy library + a second VM's
+    library and checks migration, isolation, status, remove and
+    the 409s; both-OS tests cover the shared status/sync routing.
+    Real multi-VM Manager use 🔬.
 
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
