@@ -105,20 +105,18 @@ $script:ImportedSignCertThumbprints = @()
 $script:SignCertInMachineStore = $false
 # A PFX imported for this build must not linger in the user store when
 # a later step throws.
-trap {
-    if ($script:ImportedSignCertThumbprint -ne "") {
-        Remove-Item "Cert:\CurrentUser\My\$($script:ImportedSignCertThumbprint)" `
-            -Force -ErrorAction SilentlyContinue
-        $script:ImportedSignCertThumbprints = @()
-    }
-    break
-}
 function Remove-ImportedSigningCert {
-    if ($script:ImportedSignCertThumbprint -ne "") {
-        Remove-Item "Cert:\CurrentUser\My\$($script:ImportedSignCertThumbprint)" `
-            -Force -ErrorAction SilentlyContinue
-        $script:ImportedSignCertThumbprints = @()
+    foreach ($thumbprint in @($script:ImportedSignCertThumbprints)) {
+        if ($thumbprint) {
+            Remove-Item "Cert:\CurrentUser\My\$thumbprint" `
+                -Force -ErrorAction SilentlyContinue
+        }
     }
+    $script:ImportedSignCertThumbprints = @()
+}
+trap {
+    Remove-ImportedSigningCert
+    break
 }
 
 function Find-SignTool {
