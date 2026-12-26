@@ -1127,17 +1127,30 @@ int main() {
         while (!v.empty() && (v.back() == '\r' || v.back() == ' ')) v.pop_back();
         return v == "desktop" ? std::string("desktop") : std::string("window");
     };
+    // Returns true when a QEMU desktop window was found (raised in
+    // Desktop mode). A VM started with REIMS_VGPU_WINDOW=0 has no
+    // desktop window to raise; callers must say a restart is needed
+    // instead of claiming the desktop opened.
     auto apply_display_mode = [&](const std::string& mode, bool persist) {
         const bool desktop = mode == "desktop";
         g_desktop_mode.store(desktop);
         compositor.set_windows_visible(!desktop);
+        // Tell the guest agent too (Linux parity): in Desktop mode
+        // it stops rootless capture instead of streaming menus the
+        // host then has to hide. No-op while the bridge is down.
+        lsm::proto::RootlessVisibleEvent ev{};
+        ev.visible = desktop ? 0u : 1u;
+        guest_bridge.send_frame(lsm::proto::Channel::Window,
+                                lsm::proto::MsgType::SetRootlessVisible,
+                                &ev, sizeof(ev));
         if (persist) {
             std::error_code dec;
             std::filesystem::create_directories(lsm_root + "\\runtime\\config", dec);
             std::ofstream(lsm_root + "\\runtime\\config\\display-mode") << mode << "\n";
         }
-        if (desktop) show_runtime_windows_once();
-        else hide_runtime_windows_once();
+        if (desktop) return show_runtime_windows_once();
+        hide_runtime_windows_once();
+        return true;
     };
     apply_display_mode(display_mode_setting(), false);
 
@@ -3414,8 +3427,10 @@ int main() {
     // took off the library (hidden-apps-<vm>.txt) stay off.
     std::thread([&] {
         const std::string hidden_file = hidden_apps_file;
+        int scan_round = 0;
         for (;;) {
             Sleep(20000);
+            ++scan_round;
             if (!streamer.watching() || streamer.setup_active() || installer.busy() ||
                 !lsm::core::runtime_ready_for_vm(lsm_root, current_vm))
                 continue;
@@ -3425,9 +3440,21 @@ int main() {
                 ~ScanActivity() { busy.store(false); }
             } scan_activity(app_scan_busy);
             std::string out;
-            if (streamer.quick("(setopt null_glob; for a in /Applications/*.app /Applications/*/*.app; do [ -L \"$a\" ] && continue; "
-                               "i=$(defaults read \"$a/Contents/Info\" CFBundleIdentifier 2>/dev/null) && echo \"APP|$i|$a\"; "
-                               "done) 2>/dev/null; true", &out, 30000, false) != 0)
+            // System apps live in /System/Applications (Tahoe puts
+            // almost everything there); scanning only /Applications
+            // left Mac apps with the six seeded entries when the
+            // fresh-install sync was missed (measured 2026-12-26).
+            // The system scan reads ~60 Info.plists over SSH, so it
+            // runs on the first rounds and then every 30th (~10 min);
+            // /Applications (user installs) is scanned every round.
+            const bool system_scan = scan_round <= 3 || scan_round % 30 == 0;
+            const std::string scan_cmd =
+                std::string("(setopt null_glob; for a in /Applications/*.app /Applications/*/*.app") +
+                (system_scan ? " /System/Applications/*.app /System/Applications/Utilities/*.app" : "") +
+                "; do [ -L \"$a\" ] && continue; "
+                "i=$(defaults read \"$a/Contents/Info\" CFBundleIdentifier 2>/dev/null) && echo \"APP|$i|$a\"; "
+                "done) 2>/dev/null; true";
+            if (streamer.quick(scan_cmd, &out, 60000, false) != 0)
                 continue;
             std::set<std::string> hidden;
             {
@@ -4468,15 +4495,19 @@ int main() {
                         resp = http_response(409, "Conflict", err_json(
                             lsm::runtime::kDesktopOpenNotInstalledError));
                     } else if (rt.pid) {
-                        apply_display_mode("desktop", true);
+                        const bool raised = apply_display_mode("desktop", true);
                         save_vm_setting(current_vm, "display_mode", "desktop");
-                        const bool raised = show_runtime_windows_once();
-                        // Linux contract (parity item 98):
-                        // the current-VM desktop action is
-                        // the desktop/open answer, display_mode
-                        // included.
-                        resp = http_response(200, "OK",
-                            lsm::runtime::desktop_open_already_open_json(raised));
+                        if (!raised) {
+                            // Started without a desktop window
+                            // (REIMS_VGPU_WINDOW=0): honest
+                            // needs_restart instead of ok with
+                            // nothing on screen.
+                            resp = http_response(409, "Conflict",
+                                lsm::runtime::desktop_open_needs_restart_json());
+                        } else {
+                            resp = http_response(200, "OK",
+                                lsm::runtime::desktop_open_already_open_json(true));
+                        }
                     } else {
                         ++foreground_requests;
                         apply_display_mode("desktop", true);
@@ -5635,13 +5666,18 @@ int main() {
                 resp = http_response(400, "Bad Request",
                     "{\"ok\":false,\"error\":\"display mode must be window or desktop\"}");
             } else {
-                apply_display_mode(mode, true);
+                const bool raised = apply_display_mode(mode, true);
                 if (std::filesystem::is_directory(vm_dir_for(current_vm)))
                     save_vm_setting(current_vm, "display_mode", mode);
                 const bool running = runtime.status().pid != 0;
+                // Desktop with no QEMU window to raise (started with
+                // REIMS_VGPU_WINDOW=0) only takes effect at next start.
+                const char* applies = !running ? "immediately"
+                    : (mode == "desktop" && !raised) ? "next-start"
+                    : "immediately-seamless";
                 resp = http_response(200, "OK", "{\"ok\":true,\"display_mode\":\"" + mode +
                                      "\",\"rootless_visible\":" + (mode == "window" ? "true" : "false") +
-                                     ",\"applies\":\"" + (running ? "immediately-seamless" : "immediately") + "\"}");
+                                     ",\"applies\":\"" + applies + "\"}");
             }
         } else if (method == "GET" && path == "/api/settings/display-backend") {
             // Same shape as Linux (parity item 77): the selectable
@@ -5679,12 +5715,16 @@ int main() {
                 resp = http_response(409, "Conflict",
                     err_json(lsm::runtime::kDesktopOpenNotInstalledError));
             } else if (rt.pid) {
-                apply_display_mode("desktop", true);
+                const bool raised = apply_display_mode("desktop", true);
                 if (std::filesystem::is_directory(vm_dir_for(current_vm)))
                     save_vm_setting(current_vm, "display_mode", "desktop");
-                const bool raised = show_runtime_windows_once();
-                resp = http_response(200, "OK",
-                    lsm::runtime::desktop_open_already_open_json(raised));
+                if (!raised) {
+                    resp = http_response(409, "Conflict",
+                        lsm::runtime::desktop_open_needs_restart_json());
+                } else {
+                    resp = http_response(200, "OK",
+                        lsm::runtime::desktop_open_already_open_json(true));
+                }
             } else {
                 ++foreground_requests;
                 apply_display_mode("desktop", true);

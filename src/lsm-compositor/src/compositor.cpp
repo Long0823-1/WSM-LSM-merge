@@ -810,7 +810,11 @@ struct RootlessCompositor::Impl {
             ensure_swapchain(*entry, static_cast<uint32_t>(w), static_cast<uint32_t>(h));
 
             hwnd_to_id[hwnd] = desc.window_id;
-            if (entry->visible) {
+            // Desktop mode (windows_visible=false) must also gate
+            // windows created after the switch: a menu opened from
+            // the macOS desktop otherwise reappears as a rootless
+            // overlay on top of the Manager (measured 2026-12-26).
+            if (entry->visible && windows_visible.load()) {
                 ShowWindow(hwnd, menu ? SW_SHOWNOACTIVATE : SW_SHOW);
                 if (!menu) SetForegroundWindow(hwnd);
             }
@@ -836,7 +840,7 @@ struct RootlessCompositor::Impl {
                              SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING);
             if (!entry.in_move) entry.anchor_right = false;   // an edge drag has settled
             layout(entry);
-            if (!entry.visible) ShowWindow(entry.hwnd, SW_HIDE);
+            if (!entry.visible || !windows_visible.load()) ShowWindow(entry.hwnd, SW_HIDE);
             else if (!IsWindowVisible(entry.hwnd)) ShowWindow(entry.hwnd, SW_SHOWNOACTIVATE);
         }
     }
