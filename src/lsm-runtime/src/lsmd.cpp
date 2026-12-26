@@ -73,6 +73,7 @@
 #include "lsm/daemon_error_answers.hpp"
 #include "lsm/smbios_apply_answers.hpp"
 #include "lsm/daemon_json_string.hpp"
+#include "lsm/daemon_query.hpp"
 #include <shobjidl.h>
 
 #include <winsock2.h>
@@ -302,16 +303,6 @@ std::string wsm_branding(std::string text) {
         if (prev_ok && next_ok) text.replace(pos, 3, "WSM");
     }
     return text;
-}
-
-std::string url_decode(const std::string& s) {
-    std::string out;
-    for (size_t i = 0; i < s.size(); ++i) {
-        if (s[i] == '%' && i + 2 < s.size()) { out.push_back(static_cast<char>(std::stoi(s.substr(i + 1, 2), nullptr, 16))); i += 2; }
-        else if (s[i] == '+') out.push_back(' ');
-        else out.push_back(s[i]);
-    }
-    return out;
 }
 
 // True when another VM's app library still lists this app, so its
@@ -1243,14 +1234,11 @@ int main() {
     auto vm_dir_for = [&](const std::string& name) {
         return lsm_root + "\\runtime\\reims-ctl\\vms\\" + name;
     };
+    // Shared with Linux (parity item 107):
+    // only '%XX' with two hex digits
+    // decodes, the key matches literally.
     auto query_get = [&](const std::string& query, const std::string& key) {
-        std::istringstream in(query);
-        for (std::string part; std::getline(in, part, '&');) {
-            auto eq = part.find('=');
-            if (eq == std::string::npos) continue;
-            if (url_decode(part.substr(0, eq)) == key) return url_decode(part.substr(eq + 1));
-        }
-        return std::string();
+        return lsm::runtime::daemon_query_get(query, key);
     };
     auto parse_kv = [&](const std::string& body) {
         std::map<std::string, std::string> kv;
