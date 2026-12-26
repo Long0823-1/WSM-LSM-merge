@@ -16,6 +16,7 @@
 #include "lsm/vm_sip_cli.hpp"
 #include "lsm/setup_options.hpp"
 #include "lsm/fresh_install.hpp"
+#include "lsm/shared_folder_cleanup.hpp"
 #include "lsm/shared_folders_linux.hpp"
 #include "lsm/usb_cli.hpp"
 #include "lsm/btm_profile.hpp"
@@ -455,6 +456,14 @@ static int run_vm_cli(int argc, char** argv) {
         }
         if (!vm_delete(root, name, confirm, info, err)) {
             std::cerr << "Error: " << err << "\n"; return 1;
+        }
+        // Parity item 65: the deleted VM's shared-folder config
+        // and WebDAV token go with it, so a VM recreated under
+        // the same name cannot inherit its host folders or token.
+        for (const std::string& p :
+             lsm::runtime::shared_folder_cleanup_paths(root, name)) {
+            std::error_code dec;
+            std::filesystem::remove(p, dec);
         }
         std::cout << "Deleted VM '" << name << "'. This cannot be undone.\n";
         return 0;

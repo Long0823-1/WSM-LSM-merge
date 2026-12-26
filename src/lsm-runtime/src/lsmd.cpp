@@ -30,6 +30,7 @@
 #include "lsm/reims_registry.hpp"
 #include "lsm/usb_passthrough.hpp"
 #include "lsm/usb_selection.hpp"
+#include "lsm/shared_folder_cleanup.hpp"
 #include "lsm/shared_folders_linux.hpp"
 #include "lsm/guest_performance.hpp"
 #include "lsm/cpu_pinning.hpp"
@@ -3583,7 +3584,7 @@ int main() {
     // config is saved-only via the API below (item 22).
     const std::string shared_vm = current_vm;  // pinned served VM (parity item 52)
     const std::string shared_token_file =
-        lsm_root + "\\runtime\\config\\webdav-token-" + shared_vm + ".txt";
+        lsm::runtime::webdav_token_path(lsm_root, shared_vm);
     std::string shared_token;
     {
         std::ifstream in(shared_token_file);
@@ -3610,9 +3611,13 @@ int main() {
     std::mutex shared_mu;
     std::string shared_applied_hash;  // config hash mounted in guest
     bool shared_applying = false;
+    // Parity item 65: set when the served VM is deleted; the tick
+    // must not re-serve its folders/home under the old token.
+    std::atomic<bool> shared_vm_deleted{false};
     int shared_failures = 0;
     std::chrono::steady_clock::time_point shared_retry_after{};
     auto shared_refresh = [&] {
+        if (shared_vm_deleted.load()) return;  // parity item 65
         std::vector<lsm::runtime::WebDavServer::Share> shares;
         char profile[MAX_PATH] = {};
         if (GetEnvironmentVariableA("USERPROFILE", profile, MAX_PATH) > 0 &&
@@ -3623,6 +3628,7 @@ int main() {
         share.set_shares(shared_token, shares);
     };
     std::function<void(bool)> shared_apply_async = [&](bool force) {
+        if (shared_vm_deleted.load()) return;  // parity item 65
         shared_refresh();
         const std::string hash = lsm::runtime::shared_folders_serialize(
             lsm::runtime::load_shared_folders(lsm_root, shared_vm));
@@ -4564,6 +4570,28 @@ int main() {
                                 lsm_root + "\\runtime\\config\\hidden-apps-" +
                                     name + ".txt",
                                 dec);
+                            // Parity item 65: the deleted VM's
+                            // shared-folder config and WebDAV
+                            // token go with it (like the Linux
+                            // daemon), so a VM recreated under
+                            // the same name cannot inherit its
+                            // host folders or token. Deleting the
+                            // served VM also stops serving them
+                            // now instead of at the next restart.
+                            for (const std::string& p :
+                                 lsm::runtime::
+                                     shared_folder_cleanup_paths(
+                                         lsm_root, name))
+                                std::filesystem::remove(p, dec);
+                            if (lsm::runtime::
+                                    shared_folder_serving_stops(
+                                        name, shared_vm)) {
+                                shared_vm_deleted.store(true);
+                                share.clear_shares(shared_token);
+                                std::lock_guard<std::mutex> lock(
+                                    shared_mu);
+                                shared_applied_hash.clear();
+                            }
                             // Parity item 59: the deleted VM's own
                             // recent-apps list goes with it; the
                             // legacy shared list only when this VM
