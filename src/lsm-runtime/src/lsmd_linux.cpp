@@ -3517,7 +3517,13 @@ struct Daemon{
    if(path=="/api/apps/install/status")return install_status_json();
    if(method=="POST"&&path=="/api/apps/launch"){
      std::string name=apps_vm();
-     if(!valid_vm_name(name)){code=400;return err_json("invalid VM name");}
+     // Shared with Windows (parity item 130); Linux
+     // launches in the named VM, so the gate's served
+     // input is true and the 400 bytes are unchanged.
+     if(lsm::runtime::app_launch_vm_gate(valid_vm_name(name),true)
+          ==lsm::runtime::AppLaunchVmGate::InvalidVmName){
+       code=lsm::runtime::kAppLaunchInvalidVmHttpCode;
+       return lsm::runtime::app_launch_invalid_vm_json();}
      std::string err,hint;
      if(launch_app(name,body,err,hint))
        return lsm::runtime::app_launch_success_json(name,hint);
