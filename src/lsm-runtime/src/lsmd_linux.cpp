@@ -6,6 +6,7 @@
 #include "lsm/vm_power_answers.hpp"
 #include "lsm/window_list_answers.hpp"
 #include "lsm/stream_status_answers.hpp"
+#include "lsm/vm_list_answers.hpp"
 #include "lsm/vm_status_answers.hpp"
 #include "lsm/compositor.hpp"
 #include "lsm/guest_bridge.hpp"
@@ -1687,7 +1688,7 @@ struct Daemon{
    del_warnings+="]";
    std::ostringstream o;
    o<<"{\"ok\":true,\"name\":\""<<esc(name)<<"\",\"current\":"<<(current?"true":"false")
-    <<",\"state\":\""<<(running?(headless?"running_headless":"running"):"stopped")<<"\""
+    <<",\"state\":\""<<lsm::runtime::vm_run_state(running,headless)<<"\""
     <<",\"running\":"<<(running?"true":"false")<<",\"headless\":"<<(headless?"true":"false")
     <<",\"display_mode\":\""<<display<<"\""
     <<",\"rootless_backend\":\""<<settings.rootless_backend<<"\""
@@ -2890,19 +2891,19 @@ struct Daemon{
      return ok_json(true,",\"vm_name\":\""+esc(vm_name)+"\",\"progress\":\"/api/setup/progress\"");
    }
    if(path=="/api/vms"){
-     build_cfg();std::ostringstream o;o<<"{\"ok\":true,\"current\":\""<<esc(cfg.name)<<"\",\"vms\":[";
-     bool first=true;std::error_code ec;
+     // Shared with Windows (parity item 95); the
+     // JSON bytes are unchanged.
+     build_cfg();std::error_code ec;
+     std::vector<lsm::runtime::VmListEntry> entries;
      fs::path vms=fs::path(root)/"runtime"/"reims-ctl"/"vms";
      for(auto& e:fs::directory_iterator(vms,ec)){
        if(!e.is_directory(ec))continue;
        std::string name=e.path().filename().string();if(!valid_vm_name(name))continue;
        std::string show=vm_show(name);bool running=show_running(show);
        bool headless=running&&show.find("running headless")!=std::string::npos;
-       if(!first)o<<",";first=false;
-       o<<"{\"name\":\""<<esc(name)<<"\",\"current\":"<<(name==cfg.name?"true":"false")
-        <<",\"state\":\""<<(running?(headless?"running_headless":"running"):"stopped")<<"\"}";
+       entries.push_back({name,name==cfg.name,running,headless});
      }
-     o<<"]}";return o.str();
+     return lsm::runtime::vm_list_json(cfg.name,entries);
    }
    if(path=="/api/vm/settings"&&method=="GET"){
      build_cfg();std::string name=query_get(query,"name");if(name.empty())name=cfg.name;
