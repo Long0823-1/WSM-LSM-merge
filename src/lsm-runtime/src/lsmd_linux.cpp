@@ -3859,10 +3859,10 @@ struct Daemon{
        std::string pat=std::string("\"")+k+"\":";
        auto pos=body.find(pat);if(pos==std::string::npos)return 0;
        return std::strtoll(body.c_str()+pos+pat.size(),nullptr,10);};
-     std::string action;
-     {auto pos=body.find("\"action\":\"");
-      if(pos!=std::string::npos){auto e=body.find('"',pos+10);
-        if(e!=std::string::npos)action=body.substr(pos+10,e-pos-10);}}
+     // Shared with Windows (parity item 136);
+     // the action reading is unchanged.
+     std::string action=
+       lsm::runtime::stream_input_test_action(body);
      uint64_t wid=static_cast<uint64_t>(geti("window_id"));
      if(action=="text"){
        // Host-IME commit path without a physical IME: same InputText
