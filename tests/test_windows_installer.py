@@ -1005,3 +1005,31 @@ class WindowsNativeParityContract(unittest.TestCase):
             "57. \u2705 Windows `register-shell` targets the installed "
             "launcher", self.parity)
         self.assertIn("parity item 57", self.docs)
+
+    def test_shared_app_icon_cache_is_reference_guarded(self):
+        # Parity item 58: icons are cached once per bundle id under
+        # runtime\\apps\\icons and shared by every VM listing the
+        # app, but app removal deleted the shared .ico/.png
+        # unconditionally (another VM's shortcut lost its icon) and
+        # VM deletion orphaned them. Removal now goes through the
+        # shared header's reference guard / orphan computation, and
+        # every Windows caller derives the cache path from it.
+        for rel in ("src/lsm-runtime/src/lsmd.cpp",
+                    "src/lsm-runtime/src/lsm_cli.cpp",
+                    "src/lsm-runtime/src/app_installer.cpp",
+                    "src/lsm-runtime/src/window_streamer.cpp"):
+            src = read(rel)
+            self.assertIn("lsm/app_icon_cache.hpp", src, rel)
+            self.assertIn("app_icon_cache_path(", src, rel)
+            self.assertNotIn("runtime\\\\apps\\\\icons", src, rel)
+        daemon = read("src/lsm-runtime/src/lsmd.cpp")
+        self.assertIn("app_icon_cache_removable(", daemon)
+        self.assertIn("app_icon_cache_orphan_ids(", daemon)
+        self.assertIn("listed_in_other_vm", daemon)
+        header = read("src/lsm-runtime/include/lsm/app_icon_cache.hpp")
+        self.assertIn("app_icon_cache_removable", header)
+        self.assertIn("app_icon_cache_orphan_ids", header)
+        self.assertIn(
+            "58. \u2705 Windows shared app icon cache is "
+            "reference-guarded", self.parity)
+        self.assertIn("parity item 58", self.docs)

@@ -14,6 +14,7 @@
 #include "lsm/guest_app_sync.hpp"
 #include "lsm/shell_integration.hpp"
 #include "lsm/shell_association_target.hpp"
+#include "lsm/app_icon_cache.hpp"
 #include "lsm/protocol.hpp"
 #include "lsm/provisioner.hpp"
 #include "lsm/webdav_server.hpp"
@@ -306,7 +307,7 @@ bool app_listed_in_other_vm(const std::string& root,
 
 // The app's icon as PNG: the PNG payload stored inside the .ico written at import time.
 std::string icon_png_cached(const std::string& root, const lsm::runtime::AppBundleInfo& info) {
-    std::string ico = root + "\\runtime\\apps\\icons\\" + info.id + ".ico";
+    std::string ico = lsm::runtime::app_icon_cache_path(root, info.id, ".ico");
     if (!std::filesystem::exists(ico) && !info.icon_path.empty())
         lsm::runtime::convert_icns_to_ico(info.icon_path, ico);
     std::ifstream f(ico, std::ios::binary);
@@ -4377,10 +4378,27 @@ int main() {
                                 for (const auto& a : other_reg.list())
                                     kept_ids.insert(a.id);
                             }
-                            for (const auto& a : gone_reg.list())
+                            std::vector<std::string> gone_ids;
+                            for (const auto& a : gone_reg.list()) {
+                                gone_ids.push_back(a.id);
                                 lsm::runtime::remove_app_shortcuts(
                                     a.name, a.id, name,
                                     !kept_ids.count(a.id));
+                            }
+                            // The icon cache is shared by bundle id
+                            // across VMs (parity item 58): only the
+                            // ids no remaining VM lists may go.
+                            for (const std::string& id :
+                                 lsm::runtime::app_icon_cache_orphan_ids(
+                                     gone_ids, kept_ids)) {
+                                std::error_code iec;
+                                std::filesystem::remove(
+                                    lsm::runtime::app_icon_cache_path(
+                                        lsm_root, id, ".ico"), iec);
+                                std::filesystem::remove(
+                                    lsm::runtime::app_icon_cache_path(
+                                        lsm_root, id, ".png"), iec);
+                            }
                             std::error_code dec;
                             std::filesystem::remove(
                                 lsm::runtime::app_registry_path(lsm_root, name), dec);
@@ -5520,7 +5538,7 @@ int main() {
                         "{\"ok\":false,\"error\":\"app is not registered in " +
                         json_escape_str(vm_name) + " yet; refresh apps first\"}");
                 } else {
-                    std::string ico = lsm_root + "\\runtime\\apps\\icons\\" + info.id + ".ico";
+                    std::string ico = lsm::runtime::app_icon_cache_path(lsm_root, info.id, ".ico");
                     if (!std::filesystem::exists(ico) && !info.icon_path.empty())
                         lsm::runtime::convert_icns_to_ico(info.icon_path, ico);
                     if (!std::filesystem::exists(ico)) ico.clear();
@@ -5554,7 +5572,7 @@ int main() {
             lsm::runtime::AppBundleInfo info;
             std::string imp_err;
             if (apps.register_app(app_path, info, imp_err)) {
-                std::string ico_out = lsm::core::resolve_lsm_root() + "\\runtime\\apps\\icons\\" + info.id + ".ico";
+                std::string ico_out = lsm::runtime::app_icon_cache_path(lsm_root, info.id, ".ico");
                 if (!info.icon_path.empty()) lsm::runtime::convert_icns_to_ico(info.icon_path, ico_out);
                 std::string lnk;
                 lsm::runtime::create_app_start_menu_shortcut(info.name, info.id, ico_out, lnk, current_vm);
@@ -5629,10 +5647,13 @@ int main() {
                 lsm::runtime::AppRegistry& reg = is_current ? apps : other_reg;
                 if (is_current) apps.load(); else other_reg.load();
                 lsm::runtime::AppBundleInfo gone;
+                const bool listed_in_other_vm =
+                    reg.find(app_id, gone) &&
+                    app_listed_in_other_vm(lsm_root, vm_name, gone.id);
                 if (reg.find(app_id, gone)) {
                     lsm::runtime::remove_app_shortcuts(
                         gone.name, gone.id, vm_name,
-                        !app_listed_in_other_vm(lsm_root, vm_name, gone.id));
+                        !listed_in_other_vm);
                 }
                 if (is_current && reg.find(app_id, gone)) {
                     // Remove the app from the runtime too (only bundles LSM installed in /Applications).
@@ -5645,9 +5666,18 @@ int main() {
                             streamer.quick("pkill -f '" + b + "/Contents/MacOS/'; sudo rm -rf '" + b + "'", nullptr, 60000);
                         }).detach();
                     }
-                    std::error_code rec;
-                    std::filesystem::remove(lsm_root + "\\runtime\\apps\\icons\\" + gone.id + ".ico", rec);
-                    std::filesystem::remove(lsm_root + "\\runtime\\apps\\icons\\" + gone.id + ".png", rec);
+                    // Shared by bundle id across VMs (parity item
+                    // 58): another VM's shortcut keeps its icon.
+                    if (lsm::runtime::app_icon_cache_removable(
+                            listed_in_other_vm)) {
+                        std::error_code rec;
+                        std::filesystem::remove(
+                            lsm::runtime::app_icon_cache_path(
+                                lsm_root, gone.id, ".ico"), rec);
+                        std::filesystem::remove(
+                            lsm::runtime::app_icon_cache_path(
+                                lsm_root, gone.id, ".png"), rec);
+                    }
                 }
                 const bool removed = reg.remove_app(app_id);
                 // Taken off on purpose: the app scan/sync mustn't bring

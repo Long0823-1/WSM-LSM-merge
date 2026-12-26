@@ -1391,6 +1391,28 @@ Linux packaging scripts only.
     open`), no host `sh`/WSL2 added. Real-hardware Explorer
     double-click after `register-shell` 🔬.
 
+58. ✅ Windows shared app icon cache is reference-guarded
+    (fixed-name audit, continuing items 42-57). App libraries and
+    `App (VM).lnk` shortcuts are per-VM (items 19/20), but the
+    icon cache is not: one `<root>\runtime\apps\icons\<id>.ico`
+    (plus `.png`) per bundle id, shared by every VM listing that
+    app. `POST /api/apps/remove` on the served VM deleted the
+    shared icon files unconditionally -- the legacy-shortcut
+    removal beside it was already guarded by
+    `app_listed_in_other_vm`, the icon deletion was not -- so the
+    same app's shortcut in another VM lost its icon. VM deletion
+    likewise left the deleted VM's orphaned icons behind forever.
+    Removal now goes through the shared header-only
+    `lsm/app_icon_cache.hpp`: the cache path derivation (with a
+    bundle id that could escape the cache directory refused),
+    `app_icon_cache_removable(listed_in_other_vm)` for app
+    removal, and `app_icon_cache_orphan_ids(gone, kept)` for VM
+    deletion, pinned by both-OS `lsm_app_icon_cache_tests` and a
+    contract test forbidding open-coded icon-cache paths in the
+    Windows callers (daemon, CLI, app installer, WindowMode
+    streamer). Linux behaviour/strings unchanged, no host
+    `sh`/WSL2 added. Real-hardware icon survival across VMs 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
