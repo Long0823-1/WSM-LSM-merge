@@ -29,6 +29,7 @@
 #include "lsm/daemon_toggle_answers.hpp"
 #include "lsm/ui_scale_answers.hpp"
 #include "lsm/daemon_error_answers.hpp"
+#include "lsm/daemon_misc_answers.hpp"
 #include "lsm/smbios_apply_answers.hpp"
 #include "lsm/daemon_json_string.hpp"
 #include "lsm/daemon_json_value.hpp"
@@ -2682,7 +2683,7 @@ struct Daemon{
    if(path=="/api/health")return lsm::runtime::daemon_health_json(lsm::kLsmVersion,"linux");
    if(path=="/api/system")return lsm::core::host_report_to_json(lsm::core::probe_host_system(root));
    if(path=="/api/system/storage"){
-     std::ostringstream o;o<<"{\"drive\":\""<<esc(root)<<"\",\"bus\":\"unknown\",\"spinning\":false,\"slow\":false}";return o.str();
+     return lsm::runtime::system_storage_json(root,"unknown",false,false);
    }
    if(path=="/api/setup/plan"){
      build_cfg();
@@ -3014,7 +3015,7 @@ struct Daemon{
        if(shrink&&kv["confirm_shrink"]!="shrink"){code=409;return err_json("HDD shrink requires confirm_shrink=shrink");}
        std::string note;
        if(!lsm::runtime::disk_resize((dir/"disk.qcow2").string(),gib*(1ull<<30),shrink,note,err)){code=409;return err_json(err);}
-       return ok_json(true,",\"note\":\""+esc(note)+"\",\"applies\":\"stopped-only\"");
+       return lsm::runtime::vm_settings_hdd_note_json(note);
      }
      return vm_settings_json(name,code);
    }

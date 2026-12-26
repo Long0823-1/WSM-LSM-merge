@@ -4125,5 +4125,62 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 127", self.docs)
 
 
+    def test_daemon_misc_answers_follow_linux(self):
+        # Parity item 128: the last
+        # answers built with the
+        # Windows escaping (hdd
+        # note, system storage,
+        # Windows-only import
+        # progress / VM status /
+        # setup frame / input-test
+        # extras) now follow the
+        # Linux contract, and
+        # json_escape_str is gone.
+        win = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertNotIn(
+            "json_escape_str", win)
+        for fn in (
+                "vm_settings_hdd_note_json",
+                "system_storage_json"):
+            self.assertIn(
+                "lsm::runtime::" + fn + "(",
+                win)
+            self.assertIn(
+                "lsm::runtime::" + fn + "(",
+                linux)
+        for fn in (
+                "setup_progress_import_"
+                "extra_json",
+                "vm_status_windows_"
+                "extra_json",
+                "setup_frame_error_json",
+                "stream_input_test_json"):
+            self.assertIn(
+                "lsm::runtime::" + fn + "(",
+                win)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "daemon_misc_answers.hpp")
+        self.assertIn(
+            "Parity item 128", header)
+        tests = read(
+            "tests/"
+            "lsm_daemon_misc_answers_"
+            "tests.cpp")
+        self.assertIn("item 128", tests)
+        self.assertIn(
+            "128. \u2705 Windows daemon "
+            "misc answers\n"
+            "    follow the Linux contract",
+            self.parity)
+        self.assertIn(
+            "parity item 128", self.docs)
+
+
+
 if __name__ == "__main__":
     unittest.main()

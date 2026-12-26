@@ -3764,6 +3764,56 @@ Linux packaging scripts only.
     Real-hardware daemon error
     answers 🔬.
 
+
+128. ✅ Windows daemon misc answers
+    follow the Linux contract
+    (endpoint/CLI audit,
+    continuing items 42-127).
+    On Linux the virtual-HDD
+    settings answer
+    (POST /api/vm/settings with
+    hdd_gib) and the storage
+    answer (GET /api/system/storage)
+    carry the Linux escaping
+    (quote, backslash, newline
+    and carriage return; a tab
+    or another control character
+    stays raw). The Windows
+    daemon answered the same
+    fields in the same order
+    but escaped its strings its
+    own way (a carriage return
+    or a control character
+    dropped, a tab escaped), in
+    those two answers and in
+    its Windows-only extras:
+    the import progress
+    ready/failed/source_kind
+    fields, the VM status
+    legacy_state/headless/
+    reims_vgpu/compositor_gpu/
+    audio_device fields, the
+    setup frame error, and the
+    stream input-test action
+    echo; its storage bus was
+    not escaped at all. Both
+    daemons now build the
+    answers through the shared
+    header-only
+    `lsm/daemon_misc_answers.hpp`
+    (the Linux bytes verbatim);
+    each keeps its own values,
+    mechanics and status codes,
+    and the Windows
+    json_escape_str is gone.
+    Pinned by both-OS
+    `lsm_daemon_misc_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware daemon misc
+    answers 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
