@@ -5624,7 +5624,6 @@ int main() {
                 : http_response(500, "Internal Server Error",
                       lsm::runtime::daemon_toggle_error_json(
                           "Could not change startup settings."));
-        }
         } else if (method == "GET" && path == "/api/settings/ui-scale") {
             resp = http_response(200, "OK", "{\"setting\":\"" + ui_scale_setting() + "\",\"scale\":" +
                                  std::to_string(static_cast<int>(std::lround(compositor.ui_scale() * 100))) +
