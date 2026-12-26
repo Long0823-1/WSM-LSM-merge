@@ -624,7 +624,10 @@ bool Provisioner::step_create_runtime() {
 // disposable: a host crash meanwhile means setup runs again, exactly as before. First boot
 // (96 %) replaces these options with the runtime's own, which flush normally.
 void Provisioner::apply_install_io_profile() {
-    if ((vm_ == "lsm-default" && fs::exists(root_ + "\\runtime\\config\\runtime-ready.json")) || vm_running()) return;
+    // Only this VM's own finished setup skips the install profile
+    // (parity item 61): the shared runtime-ready marker may name
+    // another VM that finished first.
+    if (lsm::core::runtime_ready_for_vm(root_, vm_) || vm_running()) return;
     const std::string toml = read_all(vm_dir_ + "\\vm.toml");
     if (toml.find("lsmpayload") != std::string::npos || toml.find("lsm-cap.sock") != std::string::npos) return;
     if (toml.find("cache.no-flush=on") != std::string::npos) return;
@@ -1337,7 +1340,7 @@ bool Provisioner::wait_for_first_sign_in() {
     int last_clicked_step = 0;
     int same_step_clicks = 0;
     int stopped_restarts = 0;
-    const bool new_install = vm_ != "lsm-default" || !fs::exists(root_ + "\\runtime\\config\\runtime-ready.json");
+    const bool new_install = !lsm::core::runtime_ready_for_vm(root_, vm_);
     const auto restart_marker = vm_dir_ + "\\lsm-welcome-restart";
     bool restart_attempted = fs::exists(restart_marker);
     int uau_since = -1;
@@ -1563,7 +1566,7 @@ bool Provisioner::repair_first_boot(const std::string& vm, int ssh_port, std::st
                                   fresh_install_ssh_key_path(root_), user);
             // The main runtime, not yet marked ready (a reset or a just-installed macOS): finish
             // exactly like setup does.
-            if (!fs::exists(root_ + "\\runtime\\config\\runtime-ready.json")) step_finish();
+            if (!lsm::core::runtime_ready_for_vm(root_, vm_)) step_finish();
             else set(ProvState::Ready, 100, "macOS is set up for LSM");
         }
         restore_served_target();
@@ -2013,7 +2016,7 @@ void Provisioner::run() {
             return;
         }
     }
-    if (vm_ != "lsm-default" || !fs::exists(root_ + "\\runtime\\config\\runtime-ready.json")) {
+    if (!lsm::core::runtime_ready_for_vm(root_, vm_)) {
         // What is still to be written: the rest of the download, and the disk's growth to its
         // install-time peak. A resumed setup needs only what is left.
         const auto storage = plan();
@@ -2061,7 +2064,7 @@ void Provisioner::run() {
         }
     }
     if (!fs::exists(vm_dir_ + "\\lsm-installing") &&
-        (vm_ != "lsm-default" || !fs::exists(root_ + "\\runtime\\config\\runtime-ready.json")) &&
+        !lsm::core::runtime_ready_for_vm(root_, vm_) &&
         legacy_install_needs_resume(read_all(root_ + "\\logs\\provision.log"))) {
         std::ofstream marker(vm_dir_ + "\\lsm-installing", std::ios::binary);
         marker << "resuming installer launched by an older LSM build\n"; marker.close();

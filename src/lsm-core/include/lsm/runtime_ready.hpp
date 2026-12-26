@@ -4,6 +4,7 @@
 #include <cctype>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -74,12 +75,65 @@ inline bool runtime_ready(const std::string& root) {
     return !existing_runtime_vms(root).empty();
 }
 
+// The VM recorded in the marker, or "" when there is no marker or it
+// carries no (valid) vm field. The marker names the VM whose setup
+// finished most recently; it is proof for that VM only, never for
+// whichever VM happens to be provisioned or served next.
+inline std::string runtime_ready_marker_vm(const std::string& root) {
+    std::ifstream f(runtime_ready_marker(root));
+    const std::string text((std::istreambuf_iterator<char>(f)),
+                           std::istreambuf_iterator<char>());
+    const std::string key = "\"vm\":\"";
+    const size_t at = text.find(key);
+    if (at == std::string::npos) return {};
+    const size_t begin = at + key.size();
+    const size_t end = text.find('"', begin);
+    if (end == std::string::npos) return {};
+    const std::string vm = text.substr(begin, end - begin);
+    return valid_runtime_vm_name(vm) ? vm : std::string();
+}
+
+// Whether setup has finished for this VM (parity item 61). The
+// provisioner used the shared marker's mere existence as that proof
+// for lsm-default (and, in first-boot repair, for any VM), so a
+// root where another VM finished first treated a still-installing
+// lsm-default as already set up: the install I/O profile, the
+// free-space preflight, the legacy-resume marker and the welcome
+// restart were all skipped, and repair never ran its finish step
+// for the VM it had just repaired. A VM still installing is never
+// ready, even when an older marker names it (a reinstall); a
+// complete VM on disk is ready even when the marker names another
+// VM (imported/adopted, or finished before a later VM overwrote
+// the marker); a legacy marker with no vm field was only ever
+// written for lsm-default, so it counts for that VM alone.
+inline bool runtime_ready_for_vm(const std::string& root,
+                                 const std::string& vm) {
+    namespace fs = std::filesystem;
+    if (!valid_runtime_vm_name(vm)) return false;
+    std::error_code ec;
+    const fs::path dir =
+        fs::path(root) / "runtime" / "reims-ctl" / "vms" / vm;
+    if (fs::exists(dir / "lsm-installing", ec)) return false;
+    const auto existing = existing_runtime_vms(root);
+    if (std::find(existing.begin(), existing.end(), vm) != existing.end())
+        return true;
+    const std::string recorded = runtime_ready_marker_vm(root);
+    if (!recorded.empty()) return recorded == vm;
+    return vm == "lsm-default" &&
+           fs::exists(runtime_ready_marker(root), ec);
+}
+
 inline bool write_runtime_ready_marker(const std::string& root,
                                        const std::string& vm) {
     namespace fs = std::filesystem;
     std::error_code ec;
     const fs::path marker = runtime_ready_marker(root);
-    if (fs::exists(marker, ec)) return true;
+    // Record the VM that just finished, replacing an earlier VM's
+    // name: the marker is that VM's proof (runtime_ready_for_vm),
+    // and an earlier VM stays recognised from its complete folder
+    // on disk. Keeping the first name forever left every later
+    // VM's finish unrecorded.
+    if (runtime_ready_marker_vm(root) == vm) return true;
     fs::create_directories(marker.parent_path(), ec);
     if (ec) return false;
     std::string esc;

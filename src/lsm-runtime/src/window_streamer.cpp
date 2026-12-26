@@ -888,7 +888,6 @@ void WindowStreamer::setup_assistant_loop() {
 void WindowStreamer::post_setup_cleanup() {
     namespace fs = std::filesystem;
     std::error_code ec;
-    const std::string cfg = root_ + "\\runtime\\config\\";
     // Per-VM markers (parity item 60): the cleanup is the pinned
     // served VM's own one-shot, so a VM provisioned after another
     // VM's cleanup (or after an adopted VM armed the shared
@@ -900,7 +899,10 @@ void WindowStreamer::post_setup_cleanup() {
     const std::string compact_pending =
         lsm::runtime::compact_pending_path(root_, vm_);
     if (cleaned.empty() || compact_pending.empty()) return;
-    if (!fs::exists(cfg + "runtime-ready.json", ec) || fs::exists(cleaned, ec)) return;
+    // This VM's own finished setup gates the cleanup (parity
+    // item 61), not the shared marker another VM may have left.
+    if (!lsm::core::runtime_ready_for_vm(root_, vm_) ||
+        fs::exists(cleaned, ec)) return;
     // Confirmed working: we got here because macOS booted, logged in, answers over SSH and its
     // window watcher runs. Inside macOS: the installer's own 17 GB copy ("Previous Content").
     std::string out;
