@@ -2359,6 +2359,35 @@ Linux packaging scripts only.
     unchanged, no host `sh`/WSL2 added.
     Real-hardware VM status 🔬.
 
+95. ✅ Windows VM list/settings state follows the Linux
+    contract (endpoint/CLI audit, continuing
+    items 42-94). On Linux `GET /api/vms` and
+    `GET /api/vm/settings` report a running VM
+    without its desktop window as
+    `running_headless` (the settings answer also
+    carries `headless:true`), and the Manager
+    renders that as "Running headless (rootless
+    apps)" in the VM selector and the settings
+    header, versus "Running with desktop window"
+    for `running`. The Windows daemon instead
+    always answered `running` in both places and
+    hardcoded `headless:false` in the settings
+    answer, so a WindowMode VM -- whose runtime
+    windows the daemon hides -- was shown as
+    running with a desktop window that does not
+    exist. The state now follows the Linux
+    contract via the shared header-only
+    `lsm/vm_list_answers.hpp` (Linux escaping,
+    field order and state decision verbatim;
+    Linux bytes unchanged; Windows keeps its
+    sorted VM order and derives headless from the
+    VM's display mode: window mode hides the
+    runtime windows, desktop mode shows them).
+    Pinned by both-OS `lsm_vm_list_answers_tests`
+    and a contract test. Linux behaviour/strings
+    unchanged, no host `sh`/WSL2 added.
+    Real-hardware VM list state 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

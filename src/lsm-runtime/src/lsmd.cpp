@@ -32,6 +32,7 @@
 #include "lsm/vm_power_answers.hpp"
 #include "lsm/window_list_answers.hpp"
 #include "lsm/stream_status_answers.hpp"
+#include "lsm/vm_list_answers.hpp"
 #include "lsm/vm_status_answers.hpp"
 #include "lsm/diagnostic_output.hpp"
 #include "lsm/setup_repair_contract.hpp"
@@ -1694,6 +1695,12 @@ int main() {
         code = 200;
         const bool current = name == current_vm;
         const bool running = vm_running(name);
+        // Linux contract (parity item 95): a VM
+        // running in window mode has no desktop
+        // window (the daemon hides the runtime
+        // windows), so it is running_headless.
+        const bool headless =
+            running && vm_display_mode(name) == "window";
         const std::string toml = read_file_text(dir + "\\vm.toml");
         auto toml_ll = [&](const std::string& key, long long fallback) {
             long long v = fallback;
@@ -1757,8 +1764,10 @@ int main() {
         std::ostringstream o;
         o << "{\"ok\":true,\"name\":\"" << json_escape_str(name) << "\""
           << ",\"current\":" << (current ? "true" : "false")
-          << ",\"state\":\"" << (running ? "running" : "stopped") << "\""
-          << ",\"running\":" << (running ? "true" : "false") << ",\"headless\":false"
+          << ",\"state\":\""
+          << lsm::runtime::vm_run_state(running, headless) << "\""
+          << ",\"running\":" << (running ? "true" : "false")
+          << ",\"headless\":" << (headless ? "true" : "false")
           << ",\"display_mode\":\"" << vm_display_mode(name) << "\""
           << ",\"rootless_backend\":\"auto\""
           << ",\"rootless_backend_active\":\"directcomposition\""
@@ -1817,16 +1826,21 @@ int main() {
             if (valid_vm_name(name)) names.push_back(name);
         }
         std::sort(names.begin(), names.end());
-        std::ostringstream o;
-        o << "{\"ok\":true,\"current\":\"" << json_escape_str(current_vm) << "\",\"vms\":[";
-        for (size_t i = 0; i < names.size(); ++i) {
-            if (i) o << ",";
-            o << "{\"name\":\"" << json_escape_str(names[i]) << "\""
-              << ",\"current\":" << (names[i] == current_vm ? "true" : "false")
-              << ",\"state\":\"" << (vm_running(names[i]) ? "running" : "stopped") << "\"}";
+        // Linux contract (parity item 95): window
+        // mode runs without the desktop window, so
+        // a running VM there is running_headless,
+        // not "running" (which the Manager renders
+        // as "Running with desktop window").
+        std::vector<lsm::runtime::VmListEntry> entries;
+        for (const auto& name : names) {
+            const bool running = vm_running(name);
+            entries.push_back(
+                {name, name == current_vm, running,
+                 running &&
+                     vm_display_mode(name) == "window"});
         }
-        o << "]}";
-        return o.str();
+        return lsm::runtime::vm_list_json(current_vm,
+                                          entries);
     };
     auto save_selected_vm = [&](const std::string& name) {
         std::error_code ec;

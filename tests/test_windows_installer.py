@@ -2261,6 +2261,46 @@ class WindowsNativeParityContract(unittest.TestCase):
             "follow the Linux", self.parity)
         self.assertIn("parity item 94", self.docs)
 
+    def test_vm_list_state_follows_linux(self):
+        # Parity item 95: Linux GET /api/vms and
+        # GET /api/vm/settings report a running VM
+        # without its desktop window as
+        # running_headless (settings also carries
+        # headless:true), which the Manager renders
+        # as "Running headless (rootless apps)".
+        # Windows always answered "running" and
+        # hardcoded headless:false, so a WindowMode
+        # VM was shown as "Running with desktop
+        # window".
+        self.assertIn(
+            "lsm::runtime::vm_list_json(current_vm,",
+            self.daemon)
+        self.assertIn("vm_run_state(running, headless)",
+                      self.daemon)
+        self.assertNotIn('"headless":false',
+                         self.daemon)
+        self.assertNotIn('\\"headless\\":false',
+                         self.daemon)
+        linux = read("src/lsm-runtime/src/lsmd_linux.cpp")
+        self.assertIn(
+            "lsm::runtime::vm_list_json(cfg.name,entries)",
+            linux)
+        self.assertIn("vm_run_state(running,headless)",
+                      linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "vm_list_answers.hpp")
+        self.assertIn("Parity item 95", header)
+        self.assertIn("/api/vms", header)
+        self.assertIn("running_headless", header)
+        tests = read(
+            "tests/lsm_vm_list_answers_tests.cpp")
+        self.assertIn("item 95", tests)
+        self.assertIn(
+            "95. \u2705 Windows VM list/settings state "
+            "follows the Linux", self.parity)
+        self.assertIn("parity item 95", self.docs)
+
 
 if __name__ == "__main__":
     unittest.main()
