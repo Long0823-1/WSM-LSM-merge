@@ -73,6 +73,7 @@
 #include "lsm/daemon_error_answers.hpp"
 #include "lsm/smbios_apply_answers.hpp"
 #include "lsm/daemon_json_string.hpp"
+#include "lsm/daemon_json_value.hpp"
 #include "lsm/daemon_query.hpp"
 #include <shobjidl.h>
 
@@ -2182,31 +2183,9 @@ int main() {
     ImportJob import_job;
     std::thread import_thread;
     std::mutex import_start_mu;
-    auto json_ll_value = [&](const std::string& body, const std::string& key,
-                             long long fallback) {
-        const std::string needle = "\"" + key + "\"";
-        auto pos = body.find(needle);
-        if (pos == std::string::npos) return fallback;
-        pos = body.find(':', pos + needle.size());
-        if (pos == std::string::npos) return fallback;
-        ++pos;
-        while (pos < body.size() && (body[pos] == ' ' || body[pos] == '\t')) ++pos;
-        char* end = nullptr;
-        const long long v = std::strtoll(body.c_str() + pos, &end, 10);
-        return end == body.c_str() + pos ? fallback : v;
-    };
-    auto json_bool_value = [&](const std::string& body, const std::string& key,
-                               bool fallback) {
-        const std::string needle = "\"" + key + "\"";
-        auto pos = body.find(needle);
-        if (pos == std::string::npos) return fallback;
-        pos = body.find(':', pos + needle.size());
-        if (pos == std::string::npos) return fallback;
-        const std::string rest = trim_copy(body.substr(pos + 1, 8));
-        if (rest.rfind("true", 0) == 0) return true;
-        if (rest.rfind("false", 0) == 0) return false;
-        return fallback;
-    };
+    // JSON boolean/number fields are read
+    // with the Linux readers (parity item
+    // 108, lsm/daemon_json_value.hpp).
     auto import_running = [&]() {
         std::lock_guard<std::mutex> lk(import_job.mu);
         return import_job.running;
@@ -3060,7 +3039,7 @@ int main() {
         const bool agent_iso_specified =
             body.find("\"agent_iso\"") != std::string::npos;
         const bool requested_agent_iso =
-            json_bool_value(body, "agent_iso", true);
+            lsm::runtime::daemon_json_bool(body, "agent_iso", true);
         if (import_thread.joinable()) import_thread.join();
         auto begin_job = [&](const std::string& kind, const std::string& title) {
             {
@@ -3110,8 +3089,8 @@ int main() {
                 return false;
             }
             if (name.empty()) name = cand.name;
-            const long long cpus = json_ll_value(body, "cpus", cand.cpus > 0 ? cand.cpus : 4);
-            const long long memory = json_ll_value(body, "memory_mib", cand.memory_mib > 0 ? cand.memory_mib : 8192);
+            const long long cpus = lsm::runtime::daemon_json_ll(body, "cpus", cand.cpus > 0 ? cand.cpus : 4);
+            const long long memory = lsm::runtime::daemon_json_ll(body, "memory_mib", cand.memory_mib > 0 ? cand.memory_mib : 8192);
             const std::string display = lsm::runtime::vm_import_display_mode(
                 requested_display, cand.display_mode, display_mode_setting());
             const bool agent_iso = lsm::runtime::vm_import_agent_iso(
@@ -3162,8 +3141,8 @@ int main() {
         }
         // Disk image source.
         if (name.empty()) name = current_vm;
-        const long long cpus = json_ll_value(body, "cpus", 4);
-        const long long memory = json_ll_value(body, "memory_mib", 8192);
+        const long long cpus = lsm::runtime::daemon_json_ll(body, "cpus", 4);
+        const long long memory = lsm::runtime::daemon_json_ll(body, "memory_mib", 8192);
         const std::string display = lsm::runtime::vm_import_display_mode(
             requested_display, "", display_mode_setting());
         const bool agent_iso = requested_agent_iso;
@@ -4629,7 +4608,7 @@ int main() {
             if (name.empty()) name = current_vm;
             const std::string body = extract_http_body(req);
             const std::string dest = lsm::runtime::daemon_json_string(body, "dest");
-            const bool include_runtime = json_bool_value(body, "include_runtime", true);
+            const bool include_runtime = lsm::runtime::daemon_json_bool(body, "include_runtime", true);
             bool export_busy = false;
             { std::lock_guard<std::mutex> lk(export_job.mu);
               export_busy = export_job.running; }

@@ -2842,6 +2842,52 @@ class WindowsNativeParityContract(unittest.TestCase):
             "    follow", self.parity)
         self.assertIn("parity item 107", self.docs)
 
+    def test_daemon_json_value_follows_linux(self):
+        # Parity item 108: Linux scans
+        # the first four characters
+        # after the colon for
+        # "true"/"false" (a quoted
+        # "false" disables agent_iso /
+        # include_runtime) and falls
+        # back on an overflowing
+        # cpus/memory_mib; the Windows
+        # readers fell back on a quoted
+        # "false" (option stayed
+        # enabled) and saturated
+        # overflow to LLONG_MAX.
+        win = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        self.assertIn(
+            "lsm::runtime::daemon_json_bool(",
+            win)
+        self.assertIn(
+            "lsm::runtime::daemon_json_ll(",
+            win)
+        self.assertNotIn("json_bool_value", win)
+        self.assertNotIn("json_ll_value", win)
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertIn(
+            "lsm::runtime::daemon_json_bool(",
+            linux)
+        self.assertIn(
+            "lsm::runtime::daemon_json_ll(",
+            linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "daemon_json_value.hpp")
+        self.assertIn("Parity item 108", header)
+        tests = read(
+            "tests/"
+            "lsm_daemon_json_value_tests.cpp")
+        self.assertIn("item 108", tests)
+        self.assertIn(
+            "108. \u2705 Windows daemon JSON boolean/\n"
+            "    number fields follow",
+            self.parity)
+        self.assertIn("parity item 108", self.docs)
+
 
 if __name__ == "__main__":
     unittest.main()
