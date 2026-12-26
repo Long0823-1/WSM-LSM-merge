@@ -5921,32 +5921,6 @@ int main() {
                     }
                 }
             }
-        } else if (method == "POST" && path == "/api/apps/import") {
-            {
-                std::string vm_name = query_get(query, "vm");
-                if (vm_name.empty()) vm_name = query_get(query, "name");
-                if (!vm_name.empty() && vm_name != current_vm) {
-                    resp = http_response(409, "Conflict",
-                        "{\"ok\":false,\"restart_required\":true,\"error\":\"Select "
-                        "this VM and restart WSM first; the Windows daemon serves "
-                        "one VM at a time for launch/install.\"}");
-                    send(client, resp.c_str(), static_cast<int>(resp.size()), 0);
-                    closesocket(client);
-                    continue;
-                }
-            }
-            std::string app_path = extract_http_body(req);
-            lsm::runtime::AppBundleInfo info;
-            std::string imp_err;
-            if (apps.register_app(app_path, info, imp_err)) {
-                std::string ico_out = lsm::runtime::app_icon_cache_path(lsm_root, info.id, ".ico");
-                if (!info.icon_path.empty()) lsm::runtime::convert_icns_to_ico(info.icon_path, ico_out);
-                std::string lnk;
-                lsm::runtime::create_app_start_menu_shortcut(info.name, info.id, ico_out, lnk, current_vm);
-                resp = http_response(200, "OK", "{\"ok\":true,\"id\":\"" + json_escape_str(info.id) + "\",\"name\":\"" + json_escape_str(info.name) + "\"}");
-            } else {
-                resp = http_response(400, "Bad Request", "{\"ok\":false,\"error\":\"" + json_escape_str(imp_err) + "\"}");
-            }
         } else if (method == "POST" && path == "/api/apps/launch") {
             {
                 std::string vm_name = query_get(query, "vm");
@@ -6076,10 +6050,24 @@ int main() {
                     std::string("{\"ok\":") + (removed ? "true" : "false") +
                     ",\"vm_name\":\"" + json_escape_str(vm_name) + "\"}");
             }
-        } else if (method == "POST" && path == "/api/apps/install") {
+        } else if (method == "POST" &&
+                   lsm::runtime::app_install_endpoint(path) &&
+                   !lsm::runtime::app_install_endpoint_builtin(path)) {
+            // install and import are the same job, as on
+            // Linux (parity item 91): the start answer
+            // carries the job and vm_name, progress is on
+            // /api/apps/install/status, and an invalid VM
+            // name is a 400 before the empty-body 400.
             {
                 std::string vm_name = query_get(query, "vm");
                 if (vm_name.empty()) vm_name = query_get(query, "name");
+                if (!vm_name.empty() && !valid_vm_name(vm_name)) {
+                    resp = http_response(400, "Bad Request",
+                        lsm::runtime::app_install_invalid_vm_json());
+                    send(client, resp.c_str(), static_cast<int>(resp.size()), 0);
+                    closesocket(client);
+                    continue;
+                }
                 if (!vm_name.empty() && vm_name != current_vm) {
                     resp = http_response(409, "Conflict",
                         "{\"ok\":false,\"restart_required\":true,\"error\":\"Select "
@@ -6108,6 +6096,13 @@ int main() {
             {
                 std::string vm_name = query_get(query, "vm");
                 if (vm_name.empty()) vm_name = query_get(query, "name");
+                if (!vm_name.empty() && !valid_vm_name(vm_name)) {
+                    resp = http_response(400, "Bad Request",
+                        lsm::runtime::app_install_invalid_vm_json());
+                    send(client, resp.c_str(), static_cast<int>(resp.size()), 0);
+                    closesocket(client);
+                    continue;
+                }
                 if (!vm_name.empty() && vm_name != current_vm) {
                     resp = http_response(409, "Conflict",
                         "{\"ok\":false,\"restart_required\":true,\"error\":\"Select "

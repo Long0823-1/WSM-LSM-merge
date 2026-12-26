@@ -3,7 +3,11 @@
 // so the Manager never shows another VM's install job in
 // the selected VM's library, and an empty install body is
 // the Linux 400 "path is required". Linux JSON bytes are
-// pinned verbatim.
+// pinned verbatim. Parity item 91: import is the
+// same install job as install (add-builtin the same
+// job with the builtin flag), and an invalid VM
+// name is the Linux 400 checked before the
+// empty-body 400.
 #include "lsm/app_install_status.hpp"
 
 #include <cassert>
@@ -49,6 +53,21 @@ int main() {
            "\"vm_name\":\"lsm-default\"}");
     assert(std::string(app_install_path_required_json()) ==
            "{\"ok\":false,\"error\":\"path is required\"}");
+
+    // Item 91: the install-job endpoint set, Linux
+    // verbatim; import is not a separate synchronous
+    // register, and only add-builtin is builtin.
+    assert(app_install_endpoint("/api/apps/install"));
+    assert(app_install_endpoint("/api/apps/import"));
+    assert(app_install_endpoint("/api/apps/add-builtin"));
+    assert(!app_install_endpoint("/api/apps/install/status"));
+    assert(!app_install_endpoint("/api/apps/launch"));
+    assert(!app_install_endpoint("/api/apps/importx"));
+    assert(!app_install_endpoint_builtin("/api/apps/install"));
+    assert(!app_install_endpoint_builtin("/api/apps/import"));
+    assert(app_install_endpoint_builtin("/api/apps/add-builtin"));
+    assert(std::string(app_install_invalid_vm_json()) ==
+           "{\"ok\":false,\"error\":\"invalid VM name\"}");
 
     std::cout << "lsm_app_install_status_tests: ok\n";
     return 0;

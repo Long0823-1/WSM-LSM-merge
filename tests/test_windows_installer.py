@@ -2111,5 +2111,42 @@ class WindowsNativeParityContract(unittest.TestCase):
             "answers follow the", self.parity)
         self.assertIn("parity item 90", self.docs)
 
+    def test_app_import_is_the_install_job(self):
+        # Parity item 91: Linux POST /api/apps/import
+        # is the same install job as /api/apps/install
+        # (job + vm_name start answer, progress on
+        # /api/apps/install/status, 400 invalid VM
+        # name before 400 path is required). Windows
+        # ran import synchronously: host-side register
+        # only, a Start-menu shortcut, and an
+        # {"ok":true,"id":...,"name":...} answer with
+        # no job to poll and nothing installed into
+        # macOS.
+        self.assertIn("app_install_endpoint(path)",
+                      self.daemon)
+        self.assertIn("app_install_invalid_vm_json()",
+                      self.daemon)
+        self.assertNotIn("register_app(app_path",
+                         self.daemon)
+        self.assertNotIn('path == "/api/apps/import"',
+                         self.daemon)
+        linux = read("src/lsm-runtime/src/lsmd_linux.cpp")
+        self.assertIn("app_install_endpoint(path)", linux)
+        self.assertIn("app_install_endpoint_builtin(path)",
+                      linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_install_status.hpp")
+        self.assertIn("Parity item 91", header)
+        self.assertIn('"/api/apps/import"', header)
+        tests = read(
+            "tests/lsm_app_install_status_tests.cpp")
+        self.assertIn("item 91", tests)
+        self.assertIn(
+            "91. \u2705 Windows app import is the "
+            "install job", self.parity)
+        self.assertIn("parity item 91", self.docs)
+
+
 if __name__ == "__main__":
     unittest.main()
