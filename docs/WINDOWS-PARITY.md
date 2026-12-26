@@ -2554,6 +2554,44 @@ Linux packaging scripts only.
     `sh`/WSL2 added. Real-hardware
     toggle answers 🔬.
 
+101. ✅ Windows ui-scale answers
+    follow the Linux contract
+    (endpoint/CLI audit, continuing items
+    42-100). On Linux the Mac app size
+    setting -- `GET`/`POST
+    /api/settings/ui-scale` -- answers
+    `{"setting":"<auto|percent>",
+    "scale":100}` with the setting
+    escaped, reads an empty POST body as
+    "auto", and answers `{"ok":true}`.
+    The Manager posts exactly the select
+    values, but a script posting
+    "auto\n" (echo) or an empty body
+    worked on Linux and was a bare 400
+    `{"ok":false}` -- no error field, the
+    last one in the Windows daemon -- on
+    Windows, which demanded the exact
+    body; "125\n" slipped through atoi,
+    so the two spellings of the same
+    request disagreed, and the GET
+    interpolated the setting unescaped.
+    Both daemons now parse and answer
+    through the shared header-only
+    `lsm/ui_scale_answers.hpp` (Linux
+    bytes unchanged, including its fixed
+    `scale:100`); Windows keeps reporting
+    its real scale and its `windows` DPI
+    field after the Linux fields, and
+    keeps rejecting percents outside
+    50-300 (the display-scale endpoint's
+    0.5-3 range), now carrying the
+    error. Pinned by both-OS
+    `lsm_ui_scale_answers_tests` and a
+    contract test. Linux
+    behaviour/strings unchanged, no host
+    `sh`/WSL2 added. Real-hardware
+    ui-scale answers 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
