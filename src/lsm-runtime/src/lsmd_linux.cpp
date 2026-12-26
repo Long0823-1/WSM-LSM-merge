@@ -48,6 +48,7 @@
 #include "lsm/smbios.hpp"
 #include "lsm/updater.hpp"
 #include "lsm/usb_daemon_answers.hpp"
+#include "lsm/usb_devices_answers.hpp"
 #include "lsm/usb_devices_linux.hpp"
 #include "lsm/version.hpp"
 #include "lsm/vm_manager.hpp"
@@ -549,42 +550,39 @@ struct Daemon{
    bool running=usb_vm_running();
    if(running)usb_reconcile_locked();else usb_attached.clear();
    auto devices=lsm::runtime::enumerate_usb_devices();
-   std::ostringstream o;
-   o<<"{\"ok\":true,\"vm_running\":"<<(running?"true":"false")<<",\"devices\":[";
-   bool first=true;bool any_unwritable_selected=false;
+   std::vector<lsm::runtime::UsbDeviceAnswer> rows;
+   bool any_unwritable_selected=false;
    for(auto&d:devices){
      std::string sel_key=usb_selection_key_for(d);
      bool selected=usb_selected.count(sel_key)!=0;
      if(selected&&!d.writable)any_unwritable_selected=true;
-     if(!first)o<<',';first=false;
-     o<<"{\"bus\":"<<d.bus<<",\"address\":"<<d.address
-      <<",\"vendor\":"<<d.vendor<<",\"product\":"<<d.product
-      <<",\"kind\":\""<<esc(d.kind)<<"\""
-      <<",\"name\":\""<<esc(d.name)<<"\",\"manufacturer\":\""<<esc(d.manufacturer)<<"\""
-      <<",\"serial\":\""<<esc(d.serial)<<"\",\"speed\":\""<<esc(d.speed)<<"\""
-      <<",\"port\":\""<<esc(d.sysfs_name)<<"\",\"key\":\""<<esc(d.key)<<"\""
-      <<",\"writable\":"<<(d.writable?"true":"false")
-      <<",\"selected\":"<<(selected?"true":"false")
-      <<",\"attached\":"<<(usb_attached.count(sel_key)?"true":"false");
+     lsm::runtime::UsbDeviceAnswer row;
+     row.bus=d.bus;row.address=d.address;
+     row.vendor=d.vendor;row.product=d.product;
+     row.kind=d.kind;row.name=d.name;
+     row.manufacturer=d.manufacturer;
+     row.serial=d.serial;row.speed=d.speed;
+     row.port=d.sysfs_name;row.key=d.key;
+     row.writable=d.writable;row.selected=selected;
+     row.attached=usb_attached.count(sel_key)!=0;
      auto e=usb_errors.find(sel_key);
-     if(e!=usb_errors.end())o<<",\"error\":\""<<esc(e->second)<<"\"";
-     o<<"}";
+     if(e!=usb_errors.end()){row.has_error=true;row.error=e->second;}
+     rows.push_back(std::move(row));
    }
    // Selected devices that are not plugged in right now stay visible
    // so the user can see (and remove) the remembered selection.
    for(auto&[key,name]:usb_selected){
      bool present=false;for(auto&d:devices)if(lsm::runtime::usb_key_matches_device(key,d))present=true;
      if(present)continue;
-     if(!first)o<<',';first=false;
-     unsigned v=lsm::runtime::usb_parse_hex(key.substr(0,4));
-     unsigned p=lsm::runtime::usb_parse_hex(key.substr(5,4));
-     o<<"{\"bus\":0,\"address\":0,\"vendor\":"<<v<<",\"product\":"<<p
-      <<",\"kind\":\"other\",\"name\":\""<<esc(name)<<"\",\"manufacturer\":\"\""
-      <<",\"serial\":\"\",\"speed\":\"\",\"port\":\"\",\"key\":\""<<esc(key)<<"\""
-      <<",\"writable\":false,\"selected\":true,\"attached\":false,\"present\":false}";
+     lsm::runtime::UsbDeviceAnswer row;
+     row.vendor=lsm::runtime::usb_parse_hex(key.substr(0,4));
+     row.product=lsm::runtime::usb_parse_hex(key.substr(5,4));
+     row.kind="other";row.name=name;row.key=key;
+     row.selected=true;row.present=false;
+     rows.push_back(std::move(row));
    }
-   o<<"],\"permission_needed\":"<<(any_unwritable_selected?"true":"false")<<"}";
-   return o.str();
+   return lsm::runtime::usb_devices_json(
+       running,rows,any_unwritable_selected);
  }
  // Resolve an attach/detach request body to a device: the persistent
  // key, "vvvv:pppp", "bus:address", or the legacy
