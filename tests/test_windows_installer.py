@@ -4411,6 +4411,89 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 132", self.docs)
 
 
+    def test_setup_progress_window_route_methods_follow_linux(self):
+        # Parity item 133: the
+        # Linux setup progress
+        # routes (/api/setup/progress
+        # and its
+        # /api/provision/status
+        # alias) and window list
+        # routes (/api/windows and
+        # its /api/stream/windows
+        # alias) match on the path
+        # alone, like the item 131
+        # read routes; the Windows
+        # daemon required GET for
+        # all four, so the same
+        # request with another
+        # method was a 404 unknown
+        # route there. Both daemons
+        # now classify the four
+        # routes through the shared
+        # header.
+        win = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        for route in (
+                "/api/setup/progress",
+                "/api/provision/status",
+                "/api/windows",
+                "/api/stream/windows"):
+            self.assertIn(
+                'path == "' + route + '"',
+                read(
+                    "src/lsm-runtime/include/"
+                    "lsm/"
+                    "daemon_route_methods.hpp"))
+        self.assertIn(
+            "setup_progress_endpoint(path) &&\n"
+            "                   lsm::runtime::"
+            "daemon_route_reads_with_method(",
+            win)
+        self.assertIn(
+            "window_list_endpoint(path) &&\n"
+            "                   lsm::runtime::"
+            "daemon_route_reads_with_method(",
+            win)
+        self.assertNotIn(
+            'method == "GET" &&\n'
+            '                   lsm::runtime::'
+            "setup_progress_endpoint(path)",
+            win)
+        self.assertNotIn(
+            'method == "GET" &&\n'
+            '                   lsm::runtime::'
+            "window_list_endpoint(path)",
+            win)
+        self.assertIn(
+            "setup_progress_endpoint(path)&&"
+            "lsm::runtime::"
+            "daemon_route_any_method(path)",
+            linux)
+        self.assertIn(
+            "window_list_endpoint(path)&&"
+            "lsm::runtime::"
+            "daemon_route_any_method(path)",
+            linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "daemon_route_methods.hpp")
+        self.assertIn(
+            "Parity item 133", header)
+        tests = read(
+            "tests/"
+            "lsm_daemon_route_methods_"
+            "tests.cpp")
+        self.assertIn("item 133", tests)
+        self.assertIn(
+            "133. \u2705 Windows setup progress\n"
+            "    and window list route",
+            self.parity)
+        self.assertIn(
+            "parity item 133", self.docs)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3995,6 +3995,55 @@ Linux packaging scripts only.
     Real-hardware compositor
     test-window answers 🔬.
 
+133. ✅ Windows setup progress
+    and window list route
+    methods follow the Linux
+    contract (endpoint/CLI
+    audit, continuing items
+    42-132). On Linux the
+    setup progress routes
+    (/api/setup/progress and
+    its /api/provision/status
+    alias) and the window list
+    routes (/api/windows and
+    its /api/stream/windows
+    alias) are matched on the
+    path alone, like the
+    item 131 read routes: any
+    method (OPTIONS is answered
+    204 before routing on both
+    daemons) reads the setup
+    progress and the window
+    list. The Windows daemon
+    required GET for all four,
+    so the same request with
+    another method (a script
+    polling progress with POST,
+    a HEAD reading the window
+    list) was a 404 unknown
+    route on Windows and the
+    read answer on Linux. Both
+    daemons now classify the
+    four routes through the
+    shared header-only
+    `lsm/daemon_route_methods.hpp`
+    (the Linux path list
+    verbatim); each keeps its
+    own handlers, answers and
+    status codes, and the
+    method-specific routes
+    (including the runtime
+    command GET requirement,
+    item 114) are unchanged.
+    Pinned by both-OS
+    `lsm_daemon_route_methods_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware setup
+    progress and window list
+    route methods 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
