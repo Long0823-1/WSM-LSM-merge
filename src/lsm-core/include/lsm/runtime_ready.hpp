@@ -69,6 +69,12 @@ inline std::vector<std::string> existing_runtime_vms(const std::string& root) {
     return names;
 }
 
+// Global readiness (at least one VM finished): only for the Manager
+// wizard-vs-main-UI choice. Anything that acts on a specific VM --
+// warm boot, idle pause, app scan, the streamer, the disk profile,
+// the provisioner snapshot -- must use runtime_ready_for_vm below
+// for that VM (parity item 64); the global answer let another VM's
+// finished setup stand in for a still-installing served VM.
 inline bool runtime_ready(const std::string& root) {
     std::error_code ec;
     if (std::filesystem::exists(runtime_ready_marker(root), ec)) return true;

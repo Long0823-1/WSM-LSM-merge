@@ -684,8 +684,12 @@ void WindowStreamer::watch_loop() {
         // Never connect over SSH, run lsm-trim/prewarm_apps, or mark the guest "watching" while
         // provisioning owns the runtime; doing so competes with UserAccountUpdater on first sign-in
         // and used to trigger lsmd's idle auto-pause right in the middle of 96% setup.
+        // Readiness is this (served) VM's own (parity item 64): another
+        // VM having finished must not let the streamer SSH into a
+        // still-installing served VM once no setup lock is held
+        // (interrupted setup, daemon restarted).
         if (setup_lock_active(root_) ||
-            !lsm::core::runtime_ready(root_)) {
+            !lsm::core::runtime_ready_for_vm(root_, vm_)) {
             Sleep(2000);
             continue;
         }

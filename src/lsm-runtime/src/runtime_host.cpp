@@ -236,9 +236,11 @@ void RuntimeHost::apply_profile() {
         std::ifstream toml(vm_dir_ + "\\vm.toml");   // closed before reims-ctl rewrites it
         all.assign(std::istreambuf_iterator<char>(toml), std::istreambuf_iterator<char>());
     }
-    // Always, once installed: no window for macOS's screen (setup leaves it on; it showed the
+    // Always, once this VM is installed (parity item 64: another VM's
+    // finished setup is not proof for this one): no window for macOS's
+    // screen (setup leaves it on; it showed the
     // Apple logo and progress bar at every boot).
-    if (lsm::core::runtime_ready(root_) &&
+    if (lsm::core::runtime_ready_for_vm(root_, vm_) &&
         all.find("REIMS_VGPU_WINDOW = \"0\"") == std::string::npos)
         reims("set " + vm_ + " --env REIMS_VGPU_WINDOW=0");
     // LSM's QEMU options, checked against vm.toml itself (setup replaces the extra args, so a
@@ -259,7 +261,7 @@ void RuntimeHost::apply_profile() {
         std::ofstream(mark, std::ios::trunc) << v << "\n";
     }
     // Only once macOS is installed (setup ejects the installer first, as reims-ctl requires).
-    if (v == "1" && lsm::core::runtime_ready(root_) &&
+    if (v == "1" && lsm::core::runtime_ready_for_vm(root_, vm_) &&
         reims("set " + vm_ + " --disk-controller virtio") == 0)
         std::ofstream(mark, std::ios::trunc) << "2-trial\n";
 }
