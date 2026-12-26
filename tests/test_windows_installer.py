@@ -3669,6 +3669,51 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 121", self.docs)
 
+    def test_vm_select_answers_follow_linux(self):
+        # Parity item 122: Linux
+        # POST /api/vm/select
+        # answers ok/current with
+        # the Linux escaping; the
+        # Windows daemon escaped
+        # its strings its own way
+        # (carriage return/control
+        # dropped, tab escaped),
+        # keeping its 409
+        # restart_required answer
+        # for another VM.
+        win = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        for fn in ("vm_select_current_json(",
+                   "vm_select_restart_"
+                   "required_json("):
+            self.assertIn(
+                "lsm::runtime::" + fn, win)
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertIn(
+            "lsm::runtime::"
+            "vm_select_current_json(",
+            linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "vm_select_answers.hpp")
+        self.assertIn(
+            "Parity item 122", header)
+        self.assertIn(
+            "/api/vm/select", header)
+        tests = read(
+            "tests/"
+            "lsm_vm_select_answers_tests.cpp")
+        self.assertIn("item 122", tests)
+        self.assertIn(
+            "122. \u2705 Windows VM select\n"
+            "    answers follow the Linux\n"
+            "    contract",
+            self.parity)
+        self.assertIn(
+            "parity item 122", self.docs)
+
 
 if __name__ == "__main__":
     unittest.main()

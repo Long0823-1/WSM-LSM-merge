@@ -11,6 +11,7 @@
 #include "lsm/vm_export_delete_answers.hpp"
 #include "lsm/vm_sip_answers.hpp"
 #include "lsm/disk_answers.hpp"
+#include "lsm/vm_select_answers.hpp"
 #include "lsm/vm_status_answers.hpp"
 #include "lsm/compositor.hpp"
 #include "lsm/guest_bridge.hpp"
@@ -3275,7 +3276,7 @@ struct Daemon{
      std::string err;
      if(!select_vm(name,err)){code=400;return err_json(err);}
      build_cfg();
-     return ok_json(true,",\"current\":\""+esc(cfg.name)+"\"");
+     return lsm::runtime::vm_select_current_json(cfg.name);
    }
    if(path=="/api/vm/status"){
      build_cfg();
