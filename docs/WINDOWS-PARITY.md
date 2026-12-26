@@ -2633,6 +2633,39 @@ Linux packaging scripts only.
     `sh`/WSL2 added. Real-hardware
     icon/picker answers 🔬.
 
+
+103. ✅ Windows CLI usage exit code
+    follows the Linux contract
+    (endpoint/CLI audit, continuing items
+    42-102). On Linux an unknown
+    top-level command -- and a known
+    command missing its required
+    argument (`lsm launch` with no
+    bundle id, `lsm inspect` with no
+    path), which falls through to the
+    same usage print -- exits 2, the
+    usage-error code every subcommand
+    handler on both OSes already
+    returns for bad arguments, while
+    `help`/`--help`/`-h` and no command
+    exit 0. The Windows CLI printed the
+    same usage but exited 1, the
+    runtime-failure code, so a script
+    could not tell a typo'd command
+    from a command that ran and
+    failed. Both CLIs now decide
+    through the shared header-only
+    `lsm/cli_usage_answers.hpp` (Linux
+    behaviour unchanged; Windows keeps
+    its extra `--version`/`version`
+    command, answered before the usage
+    fall-through). Pinned by both-OS
+    `lsm_cli_usage_answers_tests` and a
+    contract test. Linux
+    behaviour/strings unchanged, no host
+    `sh`/WSL2 added. Real-hardware CLI
+    usage exit 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

@@ -33,6 +33,7 @@
 #include "lsm/shell_association_target.hpp"
 #include "lsm/picker_autoboot.hpp"
 #include "lsm/qmp_type_cli.hpp"
+#include "lsm/cli_usage_answers.hpp"
 #include "lsm/served_vm.hpp"
 #include "lsm/version.hpp"
 #include <cstdint>
@@ -2353,6 +2354,12 @@ int main(int argc, char** argv) {
     if (cmd == "guest-agent") return run_guest_agent_cli(argc, argv);
     if (cmd == "guest-session") return run_guest_session_cli(argc, argv);
 
+    // Linux contract (parity item 103): an
+    // unknown command, or a known command
+    // missing its required argument, is a
+    // usage error (exit 2, like every
+    // subcommand handler), not a runtime
+    // failure (exit 1).
     print_usage();
-    return 1;
+    return lsm::runtime::cli_usage_exit_code(cmd);
 }
