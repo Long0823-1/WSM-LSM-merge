@@ -12,6 +12,7 @@
 #include "lsm/vm_sip_answers.hpp"
 #include "lsm/disk_answers.hpp"
 #include "lsm/vm_select_answers.hpp"
+#include "lsm/apps_shortcut_remove_answers.hpp"
 #include "lsm/vm_status_answers.hpp"
 #include "lsm/compositor.hpp"
 #include "lsm/guest_bridge.hpp"
@@ -3542,11 +3543,11 @@ struct Daemon{
      // Explicit per-app request from the launcher: the only route
      // that places a macOS app shortcut on the Linux desktop.
      std::string name=apps_vm();
-     if(!valid_vm_name(name)){code=400;return err_json("invalid VM name");}
+     if(!valid_vm_name(name)){code=400;return lsm::runtime::apps_invalid_vm_name_json();}
      auto reg=apps_for(name);
      lsm::runtime::AppBundleInfo info;bool found=false;
      {std::lock_guard<std::recursive_mutex> lk(mu);reg.load();found=reg.find(body,info);}
-     if(!found){code=404;return err_json("app is not registered in "+name+" yet; refresh apps first");}
+     if(!found){code=404;return lsm::runtime::apps_shortcut_not_registered_json(name);}
      std::string icon=info.icon_path;
      if(icon.empty()||!fs::exists(icon)){
        fs::path cached=fs::path(reg.icon_cache_dir())/(info.id+".png");
@@ -3554,16 +3555,16 @@ struct Daemon{
      }
      std::string out;
      if(!lsm::runtime::create_app_desktop_shortcut(info.name,info.id,icon,out,name)){
-       code=500;return err_json("could not create desktop shortcut");}
-     return ok_json(true,",\"path\":\""+esc(out)+"\",\"vm_name\":\""+esc(name)+"\"");
+       code=500;return lsm::runtime::apps_shortcut_create_failed_json();}
+     return lsm::runtime::apps_shortcut_created_json(out,name);
    }
    if(method=="POST"&&path=="/api/apps/remove"){
      std::string name=apps_vm();
-     if(!valid_vm_name(name)){code=400;return err_json("invalid VM name");}
+     if(!valid_vm_name(name)){code=400;return lsm::runtime::apps_invalid_vm_name_json();}
      bool ok=false;
      {std::lock_guard<std::recursive_mutex> lk(mu);auto reg=apps_for(name);reg.load();ok=reg.remove_app(body);}
      if(ok)lsm::runtime::remove_app_shortcuts("",body,name);
-     return ok_json(ok,",\"vm_name\":\""+esc(name)+"\"");
+     return lsm::runtime::apps_remove_json(ok,name);
    }
    if(method=="POST"&&path=="/api/dialog/pick-app"){
      std::string p=pick_path(false);

@@ -38,6 +38,7 @@
 #include "lsm/vm_sip_answers.hpp"
 #include "lsm/disk_answers.hpp"
 #include "lsm/vm_select_answers.hpp"
+#include "lsm/apps_shortcut_remove_answers.hpp"
 #include "lsm/vm_status_answers.hpp"
 #include "lsm/diagnostic_output.hpp"
 #include "lsm/setup_repair_contract.hpp"
@@ -6089,7 +6090,7 @@ int main(int argc, char** argv) {
             std::string app_id = trim_copy(extract_http_body(req));
             if (!valid_vm_name(vm_name)) {
                 resp = http_response(400,
-                    "{\"ok\":false,\"error\":\"invalid VM name\"}");
+                    lsm::runtime::apps_invalid_vm_name_json());
             } else if (vm_name != current_vm) {
                 resp = http_response(409,
                     "{\"ok\":false,\"error\":\"Windows app shortcuts launch through the "
@@ -6105,8 +6106,8 @@ int main(int argc, char** argv) {
                 lsm::runtime::AppBundleInfo info;
                 if (!apps.find(app_id, info)) {
                     resp = http_response(404,
-                        "{\"ok\":false,\"error\":\"app is not registered in " +
-                        json_escape_str(vm_name) + " yet; refresh apps first\"}");
+                        lsm::runtime::apps_shortcut_not_registered_json(
+                            vm_name));
                 } else {
                     std::string ico = lsm::runtime::app_icon_cache_path(lsm_root, info.id, ".ico");
                     if (!std::filesystem::exists(ico) && !info.icon_path.empty())
@@ -6116,11 +6117,11 @@ int main(int argc, char** argv) {
                     if (!lsm::runtime::create_app_desktop_shortcut(
                             info.name, info.id, ico, lnk, vm_name)) {
                         resp = http_response(500,
-                            "{\"ok\":false,\"error\":\"could not create desktop shortcut\"}");
+                            lsm::runtime::apps_shortcut_create_failed_json());
                     } else {
                         resp = http_response(200,
-                            "{\"ok\":true,\"path\":\"" + json_escape_str(lnk) +
-                            "\",\"vm_name\":\"" + json_escape_str(vm_name) + "\"}");
+                            lsm::runtime::apps_shortcut_created_json(
+                                lnk, vm_name));
                     }
                 }
             }
@@ -6200,7 +6201,7 @@ int main(int argc, char** argv) {
             std::string app_id = extract_http_body(req);
             if (!valid_vm_name(vm_name)) {
                 resp = http_response(400,
-                    "{\"ok\":false,\"error\":\"invalid VM name\"}");
+                    lsm::runtime::apps_invalid_vm_name_json());
             } else {
                 const bool is_current = vm_name == current_vm;
                 lsm::runtime::AppRegistry other_reg(
@@ -6250,8 +6251,7 @@ int main(int argc, char** argv) {
                                   std::ios::app)
                         << app_id << "\n";
                 resp = http_response(200,
-                    std::string("{\"ok\":") + (removed ? "true" : "false") +
-                    ",\"vm_name\":\"" + json_escape_str(vm_name) + "\"}");
+                    lsm::runtime::apps_remove_json(removed, vm_name));
             }
         } else if (method == "POST" &&
                    lsm::runtime::app_install_endpoint(path) &&
