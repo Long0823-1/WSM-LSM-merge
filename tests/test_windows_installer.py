@@ -2614,6 +2614,57 @@ class WindowsNativeParityContract(unittest.TestCase):
             "    follow", self.parity)
         self.assertIn("parity item 101", self.docs)
 
+    def test_daemon_error_answers_follow_linux(self):
+        # Parity item 102: answers that
+        # discarded why they failed. The
+        # app-icon route was the only
+        # per-VM apps route without the
+        # 400 "invalid VM name" (an empty
+        # 404 like a missing icon), and
+        # both picker-cancelled answers
+        # (dialog/pick-app, setup/storage
+        # with no path) were a bare
+        # {"ok":false,"cancelled":true}
+        # with no error field.
+        self.assertIn(
+            "invalid_vm_name_json()", self.daemon)
+        self.assertIn(
+            "picker_cancelled_json(", self.daemon)
+        self.assertIn(
+            "kStoragePickerCancelledErrorWindows",
+            self.daemon)
+        self.assertIn(
+            "kAppPickerCancelledErrorWindows",
+            self.daemon)
+        self.assertNotIn(
+            '"{\\"ok\\":false,\\"cancelled\\":true}"',
+            self.daemon)
+        linux = read("src/lsm-runtime/src/lsmd_linux.cpp")
+        self.assertIn(
+            "invalid_vm_name_json()", linux)
+        self.assertIn(
+            "kStoragePickerCancelledErrorLinux",
+            linux)
+        self.assertIn(
+            "kAppPickerCancelledErrorLinux", linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "daemon_error_answers.hpp")
+        self.assertIn("Parity item 102", header)
+        self.assertIn(
+            '"No file picker (zenity/kdialog) "',
+            header)
+        self.assertIn(
+            '"available or selection cancelled."',
+            header)
+        tests = read(
+            "tests/lsm_daemon_error_answers_tests.cpp")
+        self.assertIn("item 102", tests)
+        self.assertIn(
+            "102. \u2705 Windows daemon error\n"
+            "    answers follow", self.parity)
+        self.assertIn("parity item 102", self.docs)
+
 
 if __name__ == "__main__":
     unittest.main()

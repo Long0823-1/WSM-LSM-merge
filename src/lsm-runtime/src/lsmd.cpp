@@ -69,6 +69,7 @@
 #include "lsm/daemon_unknown_route_answers.hpp"
 #include "lsm/daemon_toggle_answers.hpp"
 #include "lsm/ui_scale_answers.hpp"
+#include "lsm/daemon_error_answers.hpp"
 #include <shobjidl.h>
 
 #include <winsock2.h>
@@ -5156,7 +5157,12 @@ int main() {
                 std::string selected = json_string_value(extract_http_body(req), "path");
                 if (selected.empty()) selected = pick_storage_folder();
                 if (selected.empty()) {
-                    resp = http_response(200, "OK", "{\"ok\":false,\"cancelled\":true}");
+                    // Linux contract (parity item 102):
+                    // the cancelled answer carries its
+                    // error, with Windows picker wording.
+                    resp = http_response(200, "OK",
+                        lsm::runtime::picker_cancelled_json(
+                            lsm::runtime::kStoragePickerCancelledErrorWindows));
                 } else {
                     std::filesystem::path dest = std::filesystem::u8path(selected);
                     if (dest.filename() != "LSM-Runtime" &&
@@ -5293,16 +5299,25 @@ int main() {
             std::string vm_name = query_get(query, "vm");
             if (vm_name.empty()) vm_name = query_get(query, "name");
             if (vm_name.empty()) vm_name = current_vm;
-            lsm::runtime::AppBundleInfo info;
-            std::string png;
-            if (!id.empty() && valid_vm_name(vm_name)) {
-                lsm::runtime::AppRegistry reg(
-                    lsm::runtime::app_registry_path(lsm_root, vm_name));
-                reg.load();
-                if (reg.find(id, info)) png = icon_png_cached(lsm_root, info);
+            // Linux contract (parity item 102): an
+            // invalid VM name is the same 400 every
+            // other per-VM apps route gives, not an
+            // empty 404 like a missing icon.
+            if (!valid_vm_name(vm_name)) {
+                resp = http_response(400, "Bad Request",
+                    lsm::runtime::invalid_vm_name_json());
+            } else {
+                lsm::runtime::AppBundleInfo info;
+                std::string png;
+                if (!id.empty()) {
+                    lsm::runtime::AppRegistry reg(
+                        lsm::runtime::app_registry_path(lsm_root, vm_name));
+                    reg.load();
+                    if (reg.find(id, info)) png = icon_png_cached(lsm_root, info);
+                }
+                resp = png.empty() ? http_response(404, "Not Found", "", "text/plain")
+                                   : http_response(200, "OK", png, "image/png");
             }
-            resp = png.empty() ? http_response(404, "Not Found", "", "text/plain")
-                               : http_response(200, "OK", png, "image/png");
         } else if (method == "POST" && path == "/api/diagnostics/export") {
             std::string out;
             bool ok = export_diagnostics(lsm_root, current_vm, out);
@@ -6015,7 +6030,12 @@ int main() {
         } else if (method == "POST" && path == "/api/dialog/pick-app") {
             std::string picked = pick_macos_file_dialog();
             if (picked.empty()) {
-                resp = http_response(200, "OK", "{\"ok\":false,\"cancelled\":true}");
+                // Linux contract (parity item 102):
+                // the cancelled answer carries its
+                // error, with Windows picker wording.
+                resp = http_response(200, "OK",
+                    lsm::runtime::picker_cancelled_json(
+                        lsm::runtime::kAppPickerCancelledErrorWindows));
             } else {
                 resp = http_response(200, "OK", "{\"ok\":true,\"path\":\"" + json_escape_str(picked) + "\"}");
             }

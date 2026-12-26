@@ -2592,6 +2592,47 @@ Linux packaging scripts only.
     `sh`/WSL2 added. Real-hardware
     ui-scale answers 🔬.
 
+102. ✅ Windows daemon error
+    answers follow the Linux contract
+    (endpoint/CLI audit, continuing items
+    42-101). On Linux an app-icon
+    request naming an invalid VM
+    (`GET /api/apps/icon?vm=...`) is a
+    400 `{"ok":false,"error":"invalid
+    VM name"}` -- the same answer every
+    other per-VM apps route gives --
+    and a cancelled picker (`POST
+    /api/dialog/pick-app`, or `POST
+    /api/setup/storage` with no path, so
+    the daemon opens its folder picker)
+    answers `{"ok":false,
+    "cancelled":true,"error":"..."}`
+    naming the cancel / missing-picker
+    remedy. The Windows icon route was
+    the only per-VM apps route without
+    the 400, answering an empty 404
+    indistinguishable from a missing
+    icon, and both Windows pickers
+    answered a bare
+    `{"ok":false,"cancelled":true}`, so
+    a caller could not tell a cancel
+    from a picker that never opened.
+    Both daemons now answer through the
+    shared header-only
+    `lsm/daemon_error_answers.hpp`
+    (Linux bytes unchanged, including
+    its zenity/kdialog wording; the
+    Windows picker is the native dialog,
+    so its wording drops the Linux
+    picker names but keeps the shape and
+    the type-the-path remedy). Pinned by
+    both-OS
+    `lsm_daemon_error_answers_tests` and
+    a contract test. Linux
+    behaviour/strings unchanged, no host
+    `sh`/WSL2 added. Real-hardware
+    icon/picker answers 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
