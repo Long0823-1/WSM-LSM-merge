@@ -1,0 +1,174 @@
+#pragma once
+// Parity item 124: the daemon
+// setup storage answers
+// (POST /api/setup/storage/validate,
+// POST /api/setup/storage and
+// POST /api/setup/import/inspect,
+// also /api/vm/import/inspect).
+// On Linux validate answers
+// ok/storage (the failure also
+// carries error first), a storage
+// change answers
+// ok/storage_path/storage, and
+// import inspect answers
+// ok/kind/candidates or
+// ok/kind/info/required_bytes,
+// both followed by
+// storage/storage_path; the
+// empty-path and inspect/change
+// refusals answer ok/error. All
+// with the Linux escaping
+// (quote, backslash, newline and
+// carriage return; a tab or
+// another control character
+// stays raw). The Windows
+// daemon answered the same
+// fields in the same order but
+// escaped its strings its own
+// way (a carriage return or a
+// control character dropped, a
+// tab escaped), so a storage
+// path or error carrying one
+// did not read back the same on
+// Windows. Both daemons now
+// build the answers here (the
+// Linux bytes verbatim); each
+// keeps its own storage
+// inspection, picker, busy
+// guard and switch mechanics,
+// and the storage/candidates/
+// info objects keep coming from
+// their shared builders.
+#include <cstdint>
+#include <string>
+
+namespace lsm::runtime {
+
+// The Linux daemon's esc(),
+// verbatim.
+inline std::string
+setup_storage_json_escape(
+    const std::string& s) {
+    std::string o;
+    for (char c : s) {
+        if (c == '"' || c == '\\')
+            o += '\\';
+        if (c == '\n') o += "\\n";
+        else if (c == '\r') o += "\\r";
+        else o += c;
+    }
+    return o;
+}
+
+// The empty-path, inspect and
+// storage-change refusals, in
+// the Linux bytes.
+inline std::string
+setup_storage_error_json(
+    const std::string& error) {
+    return "{\"ok\":false,\"error\":\"" +
+           setup_storage_json_escape(
+               error) +
+           "\"}";
+}
+
+// POST /api/setup/storage/validate
+// with no path, in the Linux
+// bytes.
+inline std::string
+setup_storage_validate_empty_json() {
+    return setup_storage_error_json(
+        "Enter a folder path or "
+        "choose one.");
+}
+
+// POST /api/setup/storage/validate
+// when the path cannot be used:
+// error first, then the storage
+// object, in the Linux order.
+inline std::string
+setup_storage_validate_failed_json(
+    const std::string& error,
+    const std::string& storage_json) {
+    return "{\"ok\":false,\"error\":\"" +
+           setup_storage_json_escape(
+               error) +
+           "\",\"storage\":" +
+           storage_json + "}";
+}
+
+// POST /api/setup/storage/validate,
+// in the Linux field order.
+inline std::string
+setup_storage_validate_ok_json(
+    const std::string& storage_json) {
+    return "{\"ok\":true,\"storage\":" +
+           storage_json + "}";
+}
+
+// POST /api/setup/storage, in
+// the Linux field order.
+inline std::string
+setup_storage_changed_json(
+    const std::string& storage_path,
+    const std::string& storage_json) {
+    return "{\"ok\":true,"
+           "\"storage_path\":\"" +
+           setup_storage_json_escape(
+               storage_path) +
+           "\",\"storage\":" +
+           storage_json + "}";
+}
+
+// POST /api/setup/import/inspect
+// (and /api/vm/import/inspect)
+// with no path, in the Linux
+// bytes.
+inline std::string
+setup_import_inspect_empty_json() {
+    return setup_storage_error_json(
+        "Choose a disk image or an "
+        "LSM VM folder first.");
+}
+
+// Import inspect of a VM folder,
+// in the Linux field order.
+inline std::string
+setup_import_inspect_vm_folder_json(
+    const std::string& candidates_json,
+    const std::string& storage_json,
+    const std::string& storage_path) {
+    return "{\"ok\":true,"
+           "\"kind\":\"vm-folder\","
+           "\"candidates\":" +
+           candidates_json +
+           ",\"storage\":" + storage_json +
+           ",\"storage_path\":\"" +
+           setup_storage_json_escape(
+               storage_path) +
+           "\"}";
+}
+
+// Import inspect of a disk
+// image, in the Linux field
+// order.
+inline std::string
+setup_import_inspect_disk_image_json(
+    const std::string& info_json,
+    uint64_t required_bytes,
+    const std::string& storage_json,
+    const std::string& storage_path) {
+    return "{\"ok\":true,"
+           "\"kind\":\"disk-image\","
+           "\"info\":" +
+           info_json +
+           ",\"required_bytes\":" +
+           std::to_string(required_bytes) +
+           ",\"storage\":" + storage_json +
+           ",\"storage_path\":\"" +
+           setup_storage_json_escape(
+               storage_path) +
+           "\"}";
+}
+
+}  // namespace lsm::runtime

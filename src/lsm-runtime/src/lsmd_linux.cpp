@@ -13,6 +13,7 @@
 #include "lsm/disk_answers.hpp"
 #include "lsm/vm_select_answers.hpp"
 #include "lsm/apps_shortcut_remove_answers.hpp"
+#include "lsm/setup_storage_answers.hpp"
 #include "lsm/vm_status_answers.hpp"
 #include "lsm/compositor.hpp"
 #include "lsm/guest_bridge.hpp"
@@ -2709,13 +2710,14 @@ struct Daemon{
    }
    if(method=="POST"&&path=="/api/setup/storage/validate"){
      std::string selected=json_string(body,"path");
-     if(selected.empty()){code=400;return err_json("Enter a folder path or choose one.");}
+     if(selected.empty()){code=400;return lsm::runtime::setup_storage_validate_empty_json();}
      lsm::runtime::StorageInfo info;std::string err;
      if(!lsm::runtime::inspect_storage_path(selected,info,err)){
-       code=400;return "{\"ok\":false,\"error\":\""+esc(err)+"\",\"storage\":"+
-         lsm::runtime::storage_info_json(info)+"}";
+       code=400;return lsm::runtime::setup_storage_validate_failed_json(err,
+         lsm::runtime::storage_info_json(info));
      }
-     return ok_json(true,",\"storage\":"+lsm::runtime::storage_info_json(info));
+     return lsm::runtime::setup_storage_validate_ok_json(
+       lsm::runtime::storage_info_json(info));
    }
    if(method=="POST"&&path=="/api/setup/storage"){
      std::string selected=json_string(body,"path");
@@ -2727,34 +2729,32 @@ struct Daemon{
          return lsm::runtime::picker_cancelled_json(lsm::runtime::kStoragePickerCancelledErrorLinux);
      }
      std::string new_root,err;lsm::runtime::StorageInfo info;
-     if(!switch_storage(selected,new_root,info,err)){code=409;return err_json(err);}
-     return ok_json(true,",\"storage_path\":\""+esc(new_root)+"\",\"storage\":"+
+     if(!switch_storage(selected,new_root,info,err)){code=409;return lsm::runtime::setup_storage_error_json(err);}
+     return lsm::runtime::setup_storage_changed_json(new_root,
        lsm::runtime::storage_info_json(info));
    }
    if(method=="POST"&&(path=="/api/setup/import/inspect"||path=="/api/vm/import/inspect")){
      std::string img=json_string(body,"path");
-     if(img.empty()){code=400;return err_json("Choose a disk image or an LSM VM folder first.");}
+     if(img.empty()){code=400;return lsm::runtime::setup_import_inspect_empty_json();}
      std::error_code iec;
      if(fs::is_directory(fs::path(img),iec)){
        std::vector<lsm::runtime::VmImportCandidate> candidates;std::string err;
-       if(!lsm::runtime::vm_import_inspect(img,candidates,err)){code=400;return err_json(err);}
+       if(!lsm::runtime::vm_import_inspect(img,candidates,err)){code=400;return lsm::runtime::setup_storage_error_json(err);}
        lsm::runtime::StorageInfo sinfo;std::string serr;
        lsm::runtime::inspect_storage_path(root,sinfo,serr);
-       return ok_json(true,",\"kind\":\"vm-folder\",\"candidates\":"+
-         lsm::runtime::vm_import_candidates_json(candidates)+
-         ",\"storage\":"+lsm::runtime::storage_info_json(sinfo)+
-         ",\"storage_path\":\""+esc(root)+"\"");
+       return lsm::runtime::setup_import_inspect_vm_folder_json(
+         lsm::runtime::vm_import_candidates_json(candidates),
+         lsm::runtime::storage_info_json(sinfo),root);
      }
      lsm::runtime::DiskImageInfo info;std::string err;
-     if(!lsm::runtime::disk_inspect(img,info,err)){code=400;return err_json(err);}
+     if(!lsm::runtime::disk_inspect(img,info,err)){code=400;return lsm::runtime::setup_storage_error_json(err);}
      lsm::runtime::StorageInfo sinfo;std::string serr;
      lsm::runtime::inspect_storage_path(root,sinfo,serr);
      uint64_t required=std::max(info.virtual_bytes,info.file_bytes);
      if(info.gzip_compressed)required=std::max(required,info.uncompressed_bytes);
-     return ok_json(true,",\"kind\":\"disk-image\",\"info\":"+lsm::runtime::disk_info_json(info)+
-       ",\"required_bytes\":"+std::to_string(required)+
-       ",\"storage\":"+lsm::runtime::storage_info_json(sinfo)+
-       ",\"storage_path\":\""+esc(root)+"\"");
+     return lsm::runtime::setup_import_inspect_disk_image_json(
+       lsm::runtime::disk_info_json(info),required,
+       lsm::runtime::storage_info_json(sinfo),root);
    }
    if(method=="POST"&&(path=="/api/setup/import"||path=="/api/vm/import")){
      build_cfg();std::string err;

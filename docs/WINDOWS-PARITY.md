@@ -3586,6 +3586,58 @@ Linux packaging scripts only.
     Real-hardware apps
     shortcut/remove answers 🔬.
 
+124. ✅ Windows setup storage
+    answers follow the Linux
+    contract (endpoint/CLI
+    audit, continuing items
+    42-123). On Linux
+    `POST /api/setup/storage/validate`
+    answers ok and storage (the
+    failure also carries error
+    first), `POST /api/setup/storage`
+    answers ok, storage_path and
+    storage, and `POST
+    /api/setup/import/inspect`
+    (also `/api/vm/import/inspect`)
+    answers ok, kind and
+    candidates, or ok, kind,
+    info and required_bytes,
+    both followed by storage and
+    storage_path; the empty-path
+    and inspect/change refusals
+    answer ok and error, all
+    with the Linux escaping
+    (quote, backslash, newline
+    and carriage return; a tab
+    or another control character
+    stays raw). The Windows
+    daemon answered the same
+    fields in the same order but
+    escaped its strings its own
+    way (a carriage return or a
+    control character dropped, a
+    tab escaped), so a storage
+    path or error carrying one
+    did not read back the same
+    on Windows. Both daemons now
+    build the answers through
+    the shared header-only
+    `lsm/setup_storage_answers.hpp`
+    (the Linux bytes verbatim);
+    each keeps its own storage
+    inspection, picker, busy
+    guard and switch mechanics,
+    and the storage, candidates
+    and info objects keep coming
+    from their shared builders.
+    Pinned by both-OS
+    `lsm_setup_storage_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware setup storage
+    answers 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
