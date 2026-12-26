@@ -2228,8 +2228,7 @@ struct Daemon{
    if(!check.ok){error=check.error;return false;}
    vm_name_out=check.vm_name;
    if(kind==lsm::runtime::VmOsKind::Tahoe){
-     bool accepted=body.find("\"license_accepted\":true")!=std::string::npos||
-                   body.find("license_accepted=true")!=std::string::npos;
+     bool accepted=lsm::runtime::daemon_license_accepted(body); // parity item 135
      lsm::runtime::FreshInstallSettings fresh;
      if(!lsm::runtime::parse_fresh_install_settings_json(body,fresh,error))return false;
      lsm::runtime::CsrOptions csr;
@@ -2256,8 +2255,7 @@ struct Daemon{
    // Tahoe fresh install. The password goes only into the 0700 offline
    // payload (erased after assembly); the installer command line and
    // logs carry just the payload path.
-   bool accepted=body.find("\"license_accepted\":true")!=std::string::npos||
-                 body.find("license_accepted=true")!=std::string::npos;
+   bool accepted=lsm::runtime::daemon_license_accepted(body); // parity item 135
    if(!accepted){
      error="Apple's license must be accepted before macOS can be installed.";
      return false;}
@@ -2799,7 +2797,7 @@ struct Daemon{
      return provisioner.to_json();
    }
    if(method=="POST"&&(path=="/api/setup/begin"||path=="/api/provision/start")){
-     bool accepted=body.find("\"license_accepted\":true")!=std::string::npos||body.find("license_accepted=true")!=std::string::npos;
+     bool accepted=lsm::runtime::daemon_license_accepted(body); // parity item 135
      lsm::runtime::FreshInstallSettings settings;std::string err;
      if(!lsm::runtime::parse_fresh_install_settings_json(body,settings,err)){code=400;return err_json(err);}
      lsm::runtime::CsrOptions csr;

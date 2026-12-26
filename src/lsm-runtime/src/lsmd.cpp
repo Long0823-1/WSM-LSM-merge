@@ -4351,8 +4351,10 @@ int main(int argc, char** argv) {
             std::string body = extract_http_body(req);
             const std::string os_text = lsm::runtime::daemon_json_string(body, "os");
             const std::string requested = lsm::runtime::daemon_json_string(body, "vm_name");
+            // Linux contract (parity item 135):
+            // both license spellings count.
             const bool accepted =
-                body.find("\"license_accepted\":true") != std::string::npos;
+                lsm::runtime::daemon_license_accepted(body);
             // Account/locale fields, when present, are applied exactly
             // as Linux; absent fields keep the fixed-account install.
             const bool has_account = !lsm::runtime::daemon_json_string(body, "username").empty() ||
@@ -5218,8 +5220,8 @@ int main(int argc, char** argv) {
                     provision.legacy_status()));
         } else if (method == "POST" && (path == "/api/setup/begin" || path == "/api/provision/start")) {
             std::string body = extract_http_body(req);
-            bool accepted = body.find("\"license_accepted\":true") != std::string::npos ||
-                            body.find("license_accepted=true") != std::string::npos;
+            bool accepted =
+                lsm::runtime::daemon_license_accepted(body);
             std::string err = import_running() ? "An import is already running." : "";
             lsm::runtime::FreshInstallSettings settings;
             lsm::runtime::CsrOptions csr;

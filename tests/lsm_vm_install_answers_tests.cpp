@@ -20,6 +20,8 @@ using lsm::runtime::
 using lsm::runtime::
     vm_install_json;
 using lsm::runtime::
+    daemon_license_accepted;
+using lsm::runtime::
     vm_install_json_escape;
 
 void expect(const std::string& got,
@@ -71,6 +73,30 @@ int main() {
            "\"progress\":"
            "\"/api/setup/progress\"}",
            "offline repair started");
+
+    // Parity item 135: both
+    // license spellings count
+    // (the Manager's JSON and
+    // the key=value form), as a
+    // substring match; spacing
+    // variants and false do not.
+    assert(daemon_license_accepted(
+        "{\"os\":\"tahoe\","
+        "\"license_accepted\":true}"));
+    assert(daemon_license_accepted(
+        "{\"os\":\"tahoe\"} "
+        "license_accepted=true"));
+    assert(daemon_license_accepted(
+        "license_accepted=true\n"));
+    assert(!daemon_license_accepted(
+        "{\"license_accepted\":false}"));
+    assert(!daemon_license_accepted(
+        "license_accepted=false"));
+    assert(!daemon_license_accepted(
+        "{\"license_accepted\": true}"));
+    assert(!daemon_license_accepted(
+        "license_accepted = true"));
+    assert(!daemon_license_accepted(""));
 
     std::cout
         << "lsm_vm_install_answers_tests ok\n";

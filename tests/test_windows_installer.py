@@ -4550,5 +4550,54 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 134", self.docs)
 
 
+    def test_daemon_license_accepted_follows_linux(self):
+        # Parity item 135: Linux
+        # counts both license
+        # spellings everywhere the
+        # flag is read (the
+        # Manager's JSON and the
+        # key=value form, as a
+        # substring match). The
+        # Windows daemon read both
+        # on setup/begin but only
+        # the JSON spelling on
+        # vm/install. Both daemons
+        # now read through the
+        # shared header.
+        win = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "vm_install_answers.hpp")
+        self.assertIn(
+            "Parity item 135", header)
+        self.assertEqual(
+            win.count(
+                "daemon_license_accepted(body)"),
+            2)
+        self.assertEqual(
+            linux.count(
+                "daemon_license_accepted(body)"),
+            3)
+        self.assertNotIn(
+            'body.find("\\"license_accepted\\":true")',
+            win)
+        self.assertNotIn(
+            'body.find("\\"license_accepted\\":true")',
+            linux)
+        tests = read(
+            "tests/"
+            "lsm_vm_install_answers_tests.cpp")
+        self.assertIn("item 135", tests)
+        self.assertIn(
+            "135. \u2705 Windows daemon\n"
+            "    license-accepted reading",
+            self.parity)
+        self.assertIn(
+            "parity item 135", self.docs)
+
 if __name__ == "__main__":
     unittest.main()
