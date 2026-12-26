@@ -103,6 +103,46 @@ int main() {
     CHECK(line.find("selector: 2:15") != std::string::npos);
     CHECK(usb_cli_windows_body(devices[0]) == "1 7 4779 1452");
 
+    // Parity item 82: daemon-reported attach error / writability
+    // parse and format like the Linux CLI, and the list footer
+    // carries the Linux permission / VM-not-running lines.
+    const std::string err_json =
+        "{\"ok\":true,\"vm_running\":false,\"devices\":[{"
+        "\"bus\":1,\"address\":7,\"vendor\":1452,\"product\":4779,"
+        "\"kind\":\"apple\",\"key\":\"05ac:12ab:vp\","
+        "\"writable\":false,\"selected\":true,\"attached\":false,"
+        "\"present\":true,\"error\":\"Could not connect the device.\"}],"
+        "\"permission_needed\":true}";
+    std::vector<UsbCliDevice> err_devices;
+    CHECK(usb_cli_parse_devices(err_json, err_devices));
+    CHECK(err_devices.size() == 1);
+    CHECK(!err_devices[0].writable);
+    CHECK(err_devices[0].error == "Could not connect the device.");
+    const std::string err_line = usb_cli_format(err_devices[0]);
+    CHECK(err_line.find("(no permission)") != std::string::npos);
+    CHECK(err_line.find("error: Could not connect the device.") !=
+          std::string::npos);
+    CHECK(err_line.find("key: 05ac:12ab:vp") != std::string::npos);
+    const std::string footer = usb_cli_list_footer(err_json);
+    CHECK(footer.find("run 'lsm usb grant-permission'") !=
+          std::string::npos);
+    CHECK(footer.find("macOS is not running; selected devices "
+                      "connect when it starts.") != std::string::npos);
+    CHECK(usb_cli_list_footer(
+              "{\"ok\":true,\"vm_running\":true,\"devices\":[],"
+              "\"permission_needed\":false}")
+              .empty());
+    // Absent selected device: no permission note, as on Linux.
+    UsbCliDevice absent_dev = err_devices[0];
+    absent_dev.present = false;
+    absent_dev.error.clear();
+    CHECK(usb_cli_format(absent_dev).find("(not plugged in)") !=
+          std::string::npos);
+    CHECK(usb_cli_format(absent_dev).find("(no permission)") ==
+          std::string::npos);
+    CHECK(std::string(usb_cli_windows_attach_error())
+              .find("WSM will keep retrying") != std::string::npos);
+
     // BTM profile: notifications-only, never servicemanagement (Tahoe
     // rejects that without user-approved MDM), stable identifiers.
     const std::string& profile = btm_notifications_profile();

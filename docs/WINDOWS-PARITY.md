@@ -2025,6 +2025,31 @@ Linux packaging scripts only.
     test. Linux behaviour/strings unchanged, no host
     `sh`/WSL2 added. Real-hardware import mount 🔬.
 
+82. ✅ Windows USB attach failures are recorded and shown
+    (endpoint/CLI audit, continuing items 42-81). The Linux
+    daemon records the last attach failure per selection key
+    (`usb_errors`) and reports it as the device `error` field,
+    which the shared Manager row and `lsm usb list` display.
+    The Windows daemon only logged the QMP failure and retried
+    every 30 s, so a selected device that could not connect
+    (missing WinUSB driver, in use by Windows) showed as merely
+    "selected" forever with no reason; the Windows CLI also
+    ignored the daemon's `vm_running` flag (Linux prints
+    "macOS is not running; selected devices connect when it
+    starts."), claimed only Apple/Bluetooth devices are listed
+    (stale since item 33), and its usage omitted the `<key>`
+    selector form it already accepted. The Windows daemon now
+    records/clears `usb_errors` like Linux (set on attach
+    failure, cleared on success, detach/forget and VM change)
+    and emits `error`; the shared header-only `lsm/usb_cli.hpp`
+    parses `error`/`writable`, formats the Linux
+    `(no permission)` / `error:` lines and the list footer,
+    and holds the Windows attach-error message (the attach
+    409 now carries the same text, with WSM branding). Pinned
+    by both-OS `lsm_usb_cli_tests` and a contract test. Linux
+    behaviour/strings unchanged, no host `sh`/WSL2 added.
+    Real-hardware USB attach failure 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

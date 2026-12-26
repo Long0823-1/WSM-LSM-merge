@@ -30,6 +30,7 @@
 #include "lsm/setup_repair_contract.hpp"
 #include "lsm/reims_registry.hpp"
 #include "lsm/usb_passthrough.hpp"
+#include "lsm/usb_cli.hpp"
 #include "lsm/usb_selection.hpp"
 #include "lsm/shared_folder_cleanup.hpp"
 #include "lsm/vm_delete_cleanup.hpp"
@@ -3517,6 +3518,9 @@ int main() {
     std::map<std::string, std::string> usb_selected =
         lsm::runtime::usb_selection_parse(read_file_text(usb_selection_file));
     std::set<std::string> usb_attached;  // selection keys in current QEMU
+    // Last attach failure per selection key, reported as the
+    // device "error" field like the Linux daemon (parity item 82).
+    std::map<std::string, std::string> usb_errors;
     std::string usb_vm_pid;
     std::map<std::string, std::chrono::steady_clock::time_point> usb_retry_after;
     auto usb_save_selection = [&] {  // caller holds usb_mu
@@ -3543,6 +3547,7 @@ int main() {
         if (pid != usb_vm_pid) {
             usb_attached.clear();
             usb_retry_after.clear();
+            usb_errors.clear();
             usb_vm_pid = pid;
         }
         return pid;
@@ -3586,8 +3591,12 @@ int main() {
                 ok = usb_qmp(by_id, result);
             }
         }
-        if (!ok) std::cerr << "[lsmd] USB attach failed: " << result << "\n";
-        if (ok) usb_attached.insert(key);
+        if (!ok) {
+            std::cerr << "[lsmd] USB attach failed: " << result << "\n";
+            usb_errors[key] =
+                lsm::runtime::usb_cli_windows_attach_error();
+        }
+        if (ok) { usb_attached.insert(key); usb_errors.erase(key); }
         return ok;
     };
     auto usb_detach_key = [&](const std::string& key) {  // caller holds usb_mu
@@ -3874,6 +3883,7 @@ int main() {
                     usb_selected.erase(body);
                     usb_save_selection();
                     usb_retry_after.erase(body);
+                    usb_errors.erase(body);
                     usb_attached.erase(body);
                     resp = http_response(200, "OK",
                         "{\"ok\":true,\"selected\":false,\"attached\":false}");
@@ -3912,8 +3922,12 @@ int main() {
                         << ",\"key\":\"" << json_escape_str(d.key) << "\""
                         << ",\"writable\":true"
                         << ",\"selected\":" << (usb_selected.count(key) ? "true" : "false")
-                        << ",\"attached\":" << (attached ? "true" : "false")
-                        << ",\"present\":true}";
+                        << ",\"attached\":" << (attached ? "true" : "false");
+                    const auto usb_err = usb_errors.find(key);
+                    if (usb_err != usb_errors.end())
+                        out << ",\"error\":\"" << json_escape_str(usb_err->second)
+                            << "\"";
+                    out << ",\"present\":true}";
                 }
                 // Selected devices that are not plugged in right now
                 // stay visible so the user can see (and remove) the
@@ -3990,10 +4004,9 @@ int main() {
                             usb_retry_after[key] =
                                 std::chrono::steady_clock::now() + std::chrono::seconds(30);
                             resp = http_response(409, "Conflict",
-                                "{\"ok\":false,\"error\":\"Selected, but connecting now failed: "
-                                "Could not connect the device. It may need a compatible WinUSB "
-                                "driver or be in use by Windows. LSM will keep retrying while "
-                                "macOS is running.\"}");
+                                "{\"ok\":false,\"error\":\"Selected, but connecting now failed: " +
+                                std::string(lsm::runtime::usb_cli_windows_attach_error()) +
+                                "\"}");
                         }
                     }
                 } else if (!valid ||
@@ -4005,6 +4018,7 @@ int main() {
                     usb_selected.erase(key);
                     usb_save_selection();
                     usb_retry_after.erase(key);
+                    usb_errors.erase(key);
                     if (!usb_attached.count(key) || pid.empty() || usb_detach_key(key)) {
                         usb_attached.erase(key);
                         resp = http_response(200, "OK",

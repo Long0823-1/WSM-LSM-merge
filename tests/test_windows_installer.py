@@ -1851,5 +1851,29 @@ class WindowsNativeParityContract(unittest.TestCase):
             "ISO", self.parity)
         self.assertIn("parity item 81", self.docs)
 
+    def test_usb_attach_error_recorded_and_shown(self):
+        # Parity item 82: the Windows daemon retried a failed USB
+        # attach silently (no usb_errors, no "error" field), so
+        # the Manager row / `lsm usb list` never said why a
+        # selected device was not connected; the CLI also ignored
+        # vm_running and claimed only Apple/Bluetooth are listed.
+        self.assertIn("usb_errors", self.daemon)
+        self.assertIn("usb_cli_windows_attach_error", self.daemon)
+        self.assertIn('usb_errors.erase(key)', self.daemon)
+        self.assertNotIn("LSM will keep retrying", self.daemon)
+        self.assertIn("usb_cli_list_footer(json)", self.cli)
+        self.assertIn("No USB devices found (hubs are not listed)",
+                      self.cli)
+        self.assertNotIn("No Apple or Bluetooth", self.cli)
+        self.assertIn("attach <key|vvvv:pppp|bus:address>", self.cli)
+        header = read("src/lsm-runtime/include/lsm/usb_cli.hpp")
+        self.assertIn("Parity item 82", header)
+        tests = read("tests/lsm_usb_cli_tests.cpp")
+        self.assertIn("Parity item 82", tests)
+        self.assertIn(
+            "82. \u2705 Windows USB attach failures are recorded "
+            "and shown", self.parity)
+        self.assertIn("parity item 82", self.docs)
+
 if __name__ == "__main__":
     unittest.main()

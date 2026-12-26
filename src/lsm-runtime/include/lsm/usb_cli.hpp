@@ -23,6 +23,8 @@ struct UsbCliDevice {
     bool attached = false;
     bool selected = false;
     bool present = true;
+    bool writable = true;     // false: present but not openable
+    std::string error;        // last attach failure (daemon-reported)
 };
 
 inline std::string usb_cli_hex4(unsigned v) {
@@ -96,6 +98,8 @@ inline bool usb_cli_parse_devices(const std::string& json, std::vector<UsbCliDev
             d.attached = usb_cli_detail::json_bool_field(obj, "attached", false);
             d.selected = usb_cli_detail::json_bool_field(obj, "selected", false);
             d.present = usb_cli_detail::json_bool_field(obj, "present", true);
+            d.writable = usb_cli_detail::json_bool_field(obj, "writable", true);
+            d.error = usb_cli_detail::json_string_field(obj, "error");
             out.push_back(d);
         }
         s = close + 1;
@@ -152,10 +156,12 @@ inline std::string usb_cli_format(const UsbCliDevice& d) {
            "  bus " + std::to_string(d.bus) + " addr " + std::to_string(d.address);
     if (!d.kind.empty()) out += "  " + d.kind;
     if (!d.present) out += "  (not plugged in)";
+    else if (!d.writable) out += "  (no permission)";
     out += "\n            selector: " + std::to_string(d.bus) + ":" +
            std::to_string(d.address) + "  or  " + usb_cli_hex4(d.vendor) + ":" +
            usb_cli_hex4(d.product);
     if (!d.key.empty()) out += "\n            key: " + d.key;
+    if (!d.error.empty()) out += "\n            error: " + d.error;
     out += "\n";
     return out;
 }
@@ -168,6 +174,31 @@ inline std::string usb_cli_windows_body(const UsbCliDevice& d) {
     if (!d.key.empty()) return d.key;
     return std::to_string(d.bus) + " " + std::to_string(d.address) + " " +
            std::to_string(d.product) + " " + std::to_string(d.vendor);
+}
+
+// Parity item 82: the Windows daemon records the last USB attach
+// failure per selection key (as the Linux daemon's usb_errors does)
+// and reports it as the device "error" field, so the Manager row
+// and `lsm usb list` show why a selected device is not connected
+// instead of retrying silently every 30 s. This is that message;
+// the attach endpoint's 409 carries the same text.
+inline const char* usb_cli_windows_attach_error() {
+    return "Could not connect the device. It may need a compatible "
+           "WinUSB driver or be in use by Windows. WSM will keep "
+           "retrying while macOS is running.";
+}
+
+// `lsm usb list` footer, the Linux CLI's lines verbatim, from the
+// daemon JSON's top-level flags.
+inline std::string usb_cli_list_footer(const std::string& json) {
+    std::string out;
+    if (json.find("\"permission_needed\":true") != std::string::npos)
+        out += "A selected device has no permission yet: run "
+               "'lsm usb grant-permission'.\n";
+    if (json.find("\"vm_running\":false") != std::string::npos)
+        out += "macOS is not running; selected devices connect "
+               "when it starts.\n";
+    return out;
 }
 
 } // namespace lsm::runtime
