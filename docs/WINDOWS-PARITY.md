@@ -3329,6 +3329,62 @@ Linux packaging scripts only.
     Real-hardware VM
     export/delete answers 🔬.
 
+119. ✅ Windows VM SIP
+    answers follow the Linux
+    contract (endpoint/CLI
+    audit, continuing items
+    42-118). On Linux
+    `GET /api/vm/sip` answers
+    the VM name and the sip
+    status object (ok, error,
+    csr value/hex, csr_present,
+    profile, boot_args,
+    running, temporary/pending
+    flags, pending/original
+    csr hex, original_boot_args,
+    backup_path, can_restore,
+    options, applies; the same
+    object the VM settings
+    answer embeds),
+    `POST /api/vm/sip` answers
+    the queued or applied
+    (backup_path) result,
+    `POST /api/vm/sip/restore`
+    answers the queued or
+    restored result, and
+    apply_when=now on a running
+    VM is the 409 needs_stop
+    refusal, all with the
+    Linux escaping (quote,
+    backslash, newline and
+    carriage return; a tab or
+    another control character
+    stays raw). The Windows
+    daemon answered the same
+    fields in the same order
+    but escaped its strings its
+    own way (a carriage return
+    or a control character
+    dropped, a tab escaped), so
+    a boot_args, backup_path or
+    error carrying one did not
+    read back the same on
+    Windows. Both daemons now
+    build the answers through
+    the shared header-only
+    `lsm/vm_sip_answers.hpp`
+    (the Linux bytes verbatim);
+    each keeps its own
+    OpenCore inspection and
+    running decision. Pinned by
+    both-OS
+    `lsm_vm_sip_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware VM SIP
+    answers 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
