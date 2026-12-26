@@ -17,6 +17,7 @@
 #include "lsm/provision_status_answers.hpp"
 #include "lsm/desktop_open_answers.hpp"
 #include "lsm/daemon_unknown_route_answers.hpp"
+#include "lsm/daemon_toggle_answers.hpp"
 #include "lsm/paths.hpp"
 #include "lsm/provisioner.hpp"
 #include "lsm/fresh_install.hpp"
@@ -3716,26 +3717,29 @@ struct Daemon{
      return "{\"setting\":\""+esc(settings.ui_scale)+"\",\"scale\":100}";
    }
    if(path=="/api/settings/idle-shutdown"){
-     if(method=="POST"){settings.idle_shutdown=(body.find("on")!=std::string::npos);save_settings();return ok_json(true);}
+     // Shared with Windows (parity item 100);
+     // the body rule and JSON bytes are
+     // unchanged.
+     if(method=="POST"){settings.idle_shutdown=lsm::runtime::daemon_toggle_on(body);save_settings();return lsm::runtime::daemon_toggle_success_json();}
      auto host=lsm::core::probe_host_system(root);
-     return std::string("{\"enabled\":")+(settings.idle_shutdown?"true":"false")+",\"host_mib\":"+std::to_string(host.total_ram_bytes/1048576)+"}";
+     return lsm::runtime::daemon_toggle_enabled_json(settings.idle_shutdown,",\"host_mib\":"+std::to_string(host.total_ram_bytes/1048576));
    }
    if(path=="/api/settings/auto-start"){
      if(method=="POST"){
-       bool on=body.find("on")!=std::string::npos;settings.auto_start=on;save_settings();
+       bool on=lsm::runtime::daemon_toggle_on(body);settings.auto_start=on;save_settings();
        fs::path unit=fs::path(lsm::core::linux_xdg_dir("XDG_CONFIG_HOME",".config"))/"systemd"/"user"/"lsmd.service";
        std::error_code ec;fs::create_directories(unit.parent_path(),ec);
        std::ofstream f(unit,std::ios::trunc);
        f<<"[Unit]\nDescription=LSM Linux daemon\nAfter=graphical-session.target\n\n[Service]\nExecStart="<<(exe_dir()/(fs::exists(exe_dir()/"lsmd")?"lsmd":"lsmd")).string()
         <<"\nRestart=on-failure\nEnvironment=LSM_ROOT="<<root<<"\n\n[Install]\nWantedBy=default.target\n";f.close();
        if(has_cmd("systemctl"))run_argv({"systemctl","--user",on?"enable":"disable","lsmd.service"});
-       return ok_json(true);
+       return lsm::runtime::daemon_toggle_success_json();
      }
-     return std::string("{\"enabled\":")+(settings.auto_start?"true":"false")+"}";
+     return lsm::runtime::daemon_toggle_enabled_json(settings.auto_start);
    }
    if(path=="/api/update/status")return updater.state_json();
    if(method=="POST"&&path=="/api/update/check"){updater.check_async();return ok_json(true);}
-   if(method=="POST"&&path=="/api/update/auto"){updater.set_automatic(body.find("on")!=std::string::npos);return ok_json(true);}
+   if(method=="POST"&&path=="/api/update/auto"){updater.set_automatic(lsm::runtime::daemon_toggle_on(body));return lsm::runtime::daemon_toggle_success_json();}
    if(method=="POST"&&path=="/api/update/install"){std::string err;updater.install(err);code=409;return err_json(err);}
    if(path=="/api/share"){
      if(method=="POST"){bool on=body.find("on")!=std::string::npos;std::error_code ec;

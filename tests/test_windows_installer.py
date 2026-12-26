@@ -2513,6 +2513,56 @@ class WindowsNativeParityContract(unittest.TestCase):
             "answers follow", self.parity)
         self.assertIn("parity item 99", self.docs)
 
+    def test_daemon_toggle_answers_follow_linux(self):
+        # Parity item 100: the on/off toggles
+        # (settings/auto-start,
+        # settings/idle-shutdown, update/auto)
+        # read the body the Linux way -- a body
+        # containing "on" is on, anything else
+        # off, answered {"ok":true}. Windows
+        # demanded exactly "on"/"off" and
+        # answered a bare 400 {"ok":false}
+        # (auto-start apply failure a bare
+        # 500), so a script posting "on\n"
+        # failed there and worked on Linux.
+        self.assertEqual(
+            self.daemon.count("daemon_toggle_on("), 3)
+        self.assertEqual(
+            self.daemon.count(
+                "daemon_toggle_success_json()"), 3)
+        self.assertEqual(
+            self.daemon.count(
+                "daemon_toggle_enabled_json("), 2)
+        self.assertIn(
+            "daemon_toggle_error_json(", self.daemon)
+        self.assertIn(
+            "Could not change startup settings.",
+            self.daemon)
+        self.assertNotIn(
+            'value != "on" && value != "off"',
+            self.daemon)
+        linux = read("src/lsm-runtime/src/lsmd_linux.cpp")
+        self.assertEqual(
+            linux.count("daemon_toggle_on(body)"), 3)
+        self.assertEqual(
+            linux.count(
+                "daemon_toggle_success_json()"), 3)
+        self.assertEqual(
+            linux.count(
+                "daemon_toggle_enabled_json("), 2)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "daemon_toggle_answers.hpp")
+        self.assertIn("Parity item 100", header)
+        self.assertIn('body.find("on")', header)
+        tests = read(
+            "tests/lsm_daemon_toggle_answers_tests.cpp")
+        self.assertIn("item 100", tests)
+        self.assertIn(
+            "100. \u2705 Windows daemon on/off toggle\n"
+            "    answers follow", self.parity)
+        self.assertIn("parity item 100", self.docs)
+
 
 if __name__ == "__main__":
     unittest.main()
