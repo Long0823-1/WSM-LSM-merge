@@ -177,7 +177,7 @@ Linux packaging scripts only.
 | Golden Gate / ARM64 guest (hao-embed, identity bridge) | ⚠️ PowerShell host plumbing shipped (item 15), boot driver ESP edit native FAT with no mcopy/mtools (item 31), daemon install wired like Linux (item 35); real assembly 🔬 | 35 ✅ 🔬 |
 | Shared folders | ⚠️ daemon serving + guest mount sync wired (served VM mounts; other VM config saved-only, item 22) 🔬 | 10 ✅, 22 ✅ |
 | Clipboard, audio | ✅ code present 🔬 | verify on hardware (item 12) |
-| USB passthrough | ⚠️ any device kind enumerated (hubs/Billboard excluded, Linux kind strings incl. `wifi` from PnP Net-class/NDIS-medium evidence, item 33), PnP device name/manufacturer reported (item 29), serial/ECID remembered identity from the PnP instance id (item 34) 🔬 | real-device attach per kind (item 12) |
+| USB passthrough | ⚠️ any device kind enumerated (hubs/Billboard excluded, Linux kind strings incl. `wifi` from PnP Net-class/NDIS-medium evidence, item 33), PnP device name/manufacturer reported (item 29), serial/ECID remembered identity from the PnP instance id (item 34) 🔬; attach/detach answers follow the Linux contract (404 not-found/ambiguous, 409 not-plugged-in, `bus:address` accepted, item 90) | real-device attach per kind (item 12) |
 | Updater | ✅ wired to this repo's releases (item 24) 🔬; installer is the delivery vehicle | verify with first release |
 | Installer | ✅ Inno Setup + first-run setup; CI silent install/uninstall; no release yet | real-hardware setup verification pending (`docs/WINDOWS.md`) |
 | Code signing | ⚠️ wiring ✅ (items 37-39): `build-wsm-installer.ps1` signs staged payload `.exe`/`.dll` (before the manifest hashes them), the Inno Setup uninstaller (`SignedUninstaller`), and the final installer with Windows SDK `signtool` when a certificate is configured (`-SignCertThumbprint`/`WSM_SIGN_CERT_THUMBPRINT`, or `-SignPfxPath` with the password only in `WSM_SIGN_PFX_PASSWORD`), verifies each signature's signer, and fails loudly on a missing signtool/certificate or failed signature; no certificate = explicit `UNSIGNED BUILD` warning. CI signs with a self-signed CurrentUser certificate (not a release certificate) and asserts signer identity on installer + staged/installed payload + uninstaller, plus the unsigned warning and bogus-thumbprint failure; CI also builds through the PFX route (`WSM_SIGN_PFX_PATH` + `WSM_SIGN_PFX_PASSWORD`, CI-generated password) from a self-signed PFX whose certificate was deleted from the store first, asserts the same signer identity, that the temporarily imported certificate is removed from `CurrentUser\My` after the build, and that a wrong or missing PFX password fails loudly (item 38); CI also proves a pre-existing store copy of the PFX certificate survives the build's cleanup and that an invalid or certificate-less `-SignTimestampUrl` fails before any import (item 39) | real public-release certificate signing + SmartScreen evaluation 🔬 before any public release |
@@ -2209,6 +2209,35 @@ Linux packaging scripts only.
     test. Linux behaviour/strings unchanged, no
     host `sh`/WSL2 added. Real-hardware power
     answers 🔬.
+
+90. ✅ Windows USB attach/detach answers follow the
+    Linux contract (endpoint/CLI audit, continuing
+    items 42-89). The Linux daemon resolves the
+    `POST /api/usb/attach` / `/api/usb/detach`
+    selector (persistent key, `vvvv:pppp`,
+    `bus:address`, or the legacy numeric form) and
+    answers the pending/attached/detached success
+    JSON, 404 with the not-found or ambiguous text
+    (the Manager toasts `error`), and 409 "That USB
+    device is not plugged in right now." when
+    attaching a remembered selection whose device
+    is absent. The Windows daemon answered every
+    resolution failure with one 400 "Device
+    unavailable. Refresh the list and start
+    macOS." -- starting macOS is never required
+    (attach is remembered and pending while the VM
+    is stopped, on both OSes) and an ambiguous
+    selector needs the full key, not a refresh --
+    and never accepted the `bus:address` form its
+    own CLI usage names. The answers now follow
+    the Linux contract via the shared header-only
+    `lsm/usb_daemon_answers.hpp` (Linux bytes
+    unchanged; Windows keeps its item 82 attach
+    detail text). Pinned by both-OS
+    `lsm_usb_daemon_answers_tests` and a contract
+    test. Linux behaviour/strings unchanged, no
+    host `sh`/WSL2 added. Real-hardware USB
+    attach/detach answers 🔬.
 
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not

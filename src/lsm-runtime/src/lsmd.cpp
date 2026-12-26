@@ -35,6 +35,7 @@
 #include "lsm/reims_registry.hpp"
 #include "lsm/usb_passthrough.hpp"
 #include "lsm/usb_cli.hpp"
+#include "lsm/usb_daemon_answers.hpp"
 #include "lsm/usb_selection.hpp"
 #include "lsm/shared_folder_cleanup.hpp"
 #include "lsm/vm_delete_cleanup.hpp"
@@ -3890,7 +3891,7 @@ int main() {
                     usb_errors.erase(body);
                     usb_attached.erase(body);
                     resp = http_response(200, "OK",
-                        "{\"ok\":true,\"selected\":false,\"attached\":false}");
+                        lsm::runtime::usb_detach_success_json());
                 } else {
                     resp = http_response(503, "Service Unavailable", "{\"ok\":false,\"error\":\"USB support is unavailable in this runtime.\"}");
                 }
@@ -3970,8 +3971,20 @@ int main() {
                 std::vector<size_t> matches;
                 for (size_t i = 0; i < devices.size(); ++i)
                     if (lsm::runtime::usb_selection_matches_present(
-                            body, present_of(devices[i])))
+                            body, present_of(devices[i])) ||
+                        body == std::to_string(devices[i].bus) + ":" +
+                                    std::to_string(devices[i].address))
                         matches.push_back(i);
+                // An exact persistent key names one device
+                // even beside a twin the vp form would also
+                // match (Linux usb_resolve checks the key
+                // first).
+                {
+                    std::vector<size_t> exact;
+                    for (size_t i : matches)
+                        if (devices[i].key == body) exact.push_back(i);
+                    if (!exact.empty()) matches = exact;
+                }
                 bool valid = !matches.empty() || usb_selected.count(body);
                 if (matches.empty() && !usb_selected.count(body)) {
                     unsigned bus = 0, address = 0, product = 0, vendor = 0x05ac;
@@ -3987,8 +4000,29 @@ int main() {
                                 matches.push_back(i);
                 }
                 if (attach) {
-                    if (!valid || matches.size() != 1) {
-                        resp = http_response(400, "Bad Request", "{\"ok\":false,\"error\":\"Device unavailable. Refresh the list and start macOS.\"}");
+                    if (matches.size() > 1) {
+                        // Linux contract (parity item 90):
+                        // an ambiguous selector is a 404
+                        // naming the full-key remedy, not a
+                        // generic 400.
+                        resp = http_response(
+                            lsm::runtime::kUsbResolveFailureHttpCode,
+                            "Not Found",
+                            lsm::runtime::usb_error_json(
+                                lsm::runtime::usb_ambiguous_error(body)));
+                    } else if (matches.empty() &&
+                               usb_selected.count(body)) {
+                        resp = http_response(
+                            lsm::runtime::kUsbNotPluggedInHttpCode,
+                            "Conflict",
+                            lsm::runtime::usb_error_json(
+                                lsm::runtime::kUsbNotPluggedInError));
+                    } else if (!valid || matches.size() != 1) {
+                        resp = http_response(
+                            lsm::runtime::kUsbResolveFailureHttpCode,
+                            "Not Found",
+                            lsm::runtime::usb_error_json(
+                                lsm::runtime::usb_not_found_error(body)));
                     } else {
                         const auto& d = devices[matches[0]];
                         const std::string key = selection_key_for(d);
@@ -3999,23 +4033,33 @@ int main() {
                         if (pid.empty() ||
                             lsm::runtime::setup_lock_active(lsm_root)) {
                             resp = http_response(200, "OK",
-                                "{\"ok\":true,\"selected\":true,\"attached\":false,\"pending\":true,"
-                                "\"message\":\"Selected. It will be connected to macOS when the VM starts.\"}");
+                                lsm::runtime::usb_attach_pending_json());
                         } else if (usb_attached.count(key) || usb_attach_one(d, devices, key)) {
                             resp = http_response(200, "OK",
-                                "{\"ok\":true,\"selected\":true,\"attached\":true}");
+                                lsm::runtime::usb_attach_attached_json());
                         } else {
                             usb_retry_after[key] =
                                 std::chrono::steady_clock::now() + std::chrono::seconds(30);
                             resp = http_response(409, "Conflict",
-                                "{\"ok\":false,\"error\":\"Selected, but connecting now failed: " +
-                                std::string(lsm::runtime::usb_cli_windows_attach_error()) +
-                                "\"}");
+                                lsm::runtime::usb_error_json(
+                                    lsm::runtime::usb_attach_failure_error(
+                                        lsm::runtime::usb_cli_windows_attach_error())));
                         }
                     }
+                } else if (matches.size() > 1 &&
+                           !usb_selected.count(body)) {
+                    resp = http_response(
+                        lsm::runtime::kUsbResolveFailureHttpCode,
+                        "Not Found",
+                        lsm::runtime::usb_error_json(
+                            lsm::runtime::usb_ambiguous_error(body)));
                 } else if (!valid ||
                            (!usb_selected.count(body) && matches.size() != 1)) {
-                    resp = http_response(400, "Bad Request", "{\"ok\":false,\"error\":\"Device unavailable. Refresh the list and start macOS.\"}");
+                    resp = http_response(
+                        lsm::runtime::kUsbResolveFailureHttpCode,
+                        "Not Found",
+                        lsm::runtime::usb_error_json(
+                            lsm::runtime::usb_not_found_error(body)));
                 } else {
                     const std::string key = usb_selected.count(body)
                         ? body : selection_key_for(devices[matches[0]]);
@@ -4026,11 +4070,13 @@ int main() {
                     if (!usb_attached.count(key) || pid.empty() || usb_detach_key(key)) {
                         usb_attached.erase(key);
                         resp = http_response(200, "OK",
-                            "{\"ok\":true,\"selected\":false,\"attached\":false}");
+                            lsm::runtime::usb_detach_success_json());
                     } else {
                         resp = http_response(409, "Conflict",
-                            "{\"ok\":false,\"error\":\"USB disconnect failed: the device is "
-                            "still connected to macOS.\"}");
+                            lsm::runtime::usb_error_json(
+                                lsm::runtime::usb_detach_failure_error(
+                                    "the device is still connected "
+                                    "to macOS.")));
                     }
                 }
             }
