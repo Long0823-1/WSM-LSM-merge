@@ -79,6 +79,7 @@
 #include "lsm/daemon_http_response.hpp"
 #include "lsm/daemon_args.hpp"
 #include "lsm/daemon_ui_file.hpp"
+#include "lsm/setup_plan_answers.hpp"
 #include <shobjidl.h>
 
 #include <winsock2.h>
@@ -5116,26 +5117,35 @@ int main(int argc, char** argv) {
             long long plan_cpus = 4, plan_memory = 8192;
             parse_ll(toml_value(current_vm, "cpus"), plan_cpus);
             parse_ll(toml_value(current_vm, "memory_mib"), plan_memory);
-            std::ostringstream o;
-            o << "{\"reuse_installer\":" << (p.reuse_installer ? "true" : "false")
-              << ",\"whpx_ready\":" << (p.whpx_ready ? "true" : "false")
-              << ",\"macos_name\":\"" << json_escape_str(p.macos_name) << "\""
-              << ",\"download_bytes\":" << p.download_bytes
-              << ",\"disk_needed_bytes\":" << p.disk_needed_bytes
-              << ",\"free_bytes\":" << p.free_bytes
-              << ",\"drive\":\"" << json_escape_str(p.drive) << "\""
-              << ",\"drive_kind\":\"" << p.drive_kind << "\""
-              << ",\"fast_drive\":\"" << json_escape_str(p.fast_drive) << "\""
-              << ",\"fast_drive_kind\":\"" << p.fast_drive_kind << "\""
-              << ",\"fast_drive_free\":" << p.fast_drive_free
-              << ",\"storage_path\":\"" << json_escape_str(std::string(reinterpret_cast<const char*>(storage_utf8.data()), storage_utf8.size())) << "\""
-              << ",\"minutes\":" << p.minutes
-              << ",\"vm_name\":\"" << json_escape_str(current_vm) << "\""
-              << ",\"cpus\":" << plan_cpus
-              << ",\"memory_mib\":" << plan_memory
-              << ",\"display_mode\":\"" << display_mode_setting() << "\""
-              << ",\"storage\":" << lsm::runtime::storage_info_json(sinfo) << "}";
-            resp = http_response(200, o.str());
+            // Linux contract (parity item 113):
+            // both readiness spellings
+            // (whpx_ready and kvm_ready) and the
+            // Linux escaping; the real
+            // drive_kind/fast_drive values stay.
+            lsm::runtime::SetupPlanAnswer plan;
+            plan.reuse_installer = p.reuse_installer;
+            plan.hypervisor_ready = p.whpx_ready;
+            plan.macos_name = p.macos_name;
+            plan.download_bytes = p.download_bytes;
+            plan.disk_needed_bytes = p.disk_needed_bytes;
+            plan.free_bytes = p.free_bytes;
+            plan.drive = p.drive;
+            plan.drive_kind = p.drive_kind;
+            plan.fast_drive = p.fast_drive;
+            plan.fast_drive_kind = p.fast_drive_kind;
+            plan.fast_drive_free = p.fast_drive_free;
+            plan.storage_path = std::string(
+                reinterpret_cast<const char*>(storage_utf8.data()),
+                storage_utf8.size());
+            plan.minutes = p.minutes;
+            plan.vm_name = current_vm;
+            plan.cpus = plan_cpus;
+            plan.memory_mib = plan_memory;
+            plan.display_mode = display_mode_setting();
+            plan.storage_json =
+                lsm::runtime::storage_info_json(sinfo);
+            resp = http_response(
+                200, lsm::runtime::setup_plan_json(plan));
         } else if (method == "POST" && path == "/api/setup/storage/validate") {
             const std::string selected = lsm::runtime::daemon_json_string(extract_http_body(req), "path");
             if (selected.empty()) {
