@@ -1033,3 +1033,41 @@ class WindowsNativeParityContract(unittest.TestCase):
             "58. \u2705 Windows shared app icon cache is "
             "reference-guarded", self.parity)
         self.assertIn("parity item 58", self.docs)
+
+    def test_recent_apps_are_per_vm(self):
+        # Parity item 59: the WindowMode streamer's recent-apps
+        # list was one file shared by every VM
+        # (runtime\config\recent-apps.txt), so serving another VM
+        # prewarmed the previous VM's recent apps in its guest.
+        # The list is recent-apps-<vm>.txt for the pinned served
+        # VM, derived through the shared header; the legacy shared
+        # file is copied once at daemon start to the VM served at
+        # first start, claimed in .recent-apps-legacy-owner so a
+        # later-served VM never inherits it, and removed with its
+        # owner on VM deletion.
+        streamer = read("src/lsm-runtime/src/window_streamer.cpp")
+        self.assertIn("lsm/recent_apps.hpp", streamer)
+        self.assertIn("recent_apps_path(root_, vm_)", streamer)
+        self.assertNotIn("recent-apps.txt", streamer)
+        self.assertNotIn("config\\\\recent-apps", streamer)
+        daemon = read("src/lsm-runtime/src/lsmd.cpp")
+        self.assertIn("lsm/recent_apps.hpp", daemon)
+        self.assertIn("recent_apps_path(lsm_root, current_vm)", daemon)
+        self.assertIn("legacy_recent_apps_path(", daemon)
+        self.assertIn("legacy_recent_apps_owner_path(", daemon)
+        self.assertIn("recent_apps_legacy_claimable(", daemon)
+        self.assertIn("recent_apps_should_migrate(", daemon)
+        self.assertIn("recent_apps_legacy_removable(", daemon)
+        self.assertIn("recent_apps_path(\n                                        lsm_root, name)",
+                      daemon)
+        # No open-coded recent-apps path in the daemon either: the
+        # header owns the derivation.
+        self.assertNotIn("config\\\\recent-apps", daemon)
+        header = read("src/lsm-runtime/include/lsm/recent_apps.hpp")
+        self.assertIn("recent-apps-", header)
+        self.assertIn("recent_apps_should_migrate", header)
+        self.assertIn("recent_apps_legacy_removable", header)
+        self.assertIn(
+            "59. \u2705 Windows WindowMode recent apps are per-VM",
+            self.parity)
+        self.assertIn("parity item 59", self.docs)

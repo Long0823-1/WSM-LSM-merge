@@ -14,6 +14,7 @@
 #include "lsm/served_vm.hpp"
 #include "lsm/guest_script_windows.hpp"
 #include "lsm/app_icon_cache.hpp"
+#include "lsm/recent_apps.hpp"
 #include "lsm/paths.hpp"
 
 #include <winsock2.h>
@@ -441,7 +442,10 @@ bool WindowStreamer::launch_app(const std::string& app, std::string& err) {
 
 void WindowStreamer::remember_recent(const std::string& id) {
     std::lock_guard<std::mutex> lk(recent_mu_);
-    const std::string path = root_ + "\\runtime\\config\\recent-apps.txt";
+    // Per-VM recent list for the pinned served VM (parity item
+    // 59): another VM's launches never land in this VM's list.
+    const std::string path = recent_apps_path(root_, vm_);
+    if (path.empty()) return;
     std::vector<std::string> ids{id};
     std::ifstream in(path);
     for (std::string l; std::getline(in, l) && ids.size() < 6;)
@@ -584,7 +588,9 @@ void WindowStreamer::prewarm_apps() {
     std::vector<std::string> ids;
     {
         std::lock_guard<std::mutex> lk(recent_mu_);
-        std::ifstream in(root_ + "\\runtime\\config\\recent-apps.txt");
+        // Only this (pinned, served) VM's recent apps are
+        // prewarmed in its guest (parity item 59).
+        std::ifstream in(recent_apps_path(root_, vm_));
         for (std::string l; std::getline(in, l) && ids.size() < 3;) {
             bool ok = !l.empty() && l.size() < 200;
             for (char c : l) if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '-' || c == '_')) ok = false;
