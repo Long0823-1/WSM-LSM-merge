@@ -366,6 +366,11 @@ class WindowsNativeParityContract(unittest.TestCase):
         # apps showed) and the auto scan covers system apps.
         self.assertIn('log("apps-sync: "', prov)
         self.assertIn("/System/Applications/*.app", self.daemon)
+        # Icon fetch is batched: one osascript per app in a single
+        # remote command overflowed the Windows command line on a
+        # 67-app fresh install and no icons arrived.
+        sync = read("src/lsm-runtime/src/guest_app_sync_linux.cpp")
+        self.assertIn("begin += 12", sync)
 
     def test_vm_settings_endpoints(self):
         for endpoint in ('"/api/vms"', '"/api/vm/select"', '"/api/vm/settings"'):

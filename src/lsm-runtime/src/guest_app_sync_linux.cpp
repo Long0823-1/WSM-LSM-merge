@@ -425,47 +425,61 @@ bool sync_guest_apps(AppRegistry& registry, int ssh_port,
     return false;
   }
 
-  // Fetch icons as one archive; failure only means generic icons.
+  // Fetch icons as archives; failure only means generic icons.
+  // Batched: the remote command embeds one osascript per app, so
+  // a full 67-app fresh install built a ~27 KB command that the
+  // Windows CreateProcess/ssh command line could not carry and
+  // no icons arrived at all (measured 2026-12-26, icon_count 6
+  // of 67). Twelve apps per archive keeps each command small on
+  // both platforms; Linux behaviour is otherwise unchanged.
   std::string cache_dir = registry.icon_cache_dir();
-  {
+  for (size_t begin = 0; begin < apps.size(); begin += 12) {
+    const size_t end = std::min(apps.size(), begin + 12);
+    std::vector<AppBundleInfo> batch(apps.begin() + begin,
+                                     apps.begin() + end);
     auto icon_argv = ssh_base_argv(ssh_port, key_path);
     icon_argv.push_back(target);
-    icon_argv.push_back(guest_app_icon_archive_remote_command(apps));
+    icon_argv.push_back(guest_app_icon_archive_remote_command(batch));
     std::string icon_out;
-    if (run_capture(icon_argv, icon_out) == 0) {
-      std::string remote_archive = icon_out;
-      while (!remote_archive.empty() &&
-             (remote_archive.back() == '\n' || remote_archive.back() == '\r'))
-        remote_archive.pop_back();
-      auto nl = remote_archive.rfind('\n');
-      if (nl != std::string::npos) remote_archive = remote_archive.substr(nl + 1);
-      if (!remote_archive.empty() && remote_archive.front() == '/') {
-        std::error_code ec;
-        fs::create_directories(cache_dir, ec);
-        fs::path local_archive = fs::path(cache_dir) / ".guest-icons.tgz";
-        std::vector<std::string> scp_argv = {"scp", "-o", "BatchMode=yes", "-o",
-                                             "ConnectTimeout=5", "-P",
-                                             std::to_string(ssh_port)};
-        if (!key_path.empty()) {
-          scp_argv.push_back("-i"); scp_argv.push_back(key_path);
-          scp_argv.push_back("-o"); scp_argv.push_back("IdentitiesOnly=yes");
-        }
-        scp_argv.push_back("-o"); scp_argv.push_back("StrictHostKeyChecking=no");
-        scp_argv.push_back("-o");
+    if (run_capture(icon_argv, icon_out) != 0) continue;
+    std::string remote_archive = icon_out;
+    while (!remote_archive.empty() &&
+           (remote_archive.back() == '\n' || remote_archive.back() == '\r'))
+      remote_archive.pop_back();
+    auto nl = remote_archive.rfind('\n');
+    if (nl != std::string::npos) remote_archive = remote_archive.substr(nl + 1);
+    if (remote_archive.empty() || remote_archive.front() != '/') continue;
+    std::error_code ec;
+    fs::create_directories(cache_dir, ec);
+    fs::path local_archive = fs::path(cache_dir) / ".guest-icons.tgz";
+    std::vector<std::string> scp_argv = {"scp", "-o", "BatchMode=yes", "-o",
+                                         "ConnectTimeout=5", "-P",
+                                         std::to_string(ssh_port)};
+    if (!key_path.empty()) {
+      scp_argv.push_back("-i"); scp_argv.push_back(key_path);
+      scp_argv.push_back("-o"); scp_argv.push_back("IdentitiesOnly=yes");
+    }
+    scp_argv.push_back("-o"); scp_argv.push_back("StrictHostKeyChecking=no");
+    scp_argv.push_back("-o");
 #ifdef _WIN32
-        scp_argv.push_back("UserKnownHostsFile=NUL");
+    scp_argv.push_back("UserKnownHostsFile=NUL");
 #else
-        scp_argv.push_back("UserKnownHostsFile=/dev/null");
+    scp_argv.push_back("UserKnownHostsFile=/dev/null");
 #endif
-        scp_argv.push_back("-o"); scp_argv.push_back("LogLevel=ERROR");
-        scp_argv.push_back(target + ":" + remote_archive);
-        scp_argv.push_back(local_archive.string());
-        std::string scp_out;
-        if (run_capture(scp_argv, scp_out) == 0)
-          install_guest_app_icons(local_archive.string(), cache_dir, apps);
-        fs::remove(local_archive, ec);
+    scp_argv.push_back("-o"); scp_argv.push_back("LogLevel=ERROR");
+    scp_argv.push_back(target + ":" + remote_archive);
+    scp_argv.push_back(local_archive.string());
+    std::string scp_out;
+    if (run_capture(scp_argv, scp_out) == 0) {
+      install_guest_app_icons(local_archive.string(), cache_dir, batch);
+      for (size_t i = 0; i < batch.size(); ++i) {
+        if (batch[i].icon_source == "guest") {
+          apps[begin + i].icon_path = batch[i].icon_path;
+          apps[begin + i].icon_source = batch[i].icon_source;
+        }
       }
     }
+    fs::remove(local_archive, ec);
   }
 
   registry.load();
