@@ -1217,6 +1217,124 @@ bool Provisioner::restart_vm() {
     return false;
 }
 
+
+// OpenCore picker detection from a screendump, shared with Linux
+// (provisioner_linux.cpp): almost entirely black with a large
+// neutral-gray selection rectangle in the centre band.
+bool picker_selection_centroid_from_pixels(const std::vector<uint8_t>& px,
+                                           int w, int h, double& cx) {
+    if (w < 100 || h < 100 || px.size() < static_cast<size_t>(w) * h * 3) return false;
+    size_t lit = 0, n = 0, gray = 0;
+    double sx = 0;
+    for (int y = 0; y < h; y += 8)
+        for (int x = 0; x < w; x += 8, ++n) {
+            const uint8_t* q = &px[(static_cast<size_t>(y) * w + x) * 3];
+            if (q[0] + q[1] + q[2] > 60) ++lit;
+            if (x >= w / 4 && x < 3 * w / 4 && y >= h / 3 && y < 2 * h / 3 &&
+                q[0] >= 80 && q[0] <= 180 && std::abs(q[0] - q[1]) < 18 &&
+                std::abs(q[1] - q[2]) < 18) { ++gray; sx += x; }
+        }
+    if (!n || lit * 20 >= n || gray < 300) return false;
+    cx = sx / static_cast<double>(gray) / w;
+    return true;
+}
+
+bool Provisioner::picker_selection_centroid(double& cx) const {
+    std::vector<uint8_t> px; int w = 0, h = 0;
+    return screen_dump(px, w, h) && picker_selection_centroid_from_pixels(px, w, h, cx);
+}
+
+// Picker/language key with diagnostics, mirroring Linux: send-key first,
+// input-send-event fallback with modifiers released before and after.
+bool Provisioner::send_picker_key(const char* label, const char* qcode) const {
+    lsm::core::QmpUnixClient q(vm_dir_ + "\\qmp.sock");
+    std::string resp;
+    bool sent = q.send_key_qcode(qcode, resp);
+    log(std::string(label) + " send-key " + (sent ? "ok" : "FAILED") +
+        " socket=" + q.socket_path() + " resp=" + (resp.empty() ? "(empty)" : resp));
+    if (sent) return true;
+    auto release_modifiers = [&](const char* when) {
+        std::string r;
+        bool ok = q.execute(lsm::core::build_input_key_event_cmd(
+            {{"shift", false}, {"shift_r", false}, {"ctrl", false}, {"ctrl_r", false},
+             {"alt", false}, {"alt_r", false}, {"meta_l", false}, {"meta_r", false}}), r, 1000);
+        log(std::string(label) + " fallback modifier release (" + when + ") " +
+            (ok ? "ok" : "FAILED") + " resp=" + (r.empty() ? "(empty)" : r));
+        return ok;
+    };
+    release_modifiers("before");
+    std::string down_resp, up_resp;
+    bool down = q.execute(lsm::core::build_input_key_event_cmd({{qcode, true}}), down_resp, 1000);
+    Sleep(200);
+    bool up = q.execute(lsm::core::build_input_key_event_cmd({{qcode, false}}), up_resp, 1000);
+    if (!up) { std::string r; q.execute(lsm::core::build_input_key_event_cmd({{qcode, false}}), r, 1000); }
+    release_modifiers("after");
+    log(std::string(label) + " fallback input-send-event down=" + (down ? "ok" : "FAILED") +
+        " up=" + (up ? "ok" : "FAILED") + " socket=" + q.socket_path());
+    return down && up;
+}
+
+// Show the OpenCore picker with Timeout=0 (no auto-boot) for a Recovery
+// boot, mirroring Linux: Cmd+R alone repeatedly misses (measured Tahoe
+// 2026-12-07 on Linux; G83 fresh install 2026-12-26 on Windows, where
+// the hotkey-only port sat at Setup Assistant through all four
+// attempts) and the normal system boots instead. Original values are
+// persisted before the edit and restored on every exit path. Best
+// effort: a picker edit failure still tries the plain hotkey path.
+// The VM must be stopped.
+void Provisioner::show_recovery_picker(RecoveryPicker& picker) {
+    std::string oc = vm_dir_ + "\\opencore.qcow2";
+    std::string perr;
+    if (fs::exists(oc) && opencore_read_picker_qcow2(oc, picker.orig_show, picker.orig_timeout, perr)) {
+        std::string state = opencore_picker_state_path(root_, vm_);
+        if (opencore_picker_is_temporary(picker.orig_show, picker.orig_timeout)) {
+            bool saved_show = false; int saved_timeout = 5;
+            if (opencore_picker_state_load(state, saved_show, saved_timeout) &&
+                !opencore_picker_is_temporary(saved_show, saved_timeout)) {
+                picker.orig_show = saved_show;
+                picker.orig_timeout = saved_timeout;
+            } else {
+                picker.orig_show = false;
+                picker.orig_timeout = 5;
+            }
+            picker.changed = true;
+            std::string serr;
+            if (!opencore_picker_state_save(state, picker.orig_show, picker.orig_timeout, serr))
+                log("OpenCore picker state save failed: " + serr);
+            log("OpenCore picker already at repair-temporary ShowPicker=true Timeout=0; will restore afterwards");
+        } else {
+            std::string serr;
+            if (!opencore_picker_state_save(state, picker.orig_show, picker.orig_timeout, serr))
+                log("OpenCore picker state save failed: " + serr);
+            std::string backup;
+            if (opencore_set_picker_qcow2(oc, true, 0, backup, perr)) {
+                picker.changed = true;
+                log("OpenCore picker temporarily shown (Timeout=0) for Recovery entry; original ShowPicker=" +
+                    std::string(picker.orig_show ? "true" : "false") + " Timeout=" + std::to_string(picker.orig_timeout));
+            } else {
+                opencore_picker_state_clear(state);
+                log("OpenCore picker edit failed, hotkey-only Recovery entry: " + perr);
+            }
+        }
+    } else if (fs::exists(oc)) {
+        log("OpenCore picker read failed, hotkey-only Recovery entry: " + perr);
+    }
+}
+
+void Provisioner::restore_recovery_picker(RecoveryPicker& picker) {
+    if (!picker.changed || vm_running()) return;
+    std::string oc = vm_dir_ + "\\opencore.qcow2";
+    std::string backup, perr;
+    if (opencore_set_picker_qcow2(oc, picker.orig_show, picker.orig_timeout, backup, perr)) {
+        picker.changed = false;
+        opencore_picker_state_clear(opencore_picker_state_path(root_, vm_));
+        log("OpenCore picker restored (ShowPicker=" +
+            std::string(picker.orig_show ? "true" : "false") + " Timeout=" + std::to_string(picker.orig_timeout) + ")");
+    } else {
+        log("OpenCore picker restore FAILED: " + perr + " (picker stays visible; backup kept beside opencore.qcow2)");
+    }
+}
+
 bool Provisioner::boot_into_recovery() {
     auto dump = [this](std::vector<uint8_t>& p, int& w, int& h) { return screen_dump(p, w, h); };
     for (int attempt = 0; attempt < 4; ++attempt) {   // the Cmd+R tap misses about half the time
@@ -1250,14 +1368,65 @@ bool Provisioner::boot_into_recovery() {
             std::string r;
             q.execute("{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[" + ev + "]}}", r, 1000);
         };
-        // QEMU's socket is up within a second; tap Cmd+R through OpenCore's start (25 s).
-        for (int i = 0; i < 50; ++i) { std::string r; if (q.execute("{\"execute\":\"query-status\"}", r, 500)) break; Sleep(200); }
+        // Two entry routes, interleaved (mirrors Linux):
+        //  1. Hold Cmd+R in long stretches for OpenCore's action hotkey;
+        //     short taps can fall between PollAppleHotKeys samples.
+        //  2. The caller temporarily shows the picker with Timeout=0;
+        //     detect the picker screen and select the Recovery entry
+        //     directly (Right, then Return). Cmd+R alone repeatedly
+        //     sails past Recovery into Setup Assistant (Tahoe
+        //     2026-12-07 Linux, G83 2026-12-26 Windows), while the
+        //     picker shows installer Recovery / macOS / Recovery /
+        //     Reset NVRAM and Right+Return reaches Recovery.
+        log("boot_into_recovery attempt " + std::to_string(attempt + 1) +
+            ": Cmd+R hold + OpenCore picker Recovery selection");
+        bool picker_selected = false, picker_seen = false;
+        auto release_cmd_r = [&]() {
+            std::string r;
+            q.execute(lsm::core::build_input_key_event_cmd(
+                {{"r", false}, {"meta_l", false}, {"meta_r", false}}), r, 1000);
+            Sleep(500);
+        };
         auto t0 = std::chrono::steady_clock::now();
-        while (std::chrono::steady_clock::now() - t0 < std::chrono::seconds(25)) {
+        while (std::chrono::steady_clock::now() - t0 < std::chrono::seconds(90)) {
+            double cx = 0;
+            if (picker_selection_centroid(cx)) {
+                picker_seen = true;
+                log("OpenCore picker detected (selection centroid x=" + std::to_string(cx) +
+                    "); selecting Recovery entry");
+                // A missed modifier release makes the picker see
+                // Cmd+Right / Cmd+Return and ignore both; release
+                // explicitly and stop Cmd+R once the picker is up.
+                release_cmd_r();
+                // Four entries (installer Recovery, macOS, Recovery,
+                // Reset NVRAM): macOS reads 0.47, Recovery 0.50.
+                if (cx < 0.49) {
+                    for (int tries = 0; tries < 5 && !picker_selected; ++tries) {
+                        send_picker_key("picker Right", "right");
+                        Sleep(2000);
+                        double cx2 = 0;
+                        if (picker_selection_centroid(cx2) && cx2 > cx + 0.015) {
+                            log("picker selection moved right (centroid x=" + std::to_string(cx2) + ")");
+                            picker_selected = true;
+                        } else {
+                            log("picker selection did not move yet; retrying Right");
+                        }
+                    }
+                } else {
+                    picker_selected = true;
+                }
+                if (picker_selected) {
+                    release_cmd_r();
+                    send_picker_key("picker Return", "ret");
+                    Sleep(5000);
+                    break;
+                }
+            }
+            if (picker_seen) { Sleep(2000); continue; }
             key_events(true, {"meta_l", "r"});
-            Sleep(40);
-            key_events(false, {"r"});
-            Sleep(40);
+            Sleep(2000);
+            key_events(false, {"r", "meta_l"});
+            Sleep(250);
         }
         key_events(false, {"meta_l"});
         // Recovery takes ~60-100 s. Wait until the screen is lit and has stopped changing (the
@@ -1286,8 +1455,13 @@ bool Provisioner::boot_into_recovery() {
         uint64_t prev = 0;
         int settled = 0;
         bool opened = false;
+        bool picker_stuck = false;
         for (int t = 0; t < 300 && !opened; t += 5) {
             Sleep(5000);
+            // Picker still up (Timeout=0, selection never landed): fail
+            // this attempt fast instead of waiting out the settle window.
+            double pcx = 0;
+            if (picker_selection_centroid(pcx)) { picker_stuck = true; break; }
             uint64_t sig = 0;
             bool got = signature(sig);
             log("recovery wait " + std::to_string(t) + " s: " + (!got ? "no screen" : sig == 0 ? "not a UI yet" : "UI") +
@@ -1308,6 +1482,41 @@ bool Provisioner::boot_into_recovery() {
                 if (after != 0 && after != before && term) opened = true;
             }
             if (!opened) { settled = 0; prev = 0; }
+        }
+        if (picker_stuck) {
+            log("OpenCore picker still shown; Recovery entry was not selected, retrying boot attempt");
+            continue;
+        }
+        // Recovery can stop at its Language picker (no menu bar, so
+        // Utilities > Terminal is unreachable); the preselected
+        // language is confirmed with Return. Detect that screen (dark
+        // corners, blue selection row in the centre) so Return is
+        // never sent to the main Recovery UI.
+        for (int i = 0; i < 6 && !opened; ++i) {
+            std::vector<uint8_t> px; int w = 0, h = 0;
+            if (!screen_dump(px, w, h) || w < 100 || h < 100) break;
+            auto at = [&](int x, int y) { return &px[(static_cast<size_t>(y) * w + x) * 3]; };
+            const uint8_t* c1 = at(10, 10);
+            const uint8_t* c2 = at(w - 10, h - 10);
+            size_t blue = 0, n = 0;
+            for (int y = h * 2 / 5; y < h * 3 / 5; y += 4)
+                for (int x = w * 2 / 5; x < w * 3 / 5; x += 4, ++n) {
+                    const uint8_t* qq = at(x, y);
+                    if (qq[2] > 140 && qq[0] < 90 && qq[1] < 140) ++blue;
+                }
+            bool language = c1[0] + c1[1] + c1[2] < 90 && c2[0] + c2[1] + c2[2] < 90 && n && blue * 100 > n;
+            if (!language) break;
+            log("Recovery Language picker detected; confirming preselected language");
+            send_picker_key("Recovery Language Return", "ret");
+            Sleep(10000);
+            // The main Recovery UI still needs its Terminal opened.
+            for (int tries = 0; tries < 3 && !opened; ++tries) {
+                q.send_key_qcode("esc");
+                Sleep(800);
+                if (!q.send_key_combo({"shift", "meta_l", "t"}, 100)) log("couldn't send Recovery Terminal shortcut");
+                Sleep(6000);
+                if (terminal_visible()) opened = true;
+            }
         }
         if (opened) {
             Sleep(3000);   // let Terminal finish opening before typing
@@ -1429,6 +1638,12 @@ bool Provisioner::step_first_boot_setup() {
         fail("LSM couldn't attach its setup files to Recovery. Save a diagnostic report.");
         return false;
     }
+    // Cmd+R alone often misses and boots straight into Setup Assistant;
+    // show the OpenCore picker (Timeout=0) so boot_into_recovery can
+    // select the Recovery entry directly, as on Linux.
+    for (int i = 0; i < 30 && vm_running(); ++i) Sleep(1000);
+    RecoveryPicker picker;
+    show_recovery_picker(picker);
     bool ok = boot_into_recovery();
     if (ok) {
         set(ProvState::FirstBoot, 95, "Setting up macOS for LSM", "Account, sign-in and remote access");
@@ -1466,6 +1681,8 @@ bool Provisioner::step_first_boot_setup() {
         for (int i = 0; i < 60 && vm_running(); ++i) Sleep(1000);
     }
     reims("stop " + vm_ + " --force");   // only if it's somehow still there
+    for (int i = 0; i < 30 && vm_running(); ++i) Sleep(1000);
+    restore_recovery_picker(picker);
     // Enable the fast runtime QEMU options immediately before 96% first boot (VNC frame push,
     // 32 MiB qcow2 L2 cache, detect-zeroes, and dedicated input/capture QMP sockets) so apps
     // launch with low latency the instant setup finishes without requiring an extra restart.
