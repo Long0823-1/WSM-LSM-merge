@@ -28,6 +28,7 @@
 #include "lsm/app_installer.hpp"
 #include "lsm/app_install_status.hpp"
 #include "lsm/app_launch_status.hpp"
+#include "lsm/daemon_diagnostic_answers.hpp"
 #include "lsm/diagnostic_output.hpp"
 #include "lsm/setup_repair_contract.hpp"
 #include "lsm/reims_registry.hpp"
@@ -5165,7 +5166,11 @@ int main() {
         } else if (method == "GET" && path == "/ui/app.js") {
             resp = http_response(200, "OK", wsm_branding(read_file_text(ui_dir + "\\app.js")), "application/javascript; charset=utf-8");
         } else if (method == "GET" && path == "/api/health") {
-            resp = http_response(200, "OK", "{\"status\":\"ok\",\"version\":\"0.1.0\",\"service\":\"lsmd\"}");
+            // Linux contract (parity item 88): real build
+            // version and platform, not hardcoded 0.1.0.
+            resp = http_response(200, "OK",
+                lsm::runtime::daemon_health_json(
+                    lsm::kLsmVersion, "windows"));
         } else if (method == "GET" && path == "/api/guest-session/status") {
             // SSH port follows the served VM vm.toml (parity item 46).
             // Same status JSON as the Linux daemon (guest_session_policy
@@ -5333,7 +5338,12 @@ int main() {
                  << "\"}";
             resp = http_response(200, "OK", body.str());
         } else if (method == "GET" && path == "/api/vm/log") {
-            resp = http_response(200, "OK", "{\"log\":\"" + json_escape_str(vm.read_qemu_log_tail(100)) + "\"}");
+            // Linux contract (parity item 88): plain text,
+            // last 200 lines, not a JSON wrapper.
+            resp = http_response(200, "OK",
+                vm.read_qemu_log_tail(
+                    lsm::runtime::kDaemonVmLogTailLines),
+                lsm::runtime::kDaemonPlainTextContentType);
         } else if (method == "POST" && path == "/api/vm/start") {
             ++foreground_requests;
             std::string start_err;
@@ -5602,14 +5612,11 @@ int main() {
                 << "asked\n";
             resp = http_response(200, "OK", "{\"ok\":true,\"scheduled\":true}");
         } else if (method == "GET" && path == "/api/vm/cmdline") {
-            std::string cmd = vm.build_qemu_command(vm_cfg);
-            std::string escaped;
-            for (char c : cmd) {
-                if (c == '\\') escaped += "\\\\";
-                else if (c == '"') escaped += "\\\"";
-                else escaped.push_back(c);
-            }
-            resp = http_response(200, "OK", "{\"cmdline\":\"" + escaped + "\"}");
+            // Linux contract (parity item 88): the raw
+            // command line as plain text, not JSON.
+            resp = http_response(200, "OK",
+                vm.build_qemu_command(vm_cfg),
+                lsm::runtime::kDaemonPlainTextContentType);
         } else if (method == "POST" && path == "/api/compositor/test-window") {
             lsm::proto::WindowDescriptor desc{};
             desc.window_id = 9001;

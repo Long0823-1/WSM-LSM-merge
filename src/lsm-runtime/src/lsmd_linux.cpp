@@ -2,6 +2,7 @@
 #include "lsm/app_registry.hpp"
 #include "lsm/app_install_status.hpp"
 #include "lsm/app_launch_status.hpp"
+#include "lsm/daemon_diagnostic_answers.hpp"
 #include "lsm/compositor.hpp"
 #include "lsm/guest_bridge.hpp"
 #include "lsm/graphical_session_linux.hpp"
@@ -2715,7 +2716,7 @@ struct Daemon{
      std::string ct=ext==".css"?"text/css; charset=utf-8":ext==".js"?"application/javascript; charset=utf-8":ext==".png"?"image/png":"application/octet-stream";
      return file_resp(name,ct);
    }
-   if(path=="/api/health")return "{\"status\":\"ok\",\"version\":\""+std::string(lsm::kLsmVersion)+"\",\"service\":\"lsmd\",\"platform\":\"linux\"}";
+   if(path=="/api/health")return lsm::runtime::daemon_health_json(lsm::kLsmVersion,"linux");
    if(path=="/api/system")return lsm::core::host_report_to_json(lsm::core::probe_host_system(root));
    if(path=="/api/system/storage"){
      std::ostringstream o;o<<"{\"drive\":\""<<esc(root)<<"\",\"bus\":\"unknown\",\"spinning\":false,\"slow\":false}";return o.str();
@@ -3397,8 +3398,8 @@ struct Daemon{
       <<",\"qemu_log_tail\":\""<<esc(current?vm.read_qemu_log_tail(25):"")<<"\""
       <<",\"vcpus\":"<<cpus<<",\"ram_mb\":"<<memory<<",\"working_set_mb\":0,\"platform\":\"linux\"}";return o.str();
    }
-   if(path=="/api/vm/log"){type="text/plain; charset=utf-8";return vm.read_qemu_log_tail(200);}
-   if(path=="/api/vm/cmdline"){type="text/plain; charset=utf-8";build_cfg();return vm.build_qemu_command(cfg);}
+   if(path=="/api/vm/log"){type=lsm::runtime::kDaemonPlainTextContentType;return vm.read_qemu_log_tail(lsm::runtime::kDaemonVmLogTailLines);}
+   if(path=="/api/vm/cmdline"){type=lsm::runtime::kDaemonPlainTextContentType;build_cfg();return vm.build_qemu_command(cfg);}
    if(method=="POST"&&path=="/api/desktop/open"){
      build_cfg();
      if(!fs::exists(cfg.system_disk)||!fs::exists(cfg.opencore_disk)){
