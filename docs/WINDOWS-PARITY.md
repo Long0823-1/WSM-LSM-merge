@@ -4044,6 +4044,51 @@ Linux packaging scripts only.
     progress and window list
     route methods 🔬.
 
+134. ✅ Windows daemon
+    key=value bodies follow
+    the Linux contract
+    (endpoint/CLI audit,
+    continuing items 42-133).
+    On Linux the key=value
+    request bodies (VM
+    settings/action/delete/
+    agent-iso/select, SMBIOS
+    apply/esp-apply, disk
+    import/resize) are read
+    literally: a line splits at
+    its first '=', key and
+    value keep their spaces and
+    tabs, a line without '=' is
+    ignored, and a repeated key
+    takes the last value. One
+    trailing carriage return
+    per line is dropped, except
+    on the SMBIOS apply and
+    disk import/resize routes,
+    which keep it. The Windows
+    daemon trimmed every line,
+    key and value, so the same
+    body ("action = start",
+    "action=start ",
+    "confirm_name= Tahoe ") was
+    accepted there and refused,
+    or read as another VM, on
+    Linux. Both daemons now
+    read the bodies through the
+    shared header-only
+    `lsm/daemon_kv.hpp` (the
+    Linux readers verbatim);
+    each keeps its own
+    handlers, answers and
+    status codes. Pinned by
+    both-OS
+    `lsm_daemon_kv_tests` and a
+    contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware daemon
+    key=value bodies 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

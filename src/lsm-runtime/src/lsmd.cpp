@@ -88,6 +88,7 @@
 #include "lsm/smbios_apply_answers.hpp"
 #include "lsm/daemon_json_string.hpp"
 #include "lsm/daemon_json_value.hpp"
+#include "lsm/daemon_kv.hpp"
 #include "lsm/daemon_query.hpp"
 #include "lsm/daemon_http_request.hpp"
 #include "lsm/daemon_http_response.hpp"
@@ -1266,16 +1267,18 @@ int main(int argc, char** argv) {
     auto query_get = [&](const std::string& query, const std::string& key) {
         return lsm::runtime::daemon_query_get(query, key);
     };
+    // Linux contract (parity item 134):
+    // key=value bodies are read
+    // literally, with no trimming
+    // of line, key or value; one
+    // trailing carriage return per
+    // line is dropped. The SMBIOS
+    // apply and disk import/resize
+    // routes use the raw reader
+    // below, carriage return kept,
+    // as on Linux.
     auto parse_kv = [&](const std::string& body) {
-        std::map<std::string, std::string> kv;
-        std::istringstream in(body);
-        for (std::string line; std::getline(in, line);) {
-            line = trim_copy(line);
-            auto eq = line.find('=');
-            if (eq == std::string::npos) continue;
-            kv[trim_copy(line.substr(0, eq))] = trim_copy(line.substr(eq + 1));
-        }
-        return kv;
+        return lsm::runtime::daemon_parse_kv(body);
     };
     auto parse_ll = [&](const std::string& text, long long& out) {
         std::string v = trim_copy(text);
@@ -4259,7 +4262,7 @@ int main(int argc, char** argv) {
         } else if (method == "POST" &&
                    (path == "/api/smbios/apply" || path == "/api/smbios/esp-apply")) {
             const bool esp = path == "/api/smbios/esp-apply";
-            const auto kv = parse_kv(extract_http_body(req));
+            const auto kv = lsm::runtime::daemon_parse_kv_raw(extract_http_body(req));
             auto get = [&](const char* key) {
                 auto it = kv.find(key);
                 return it == kv.end() ? std::string() : it->second;
@@ -4843,7 +4846,7 @@ int main(int argc, char** argv) {
                 resp = http_response(200, lsm::runtime::disk_info_json(info));
             }
         } else if (method == "POST" && path == "/api/disk/import") {
-            const auto kv = parse_kv(extract_http_body(req));
+            const auto kv = lsm::runtime::daemon_parse_kv_raw(extract_http_body(req));
             auto get = [&](const char* key) {
                 auto it = kv.find(key);
                 return it == kv.end() ? std::string() : it->second;
@@ -4880,7 +4883,7 @@ int main(int argc, char** argv) {
                         "WSM_GUEST_SSH_TARGET"));
             }
         } else if (method == "POST" && path == "/api/disk/resize") {
-            const auto kv = parse_kv(extract_http_body(req));
+            const auto kv = lsm::runtime::daemon_parse_kv_raw(extract_http_body(req));
             auto get = [&](const char* key) {
                 auto it = kv.find(key);
                 return it == kv.end() ? std::string() : it->second;
