@@ -31,6 +31,7 @@
 #include "lsm/usb_passthrough.hpp"
 #include "lsm/usb_selection.hpp"
 #include "lsm/shared_folder_cleanup.hpp"
+#include "lsm/vm_delete_cleanup.hpp"
 #include "lsm/shared_folders_linux.hpp"
 #include "lsm/guest_performance.hpp"
 #include "lsm/cpu_pinning.hpp"
@@ -4592,6 +4593,37 @@ int main() {
                                     shared_mu);
                                 shared_applied_hash.clear();
                             }
+                            // Parity item 66: the deleted VM's
+                            // identity state goes with it -- its
+                            // recorded guest account/SSH target
+                            // (as on Linux), fresh-install state
+                            // and temporary-CSR state -- so a VM
+                            // recreated under the same name
+                            // cannot inherit the account, a stale
+                            // not-ready phase, or a queued CSR
+                            // relaxation. The runtime-ready
+                            // marker goes only when it names the
+                            // deleted VM (or is a legacy marker
+                            // for lsm-default).
+                            for (const std::string& p :
+                                 lsm::runtime::
+                                     vm_delete_identity_cleanup_paths(
+                                         lsm_root, name))
+                                std::filesystem::remove(p, dec);
+                            lsm::runtime::remove_guest_ssh_config(
+                                lsm_root, name);
+                            lsm::runtime::clear_temporary_csr_state(
+                                lsm_root, name);
+                            if (lsm::runtime::
+                                    runtime_ready_marker_removable_on_delete(
+                                        lsm::core::
+                                            runtime_ready_marker_vm(
+                                                lsm_root),
+                                        name))
+                                std::filesystem::remove(
+                                    lsm::core::runtime_ready_marker(
+                                        lsm_root),
+                                    dec);
                             // Parity item 59: the deleted VM's own
                             // recent-apps list goes with it; the
                             // legacy shared list only when this VM
