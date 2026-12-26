@@ -37,6 +37,7 @@
 #include "lsm/vm_export_delete_answers.hpp"
 #include "lsm/vm_sip_answers.hpp"
 #include "lsm/disk_answers.hpp"
+#include "lsm/vm_select_answers.hpp"
 #include "lsm/vm_status_answers.hpp"
 #include "lsm/diagnostic_output.hpp"
 #include "lsm/setup_repair_contract.hpp"
@@ -1992,15 +1993,13 @@ int main(int argc, char** argv) {
         }
         if (name == current_vm) {
             code = 200;
-            return std::string("{\"ok\":true,\"current\":\"") + json_escape_str(current_vm) + "\"}";
+            return lsm::runtime::vm_select_current_json(current_vm);
         }
         code = 409;
-        return std::string("{\"ok\":false,\"error\":\"") +
-               json_escape_str("Selected VM '" + name + "' for the next WSM start. Restart WSM to switch; "
-                               "the Windows daemon still serves one VM at a time.") +
-               "\",\"current\":\"" + json_escape_str(current_vm) +
-               "\",\"selected\":\"" + json_escape_str(name) +
-               "\",\"restart_required\":true}";
+        return lsm::runtime::vm_select_restart_required_json(
+            "Selected VM '" + name + "' for the next WSM start. Restart WSM to switch; "
+            "the Windows daemon still serves one VM at a time.",
+            current_vm, name);
     };
     auto vm_settings_post = [&](const std::string& name, const std::string& body, int& code) {
         if (!valid_vm_name(name)) { code = 400; return err_json("invalid VM name"); }

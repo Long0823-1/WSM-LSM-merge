@@ -3498,6 +3498,49 @@ Linux packaging scripts only.
     Real-hardware agent-ISO/
     disk answers 🔬.
 
+122. ✅ Windows VM select
+    answers follow the Linux
+    contract (endpoint/CLI
+    audit, continuing items
+    42-121). On Linux
+    `POST /api/vm/select`
+    answers ok and current
+    with the Linux escaping
+    (quote, backslash, newline
+    and carriage return; a tab
+    or another control
+    character stays raw). The
+    Windows daemon answered the
+    same fields in the same
+    order but escaped its
+    strings its own way (a
+    carriage return or a
+    control character dropped,
+    a tab escaped), so a VM
+    name carrying one did not
+    read back the same on
+    Windows. Both daemons now
+    build the answers through
+    the shared header-only
+    `lsm/vm_select_answers.hpp`
+    (the Linux bytes
+    verbatim); Windows keeps
+    its 409 restart_required
+    answer (error, current,
+    selected, restart_required)
+    for selecting another VM,
+    as the daemon still serves
+    one VM at a time and live
+    switching stays excluded.
+    Pinned by both-OS
+    `lsm_vm_select_answers_tests`
+    and a contract test. Linux
+    behaviour/strings
+    unchanged, no host
+    `sh`/WSL2 added.
+    Real-hardware VM select
+    answers 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
