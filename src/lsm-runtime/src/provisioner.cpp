@@ -17,6 +17,7 @@
 #include "lsm/served_vm.hpp"
 #include "lsm/drive_kind.hpp"
 #include "lsm/runtime_ready.hpp"
+#include "lsm/runtime_password_paths.hpp"
 #include "lsm/app_registry.hpp"
 #include "lsm/guest_app_sync.hpp"
 #include "lsm/guest_user.hpp"
@@ -174,13 +175,31 @@ void Provisioner::record_setup_result(bool ready, const std::string& why) {
         // the account here; scoped to this VM like Linux.
         save_guest_ssh_config(root_, vm_, user + "@127.0.0.1",
                               fresh_install_ssh_key_path(root_), user);
-        if (!fresh_additional_) {
+        {
             // The saved generated password belonged to the historical
             // fixed account. A custom account's password is the user's
             // own and is never stored, so a stale file would only make
-            // the Manager show a password macOS does not accept.
+            // the Manager show a password macOS does not accept. The
+            // saved password is per-VM (parity item 62), so this
+            // removes only this VM's -- an additional VM's custom
+            // install no longer deletes another VM's saved password.
+            // The legacy shared files go too, but only when this VM
+            // is their recorded owner.
             std::error_code ec;
-            fs::remove(root_ + "\\runtime\\config\\guest\\password", ec);
+            const std::string saved =
+                runtime_password_path(root_, vm_);
+            if (!saved.empty()) {
+                fs::remove(saved, ec);
+                fs::remove(runtime_password_pending_path(root_, vm_),
+                           ec);
+            }
+            if (legacy_runtime_password_owner(root_) == vm_) {
+                fs::remove(legacy_runtime_password_path(root_), ec);
+                fs::remove(legacy_runtime_password_pending_path(root_),
+                           ec);
+                fs::remove(legacy_runtime_password_owner_path(root_),
+                           ec);
+            }
         }
     }
     FreshInstallState state;
@@ -974,7 +993,14 @@ std::string kcpassword(const std::string& pw) {
 bool Provisioner::make_payload(std::string& dir, std::string& err) {
     if (!ssh_tools_available()) { err = ssh_tools_missing_message(); return false; }
     const std::string guest = root_ + "\\runtime\\config\\guest";
-    const std::string key = guest + "\\id_ed25519", pwfile = guest + "\\password";
+    const std::string key = guest + "\\id_ed25519";
+    // The saved password is per-VM (parity item 62): claim the
+    // legacy shared file for this VM first, then reuse or mint
+    // this VM's own -- a legacy payload for another VM must not
+    // reset its account to this VM's password, or vice versa.
+    migrate_legacy_runtime_password(root_, vm_);
+    const std::string pwfile = runtime_password_path(root_, vm_);
+    if (pwfile.empty()) { err = "WSM's setup files are missing. Reinstall WSM."; return false; }
     std::error_code ec;
     fs::create_directories(guest, ec);
     // The runtime's SSH key: made once, on this PC, never shipped.

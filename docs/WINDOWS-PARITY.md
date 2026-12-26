@@ -1503,6 +1503,47 @@ Linux packaging scripts only.
     no host `sh`/WSL2 added. Real-hardware multi-VM
     provisioning order 🔬.
 
+62. ✅ Windows saved guest password is per-VM
+    (shared-resource audit, continuing items 42-61). The saved
+    guest-account password was one file shared by every VM,
+    `runtime\config\guest\password` plus its `password.pending`
+    transaction, even though the Manager password session already
+    targets the served VM's account and `ssh_port` (item 56) and
+    the guest account is recorded per-VM
+    (`guest-ssh-<vm>.conf`). Changing the password while one VM
+    was served overwrote every other VM's saved password: the
+    Manager then showed a password the other guest does not
+    accept, its keychain step used the wrong old password, and an
+    interrupted change's pending file was reconciled against
+    whichever VM was served next, deleting the record of a change
+    the first guest had accepted. A custom-account fresh install
+    likewise deleted the shared file, taking another VM's saved
+    password with it, and the legacy provisioner payload reused
+    the shared password for whichever VM it set up. The saved
+    password is per-VM now (`password-<vm>` /
+    `password-<vm>.pending` beside the shared SSH key), derived
+    through the shared header-only
+    `lsm/runtime_password_paths.hpp` (a VM name that could escape
+    the guest directory is refused); the Manager get path
+    resolves the served VM before reading or reconciling. The
+    legacy shared files are copied once to the VM that first
+    claims them (daemon start, provisioner payload, or a Manager
+    password read/change) and recorded in
+    `.password-legacy-owner`, so a VM served later never inherits
+    another VM's password -- it has none saved, and a change
+    still works through the passwordless-sudo reset. A
+    custom-account install removes only its own VM's saved
+    password (plus the legacy files when it is their recorded
+    owner), and deleting a VM removes its own files and the
+    legacy ones only when it owns them (recorded claim, or
+    unclaimed, the legacy app-library owner). Pinned by both-OS
+    `lsm_runtime_password_paths_tests`, the Windows password
+    transaction tests (legacy claim, cross-VM isolation), and a
+    contract test forbidding open-coded shared password paths
+    returning. Linux behaviour/strings unchanged, no host
+    `sh`/WSL2 added. Real-hardware multi-VM password
+    show/change/reconcile 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
