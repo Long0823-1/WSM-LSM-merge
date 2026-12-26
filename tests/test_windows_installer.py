@@ -1650,5 +1650,39 @@ class WindowsNativeParityContract(unittest.TestCase):
             "the served VM", self.parity)
         self.assertIn("parity item 75", self.docs)
 
+    def test_agent_iso_cli_target_follows_served_vm(self):
+        # Parity item 76: `lsm agent-iso` handed agent-iso.ps1
+        # a fresh selected-vm resolution while the daemon's
+        # /api/vm/agent-iso defaults to the pinned served VM,
+        # so after selecting another VM the CLI (and
+        # guest-agent install's ISO staging) built/mounted the
+        # selected-but-not-served VM's ISO. The target now
+        # comes from GET /api/vms (quietly), an explicit
+        # WSM_VM_NAME / LSM_VM_NAME still wins, and no daemon
+        # answer falls back to the resolution.
+        self.assertIn("lsm::runtime::agent_iso_target_vm(",
+                      self.cli)
+        self.assertIn(
+            'SetEnvironmentVariableA("WSM_VM_NAME", '
+            'target_vm.c_str())', self.cli)
+        self.assertIn(
+            'SetEnvironmentVariableA("LSM_VM_NAME", '
+            'target_vm.c_str())', self.cli)
+        self.assertNotIn(
+            'SetEnvironmentVariableA("WSM_VM_NAME", '
+            'lsm::core::resolve_vm_name().c_str())', self.cli)
+        self.assertNotIn(
+            'SetEnvironmentVariableA("LSM_VM_NAME", '
+            'lsm::core::resolve_vm_name().c_str())', self.cli)
+        header = read("src/lsm-runtime/include/lsm/served_vm.hpp")
+        self.assertIn("Parity item 76", header)
+        self.assertIn("agent_iso_target_vm", header)
+        tests = read("tests/lsm_served_vm_tests.cpp")
+        self.assertIn("Parity item 76", tests)
+        self.assertIn(
+            "76. \u2705 Windows agent-iso CLI target follows "
+            "the served VM", self.parity)
+        self.assertIn("parity item 76", self.docs)
+
 if __name__ == "__main__":
     unittest.main()

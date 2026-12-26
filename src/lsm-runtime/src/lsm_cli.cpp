@@ -814,6 +814,23 @@ static int run_agent_iso_cli(int argc, char** argv) {
     }
     namespace fs = std::filesystem;
     std::string root = lsm::core::resolve_lsm_root();
+    // The ISO belongs to the daemon's pinned served VM, like
+    // /api/vm/agent-iso's default, not a fresh selected-vm
+    // resolution (parity item 76, like items 72-75): after
+    // selecting another VM the booted guest is still the
+    // served one, and guest-agent install's ISO staging must
+    // agree with its SSH route (item 73). An explicit
+    // WSM_VM_NAME / LSM_VM_NAME still wins; no daemon answer
+    // falls back to the resolution the next start serves.
+    std::string vms_body;
+    daemon_http("GET", "/api/vms", "", vms_body, true);
+    const char* explicit_vm = std::getenv("WSM_VM_NAME");
+    if (!explicit_vm || !*explicit_vm)
+        explicit_vm = std::getenv("LSM_VM_NAME");
+    const std::string target_vm = lsm::runtime::agent_iso_target_vm(
+        lsm::runtime::served_vm_from_vms_json(vms_body),
+        lsm::core::resolve_vm_name(),
+        explicit_vm ? explicit_vm : "");
     char exe_buf[MAX_PATH] = {};
     GetModuleFileNameA(nullptr, exe_buf, MAX_PATH);
     fs::path exe_dir = fs::path(exe_buf).parent_path();
@@ -835,7 +852,7 @@ static int run_agent_iso_cli(int argc, char** argv) {
     });
     if (!ps1.empty()) {
         SetEnvironmentVariableA("WSM_ROOT", root.c_str());
-        SetEnvironmentVariableA("WSM_VM_NAME", lsm::core::resolve_vm_name().c_str());
+        SetEnvironmentVariableA("WSM_VM_NAME", target_vm.c_str());
         int rc = run_process_wait(
             "powershell.exe -ExecutionPolicy Bypass -File " +
                 quote_arg(ps1.string()) + " " + sub + " -Root " + quote_arg(root),
@@ -870,7 +887,7 @@ static int run_agent_iso_cli(int argc, char** argv) {
     }
     // WSLENV forwards the two variables into the distribution.
     SetEnvironmentVariableA("LSM_ROOT", wsl_root.c_str());
-    SetEnvironmentVariableA("LSM_VM_NAME", lsm::core::resolve_vm_name().c_str());
+    SetEnvironmentVariableA("LSM_VM_NAME", target_vm.c_str());
     SetEnvironmentVariableA("WSLENV", "LSM_ROOT:LSM_VM_NAME");
     int rc = run_process_wait("wsl.exe --exec /bin/sh " + quote_arg(wsl_script) + " " + sub,
                               nullptr);

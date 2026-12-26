@@ -153,6 +153,24 @@ inline std::string app_library_target_vm(const std::string& daemon_current,
     return guest_ssh_target_vm(daemon_current, resolved, explicit_env_vm);
 }
 
+// Parity item 76: `lsm agent-iso build|mount|unmount|status`
+// (and the ISO-staging route of `lsm guest-agent install`,
+// which calls it) handed agent-iso.ps1 a fresh selected-vm
+// resolution as WSM_VM_NAME, while the daemon's
+// /api/vm/agent-iso defaults to the pinned served VM -- so
+// after selecting another VM (restart_required) the CLI built,
+// mounted, ejected and reported the selected-but-not-served
+// VM's ISO, and guest-agent install staged it for a VM that
+// is not booted, while its SSH route already targets the
+// served VM (item 73). Same target rule as items 73-75:
+// explicit WSM_VM_NAME / LSM_VM_NAME wins, then the daemon's
+// served VM, then the resolution the next start serves.
+inline std::string agent_iso_target_vm(const std::string& daemon_current,
+                                       const std::string& resolved,
+                                       const std::string& explicit_env_vm) {
+    return guest_ssh_target_vm(daemon_current, resolved, explicit_env_vm);
+}
+
 inline std::string shared_folder_cli_note(const std::string& vm,
                                           const std::string& daemon_vm) {
     if (vm == daemon_vm)
