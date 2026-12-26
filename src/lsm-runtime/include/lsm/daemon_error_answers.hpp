@@ -28,6 +28,32 @@
 // so its wording drops the Linux
 // picker names but keeps the shape
 // and the type-the-path remedy).
+//
+// Parity item 127: the generic
+// daemon error answer itself.
+// On Linux every route refusal
+// built through err_json() is
+// {"ok":false,"error":"..."}
+// with the Linux escaping
+// (quote, backslash, newline
+// and carriage return; a tab
+// or another control character
+// stays raw). The Windows
+// daemon built the same shape
+// but escaped its message its
+// own way (a carriage return
+// or a control character
+// dropped, a tab escaped), in
+// its err_json lambda and in
+// the inline copies of it, so
+// an error carrying one (tool
+// output, a path, a VM name)
+// did not read back the same
+// on Windows. Both daemons
+// now build the answer here
+// (the Linux bytes verbatim);
+// each keeps its own error
+// texts and status codes.
 #include <string>
 
 namespace lsm::runtime {
@@ -46,6 +72,16 @@ inline std::string daemon_error_escape(
         else o += c;
     }
     return o;
+}
+
+// {"ok":false,"error":"..."} --
+// the Linux err_json() answer
+// verbatim (parity item 127).
+inline std::string daemon_error_json(
+    const std::string& error) {
+    return std::string(
+               "{\"ok\":false,\"error\":\"") +
+           daemon_error_escape(error) + "\"}";
 }
 
 // {"ok":false,"error":"invalid VM name"}
