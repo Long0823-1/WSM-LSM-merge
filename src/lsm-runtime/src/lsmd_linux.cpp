@@ -3780,11 +3780,13 @@ struct Daemon{
    if(method=="POST"&&path=="/api/smbios/esp-apply"){
      auto kv=lsm::runtime::daemon_parse_kv_raw(body); // parity item 134
      if(kv["confirm"]!="apply"){code=400;return err_json("confirm=apply is required; this changes the SMBIOS identity at next boot");}
-     std::string img=kv.count("path")?kv["path"]:lsm::core::resolve_vm_dir(root)+"/opencore.qcow2";
-     if(kv.count("vm")){
-       if(!valid_vm_name(kv["vm"])){code=400;return err_json("invalid VM name");}
-       img=(vm_dir_for(kv["vm"])/"opencore.qcow2").string();
-     }
+     // Shared with Windows (parity item 137);
+     // presence semantics and bytes unchanged.
+     const auto esp_target=lsm::runtime::smbios_esp_apply_target(
+         kv,lsm::core::resolve_vm_dir(root)+"/opencore.qcow2");
+     if(esp_target.invalid_vm){code=400;return err_json("invalid VM name");}
+     std::string img=esp_target.vm.empty()?esp_target.img
+         :(vm_dir_for(esp_target.vm)/"opencore.qcow2").string();
      // Shared with Windows (parity item 105);
      // presence semantics and bytes unchanged.
      lsm::runtime::SmbiosIdentity id;std::string err;

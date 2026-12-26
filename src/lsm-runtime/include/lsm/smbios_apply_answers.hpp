@@ -26,6 +26,30 @@
 // here (Linux bytes unchanged;
 // Windows keeps its vm= targeting
 // and trimmed key=value parsing).
+//
+// Parity item 137: the esp-apply
+// target selection. On Linux
+// `POST /api/smbios/esp-apply`
+// reads its target by presence:
+// a present `path=` is the image
+// (present-but-empty included),
+// and a present `vm=` then wins
+// over it, naming that VM's
+// opencore.qcow2 -- an empty or
+// otherwise invalid `vm=` is a
+// 400. The Windows daemon read
+// both by non-empty value and let
+// `path=` win over `vm=`, so the
+// same body changed a different
+// image on Windows (and an empty
+// `vm=`/`path=` silently fell
+// back to the served VM). Both
+// daemons now select the target
+// here (Linux bytes unchanged;
+// the non-ESP apply route keeps
+// the Windows vm= targeting from
+// item 105).
+#include <cctype>
 #include <cstdint>
 #include <map>
 #include <string>
@@ -100,6 +124,59 @@ inline std::string smbios_apply_success_json(
     return "{\"ok\":true,\"backup\":\"" +
            smbios_apply_escape(backup) +
            "\",\"smbios\":" + smbios_json + "}";
+}
+
+// The Linux VM-name rule, verbatim:
+// 1-63 chars of [A-Za-z0-9._-],
+// not starting with '-' or '.',
+// and no ".." anywhere.
+inline bool smbios_vm_name_valid(
+    const std::string& s) {
+    if (s.empty() || s.size() > 63 ||
+        s.front() == '-' || s.front() == '.' ||
+        s.find("..") != std::string::npos)
+        return false;
+    for (unsigned char c : s)
+        if (!(std::isalnum(c) || c == '-' ||
+              c == '_' || c == '.'))
+            return false;
+    return true;
+}
+
+// The Linux esp-apply target,
+// verbatim: the image is a present
+// `path=` (empty included) else
+// the caller's default, and a
+// present `vm=` wins over both --
+// the caller joins that VM's
+// opencore.qcow2. A present but
+// invalid `vm=` (empty included)
+// is the caller's 400
+// "invalid VM name", decided
+// after the confirm=apply check,
+// as on Linux.
+struct SmbiosEspApplyTarget {
+    bool invalid_vm = false;
+    std::string img;
+    std::string vm;  // non-empty: use this VM
+};
+
+inline SmbiosEspApplyTarget
+smbios_esp_apply_target(
+    const std::map<std::string, std::string>& kv,
+    const std::string& default_img) {
+    SmbiosEspApplyTarget t;
+    const auto path = kv.find("path");
+    t.img = path == kv.end() ? default_img
+                             : path->second;
+    const auto vm = kv.find("vm");
+    if (vm != kv.end()) {
+        if (!smbios_vm_name_valid(vm->second))
+            t.invalid_vm = true;
+        else
+            t.vm = vm->second;
+    }
+    return t;
 }
 
 }  // namespace lsm::runtime

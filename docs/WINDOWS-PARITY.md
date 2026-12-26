@@ -4179,6 +4179,46 @@ Linux packaging scripts only.
     input-test action reading
     🔬.
 
+137. ✅ Windows SMBIOS
+    esp-apply target selection
+    follows the Linux contract
+    (endpoint/CLI audit,
+    continuing items 42-136).
+    On Linux POST
+    /api/smbios/esp-apply selects
+    its target by presence: a
+    present `path=` is the image
+    (present-but-empty included),
+    and a present `vm=` then wins
+    over it, naming that VM's
+    opencore.qcow2, with an empty
+    or otherwise invalid `vm=` a
+    400. The Windows daemon read
+    both by non-empty value and
+    let `path=` win over `vm=`,
+    so the same body changed a
+    different image on Windows,
+    and an empty `vm=` or `path=`
+    silently fell back to the
+    served VM. Both daemons now
+    select the target through the
+    shared header-only
+    `lsm/smbios_apply_answers.hpp`
+    (the Linux rule verbatim); the
+    non-ESP apply route keeps the
+    item 105 Windows vm=
+    targeting, and each keeps its
+    own apply mechanics, answers
+    and status codes. Pinned by
+    both-OS
+    `lsm_smbios_apply_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware SMBIOS
+    esp-apply target selection
+    🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

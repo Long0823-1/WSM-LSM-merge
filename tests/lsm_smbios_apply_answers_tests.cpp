@@ -85,6 +85,49 @@ int main() {
     assert(smbios_apply_escape("a\"b\nc\rd") ==
            "a\\\"b\\nc\\rd");
 
+    // Parity item 137: the esp-apply
+    // target is selected by presence.
+    // No path=/vm= is the default
+    // image; a present path= wins
+    // over the default, empty
+    // included; a present vm= wins
+    // over path=; an empty or invalid
+    // vm= is the invalid flag.
+    {
+        const std::string def =
+            "/vms/current/opencore.qcow2";
+        auto t = smbios_esp_apply_target(Kv{}, def);
+        assert(!t.invalid_vm && t.vm.empty());
+        assert(t.img == def);
+        t = smbios_esp_apply_target(
+            Kv{{"path", "/tmp/oc.qcow2"}}, def);
+        assert(!t.invalid_vm && t.vm.empty());
+        assert(t.img == "/tmp/oc.qcow2");
+        t = smbios_esp_apply_target(
+            Kv{{"path", ""}}, def);
+        assert(!t.invalid_vm && t.vm.empty());
+        assert(t.img.empty());
+        t = smbios_esp_apply_target(
+            Kv{{"path", "/tmp/oc.qcow2"},
+               {"vm", "Other"}},
+            def);
+        assert(!t.invalid_vm);
+        assert(t.vm == "Other");
+        t = smbios_esp_apply_target(
+            Kv{{"vm", ""}}, def);
+        assert(t.invalid_vm);
+        t = smbios_esp_apply_target(
+            Kv{{"vm", "../Other"}}, def);
+        assert(t.invalid_vm);
+        t = smbios_esp_apply_target(
+            Kv{{"vm", "-Other"}}, def);
+        assert(t.invalid_vm);
+        assert(smbios_vm_name_valid("Tahoe-1.2_x"));
+        assert(!smbios_vm_name_valid(".hidden"));
+        assert(!smbios_vm_name_valid(
+            std::string(64, 'a')));
+    }
+
     std::cout << "smbios apply answers ok\n";
     return 0;
 }

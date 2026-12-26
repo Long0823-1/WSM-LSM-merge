@@ -4267,17 +4267,39 @@ int main(int argc, char** argv) {
                 auto it = kv.find(key);
                 return it == kv.end() ? std::string() : it->second;
             };
+            // Linux contract (parity item 137):
+            // esp-apply selects its target by
+            // presence -- a present vm= wins
+            // over path= (an empty vm= is the
+            // 400), a present-but-empty path=
+            // is the literal empty image. The
+            // non-ESP apply route keeps the
+            // item 105 vm= targeting.
+            const auto esp_target =
+                lsm::runtime::smbios_esp_apply_target(
+                    kv, vm_dir_for(current_vm) +
+                            "\\opencore.qcow2");
             if (esp && get("confirm") != "apply") {
                 resp = http_response(400, err_json(
                     "confirm=apply is required; this changes the SMBIOS identity at next boot"));
-            } else if (!get("vm").empty() && !valid_vm_name(get("vm"))) {
+            } else if (esp ? esp_target.invalid_vm
+                           : (!get("vm").empty() &&
+                              !valid_vm_name(get("vm")))) {
                 resp = http_response(400, err_json("invalid VM name"));
             } else {
-                std::string target = get("path");
-                if (target.empty()) {
-                    const std::string vm_name = get("vm").empty() ? current_vm : get("vm");
-                    target = vm_dir_for(vm_name) +
-                             (esp ? "\\opencore.qcow2" : "\\EFI\\OC\\config.plist");
+                std::string target;
+                if (esp) {
+                    target = esp_target.vm.empty()
+                                 ? esp_target.img
+                                 : vm_dir_for(esp_target.vm) +
+                                       "\\opencore.qcow2";
+                } else {
+                    target = get("path");
+                    if (target.empty()) {
+                        const std::string vm_name = get("vm").empty() ? current_vm : get("vm");
+                        target = vm_dir_for(vm_name) +
+                                 "\\EFI\\OC\\config.plist";
+                    }
                 }
                 // Linux contract (parity item 105):
                 // the body is read by presence, so
