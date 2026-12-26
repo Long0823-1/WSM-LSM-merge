@@ -27,6 +27,8 @@
 #include "lsm/setup_options.hpp"
 #include "lsm/picker_autoboot.hpp"
 #include "lsm/install_progress.hpp"
+#include "lsm/setup_progress_answers.hpp"
+#include "lsm/diagnostic_output.hpp"
 #include "lsm/smbios.hpp"
 
 #include <ctime>
@@ -336,39 +338,54 @@ std::string Provisioner::to_json() const {
     std::error_code ec;
     const bool job_vm_exists = fs::exists(
         fs::path(vm_dir_) / "disk.qcow2", ec);
-    std::ostringstream o;
-    o << "{\"state\":\"" << prov_state_name(s.state)
-      << "\",\"percent\":" << s.percent
-      << ",\"stage\":\"" << esc(s.stage)
-      << "\",\"stage_index\":" << s.stage_index
-      << ",\"stage_count\":" << s.stage_count
-      << ",\"stage_total\":" << kInstallStageTotal
-      << ",\"stage_name\":\"" << esc(s.stage)
-      << "\",\"stage_percent\":" << s.stage_percent
-      << ",\"indeterminate\":" << (s.stage_percent < 0 ? "true" : "false")
-      << ",\"bytes_done\":" << bytes
-      << ",\"bytes_total\":" << s.bytes_total
-      << ",\"current_activity\":\"" << esc(s.detail)
-      << "\",\"resume_hint\":\"" << esc(s.resume_hint)
-      << "\",\"input_locked\":" << (s.input_locked ? "true" : "false")
-      << ",\"qemu_visible\":" << (s.qemu_visible ? "true" : "false")
-      << ",\"os_kind\":\"" << esc(s.os_kind)
-      << "\",\"elapsed_sec\":" << elapsed
-      << ",\"stage_elapsed_sec\":" << stage_elapsed
-      << ",\"started_epoch\":" << s.started_epoch
-      << ",\"started_at\":" << s.started_epoch
-      << ",\"stage_started_at\":" << s.stage_started_epoch
-      << ",\"resumable\":" << (s.resumable ? "true" : "false")
-      << ",\"title\":\"" << esc(s.title)
-      << "\",\"detail\":\"" << esc(s.detail)
-      << "\",\"error\":\"" << esc(s.error)
-      << "\",\"busy\":" << (running_ ? "true" : "false")
-      << ",\"running\":" << (running_ ? "true" : "false")
-      << ",\"vm_exists\":" << (job_vm_exists ? "true" : "false")
-      << ",\"job_vm_exists\":" << (job_vm_exists ? "true" : "false")
-      << ",\"platform\":\"windows\",\"mode\":\"fresh\""
-      << ",\"vm_name\":\"" << esc(vm_) << "\"}";
-    return o.str();
+    // Linux contract (parity item 96): the shared
+    // setup-progress answer, including
+    // csr_pending_restore (the Manager's temporary
+    // SIP relaxation notice), origin/phase and
+    // vm_exists as any VM with a disk, instead of
+    // omitting them and reporting the job VM only.
+    FreshInstallState st;
+    const bool have = load_fresh_install_state(root_, vm_, st);
+    SetupProgressAnswer a;
+    a.state = prov_state_name(s.state);
+    a.percent = s.percent;
+    a.stage = s.stage;
+    a.stage_index = s.stage_index;
+    a.stage_count = s.stage_count;
+    a.stage_total = kInstallStageTotal;
+    a.stage_percent = s.stage_percent;
+    a.bytes_done = bytes;
+    a.bytes_total = s.bytes_total;
+    a.detail = s.detail;
+    a.resume_hint = s.resume_hint;
+    a.input_locked = s.input_locked;
+    a.qemu_visible = s.qemu_visible;
+    a.os_kind = s.os_kind;
+    a.elapsed_sec = elapsed;
+    a.stage_elapsed_sec = stage_elapsed;
+    a.started_epoch = s.started_epoch;
+    a.stage_started_at = s.stage_started_epoch;
+    a.resumable = s.resumable;
+    a.title = s.title;
+    a.error = s.error;
+    a.busy = running_.load();
+    a.vm_exists = job_vm_exists ||
+        any_vm_installed(fs::path(root_));
+    a.job_vm_exists = job_vm_exists;
+    a.platform = "windows";
+    a.reims_ctl = reims_ctl_;
+    a.vm_dir = vm_dir_;
+    a.origin = have ? st.origin : "";
+    a.phase = have ? st.phase : "";
+    a.vm_name = vm_;
+    {
+        TemporaryCsrState c;
+        a.csr_pending_restore =
+            load_temporary_csr_state(root_, c) &&
+            c.temporary;
+    }
+    a.escape_cr = true;
+    return setup_progress_json(a);
 }
 
 // ---------------------------------------------------------------- discovery
