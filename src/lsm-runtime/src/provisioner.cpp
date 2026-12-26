@@ -1218,18 +1218,38 @@ bool Provisioner::restart_vm() {
 }
 
 bool Provisioner::boot_into_recovery() {
-    lsm::core::QmpUnixClient q(vm_dir_ + "\\qmp.sock");
-    auto key_events = [&](bool down, std::initializer_list<const char*> keys) {
-        std::string ev;
-        for (const char* k : keys)
-            ev += std::string(ev.empty() ? "" : ",") + "{\"type\":\"key\",\"data\":{\"down\":" + (down ? "true" : "false") +
-                  ",\"key\":{\"type\":\"qcode\",\"data\":\"" + k + "\"}}}";
-        std::string r;
-        q.execute("{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[" + ev + "]}}", r, 1000);
-    };
     auto dump = [this](std::vector<uint8_t>& p, int& w, int& h) { return screen_dump(p, w, h); };
     for (int attempt = 0; attempt < 4; ++attempt) {   // the Cmd+R tap misses about half the time
         if (!restart_vm()) return false;
+        // The QMP client resolves the runtime's hashed socket path in its
+        // constructor, by asking each candidate socket for its VM name.
+        // step_first_boot_setup force-stops the VM before calling here, so
+        // a client built before the restart resolves nothing (every socket
+        // file is stale) and keeps the nonexistent <vm>\qmp.sock forever:
+        // Cmd+R and the Terminal shortcut then silently never reach the
+        // guest, while screen_dump -- which builds a fresh client per call
+        // -- happily shows the normal Setup Assistant boot as a "UI"
+        // (G83 fresh install, 2026-12-26). Build the client only once the
+        // restarted QEMU is there to answer query-name.
+        // Rebuild until the socket actually answers: right after the start
+        // the socket file can exist before QEMU accepts on it, and a client
+        // built in that window resolves nothing just like one built while
+        // the VM was stopped.
+        lsm::core::QmpUnixClient q(vm_dir_ + "\\qmp.sock");
+        for (int i = 0; i < 20; ++i) {
+            std::string r;
+            if (q.execute("{\"execute\":\"query-status\"}", r, 500)) break;
+            Sleep(500);
+            q = lsm::core::QmpUnixClient(vm_dir_ + "\\qmp.sock");
+        }
+        auto key_events = [&](bool down, std::initializer_list<const char*> keys) {
+            std::string ev;
+            for (const char* k : keys)
+                ev += std::string(ev.empty() ? "" : ",") + "{\"type\":\"key\",\"data\":{\"down\":" + (down ? "true" : "false") +
+                      ",\"key\":{\"type\":\"qcode\",\"data\":\"" + k + "\"}}}";
+            std::string r;
+            q.execute("{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[" + ev + "]}}", r, 1000);
+        };
         // QEMU's socket is up within a second; tap Cmd+R through OpenCore's start (25 s).
         for (int i = 0; i < 50; ++i) { std::string r; if (q.execute("{\"execute\":\"query-status\"}", r, 500)) break; Sleep(200); }
         auto t0 = std::chrono::steady_clock::now();
