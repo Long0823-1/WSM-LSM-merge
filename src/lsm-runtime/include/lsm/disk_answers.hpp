@@ -45,6 +45,7 @@
 // on Windows); each keeps its
 // own ISO/import/resize
 // mechanics.
+#include <map>
 #include <string>
 
 namespace lsm::runtime {
@@ -138,6 +139,51 @@ inline std::string disk_resize_answer_json(
     const std::string& note) {
     return "{\"ok\":true,\"note\":\"" +
            disk_json_escape(note) + "\"}";
+}
+
+// Parity item 138: the disk
+// import target selection
+// (POST /api/disk/import). On
+// Linux the key=value body is
+// read by presence: a present
+// dest= is the destination
+// folder and a present name=
+// is the imported name,
+// present-but-empty included,
+// and only an absent key
+// takes the default (the
+// served VM's imported folder
+// / "imported"). The Windows
+// daemon read both by
+// non-empty value, so a body
+// carrying dest= or name=
+// empty silently imported
+// into the served VM's
+// imported folder under the
+// name "imported" instead of
+// the literal empty target
+// Linux passes to the import.
+// Both daemons now select the
+// target here (the Linux rule
+// verbatim); each keeps its
+// own import mechanics,
+// answers and status codes.
+struct DiskImportTarget {
+    std::string dest;
+    std::string name;
+};
+
+inline DiskImportTarget disk_import_target(
+    const std::map<std::string, std::string>& kv,
+    const std::string& default_dest) {
+    DiskImportTarget t;
+    const auto dest = kv.find("dest");
+    t.dest = dest == kv.end() ? default_dest
+                              : dest->second;
+    const auto name = kv.find("name");
+    t.name = name == kv.end() ? "imported"
+                              : name->second;
+    return t;
 }
 
 }  // namespace lsm::runtime

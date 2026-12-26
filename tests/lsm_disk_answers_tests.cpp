@@ -10,11 +10,13 @@
 
 #include <cassert>
 #include <iostream>
+#include <map>
 #include <string>
 
 namespace {
 using lsm::runtime::agent_iso_answer_json;
 using lsm::runtime::disk_import_answer_json;
+using lsm::runtime::disk_import_target;
 using lsm::runtime::disk_json_escape;
 using lsm::runtime::disk_resize_answer_json;
 
@@ -125,6 +127,60 @@ int main() {
            "{\"ok\":true,"
            "\"note\":\"grew\\r\\n\t\x01\"}",
            "disk resize");
+
+    // Parity item 138: the disk
+    // import target is read by
+    // presence -- absent keys
+    // take the defaults, present
+    // values win, and a present-
+    // but-empty dest=/name= is
+    // the literal empty target.
+    {
+        const std::map<std::string,
+                       std::string>
+            absent;
+        const auto t = disk_import_target(
+            absent, "/vms/Tahoe/imported");
+        expect(t.dest, "/vms/Tahoe/imported",
+               "import dest default");
+        expect(t.name, "imported",
+               "import name default");
+    }
+    {
+        const std::map<std::string,
+                       std::string>
+            kv{{"dest", "/data/in"},
+               {"name", "Other"}};
+        const auto t = disk_import_target(
+            kv, "/vms/Tahoe/imported");
+        expect(t.dest, "/data/in",
+               "import dest present");
+        expect(t.name, "Other",
+               "import name present");
+    }
+    {
+        const std::map<std::string,
+                       std::string>
+            kv{{"dest", ""}, {"name", ""}};
+        const auto t = disk_import_target(
+            kv, "/vms/Tahoe/imported");
+        expect(t.dest, "",
+               "import dest empty literal");
+        expect(t.name, "",
+               "import name empty literal");
+    }
+    {
+        const std::map<std::string,
+                       std::string>
+            kv{{"name", ""}};
+        const auto t = disk_import_target(
+            kv, "C:\\vms\\Tahoe\\imported");
+        expect(t.dest,
+               "C:\\vms\\Tahoe\\imported",
+               "import dest default windows");
+        expect(t.name, "",
+               "import name empty windows");
+    }
 
     std::cout
         << "lsm_disk_answers_tests ok\n";
