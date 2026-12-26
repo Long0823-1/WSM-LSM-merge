@@ -1757,6 +1757,33 @@ Linux packaging scripts only.
     contract test. Linux behaviour/strings unchanged, no host
     `sh`/WSL2 added. Real-hardware Manager sizing 🔬.
 
+71. ✅ Windows Golden Gate kit update command and driver env
+    (env-alias audit, continuing items 42-70). Two Golden Gate
+    residuals from item 49: `goldengate-install.sh` rebuilds a
+    stale installer kit automatically when
+    `LSM_GG_KIT_UPDATE_CMD` is set (never in check mode) and
+    rechecks it before creating anything, but
+    `goldengate-install.ps1` stopped at the stale-kit error even
+    with the command configured; and the shared Python boot
+    driver / kit checker read `LSM_GG_*` only (display, physical
+    input, recovery storage, OCR language, timeouts, CPU/memory
+    sizing, hao freshness inputs), so `WSM_GG_DISPLAY` /
+    `WSM_GG_CPUS` / ... set for a direct ps1 run never reached
+    them (the daemon route masked the sizing by setting both
+    spellings). The ps1 now runs `WSM_GG_KIT_UPDATE_CMD`
+    (`LSM_` alias, PowerShell, progress line like Linux,
+    recheck, still-stale is the missing input) and mirrors
+    every non-empty `WSM_GG_*` onto its `LSM_GG_*` name for
+    its children, `WSM_*` winning and empty counting as unset;
+    the boot-command account payload is set under both
+    spellings. Windows CI runs the installed ps1 against a
+    manifest-less (stale) fixture image with an update command
+    that records the mirrored `LSM_GG_DISPLAY` (WSM `none`
+    over a stale LSM `gtk`) and requires the run, the
+    still-stale exit 3, and the mirrored value; a contract
+    test pins the wiring. Linux behaviour/strings unchanged,
+    no host `sh`/WSL2 added. Real kit rebuild + assembly 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
