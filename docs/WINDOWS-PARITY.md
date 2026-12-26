@@ -2265,6 +2265,37 @@ Linux packaging scripts only.
     and a contract test. Linux behaviour/strings
     unchanged, no host `sh`/WSL2 added.
     Real-hardware app import 🔬.
+92. ✅ Windows window list answers follow the Linux
+    contract (endpoint/CLI audit, continuing items
+    42-91). On Linux `GET /api/windows` and its alias
+    `GET /api/stream/windows` answer the same JSON
+    array of WindowMode window summaries
+    (`window_id`, `pid`, `title`, `x`, `y`, `width`,
+    `height`, `visible`, `focused`,
+    `frames_presented`, `monitor`, `host_scale`,
+    `zoom`, `minimized`, `frame_width`,
+    `frame_height`), empty unless the display mode
+    is window, the rootless windows are visible, and
+    the guest bridge is connected for the named VM
+    (`?vm=` / `?name=`, else the served VM). The
+    Windows daemon instead answered `/api/windows`
+    with its own smaller shape (`id`/`frames`, no
+    geometry or focus), interpolated the title
+    unescaped (a quote in a window title broke the
+    JSON the Manager parses for its running-apps
+    set), ignored the named VM and the display mode
+    (the served VM's windows were reported for
+    whichever VM was selected, and in desktop mode
+    too), and answered the `/api/stream/windows`
+    alias with streamer debug JSON. Both endpoints
+    now share the header-only contract in
+    `lsm/window_list_answers.hpp` (Linux escaping,
+    field order, number formatting and gating
+    verbatim; Linux bytes unchanged). Pinned by
+    both-OS `lsm_window_list_answers_tests` and a
+    contract test. Linux behaviour/strings
+    unchanged, no host `sh`/WSL2 added.
+    Real-hardware window list 🔬.
 
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not

@@ -30,6 +30,7 @@
 #include "lsm/app_launch_status.hpp"
 #include "lsm/daemon_diagnostic_answers.hpp"
 #include "lsm/vm_power_answers.hpp"
+#include "lsm/window_list_answers.hpp"
 #include "lsm/diagnostic_output.hpp"
 #include "lsm/setup_repair_contract.hpp"
 #include "lsm/reims_registry.hpp"
@@ -6202,29 +6203,57 @@ int main() {
             // Diagnostics: body = QEMU qcode ("a", "ret"); pressed through the same path as a real key.
             streamer.debug_key(extract_http_body(req));
             resp = http_response(200, "OK", "{\"ok\":true}");
-        } else if (method == "GET" && path == "/api/stream/windows") {
-            resp = http_response(200, "OK", streamer.debug_json());
+        } else if (method == "GET" &&
+                   lsm::runtime::window_list_endpoint(path)) {
+            // Linux contract (parity item 92):
+            // /api/windows and its /api/stream/windows
+            // alias answer the same window-summary
+            // array, empty outside window mode, while
+            // the rootless windows are hidden, or
+            // while the guest bridge is not connected
+            // for the named VM (?vm= / ?name=, else
+            // the served VM) -- so the Manager never
+            // reports the served VM's windows as the
+            // selected VM's running apps, and a quote
+            // in a title cannot break the JSON.
+            std::string vm_name = query_get(query, "vm");
+            if (vm_name.empty()) vm_name = query_get(query, "name");
+            if (vm_name.empty()) vm_name = current_vm;
+            std::vector<lsm::runtime::WindowListEntry> entries;
+            if (lsm::runtime::window_list_shown(
+                    display_mode_setting(),
+                    compositor.windows_visible(),
+                    vm_name == current_vm &&
+                        guest_bridge.is_connected())) {
+                for (const auto& w : compositor.list_windows()) {
+                    lsm::runtime::WindowListEntry e;
+                    e.window_id = w.window_id;
+                    e.pid = w.pid;
+                    e.title = w.title;
+                    e.x = w.x;
+                    e.y = w.y;
+                    e.width = w.width;
+                    e.height = w.height;
+                    e.visible = w.visible;
+                    e.focused = w.focused;
+                    e.frames_presented = w.frames_presented;
+                    e.monitor = w.monitor;
+                    e.host_scale = w.host_scale;
+                    e.zoom = w.zoom;
+                    e.minimized = w.minimized;
+                    e.frame_width = w.frame_width;
+                    e.frame_height = w.frame_height;
+                    entries.push_back(e);
+                }
+            }
+            resp = http_response(
+                200, "OK", lsm::runtime::window_list_json(entries));
         } else if (method == "POST" && path == "/api/stream/dump") {
             // Body: runtime window id. Saves the frame last presented for it (diagnostics).
             std::string body = extract_http_body(req);
             std::string out = lsm_root + "\\cache\\tmp\\frame-" + std::to_string(std::strtoul(body.c_str(), nullptr, 10)) + ".bmp";
             bool ok = streamer.debug_dump_frame(static_cast<uint32_t>(std::strtoul(body.c_str(), nullptr, 10)), out);
             resp = http_response(ok ? 200 : 404, ok ? "OK" : "Not Found", std::string("{\"ok\":") + (ok ? "true" : "false") + "}");
-        } else if (method == "GET" && path == "/api/windows") {
-            auto wins = compositor.list_windows();
-            std::ostringstream body;
-            body << "[";
-            for (size_t i = 0; i < wins.size(); ++i) {
-                body << "{\"id\":" << wins[i].window_id
-                     << ",\"pid\":" << wins[i].pid
-                     << ",\"title\":\"" << wins[i].title << "\""
-                     << ",\"width\":" << wins[i].width
-                     << ",\"height\":" << wins[i].height
-                     << ",\"frames\":" << wins[i].frames_presented << "}"
-                     << (i + 1 < wins.size() ? "," : "");
-            }
-            body << "]";
-            resp = http_response(200, "OK", body.str());
         } else {
             resp = http_response(404, "Not Found", "{\"error\":\"not_found\"}");
         }

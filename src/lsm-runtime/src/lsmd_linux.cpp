@@ -4,6 +4,7 @@
 #include "lsm/app_launch_status.hpp"
 #include "lsm/daemon_diagnostic_answers.hpp"
 #include "lsm/vm_power_answers.hpp"
+#include "lsm/window_list_answers.hpp"
 #include "lsm/compositor.hpp"
 #include "lsm/guest_bridge.hpp"
 #include "lsm/graphical_session_linux.hpp"
@@ -3524,21 +3525,27 @@ struct Daemon{
      if(verify_guest_session(err))return ok_json(true,",\"session_ready\":true");
      code=409;return err_json(err);
    }
-   if(path=="/api/windows"||path=="/api/stream/windows"){
+   if(lsm::runtime::window_list_endpoint(path)){
+     // Shared with Windows (parity item 92); the JSON
+     // bytes and gating are unchanged.
      build_cfg();
      std::string name=query_get(query,"vm");
      if(name.empty())name=query_get(query,"name");
      if(name.empty())name=cfg.name;
-     if(settings.display_mode!="window"||!compositor.windows_visible())return "[]";
-     if(!bridge_for(name))return "[]";
-     std::ostringstream o;o<<"[";bool first=true;
-     for(auto&w:compositor.list_windows()){if(!first)o<<',';first=false;
-       o<<"{\"window_id\":"<<w.window_id<<",\"pid\":"<<w.pid<<",\"title\":\""<<esc(w.title)<<"\",\"x\":"<<w.x<<",\"y\":"<<w.y
-        <<",\"width\":"<<w.width<<",\"height\":"<<w.height<<",\"visible\":"<<(w.visible?"true":"false")
-        <<",\"focused\":"<<(w.focused?"true":"false")<<",\"frames_presented\":"<<w.frames_presented
-        <<",\"monitor\":\""<<esc(w.monitor)<<"\",\"host_scale\":"<<w.host_scale
-        <<",\"zoom\":"<<w.zoom<<",\"minimized\":"<<(w.minimized?"true":"false")<<",\"frame_width\":"<<w.frame_width<<",\"frame_height\":"<<w.frame_height<<"}";}
-     o<<"]";return o.str();
+     if(!lsm::runtime::window_list_shown(
+            settings.display_mode,compositor.windows_visible(),
+            bridge_for(name)))return "[]";
+     std::vector<lsm::runtime::WindowListEntry> entries;
+     for(auto&w:compositor.list_windows()){
+       lsm::runtime::WindowListEntry e;
+       e.window_id=w.window_id;e.pid=w.pid;e.title=w.title;
+       e.x=w.x;e.y=w.y;e.width=w.width;e.height=w.height;
+       e.visible=w.visible;e.focused=w.focused;
+       e.frames_presented=w.frames_presented;e.monitor=w.monitor;
+       e.host_scale=w.host_scale;e.zoom=w.zoom;
+       e.minimized=w.minimized;e.frame_width=w.frame_width;
+       e.frame_height=w.frame_height;entries.push_back(e);}
+     return lsm::runtime::window_list_json(entries);
    }
    auto apps_vm=[&]{
      build_cfg();

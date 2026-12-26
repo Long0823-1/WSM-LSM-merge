@@ -2147,6 +2147,47 @@ class WindowsNativeParityContract(unittest.TestCase):
             "install job", self.parity)
         self.assertIn("parity item 91", self.docs)
 
+    def test_window_list_answers_follow_linux(self):
+        # Parity item 92: Linux GET /api/windows and
+        # its /api/stream/windows alias answer the
+        # same window-summary array (window_id,
+        # title, geometry, focus, frames_presented,
+        # scale fields, titles escaped), empty
+        # outside window mode, while the rootless
+        # windows are hidden, or while the guest
+        # bridge is not connected for the named VM.
+        # Windows answered a smaller id/frames shape
+        # with the title interpolated unescaped,
+        # ignored the named VM and display mode, and
+        # answered the alias with streamer debug
+        # JSON.
+        self.assertIn("window_list_endpoint(path)",
+                      self.daemon)
+        self.assertIn("window_list_shown(",
+                      self.daemon)
+        self.assertIn("window_list_json(entries)",
+                      self.daemon)
+        self.assertNotIn("streamer.debug_json()",
+                         self.daemon)
+        self.assertNotIn('path == "/api/windows"',
+                         self.daemon)
+        linux = read("src/lsm-runtime/src/lsmd_linux.cpp")
+        self.assertIn("window_list_endpoint(path)", linux)
+        self.assertIn("window_list_shown(", linux)
+        self.assertIn("window_list_json(entries)", linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "window_list_answers.hpp")
+        self.assertIn("Parity item 92", header)
+        self.assertIn('"/api/stream/windows"', header)
+        tests = read(
+            "tests/lsm_window_list_answers_tests.cpp")
+        self.assertIn("item 92", tests)
+        self.assertIn(
+            "92. \u2705 Windows window list answers "
+            "follow the Linux", self.parity)
+        self.assertIn("parity item 92", self.docs)
+
 
 if __name__ == "__main__":
     unittest.main()
