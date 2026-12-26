@@ -1875,5 +1875,29 @@ class WindowsNativeParityContract(unittest.TestCase):
             "and shown", self.parity)
         self.assertIn("parity item 82", self.docs)
 
+    def test_launch_cli_target_follows_named_or_served_vm(self):
+        # Parity item 83: `lsm launch` posted /api/apps/launch
+        # with no VM, silently ignoring an explicit
+        # WSM_VM_NAME / LSM_VM_NAME and launching the served
+        # VM's copy of the app, while `lsm apps` (item 75)
+        # listed the named VM's library and its shortcut got
+        # the daemon's 409. The target now follows the item
+        # 73-76 rule and always rides in the path like Linux.
+        self.assertIn("lsm::runtime::launch_target_vm(", self.cli)
+        self.assertIn("lsm::runtime::launch_cli_path(cli_launch_vm())",
+                      self.cli)
+        self.assertNotIn('daemon_http("POST", "/api/apps/launch",',
+                         self.cli)
+        header = read("src/lsm-runtime/include/lsm/served_vm.hpp")
+        self.assertIn("Parity item 83", header)
+        self.assertIn("launch_target_vm", header)
+        self.assertIn("launch_cli_path", header)
+        tests = read("tests/lsm_served_vm_tests.cpp")
+        self.assertIn("Parity item 83", tests)
+        self.assertIn(
+            "83. \u2705 Windows `launch` CLI target follows the "
+            "named/served VM", self.parity)
+        self.assertIn("parity item 83", self.docs)
+
 if __name__ == "__main__":
     unittest.main()

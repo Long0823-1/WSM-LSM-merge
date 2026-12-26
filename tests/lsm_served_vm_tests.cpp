@@ -106,6 +106,23 @@ int main() {
     assert(agent_iso_target_vm("Tahoe", "GoldenGate", "../escape") ==
            "Tahoe");
 
+    // Parity item 83: `lsm launch` targets the same VM the
+    // app-library commands list; explicit env wins (and then
+    // gets the daemon's 409 when it is not served, instead of
+    // launching the served VM's copy), no daemon answer falls
+    // back to the resolution. The target always rides in the
+    // path like Linux.
+    assert(launch_target_vm("Tahoe", "GoldenGate", "") == "Tahoe");
+    assert(launch_target_vm("", "GoldenGate", "") == "GoldenGate");
+    assert(launch_target_vm("", "", "") == "lsm-default");
+    assert(launch_target_vm("Tahoe", "GoldenGate", "GoldenGate") ==
+           "GoldenGate");
+    assert(launch_target_vm("Tahoe", "GoldenGate", "../escape") ==
+           "Tahoe");
+    assert(launch_cli_path("GoldenGate") ==
+           "/api/apps/launch?vm=GoldenGate");
+    assert(launch_cli_path("") == "/api/apps/launch?vm=lsm-default");
+
     std::cout << "served vm tests passed\n";
     return 0;
 }

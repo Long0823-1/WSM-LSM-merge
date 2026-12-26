@@ -1154,20 +1154,40 @@ static lsm::runtime::AppRegistry cli_apps_registry_for(
 // not a fresh selected-vm resolution. An explicit
 // WSM_VM_NAME / LSM_VM_NAME wins; no daemon answer falls back
 // to the resolution the next start serves.
-static std::string cli_app_library_vm() {
+static std::string cli_daemon_current_vm() {
     std::string vms_body;
     daemon_http("GET", "/api/vms", "", vms_body, true);
+    return lsm::runtime::served_vm_from_vms_json(vms_body);
+}
+static std::string cli_explicit_vm() {
     const char* explicit_vm = std::getenv("WSM_VM_NAME");
     if (!explicit_vm || !*explicit_vm)
         explicit_vm = std::getenv("LSM_VM_NAME");
+    return explicit_vm ? explicit_vm : "";
+}
+static std::string cli_app_library_vm() {
     return lsm::runtime::app_library_target_vm(
-        lsm::runtime::served_vm_from_vms_json(vms_body),
-        lsm::core::resolve_vm_name(),
-        explicit_vm ? explicit_vm : "");
+        cli_daemon_current_vm(), lsm::core::resolve_vm_name(),
+        cli_explicit_vm());
+}
+// Which VM `lsm launch` targets (parity item 83): the same
+// rule as the app-library commands above, so the app just
+// listed by `lsm apps` is the one launched. The target
+// rides in the path like Linux (?vm=); a non-served target
+// gets the daemon's 409 restart_required, as that VM's
+// shortcut does, instead of silently launching the served
+// VM's copy of the app.
+static std::string cli_launch_vm() {
+    return lsm::runtime::launch_target_vm(
+        cli_daemon_current_vm(), lsm::core::resolve_vm_name(),
+        cli_explicit_vm());
 }
 static int run_launch_cli(const std::string& bundle_id) {
     std::string body;
-    if (!daemon_http("POST", "/api/apps/launch", bundle_id, body)) return 1;
+    if (!daemon_http("POST",
+                     lsm::runtime::launch_cli_path(cli_launch_vm()),
+                     bundle_id, body))
+        return 1;
     std::cout << body << "\n";
     return body.find("\"ok\":true") != std::string::npos ? 0 : 1;
 }

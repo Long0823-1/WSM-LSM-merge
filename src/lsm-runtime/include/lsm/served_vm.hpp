@@ -171,6 +171,29 @@ inline std::string agent_iso_target_vm(const std::string& daemon_current,
     return guest_ssh_target_vm(daemon_current, resolved, explicit_env_vm);
 }
 
+// Parity item 83: `lsm launch <bundle-id>` posted to
+// /api/apps/launch with no VM at all, so an explicit
+// WSM_VM_NAME / LSM_VM_NAME was silently ignored and the
+// still-served VM's copy of the app launched instead --
+// while `lsm apps` (item 75) had just listed the named
+// VM's library and that VM's shortcut (lsmlaunch --vm)
+// answers the daemon's explicit 409 restart_required.
+// Linux selects its CLI VM and posts ?vm=<that VM>. Same
+// target rule as items 73-76: explicit env wins, then the
+// daemon's served VM, then the resolution the next start
+// serves; the target always rides in the path like Linux,
+// so a non-served target gets the daemon's 409 instead of
+// launching the wrong VM's app.
+inline std::string launch_target_vm(const std::string& daemon_current,
+                                    const std::string& resolved,
+                                    const std::string& explicit_env_vm) {
+    return guest_ssh_target_vm(daemon_current, resolved, explicit_env_vm);
+}
+
+inline std::string launch_cli_path(const std::string& vm) {
+    return "/api/apps/launch?vm=" + served_vm_or_default(vm);
+}
+
 inline std::string shared_folder_cli_note(const std::string& vm,
                                           const std::string& daemon_vm) {
     if (vm == daemon_vm)
