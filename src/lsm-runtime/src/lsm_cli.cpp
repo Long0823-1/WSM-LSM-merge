@@ -314,6 +314,14 @@ static int run_disk_cli(int argc, char** argv) {
         if (!disk_import(argv[3], dest, name, mode, res, err)) {
             std::cerr << "Error: " << err << "\n"; return 1;
         }
+        // Parity item 79: record the imported origin for the VM
+        // the disk was imported into (the resolved VM, whose
+        // folder holds the default dest), as on Linux.
+        { std::string mark_err;
+          if (!mark_imported_install(root, lsm::core::resolve_vm_name(),
+                                     mark_err))
+              std::cout << "Note: imported-disk state not recorded: "
+                        << mark_err << "\n"; }
         std::cout << disk_info_json(res.info) << "\n"
                   << "Imported (" << res.mode_used << "): " << res.output_path << "\n"
                   << res.note << "\nSource image unchanged.\n";
@@ -409,6 +417,10 @@ static int run_vm_cli(int argc, char** argv) {
         if (!vm_import_copy(*chosen, root, o, res, err)) {
             std::cerr << "Error: " << err << "\n"; return 1;
         }
+        // Parity item 79: record the imported origin for the
+        // destination VM, as on Linux.
+        { std::string mark_err;
+          mark_imported_install(root, o.dest_name, mark_err); }
         std::cout << "Imported WSM VM '" << o.dest_name << "' to "
                   << res.dest_dir << "\n" << res.note << "\n";
         if (!cli_flag(argc, argv, "--no-agent-iso"))

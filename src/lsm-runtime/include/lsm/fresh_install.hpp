@@ -1,5 +1,6 @@
 #pragma once
 #include "lsm/app_registry.hpp"
+#include "lsm/vm_origin.hpp"
 #include <cstdint>
 #include <string>
 
@@ -61,6 +62,17 @@ bool load_fresh_install_state(const std::string& root, const std::string& vm_nam
 bool save_fresh_install_state(const std::string& root, const std::string& vm_name,
                               const FreshInstallState& state, std::string& error);
 bool mark_imported_install(const std::string& root, std::string& error);
+// Per-VM form (parity item 79): record origin=imported/phase=manual
+// in fresh-install-<vm>.state only, so importing one VM never
+// re-marks another. Same refusal as the legacy form when that VM's
+// fresh install is still in progress.
+bool mark_imported_install(const std::string& root, const std::string& vm_name,
+                           std::string& error);
+// Recorded origin/phase for the settings JSON: the VM's own state
+// file, else the legacy unscoped file for the current VM only
+// (the Linux report rule), else unknown.
+VmOriginReport load_vm_origin(const std::string& root,
+                              const std::string& vm_name, bool is_current);
 
 std::string fresh_install_ssh_key_path(const std::string& root);
 // Load this VM's scoped guest SSH settings, backfilling them from

@@ -422,14 +422,47 @@ bool load_or_backfill_guest_ssh_config(const std::string& root,
 
 bool mark_imported_install(const std::string& root, std::string& error) {
     FreshInstallState state;
-    if (load_fresh_install_state(root, state) && state.origin == "fresh" &&
-        state.phase != "ready") {
+    if (load_fresh_install_state(root, state) &&
+        !mark_imported_allowed(state.origin, state.phase)) {
         error = "a fresh install is in progress; not marking it imported";
         return false;
     }
     state.origin = "imported";
     state.phase = "manual";
     return save_fresh_install_state(root, state, error);
+}
+
+bool mark_imported_install(const std::string& root, const std::string& vm_name,
+                           std::string& error) {
+    if (vm_name.empty()) {
+        error = "no VM name to mark imported";
+        return false;
+    }
+    // Per-VM file only: the legacy unscoped state can belong to
+    // another VM and must neither block nor be rewritten here.
+    FreshInstallState state;
+    if (load_state_file(fresh_install_state_path(root, vm_name), state) &&
+        !mark_imported_allowed(state.origin, state.phase)) {
+        error = "a fresh install is in progress; not marking it imported";
+        return false;
+    }
+    state.origin = "imported";
+    state.phase = "manual";
+    return save_state_file(fresh_install_state_path(root, vm_name), state,
+                           error);
+}
+
+VmOriginReport load_vm_origin(const std::string& root,
+                              const std::string& vm_name, bool is_current) {
+    FreshInstallState per_vm, legacy;
+    const bool have_per_vm =
+        load_state_file(fresh_install_state_path(root, vm_name), per_vm);
+    const bool have_legacy =
+        is_current && load_state_file(fresh_install_state_path(root), legacy);
+    return vm_origin_report(have_per_vm ? per_vm.origin : "",
+                            have_per_vm ? per_vm.phase : "",
+                            have_legacy ? legacy.origin : "",
+                            have_legacy ? legacy.phase : "", is_current);
 }
 
 std::string kcpassword_bytes(const std::string& password) {
