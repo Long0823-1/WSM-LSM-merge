@@ -3435,6 +3435,69 @@ Linux packaging scripts only.
     Real-hardware VM delete
     answers 🔬.
 
+121. ✅ Windows agent-ISO/disk
+    answers follow the Linux
+    contract (endpoint/CLI
+    audit, continuing items
+    42-120). On Linux
+    `POST /api/vm/agent-iso`
+    answers the action and
+    script output with the
+    install routes (SSH first,
+    then the ISO),
+    `POST /api/disk/import`
+    answers mode, output,
+    wrapped, note,
+    imported_state_recorded,
+    the agent_iso block, a
+    next_step naming both the
+    SSH and ISO routes, and
+    info, and
+    `POST /api/disk/resize`
+    answers the note, all with
+    the Linux escaping (quote,
+    backslash, newline and
+    carriage return; a tab or
+    another control character
+    stays raw). The Windows
+    daemon answered the same
+    fields in the same order
+    but escaped its strings its
+    own way (a carriage return
+    or a control character
+    dropped, a tab escaped),
+    listed the ISO route first
+    with different SSH wording,
+    and its import next_step
+    named only the ISO route,
+    so CRLF/tabbed script
+    output and paths did not
+    read back the same and the
+    SSH route was missing from
+    the import guidance. Both
+    daemons now build the
+    answers through the shared
+    header-only
+    `lsm/disk_answers.hpp`
+    (the Linux bytes verbatim,
+    with each OS's own
+    SSH-target environment name
+    passed in:
+    `LSM_GUEST_SSH_TARGET` on
+    Linux,
+    `WSM_GUEST_SSH_TARGET` on
+    Windows); each keeps its
+    own ISO/import/resize
+    mechanics. Pinned by
+    both-OS
+    `lsm_disk_answers_tests`
+    and a contract test. Linux
+    behaviour/strings
+    unchanged, no host
+    `sh`/WSL2 added.
+    Real-hardware agent-ISO/
+    disk answers 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

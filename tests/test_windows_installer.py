@@ -1828,7 +1828,14 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn("mark_imported_install(lsm_root, name", self.daemon)
         self.assertIn("mark_imported_install(\n                    lsm_root, current_vm",
                       self.daemon)
-        self.assertIn("imported_state_recorded", self.daemon)
+        # The field itself moved to the shared
+        # disk_answers.hpp (parity item 121).
+        self.assertIn("disk_import_answer_json(",
+                      self.daemon)
+        self.assertIn(
+            "imported_state_recorded",
+            read("src/lsm-runtime/include/lsm/"
+                 "disk_answers.hpp"))
         self.assertNotIn('"origin\\":\\"unknown\\"', self.daemon)
         self.assertIn("mark_imported_install(root, o.dest_name", self.cli)
         self.assertIn("mark_imported_install(root, lsm::core::resolve_vm_name()",
@@ -3601,6 +3608,66 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn(
             "parity item 120", self.docs)
+
+    def test_disk_answers_follow_linux(self):
+        # Parity item 121: Linux
+        # POST /api/vm/agent-iso,
+        # /api/disk/import and
+        # /api/disk/resize answer
+        # with the Linux escaping,
+        # SSH-first install routes
+        # and a next_step naming
+        # both routes; the Windows
+        # daemon escaped its
+        # strings its own way
+        # (carriage return/control
+        # dropped, tab escaped),
+        # listed the ISO route
+        # first and named only the
+        # ISO route in next_step,
+        # keeping its
+        # WSM_GUEST_SSH_TARGET name.
+        win = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        for fn in ("agent_iso_answer_json(",
+                   "disk_import_answer_json(",
+                   "disk_resize_answer_json("):
+            self.assertIn(
+                "lsm::runtime::" + fn, win)
+        self.assertIn(
+            '"WSM_GUEST_SSH_TARGET"', win)
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        for fn in ("agent_iso_answer_json(",
+                   "disk_import_answer_json(",
+                   "disk_resize_answer_json("):
+            self.assertIn(
+                "lsm::runtime::" + fn, linux)
+        self.assertIn(
+            '"LSM_GUEST_SSH_TARGET"', linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "disk_answers.hpp")
+        self.assertIn(
+            "Parity item 121", header)
+        self.assertIn(
+            "/api/vm/agent-iso", header)
+        self.assertIn(
+            "/api/disk/import", header)
+        self.assertIn(
+            "/api/disk/resize", header)
+        tests = read(
+            "tests/"
+            "lsm_disk_answers_tests.cpp")
+        self.assertIn("item 121", tests)
+        self.assertIn(
+            "121. \u2705 Windows agent-ISO/disk\n"
+            "    answers follow the Linux\n"
+            "    contract",
+            self.parity)
+        self.assertIn(
+            "parity item 121", self.docs)
 
 
 if __name__ == "__main__":

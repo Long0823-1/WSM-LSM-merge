@@ -36,6 +36,7 @@
 #include "lsm/vm_settings_answers.hpp"
 #include "lsm/vm_export_delete_answers.hpp"
 #include "lsm/vm_sip_answers.hpp"
+#include "lsm/disk_answers.hpp"
 #include "lsm/vm_status_answers.hpp"
 #include "lsm/diagnostic_output.hpp"
 #include "lsm/setup_repair_contract.hpp"
@@ -4826,12 +4827,9 @@ int main(int argc, char** argv) {
                         "Agent ISO " + action + " failed for " + name + ": " + output));
                 } else {
                     resp = http_response(200,
-                        "{\"ok\":true,\"action\":\"" + action +
-                        "\",\"output\":\"" + json_escape_str(output) +
-                        "\",\"applies\":\"next-start\",\"auto_run_in_macos\":false"
-                        ",\"install_routes\":[\"iso: double-click install.command "
-                        "on the LSM_AGENT volume\",\"ssh: lsm guest-agent install "
-                        "with WSM_GUEST_SSH_TARGET set\"]}");
+                        lsm::runtime::agent_iso_answer_json(
+                            action, output,
+                            "WSM_GUEST_SSH_TARGET"));
                 }
             }
         } else if (method == "GET" && path == "/api/disk/inspect") {
@@ -4871,18 +4869,12 @@ int main(int argc, char** argv) {
                     iso_ok = run_agent_iso(current_vm, "mount", iso_out);
                 }
                 resp = http_response(200,
-                    "{\"ok\":true,\"mode\":\"" + res.mode_used +
-                    "\",\"output\":\"" + json_escape_str(res.output_path) +
-                    "\",\"wrapped\":\"" + json_escape_str(res.wrapped_path) +
-                    "\",\"note\":\"" + json_escape_str(res.note) +
-                    "\",\"imported_state_recorded\":" + (marked ? "true" : "false") +
-                    ",\"agent_iso\":{\"attempted\":" + (iso_attempted ? "true" : "false") +
-                    ",\"ok\":" + (iso_ok ? "true" : "false") +
-                    ",\"output\":\"" + json_escape_str(iso_out) +
-                    "\",\"applies\":\"next-start\",\"auto_run_in_macos\":false}"
-                    ",\"next_step\":\"After booting the imported macOS, double-click "
-                    "install.command on the LSM_AGENT volume. macOS does not auto-run the ISO.\""
-                    ",\"info\":" + lsm::runtime::disk_info_json(res.info) + "}");
+                    lsm::runtime::disk_import_answer_json(
+                        res.mode_used, res.output_path,
+                        res.wrapped_path, res.note, marked,
+                        iso_attempted, iso_ok, iso_out,
+                        lsm::runtime::disk_info_json(res.info),
+                        "WSM_GUEST_SSH_TARGET"));
             }
         } else if (method == "POST" && path == "/api/disk/resize") {
             const auto kv = parse_kv(extract_http_body(req));
@@ -4897,7 +4889,7 @@ int main(int argc, char** argv) {
                 resp = http_response(409, err_json(err));
             } else {
                 resp = http_response(200,
-                    "{\"ok\":true,\"note\":\"" + json_escape_str(note) + "\"}");
+                    lsm::runtime::disk_resize_answer_json(note));
             }
         } else if (method == "GET" && path == "/api/vm/sip") {
             std::string name = query_get(query, "name");

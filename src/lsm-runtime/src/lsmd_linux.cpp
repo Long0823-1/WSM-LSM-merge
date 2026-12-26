@@ -10,6 +10,7 @@
 #include "lsm/vm_settings_answers.hpp"
 #include "lsm/vm_export_delete_answers.hpp"
 #include "lsm/vm_sip_answers.hpp"
+#include "lsm/disk_answers.hpp"
 #include "lsm/vm_status_answers.hpp"
 #include "lsm/compositor.hpp"
 #include "lsm/guest_bridge.hpp"
@@ -3265,9 +3266,7 @@ struct Daemon{
      std::string out;
      int rc=run_argv({"/bin/sh","-c","LSM_ROOT=\"$1\" LSM_VM_NAME=\"$2\" sh \"$3\" \"$4\"","lsm-agent-iso",root,name,script.string(),action},&out);
      if(rc!=0){code=409;return err_json("Agent ISO "+action+" failed for "+name+": "+failure_detail(out,rc,"agent-iso.sh "+action));}
-     return ok_json(true,",\"action\":\""+esc(action)+"\",\"output\":\""+esc(out)+"\",\"applies\":\"next-start\""
-       ",\"auto_run_in_macos\":false"
-       ",\"install_routes\":[\"ssh: lsm guest-agent install (Remote Login + LSM_GUEST_SSH_TARGET)\",\"iso: double-click install.command on the LSM_AGENT volume\"]");
+     return lsm::runtime::agent_iso_answer_json(action,out,"LSM_GUEST_SSH_TARGET");
    }
    if(method=="POST"&&path=="/api/vm/select"){
      build_cfg();std::string name=query_get(query,"name");
@@ -3827,14 +3826,7 @@ struct Daemon{
          iso_ok=rc==0;
        }
      }
-     return "{\"ok\":true,\"mode\":\""+res.mode_used+"\",\"output\":\""+esc(res.output_path)
-       +"\",\"wrapped\":\""+esc(res.wrapped_path)+"\",\"note\":\""+esc(res.note)
-       +"\",\"imported_state_recorded\":"+(marked?"true":"false")
-       +",\"agent_iso\":{\"attempted\":"+(iso_attempted?"true":"false")
-       +",\"ok\":"+(iso_ok?"true":"false")+",\"output\":\""+esc(iso_out)
-       +"\",\"applies\":\"next-start\",\"auto_run_in_macos\":false}"
-       +",\"next_step\":\"After booting the imported macOS: run 'lsm guest-agent install' over SSH (Remote Login + LSM_GUEST_SSH_TARGET), or double-click install.command on the LSM_AGENT volume. macOS does not auto-run the ISO.\""
-       +",\"info\":"+lsm::runtime::disk_info_json(res.info)+"}";
+     return lsm::runtime::disk_import_answer_json(res.mode_used,res.output_path,res.wrapped_path,res.note,marked,iso_attempted,iso_ok,iso_out,lsm::runtime::disk_info_json(res.info),"LSM_GUEST_SSH_TARGET");
    }
    if(method=="POST"&&path=="/api/disk/resize"){
      std::map<std::string,std::string> kv;std::istringstream is(body);std::string line;
@@ -3842,7 +3834,7 @@ struct Daemon{
      uint64_t gib=std::strtoull(kv["size_gib"].c_str(),nullptr,10);
      std::string note,err;
      if(!lsm::runtime::disk_resize(kv["path"],gib*(1ull<<30),kv["allow_shrink"]=="1",note,err)){code=409;return err_json(err);}
-     return "{\"ok\":true,\"note\":\""+esc(note)+"\"}";
+     return lsm::runtime::disk_resize_answer_json(note);
    }
    if(method=="POST"&&path=="/api/stream/input-test"){
      // Unattended rootless input verification: synthesize through the
