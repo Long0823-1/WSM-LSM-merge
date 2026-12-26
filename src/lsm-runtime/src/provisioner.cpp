@@ -1237,7 +1237,13 @@ bool Provisioner::restart_vm() {
 
 // OpenCore picker detection from a screendump, shared with Linux
 // (provisioner_linux.cpp): almost entirely black with a large
-// neutral-gray selection rectangle in the centre band.
+// neutral-gray selection rectangle in the centre band. The lit
+// bound is 10%, not 5%: at the 1200x680 frame the Windows runtime
+// dumps, the four picker icons alone measure 6.1-6.3% lit (G83
+// fresh install 2026-12-26, picker never detected, Recovery never
+// selected); at 1920x1080 the same picker is under 5%. The gray
+// bound scales with the sampled area for the same reason (360-385
+// samples at 1200x680, against the old fixed 300 floor).
 bool picker_selection_centroid_from_pixels(const std::vector<uint8_t>& px,
                                            int w, int h, double& cx) {
     if (w < 100 || h < 100 || px.size() < static_cast<size_t>(w) * h * 3) return false;
@@ -1251,7 +1257,7 @@ bool picker_selection_centroid_from_pixels(const std::vector<uint8_t>& px,
                 q[0] >= 80 && q[0] <= 180 && std::abs(q[0] - q[1]) < 18 &&
                 std::abs(q[1] - q[2]) < 18) { ++gray; sx += x; }
         }
-    if (!n || lit * 20 >= n || gray < 300) return false;
+    if (!n || lit * 10 >= n || gray * 50 < n) return false;
     cx = sx / static_cast<double>(gray) / w;
     return true;
 }

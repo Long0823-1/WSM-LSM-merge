@@ -72,7 +72,8 @@ struct ProvPlan {
 };
 
 // OpenCore picker detection from a screendump (RGB, w*h*3): the picker
-// is almost entirely black (lit fraction < 5%) with a large neutral-gray
+// is almost entirely black (lit fraction < 10%; 6.1-6.3% measured
+// at 1200x680 on G83 2026-12-26) with a large neutral-gray
 // selection rectangle in the centre band; cx receives the selection
 // centroid as a fraction of the width (macOS entry, leftmost, sits at
 // cx < 0.46; Recovery one step right at cx >= 0.46). Implemented in
