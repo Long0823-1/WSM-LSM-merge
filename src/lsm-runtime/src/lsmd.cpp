@@ -27,6 +27,7 @@
 #include "lsm/window_streamer.hpp"
 #include "lsm/app_installer.hpp"
 #include "lsm/app_install_status.hpp"
+#include "lsm/app_launch_status.hpp"
 #include "lsm/diagnostic_output.hpp"
 #include "lsm/setup_repair_contract.hpp"
 #include "lsm/reims_registry.hpp"
@@ -5872,7 +5873,13 @@ int main() {
             std::string app_id = extract_http_body(req);
             lsm::runtime::AppBundleInfo info;
             if (!apps.find(app_id, info)) {
-                resp = http_response(404, "Not Found", "{\"ok\":false,\"error\":\"App not found\"}");
+                // Linux contract (parity item 87): an
+                // unregistered app is a 409 naming the VM
+                // and the Refresh-apps remedy.
+                resp = http_response(409, "Conflict",
+                    lsm::runtime::app_launch_error_json(
+                        lsm::runtime::app_launch_not_registered_error(
+                            current_vm, app_id)));
             } else {
                 std::string start_err;
                 // Opens the app inside the runtime; its windows then appear on the Windows desktop.
@@ -5893,18 +5900,29 @@ int main() {
                         for (int i = 0; i < 60 && !streamer.launch_app(id, e); ++i) Sleep(3000);
                     }).detach();
                 }
-                // Xcode with the default 5 GB: macOS runs out of memory while it indexes or builds
-                // and Xcode quits. Point at Settings > Resources.
-                std::string hint;
-                if (info.id == "com.apple.dt.Xcode") {
-                    int cpus = 4; uint64_t mib = 5120;
-                    runtime.resources(cpus, mib);
-                    if (mib < 8192) hint = ",\"hint\":\"Xcode works best with at least 8 GB of memory for macOS. You can change this in Settings > Resources.\"";
-                }
+                // Linux contract (parity item 87): the answer
+                // names its VM, and a launch queued behind a
+                // starting macOS carries the starting hint
+                // the Manager toasts. Xcode with the default
+                // 5 GB: macOS runs out of memory while it
+                // indexes or builds and Xcode quits, so a
+                // dispatched Xcode launch keeps pointing at
+                // Settings > Resources.
+                int cpus = 4; uint64_t mib = 5120;
+                runtime.resources(cpus, mib);
+                const std::string hint = lsm::runtime::app_launch_hint(
+                    sent, info.id, info.name, mib);
                 resp = http_response(200, "OK",
-                                     std::string("{\"ok\":true") + hint + ",\"dispatched\":" + (sent ? "true" : "false") +
-                                     ",\"ms\":" + std::to_string(GetTickCount64() - t0) +
-                                     ",\"runtime_state\":\"" + std::string(lsm::runtime::rt_state_name(runtime.status().state)) + "\"}");
+                    lsm::runtime::app_launch_success_json(
+                        current_vm, hint,
+                        std::string(",\"dispatched\":") +
+                            (sent ? "true" : "false") +
+                            ",\"ms\":" +
+                            std::to_string(GetTickCount64() - t0) +
+                            ",\"runtime_state\":\"" +
+                            std::string(lsm::runtime::rt_state_name(
+                                runtime.status().state)) +
+                            "\""));
             }
         } else if (method == "POST" && path == "/api/apps/remove") {
             std::string vm_name = query_get(query, "vm");

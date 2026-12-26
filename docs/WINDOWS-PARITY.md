@@ -2137,6 +2137,29 @@ Linux packaging scripts only.
     `sh`/WSL2 added. Real-hardware app install with another
     VM selected 🔬.
 
+87. ✅ Windows app-launch answer names its VM
+    (endpoint/CLI audit, continuing items 42-86). The Linux
+    daemon answers `POST /api/apps/launch` with
+    `{"ok":true,"vm_name":"<vm>"}` plus a `hint` the Manager
+    toasts when the launch is queued behind a starting macOS
+    (`macOS is starting; <app> will open when the guest agent
+    connects.`), and an unregistered app is a 409 naming the
+    VM and the Refresh-apps remedy. The Windows daemon
+    omitted `vm_name`, never sent the starting hint (a
+    cold-boot launch queued in the background answered
+    silently, so the Manager showed nothing while macOS
+    booted), and answered an unregistered app with 404
+    `App not found`. The answer now follows the Linux
+    contract via the shared header-only
+    `lsm/app_launch_status.hpp` (Linux escaping/field order
+    verbatim, so Linux bytes are unchanged); Windows keeps
+    its `dispatched`/`ms`/`runtime_state` fields after the
+    Linux fields and its Xcode low-memory hint when the
+    launch was dispatched at once. Pinned by both-OS
+    `lsm_app_launch_status_tests` and a contract test. Linux
+    behaviour/strings unchanged, no host `sh`/WSL2 added.
+    Real-hardware cold-boot launch hint 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
