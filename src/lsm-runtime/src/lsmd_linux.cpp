@@ -22,6 +22,7 @@
 #include "lsm/daemon_error_answers.hpp"
 #include "lsm/smbios_apply_answers.hpp"
 #include "lsm/daemon_json_string.hpp"
+#include "lsm/daemon_json_value.hpp"
 #include "lsm/daemon_query.hpp"
 #include "lsm/paths.hpp"
 #include "lsm/provisioner.hpp"
@@ -114,18 +115,14 @@ std::string query_get(const std::string& q,const std::string& key){
 std::string json_string(const std::string& body,const std::string& key){
  return lsm::runtime::daemon_json_string(body,key);
 }
+// Shared with Windows (parity item 108);
+// the scan window, fallback and bytes
+// are unchanged.
 bool json_bool(const std::string& body,const std::string& key,bool fallback){
- std::string pat="\""+key+"\"";size_t p=body.find(pat);if(p==std::string::npos)return fallback;
- p=body.find(':',p+pat.size());if(p==std::string::npos)return fallback;
- std::string rest=body.substr(p+1,16);
- if(rest.find("true")!=std::string::npos&&rest.find("true")<4)return true;
- if(rest.find("false")!=std::string::npos&&rest.find("false")<4)return false;
- return fallback;
+ return lsm::runtime::daemon_json_bool(body,key,fallback);
 }
 long long json_ll(const std::string& body,const std::string& key,long long fallback){
- std::string pat="\""+key+"\"";size_t p=body.find(pat);if(p==std::string::npos)return fallback;
- p=body.find(':',p+pat.size());if(p==std::string::npos)return fallback;
- try{return std::stoll(body.substr(p+1));}catch(...){return fallback;}
+ return lsm::runtime::daemon_json_ll(body,key,fallback);
 }
 bool send_all(int s,const std::string& d){size_t o=0;while(o<d.size()){ssize_t n=::send(s,d.data()+o,d.size()-o,MSG_NOSIGNAL);if(n<=0)return false;o+=static_cast<size_t>(n);}return true;}
 std::string http_resp(int code,const std::string& body,const std::string& type="application/json; charset=utf-8"){

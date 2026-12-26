@@ -2815,6 +2815,44 @@ Linux packaging scripts only.
     Real-hardware daemon query answers
     🔬.
 
+108. ✅ Windows daemon JSON boolean/
+    number fields follow the Linux
+    contract (endpoint/CLI audit,
+    continuing items 42-107). On Linux
+    a boolean field (`agent_iso`,
+    `include_runtime`) is read by
+    scanning the first four characters
+    after the colon for "true"/"false",
+    so a stringly typed
+    `"agent_iso":"false"` still
+    disables the option, and a number
+    field (`cpus`, `memory_mib`) that
+    overflows long long falls back to
+    the default. The Windows daemon
+    had its own readers: a quoted
+    "false" read as the fallback (the
+    agent ISO stayed mounted, the
+    export still included the
+    runtime), exactly four spaces
+    before true read as true where
+    Linux falls back, and an
+    overflowing cpus/memory_mib
+    saturated to LLONG_MAX and was
+    rejected as out of range where
+    Linux proceeds with the default.
+    Both daemons now read boolean and
+    number fields through the shared
+    header-only
+    `lsm/daemon_json_value.hpp` (the
+    Linux readers verbatim). Pinned by
+    both-OS
+    `lsm_daemon_json_value_tests` and
+    a contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added.
+    Real-hardware daemon JSON field
+    answers 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
