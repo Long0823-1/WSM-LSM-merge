@@ -35,6 +35,7 @@
 #include "lsm/vm_list_answers.hpp"
 #include "lsm/vm_settings_answers.hpp"
 #include "lsm/vm_export_delete_answers.hpp"
+#include "lsm/vm_sip_answers.hpp"
 #include "lsm/vm_status_answers.hpp"
 #include "lsm/diagnostic_output.hpp"
 #include "lsm/setup_repair_contract.hpp"
@@ -1779,25 +1780,31 @@ int main(int argc, char** argv) {
         cur.profile = csr_profile_for(csr); cur.value = csr;
         cur.temporary = have_state ? st.temporary : true;
         cur.boot_args = boot_args; cur.boot_args_set = true;
-        std::ostringstream o;
-        o << "{\"ok\":" << (ok ? "true" : "false")
-          << ",\"error\":\"" << json_escape_str(ok ? "" : err) << "\""
-          << ",\"csr_value\":" << csr << ",\"csr_value_hex\":\"" << csr_hex(csr) << "\""
-          << ",\"csr_present\":" << (present ? "true" : "false")
-          << ",\"profile\":\"" << csr_profile_for(csr) << "\""
-          << ",\"boot_args\":\"" << json_escape_str(boot_args) << "\""
-          << ",\"running\":" << (running ? "true" : "false")
-          << ",\"temporary_active\":" << (have_state && st.temporary && !st.pending_apply ? "true" : "false")
-          << ",\"pending_apply\":" << (have_state && st.pending_apply ? "true" : "false")
-          << ",\"pending_restore\":" << (have_state && st.pending_restore ? "true" : "false")
-          << ",\"pending_csr_hex\":\"" << (have_state && st.pending_apply ? csr_hex(st.pending_csr) : "") << "\""
-          << ",\"original_csr_hex\":\"" << (have_state ? csr_hex(st.original_csr) : "") << "\""
-          << ",\"original_boot_args\":\"" << json_escape_str(have_state ? st.original_boot_args : "") << "\""
-          << ",\"backup_path\":\"" << json_escape_str(backup) << "\""
-          << ",\"can_restore\":" << ((have_state || !backup.empty()) ? "true" : "false")
-          << ",\"options\":" << lsm::runtime::csr_options_json(cur)
-          << ",\"applies\":\"next-start\"}";
-        return o.str();
+        lsm::runtime::VmSipStatusAnswer a;
+        a.ok = ok; a.error = ok ? "" : err;
+        a.csr_value = csr;
+        a.csr_value_hex = csr_hex(csr);
+        a.csr_present = present;
+        a.profile = csr_profile_for(csr);
+        a.boot_args = boot_args;
+        a.running = running;
+        a.temporary_active =
+            have_state && st.temporary && !st.pending_apply;
+        a.pending_apply = have_state && st.pending_apply;
+        a.pending_restore =
+            have_state && st.pending_restore;
+        a.pending_csr_hex =
+            have_state && st.pending_apply
+                ? csr_hex(st.pending_csr) : "";
+        a.original_csr_hex =
+            have_state ? csr_hex(st.original_csr) : "";
+        a.original_boot_args =
+            have_state ? st.original_boot_args : "";
+        a.backup_path = backup;
+        a.can_restore = have_state || !backup.empty();
+        a.options_json =
+            lsm::runtime::csr_options_json(cur);
+        return lsm::runtime::vm_sip_status_json(a);
     };
     auto vm_settings_json = [&](const std::string& name, int& code) {
         if (!valid_vm_name(name)) { code = 400; return err_json("invalid VM name"); }
@@ -4911,8 +4918,9 @@ int main(int argc, char** argv) {
                 resp = http_response(404, err_json("VM not found: " + name));
             } else {
                 resp = http_response(200,
-                    "{\"ok\":true,\"name\":\"" + json_escape_str(name) +
-                    "\",\"sip\":" + sip_status_json(name, vm_running(name)) + "}");
+                    lsm::runtime::vm_sip_get_json(
+                        name,
+                        sip_status_json(name, vm_running(name))));
             }
         } else if (method == "POST" && path == "/api/vm/sip") {
             std::string name = query_get(query, "name");
@@ -4937,15 +4945,13 @@ int main(int argc, char** argv) {
             } else if (vm_running(name)) {
                 if (apply_when == "now") {
                     resp = http_response(409,
-                        "{\"ok\":false,\"needs_stop\":true,\"error\":\"VM '" +
-                        json_escape_str(name) + "' is running. Stop it to apply SIP "
-                        "settings now, or queue them for the next start.\"}");
+                        lsm::runtime::vm_sip_needs_stop_json(name, false));
                 } else {
                     lsm::runtime::TemporaryCsrState st;
                     resp = lsm::runtime::queue_temporary_csr(lsm_root, name, oc, csr, st, err)
                         ? http_response(200,
-                              "{\"ok\":true,\"queued\":true,\"applies\":\"next-start\",\"sip\":" +
-                              sip_status_json(name, true) + "}")
+                              lsm::runtime::vm_sip_queued_json(
+                                  sip_status_json(name, true)))
                         : http_response(409, err_json(
                               "Could not queue SIP settings for " + name + ": " + err));
                 }
@@ -4953,9 +4959,9 @@ int main(int argc, char** argv) {
                 lsm::runtime::TemporaryCsrState st;
                 resp = lsm::runtime::apply_temporary_csr(lsm_root, name, oc, csr, st, err)
                     ? http_response(200,
-                          "{\"ok\":true,\"queued\":false,\"applies\":\"next-start\",\"backup_path\":\"" +
-                          json_escape_str(st.backup_path) + "\",\"sip\":" +
-                          sip_status_json(name, false) + "}")
+                          lsm::runtime::vm_sip_applied_json(
+                              st.backup_path,
+                              sip_status_json(name, false)))
                     : http_response(409, err_json(
                           "Could not apply SIP settings to " + name + ": " + err));
             }
@@ -4974,15 +4980,13 @@ int main(int argc, char** argv) {
             } else if (vm_running(name)) {
                 if (apply_when == "now") {
                     resp = http_response(409,
-                        "{\"ok\":false,\"needs_stop\":true,\"error\":\"VM '" +
-                        json_escape_str(name) + "' is running. Stop it to restore SIP "
-                        "settings now, or queue the restore for the next start.\"}");
+                        lsm::runtime::vm_sip_needs_stop_json(name, true));
                 } else {
                     lsm::runtime::TemporaryCsrState st;
                     resp = lsm::runtime::queue_csr_restore(lsm_root, name, oc, st, err)
                         ? http_response(200,
-                              "{\"ok\":true,\"queued\":true,\"applies\":\"next-start\",\"sip\":" +
-                              sip_status_json(name, true) + "}")
+                              lsm::runtime::vm_sip_queued_json(
+                                  sip_status_json(name, true)))
                         : http_response(409, err_json(
                               "Could not queue SIP restore for " + name + ": " + err));
                 }
@@ -5024,10 +5028,9 @@ int main(int argc, char** argv) {
                 }
                 resp = ok
                     ? http_response(200,
-                          std::string("{\"ok\":true,\"queued\":false,\"restored\":") +
-                          (restored ? "true" : "false") +
-                          ",\"applies\":\"next-start\",\"sip\":" +
-                          sip_status_json(name, false) + "}")
+                          lsm::runtime::vm_sip_restored_json(
+                              restored,
+                              sip_status_json(name, false)))
                     : http_response(409, err_json(
                           "Could not restore SIP settings for " + name + ": " + err));
             }
