@@ -11,6 +11,7 @@
 #include <wrl.h>
 #include <WebView2.h>
 
+#include "lsm/manager_window_size.hpp"
 #include "lsm/paths.hpp"
 #include "lsm/runtime_ready.hpp"
 #include "lsm/runtime_password.hpp"
@@ -223,7 +224,26 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
 
     int sw = GetSystemMetrics(SM_CXSCREEN);
     int sh = GetSystemMetrics(SM_CYSCREEN);
-    int w = 1280, h = 820;
+    // Parity item 70: WSM_MANAGER_WIDTH / WSM_MANAGER_HEIGHT size
+    // the initial window like LSM_MANAGER_WIDTH /
+    // LSM_MANAGER_HEIGHT do on Linux (the LSM_* spellings stay as
+    // aliases); unset or below the Linux minimums keeps the
+    // Windows default.
+    char width_primary[32] = {}, width_alias[32] = {};
+    char height_primary[32] = {}, height_alias[32] = {};
+    auto read_env = [](const char* name, char* buf, DWORD size) {
+        const DWORD n = GetEnvironmentVariableA(name, buf, size);
+        if (n == 0 || n >= size) buf[0] = '\0';
+    };
+    read_env("WSM_MANAGER_WIDTH", width_primary, sizeof(width_primary));
+    read_env("LSM_MANAGER_WIDTH", width_alias, sizeof(width_alias));
+    read_env("WSM_MANAGER_HEIGHT", height_primary,
+             sizeof(height_primary));
+    read_env("LSM_MANAGER_HEIGHT", height_alias, sizeof(height_alias));
+    const auto window_size = lsm::runtime::manager_window_size(
+        width_primary, width_alias, height_primary, height_alias,
+        1280, 820);
+    int w = window_size.width, h = window_size.height;
     int x = (sw - w) / 2, y = (sh - h) / 2;
 
     HWND hwnd = CreateWindowExW(
