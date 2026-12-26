@@ -82,7 +82,9 @@ the LSM standard:
   the next daemon start instead of pretending to switch live.
   `guest_performance` is saved per-VM and applied into the guest
   (item 16); `cpu_pinning` pins QEMU vCPU threads like Linux
-  (item 18); x11/wayland `rootless_backend` answers an explicit 409. `display-backend` (x11/wayland) is 🐧 Linux-only;
+  (item 18); x11/wayland `rootless_backend` answers an explicit 409, and
+  `display-backend` / `/api/settings/display-backend` answer the
+  same way instead of unknown-command/404 (item 77);
   `display-scale` semantics are ported (queue item 11, exact manual
   multiplier, `ui-scale` kept as legacy alias).
 - **Diagnostics:** `/api/diagnostics/export`, `/api/stream/status`,
@@ -106,7 +108,7 @@ the LSM standard:
 | `smbios …`, `disk inspect\|import\|resize`, `vm inspect\|import\|export\|delete`, `vm catalog`, `vm sip show`, `share …`, `usb list\|attach\|detach`, `guest-agent btm-profile`, `guest-session …` | ✅ | ✅/⚠️ 🔬 | ported; limits in `docs/WINDOWS.md` table (shared-folder daemon sync) |
 | `agent-iso build\|mount\|unmount\|status` | ✅ sh | ✅ 🔬 | **ported to `scripts/agent-iso.ps1`** (IMAPI2FS, no WSL2); `.sh`+WSL2 is fallback only for pre-native installs. Joliet has no Unix exec bit: `install.command` double-click 🔬, SSH route unaffected |
 | `display-mode [window\|desktop]` | ✅ | ✅ 🔬 | added with this inventory (daemon endpoint + CLI) |
-| `display-backend` | ✅ | 🐧 | x11/wayland selection; Windows has one backend (DirectComposition) |
+| `display-backend [auto\|x11\|wayland]` | ✅ | ✅ 🔬 | auto = DirectComposition; x11/wayland refused 409 like the settings form — item 77 |
 | `display-scale` | ✅ | ✅ 🔬 | exact manual multiplier 0.5–3, `ui-scale` percent migrated/kept as legacy alias — item 11 |
 | `setup`, `setup-progress` | ✅ | ✅ 🔬 | fresh-install CLI with account/locale options (password prompted, never an argument); no account options keeps the fixed-account setup — item 13 |
 | `vm install` | ✅ | ✅ 🔬 | Tahoe + Golden Gate; account/locale options applied like Linux — items 6, 13, 35 |
@@ -137,7 +139,6 @@ desktop/open (items 8–11, 14).
 
 | Missing endpoint | Manager uses it | Queue |
 |---|---|---|
-| `/api/settings/display-backend` | no | 🐧 x11/wayland selection; Windows has one backend (DirectComposition) |
 | `/api/usb/grant-permission` | yes | 🐧 (Manager button hidden on Windows: `permission_needed:false`; endpoint answers explicit 409) |
 
 Per-VM app libraries are wired (item 19): `?vm=` names that VM's
@@ -1895,6 +1896,28 @@ Linux packaging scripts only.
     and a contract test. Linux behaviour/strings unchanged,
     no host `sh`/WSL2 added. Real-hardware multi-VM
     agent-iso CLI 🔬.
+
+77. ✅ Windows display-backend CLI and endpoint
+    (endpoint/CLI audit, continuing items 42-76). Linux exposes
+    the rootless display backend as `lsm display-backend
+    [auto|x11|wayland]` over `GET/POST
+    /api/settings/display-backend`, but Windows had neither: the
+    only surface was the per-VM settings form's
+    `rootless_backend` field, so following the Linux command on
+    Windows got unknown-command/404 instead of the answer the
+    daemon already reports elsewhere (`auto`, active
+    `directcomposition`). Both now exist with the Linux shape:
+    GET returns `rootless_backend`/`active`/`note`/`backends`,
+    POST `auto` succeeds (`applies: immediately`), `x11`/`wayland`
+    keep the settings form's explicit 409 wording, and anything
+    else is the Linux 400; the CLI keeps the Linux validation
+    message and exit code 2. The decision is shared header-only
+    `lsm/display_backend.hpp`, also used by the settings form.
+    WindowMode stays the LSM standard; only the host compositor
+    backend is DirectComposition. Pinned by both-OS
+    `lsm_display_backend_tests` and a contract test. Linux
+    behaviour/strings unchanged, no host `sh`/WSL2 added.
+    Real-hardware display-backend CLI 🔬.
 
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not

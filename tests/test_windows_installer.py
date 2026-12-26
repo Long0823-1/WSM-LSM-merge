@@ -1684,5 +1684,34 @@ class WindowsNativeParityContract(unittest.TestCase):
             "the served VM", self.parity)
         self.assertIn("parity item 76", self.docs)
 
+    def test_display_backend_cli_and_endpoint(self):
+        # Parity item 77: Linux `lsm display-backend` +
+        # GET/POST /api/settings/display-backend had no Windows
+        # counterpart (unknown command / 404); only the per-VM
+        # settings form knew rootless_backend. Both now answer
+        # with the Linux shape, auto = DirectComposition,
+        # x11/wayland the settings form's 409, else the Linux
+        # 400, through the shared header.
+        self.assertIn('cmd == "display-backend"', self.cli)
+        self.assertIn('"/api/settings/display-backend"', self.cli)
+        self.assertIn(
+            "Error: display backend must be auto, x11 ", self.cli)
+        self.assertIn(
+            'path == "/api/settings/display-backend"', self.daemon)
+        self.assertIn("display_backend_windows_decision(",
+                      self.daemon)
+        self.assertNotIn("display-backend` is Linux-only",
+                         self.docs)
+        header = read(
+            "src/lsm-runtime/include/lsm/display_backend.hpp")
+        self.assertIn("Parity item 77", header)
+        self.assertIn("display_backend_windows_decision", header)
+        tests = read("tests/lsm_display_backend_tests.cpp")
+        self.assertIn("Parity item 77", tests)
+        self.assertIn(
+            "77. \u2705 Windows display-backend CLI and endpoint",
+            self.parity)
+        self.assertIn("parity item 77", self.docs)
+
 if __name__ == "__main__":
     unittest.main()
