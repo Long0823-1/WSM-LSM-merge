@@ -2909,6 +2909,42 @@ Linux packaging scripts only.
     Real-hardware daemon HTTP
     request answers 🔬.
 
+110. ✅ Windows daemon arguments follow
+    the Linux contract (endpoint/CLI
+    audit, continuing items 42-109).
+    On Linux `lsmd --root <dir>
+    --port <n>` (also forwarded by
+    `lsm daemon --root <dir> --port
+    <n>`) serves that root on that
+    port: the last occurrence wins, a
+    flag with no following value is
+    ignored, the value is consumed
+    even when it looks like another
+    flag, unknown arguments are
+    ignored, and the port is
+    std::stoi narrowed to uint16_t.
+    The Windows daemon took no
+    arguments at all, so the same
+    command silently served the
+    default root on the default port
+    instead -- a daemon meant for an
+    isolated root could act on the
+    user's real VM. Both daemons now
+    parse the arguments through the
+    shared header-only
+    `lsm/daemon_args.hpp` (the Linux
+    parser verbatim); Windows also
+    records an explicit root/port in
+    the environment so its root/port
+    resolvers and child processes
+    follow the same choice. Pinned
+    by both-OS `lsm_daemon_args_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added.
+    Real-hardware daemon argument
+    handling 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

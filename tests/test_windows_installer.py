@@ -2941,5 +2941,55 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn("parity item 109", self.docs)
 
 
+    def test_daemon_args_follow_linux(self):
+        # Parity item 110: Linux lsmd
+        # honours --root/--port (also
+        # forwarded by `lsm daemon ...`);
+        # the Windows daemon took no
+        # arguments and silently served
+        # the default root/port, so a
+        # daemon meant for an isolated
+        # root could act on the real VM.
+        win = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        self.assertIn(
+            "int main(int argc, char** argv)",
+            win)
+        self.assertIn(
+            "lsm::runtime::parse_daemon_args(",
+            win)
+        self.assertIn(
+            'SetEnvironmentVariableA("WSM_ROOT"',
+            win)
+        self.assertIn(
+            'SetEnvironmentVariableA('
+            '"WSM_MANAGER_PORT"',
+            win)
+        self.assertIn(
+            "const uint16_t manager_port = "
+            "daemon_port;",
+            win)
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertIn(
+            "lsm::runtime::parse_daemon_args(",
+            linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "daemon_args.hpp")
+        self.assertIn("Parity item 110", header)
+        tests = read(
+            "tests/"
+            "lsm_daemon_args_tests.cpp")
+        self.assertIn("item 110", tests)
+        self.assertIn(
+            "110. \u2705 Windows daemon "
+            "arguments follow\n"
+            "    the Linux contract",
+            self.parity)
+        self.assertIn("parity item 110", self.docs)
+
+
 if __name__ == "__main__":
     unittest.main()

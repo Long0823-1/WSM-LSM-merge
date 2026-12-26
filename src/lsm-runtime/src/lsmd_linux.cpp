@@ -25,6 +25,7 @@
 #include "lsm/daemon_json_value.hpp"
 #include "lsm/daemon_query.hpp"
 #include "lsm/daemon_http_request.hpp"
+#include "lsm/daemon_args.hpp"
 #include "lsm/paths.hpp"
 #include "lsm/provisioner.hpp"
 #include "lsm/fresh_install.hpp"
@@ -4236,9 +4237,11 @@ void serve_client(Daemon& d,int s){
 } // namespace
 int main(int argc,char** argv){
  std::signal(SIGINT,on_signal);std::signal(SIGTERM,on_signal);std::signal(SIGPIPE,SIG_IGN);
- std::string root=lsm::core::resolve_lsm_root();
- uint16_t port=lsm::core::resolve_manager_port();
- for(int i=1;i<argc;++i){std::string a=argv[i];if(a=="--root"&&i+1<argc)root=argv[++i];else if(a=="--port"&&i+1<argc)port=static_cast<uint16_t>(std::stoi(argv[++i]));}
+ // Shared with Windows (parity item 110); the --root/--port
+ // scan, defaults and stoi narrowing are unchanged.
+ const auto daemon_args=lsm::runtime::parse_daemon_args(argc,argv,lsm::core::resolve_lsm_root(),lsm::core::resolve_manager_port());
+ std::string root=daemon_args.root;
+ uint16_t port=daemon_args.port;
  std::error_code ec;fs::create_directories(root,ec);
  Daemon daemon(root);
  // Claim the manager port before starting any service. Starting
