@@ -2521,6 +2521,39 @@ Linux packaging scripts only.
     `sh`/WSL2 added. Real-hardware
     unknown-route answer 🔬.
 
+100. ✅ Windows daemon on/off toggle
+    answers follow the Linux contract
+    (endpoint/CLI audit, continuing items
+    42-99). On Linux the three on/off
+    setting toggles --
+    `POST /api/settings/auto-start`,
+    `/api/settings/idle-shutdown` and
+    `/api/update/auto` -- read the body
+    as: containing "on" switches the
+    setting on, anything else switches
+    it off, answered `{"ok":true}` (the
+    GETs answer `{"enabled":...}`, idle
+    also `host_mib`). The Manager posts
+    exactly "on"/"off", but a script
+    posting "on\n" worked on Linux and
+    was a bare 400 `{"ok":false}` -- no
+    error field -- on Windows, which
+    demanded the exact body; a failed
+    Windows auto-start apply was likewise
+    a bare 500 `{"ok":false}`. Both
+    daemons now parse and answer through
+    the shared header-only
+    `lsm/daemon_toggle_answers.hpp`
+    (Linux bytes unchanged, including its
+    escaping); Windows keeps its 500 for
+    an auto-start apply failure, now
+    carrying the error. Pinned by both-OS
+    `lsm_daemon_toggle_answers_tests` and
+    a contract test. Linux
+    behaviour/strings unchanged, no host
+    `sh`/WSL2 added. Real-hardware
+    toggle answers 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

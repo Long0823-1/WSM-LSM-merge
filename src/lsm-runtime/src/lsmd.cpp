@@ -67,6 +67,7 @@
 #include "lsm/provision_status_answers.hpp"
 #include "lsm/desktop_open_answers.hpp"
 #include "lsm/daemon_unknown_route_answers.hpp"
+#include "lsm/daemon_toggle_answers.hpp"
 #include <shobjidl.h>
 
 #include <winsock2.h>
@@ -5597,20 +5598,32 @@ int main() {
                                 e,
                                 lsm::runtime::kVmStopFailureError));
         } else if (method == "GET" && path == "/api/settings/auto-start") {
-            resp = http_response(200, "OK", std::string("{\"enabled\":") + (std::filesystem::exists(auto_start_file) ? "true" : "false") + "}");
+            resp = http_response(200, "OK",
+                lsm::runtime::daemon_toggle_enabled_json(
+                    std::filesystem::exists(auto_start_file)));
         } else if (method == "POST" && path == "/api/settings/auto-start") {
-            const std::string value = extract_http_body(req);
-            if (value != "on" && value != "off") resp = http_response(400, "Bad Request", "{\"ok\":false}");
-            else {
-                const bool enabled = value == "on";
-                std::error_code ec;
-                if (enabled) { std::filesystem::create_directories(std::filesystem::path(auto_start_file).parent_path(), ec); }
-                bool ok = !ec && configure_startup(enabled);
-                if (ok && enabled) { std::ofstream f(auto_start_file); ok = static_cast<bool>(f); }
-                else if (ok) { std::filesystem::remove(auto_start_file, ec); ok = !ec; }
-                if (!ok && enabled) configure_startup(false);
-                resp = http_response(ok ? 200 : 500, ok ? "OK" : "Internal Server Error", ok ? "{\"ok\":true}" : "{\"ok\":false}");
-            }
+            // Linux contract (parity item 100):
+            // a body containing "on" switches
+            // the setting on, anything else
+            // off, answered {"ok":true} --
+            // "on\n" from a script is no longer
+            // a bare 400 {"ok":false}. An apply
+            // failure stays a 500, now carrying
+            // the error.
+            const bool enabled = lsm::runtime::daemon_toggle_on(
+                extract_http_body(req));
+            std::error_code ec;
+            if (enabled) { std::filesystem::create_directories(std::filesystem::path(auto_start_file).parent_path(), ec); }
+            bool ok = !ec && configure_startup(enabled);
+            if (ok && enabled) { std::ofstream f(auto_start_file); ok = static_cast<bool>(f); }
+            else if (ok) { std::filesystem::remove(auto_start_file, ec); ok = !ec; }
+            if (!ok && enabled) configure_startup(false);
+            resp = ok
+                ? http_response(200, "OK",
+                      lsm::runtime::daemon_toggle_success_json())
+                : http_response(500, "Internal Server Error",
+                      lsm::runtime::daemon_toggle_error_json(
+                          "Could not change startup settings."));
         } else if (method == "GET" && path == "/api/settings/ui-scale") {
             resp = http_response(200, "OK", "{\"setting\":\"" + ui_scale_setting() + "\",\"scale\":" +
                                  std::to_string(static_cast<int>(std::lround(compositor.ui_scale() * 100))) +
@@ -5781,16 +5794,22 @@ int main() {
         } else if (method == "GET" && path == "/api/settings/idle-shutdown") {
             MEMORYSTATUSEX ms{}; ms.dwLength = sizeof(ms);
             GlobalMemoryStatusEx(&ms);
-            resp = http_response(200, "OK", std::string("{\"enabled\":") +
-                                 (std::filesystem::exists(lsm_root + "\\runtime\\config\\idle-shutdown") ? "true" : "false") +
-                                 ",\"host_mib\":" + std::to_string(ms.ullTotalPhys >> 20) + "}");
+            resp = http_response(200, "OK",
+                                 lsm::runtime::daemon_toggle_enabled_json(
+                                     std::filesystem::exists(lsm_root + "\\runtime\\config\\idle-shutdown"),
+                                     ",\"host_mib\":" + std::to_string(ms.ullTotalPhys >> 20)));
         } else if (method == "POST" && path == "/api/settings/idle-shutdown") {
-            const std::string value = extract_http_body(req);
+            // Linux contract (parity item 100):
+            // body containing "on" is on,
+            // anything else off, {"ok":true}.
+            const bool enabled = lsm::runtime::daemon_toggle_on(
+                extract_http_body(req));
             std::error_code iec;
             const std::string marker = lsm_root + "\\runtime\\config\\idle-shutdown";
-            if (value == "on") { std::filesystem::create_directories(lsm_root + "\\runtime\\config", iec); std::ofstream(marker) << "on\n"; }
-            else if (value == "off") std::filesystem::remove(marker, iec);
-            resp = value == "on" || value == "off" ? http_response(200, "OK", "{\"ok\":true}") : http_response(400, "Bad Request", "{\"ok\":false}");
+            if (enabled) { std::filesystem::create_directories(lsm_root + "\\runtime\\config", iec); std::ofstream(marker) << "on\n"; }
+            else std::filesystem::remove(marker, iec);
+            resp = http_response(200, "OK",
+                                 lsm::runtime::daemon_toggle_success_json());
         } else if (method == "GET" && path == "/api/settings/resources") {
             int cpus = 4; uint64_t mib = 5120;
             runtime.resources(cpus, mib);
@@ -5830,9 +5849,13 @@ int main() {
             updater.check_async();
             resp = http_response(200, "OK", "{\"ok\":true}");
         } else if (method == "POST" && path == "/api/update/auto") {
-            const std::string value = extract_http_body(req);
-            if (value != "on" && value != "off") resp = http_response(400, "Bad Request", "{\"ok\":false}");
-            else { updater.set_automatic(value == "on"); resp = http_response(200, "OK", "{\"ok\":true}"); }
+            // Linux contract (parity item 100):
+            // body containing "on" is on,
+            // anything else off, {"ok":true}.
+            updater.set_automatic(lsm::runtime::daemon_toggle_on(
+                extract_http_body(req)));
+            resp = http_response(200, "OK",
+                                 lsm::runtime::daemon_toggle_success_json());
         } else if (method == "POST" && path == "/api/update/install") {
             // The installer replaces LSM's programs only while macOS is stopped: shut it down
             // the same way Settings > Shut down does, then hand over to the installer.
