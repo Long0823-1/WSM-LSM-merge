@@ -1716,6 +1716,30 @@ Linux packaging scripts only.
     unchanged, no host `sh`/WSL2 added. Real-hardware sync of
     a backfilled VM 🔬.
 
+69. ✅ Windows legacy hidden-apps list is claimed once
+    (shared-state audit, continuing items 42-68). The hidden-apps
+    list (apps taken off a VM's library, which the app scan/sync
+    must not bring back) has been per-VM since item 19
+    (`hidden-apps-<vm>.txt`), but the legacy shared
+    `hidden-apps.txt` was copied into whichever VM was served at
+    daemon start with no owner recorded, and the legacy file
+    stayed in place -- so every VM served later that had no
+    per-VM list yet copied it too, and apps removed from one VM
+    stayed hidden in every other VM. The legacy list is now
+    claimed once, by the VM served at first start after the
+    upgrade, and recorded in `.hidden-apps-legacy-owner` (shared
+    header-only `lsm/hidden_apps.hpp`, like recent-apps item 59);
+    when the legacy app library already names its owner VM, only
+    that VM may claim the hidden list, and a library owner whose
+    VM folder is gone no longer blocks later VMs. Deleting a VM
+    removes the legacy list and its claim only when that VM owns
+    it (recorded claim, or unclaimed the legacy app-library
+    owner, the pre-item-69 condition). Pinned by both-OS
+    `lsm_hidden_apps_tests` (paths, path-escape names, claim /
+    migrate / removable decisions) and a contract test. Linux
+    behaviour/strings unchanged, no host `sh`/WSL2 added.
+    Real-hardware multi-VM hidden-apps 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
