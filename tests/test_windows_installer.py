@@ -1189,6 +1189,41 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn("parity item 64", self.docs)
 
+    def test_vm_delete_removes_shared_folder_state(self):
+        # Parity item 65: deleting a VM on Windows left its
+        # shared-folder config (shared-folders-<vm>.conf) and
+        # WebDAV token (webdav-token-<vm>.txt) behind in both the
+        # daemon delete and `lsm vm delete`, unlike the Linux
+        # daemon. A VM recreated under the same name inherited
+        # the deleted VM's host folders and token, and deleting
+        # the served VM kept its folders (plus home) served under
+        # the old token until restart. Both delete paths now
+        # remove the shared-header cleanup set, and deleting the
+        # served VM clears its shares and stops the tick
+        # re-serving them.
+        header = read(
+            "src/lsm-runtime/include/lsm/shared_folder_cleanup.hpp")
+        self.assertIn("Parity item 65", header)
+        self.assertIn("shared_folder_cleanup_paths", header)
+        self.assertIn("shared_folder_serving_stops", header)
+        self.assertIn("shared_folder_cleanup_paths(", self.daemon)
+        self.assertIn("shared_folder_serving_stops(", self.daemon)
+        self.assertIn("share.clear_shares(shared_token)", self.daemon)
+        self.assertIn("shared_vm_deleted", self.daemon)
+        self.assertIn("webdav_token_path(lsm_root, shared_vm)",
+                      self.daemon)
+        self.assertNotIn(
+            '"\\\\runtime\\\\config\\\\webdav-token-" + shared_vm',
+            self.daemon)
+        self.assertIn("shared_folder_cleanup_paths(root, name)",
+                      self.cli)
+        tests = read("tests/lsm_shared_folders_tests.cpp")
+        self.assertIn("parity item 65", tests)
+        self.assertIn(
+            "65. \u2705 Windows VM delete removes shared-folder state",
+            self.parity)
+        self.assertIn("parity item 65", self.docs)
+
     def test_runtime_password_is_per_vm(self):
         # Parity item 62: the saved guest-account password was one
         # file shared by every VM (runtime\config\guest\password),

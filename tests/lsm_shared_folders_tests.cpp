@@ -1,4 +1,5 @@
 // Shared-folder configuration layer (shared Linux/Windows code).
+#include "lsm/shared_folder_cleanup.hpp"
 #include "lsm/shared_folders_linux.hpp"
 #include <filesystem>
 #include <iostream>
@@ -224,6 +225,41 @@ int main() {
       fs::remove(docs / "escape", ec);
     }
 #endif
+  }
+
+  // ---- VM-delete cleanup (parity item 65) ----
+  // Deleting a VM removes exactly its shared-folder config and
+  // WebDAV token; a recreated same-name VM inherits neither.
+  {
+    CHECK(webdav_token_path("C:\\WSM", "Tahoe") ==
+          "C:\\WSM\\runtime\\config\\webdav-token-Tahoe.txt");
+    CHECK(webdav_token_path("", "Tahoe").empty());
+    CHECK(webdav_token_path("C:\\WSM", "..\\evil").empty());
+    const auto paths = shared_folder_cleanup_paths("C:\\WSM", "Tahoe");
+    CHECK(paths.size() == 2);
+    if (paths.size() == 2) {
+      CHECK(paths[0] ==
+            "C:\\WSM\\runtime\\config\\shared-folders-Tahoe.conf");
+      CHECK(paths[1] ==
+            "C:\\WSM\\runtime\\config\\webdav-token-Tahoe.txt");
+    }
+    // Another VM's files are never in the cleanup set.
+    const auto other = shared_folder_cleanup_paths("C:\\WSM", "GoldenGate");
+    CHECK(other.size() == 2 &&
+          other[0].find("Tahoe") == std::string::npos &&
+          other[1].find("Tahoe") == std::string::npos);
+    // A VM name is data, not a path: nothing may escape the
+    // config directory through delete.
+    CHECK(shared_folder_cleanup_paths("C:\\WSM", "..\\..\\evil").empty());
+    CHECK(shared_folder_cleanup_paths("C:\\WSM", "a/b").empty());
+    CHECK(shared_folder_cleanup_paths("C:\\WSM", "").empty());
+    CHECK(shared_folder_cleanup_paths("", "Tahoe").empty());
+    // Serving stops only for the pinned served VM; deleting a
+    // saved-only VM leaves the served shares alone.
+    CHECK(shared_folder_serving_stops("Tahoe", "Tahoe"));
+    CHECK(!shared_folder_serving_stops("GoldenGate", "Tahoe"));
+    CHECK(!shared_folder_serving_stops("..\\evil", "..\\evil"));
+    CHECK(!shared_folder_serving_stops("", ""));
   }
 
   fs::remove_all(base, ec);

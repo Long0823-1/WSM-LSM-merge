@@ -1600,6 +1600,32 @@ Linux packaging scripts only.
     provisioner, RuntimeHost and streamer. Linux
     behaviour/strings unchanged, no host `sh`/WSL2 added.
     Real-hardware multi-VM warm boot / streamer gating 🔬.
+65. ✅ Windows VM delete removes shared-folder state
+    (shared-state audit, continuing items 42-64). Deleting a VM
+    removed its app library, hidden/recent apps, cleanup/compact
+    markers and saved password (items 58-62), but not its
+    per-VM shared-folder config
+    (`runtime\config\shared-folders-<vm>.conf`, item 22) or its
+    WebDAV token (`runtime\config\webdav-token-<vm>.txt`) --
+    in neither the daemon's `/api/vm/delete` nor `lsm vm
+    delete`, unlike the Linux daemon, which removes both and
+    clears the served shares. A VM later created under the same
+    name therefore silently inherited the deleted VM's host
+    folders and token, and deleting the served VM kept its
+    folders (plus the home share) served under the old token
+    until the daemon restarted, because the tick reloaded the
+    surviving config. Both Windows delete paths now remove the
+    cleanup set from the shared header-only
+    `lsm/shared_folder_cleanup.hpp` (invalid VM names yield no
+    paths, so delete cannot be aimed outside the config
+    directory); deleting the pinned served VM also clears its
+    WebDAV shares immediately and the tick no longer re-serves
+    them, while deleting a saved-only VM leaves the served
+    shares untouched. Pinned by both-OS
+    `lsm_shared_folders_tests` (cleanup set, another VM's files
+    excluded, path-escape names empty, stop-serving decision)
+    and a contract test. Linux behaviour/strings unchanged, no
+    host `sh`/WSL2 added. Real-hardware delete/recreate 🔬.
 
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
