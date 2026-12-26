@@ -25,6 +25,7 @@
 #include "lsm/btm_profile.hpp"
 #include "lsm/guest_agent_install.hpp"
 #include "lsm/guest_session_policy.hpp"
+#include "lsm/setup_progress_cli.hpp"
 #include "lsm/setup_repair_contract.hpp"
 #include "lsm/reims_registry.hpp"
 #include "lsm/guest_app_sync.hpp"
@@ -1254,16 +1255,27 @@ static int run_setup_cli(int argc, char** argv) {
     return 0;
 }
 static int run_setup_progress_cli(int argc, char** argv) {
+    // Linux report format and exit decision (parity item 80):
+    // the human stage report, exit 1 on a failed job watched or
+    // not, --watch polls every 5 s until ready/idle/failed.
+    // This used to dump the raw JSON and look for a
+    // "failed":true the provisioner progress JSON never emits,
+    // so a failed fresh install exited 0.
     const bool watch = argc >= 3 && std::string(argv[2]) == "--watch";
     for (;;) {
         std::string body;
-        if (!daemon_http("GET", "/api/setup/progress", "", body)) return 1;
-        std::cout << body << "\n" << std::flush;
-        if (!watch) return 0;
-        if (body.find("\"running\":true") == std::string::npos &&
-            body.find("\"busy\":true") == std::string::npos)
-            return body.find("\"failed\":true") == std::string::npos ? 0 : 1;
-        Sleep(2000);
+        if (!daemon_http("GET", "/api/setup/progress", "", body, true) ||
+            body.empty()) {
+            std::cerr << "lsmd is not running; start it with: "
+                         "lsm manager\n";
+            return 1;
+        }
+        std::cout << lsm::runtime::setup_progress_cli_format(body)
+                  << std::flush;
+        const int rc =
+            lsm::runtime::setup_progress_cli_exit_code(body, watch);
+        if (rc >= 0) return rc;
+        Sleep(5000);
     }
 }
 static std::filesystem::path cli_exe_dir() {

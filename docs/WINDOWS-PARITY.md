@@ -110,7 +110,7 @@ the LSM standard:
 | `display-mode [window\|desktop]` | ✅ | ✅ 🔬 | added with this inventory (daemon endpoint + CLI) |
 | `display-backend [auto\|x11\|wayland]` | ✅ | ✅ 🔬 | auto = DirectComposition; x11/wayland refused 409 like the settings form — item 77 |
 | `display-scale` | ✅ | ✅ 🔬 | exact manual multiplier 0.5–3, `ui-scale` percent migrated/kept as legacy alias — item 11 |
-| `setup`, `setup-progress` | ✅ | ✅ 🔬 | fresh-install CLI with account/locale options (password prompted, never an argument); no account options keeps the fixed-account setup — item 13 |
+| `setup`, `setup-progress` | ✅ | ✅ 🔬 | fresh-install CLI with account/locale options (password prompted, never an argument); no account options keeps the fixed-account setup — item 13; setup-progress human report + failed exit code like Linux — item 80 |
 | `vm install` | ✅ | ✅ 🔬 | Tahoe + Golden Gate; account/locale options applied like Linux — items 6, 13, 35 |
 | `vm sip apply\|restore` | ✅ | ✅ 🔬 | state layer extracted verbatim to shared `setup_options_sip.cpp`; same options/output/exit codes as Linux, `--queue` applied by `RuntimeHost` before next start; daemon `/api/vm/sip` endpoint landed as item 9 |
 | `guest-agent install`, `guest-agent offline-repair` | ✅ | ✅ 🔬 | install copies + registers over SSH when `WSM_GUEST_SSH_TARGET` is set (item 30), else stages the agent ISO; offline-repair runs first-boot repair via daemon — item 7 |
@@ -1978,6 +1978,28 @@ Linux packaging scripts only.
     `lsm_fresh_install_tests` and a contract test. Linux
     behaviour/strings unchanged, no host `sh`/WSL2 added.
     Real-hardware import origin 🔬.
+
+
+80. ✅ Windows `setup-progress` CLI follows the Linux report
+    (endpoint/CLI audit, continuing items 42-79). Linux formats
+    `GET /api/setup/progress` as a human stage report (bar,
+    stage x/10, elapsed, title/detail, measured bytes,
+    indeterminate note, error + resumable on failure), exits 1
+    on a failed job watched or not, and `--watch` polls every
+    5 s until ready/idle/failed. Windows dumped the raw JSON,
+    polled every 2 s, and decided failure by a `"failed":true`
+    field the provisioner progress JSON never emits (it reports
+    `state:"failed"`; only the import record carries
+    `failed:true`), so a failed fresh install watched on
+    Windows exited 0 and an unwatched one always exited 0. The
+    formatting/exit arithmetic is extracted verbatim to the
+    shared header-only `lsm/setup_progress_cli.hpp` and used by
+    both CLIs; the daemon-not-running line is the Linux one.
+    Pinned by both-OS `lsm_setup_progress_cli_tests` (running /
+    failed provisioner / failed import / ready / idle reports
+    and exit codes) and a contract test. Linux
+    behaviour/strings unchanged, no host `sh`/WSL2 added.
+    Real-hardware setup-progress 🔬.
 
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
