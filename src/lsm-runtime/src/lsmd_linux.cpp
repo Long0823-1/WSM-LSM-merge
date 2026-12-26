@@ -30,6 +30,7 @@
 #include "lsm/ui_scale_answers.hpp"
 #include "lsm/daemon_error_answers.hpp"
 #include "lsm/daemon_misc_answers.hpp"
+#include "lsm/share_answers.hpp"
 #include "lsm/smbios_apply_answers.hpp"
 #include "lsm/daemon_json_string.hpp"
 #include "lsm/daemon_json_value.hpp"
@@ -3673,8 +3674,10 @@ struct Daemon{
    if(path=="/api/share"){
      if(method=="POST"){bool on=body.find("on")!=std::string::npos;std::error_code ec;
        if(on)fs::remove(config_dir()/"share-off",ec);else{fs::create_directories(config_dir(),ec);std::ofstream(config_dir()/"share-off")<<"off\n";}
-       if(webdav)webdav->set_enabled(on);return ok_json(true,std::string(",\"enabled\":")+(on?"true":"false"));}
-     return std::string("{\"enabled\":")+(webdav&&webdav->enabled()?"true":"false")+",\"mac_path\":\"~/Linux\",\"guest_url\":\""+(webdav?esc(webdav->guest_url()):"")+"\"}";
+       if(webdav)webdav->set_enabled(on);return lsm::runtime::share_toggle_json(on);}
+     // Shared with Windows (parity item 129);
+     // the JSON bytes are unchanged.
+     return lsm::runtime::share_status_json(webdav&&webdav->enabled(),"~/Linux",webdav?webdav->guest_url():"");
    }
    if(path=="/api/vm/shared-folders"||path=="/api/vm/shared-folders/add"||
       path=="/api/vm/shared-folders/remove"||

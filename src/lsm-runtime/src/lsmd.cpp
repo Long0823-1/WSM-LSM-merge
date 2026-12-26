@@ -82,6 +82,7 @@
 #include "lsm/ui_scale_answers.hpp"
 #include "lsm/daemon_error_answers.hpp"
 #include "lsm/daemon_misc_answers.hpp"
+#include "lsm/share_answers.hpp"
 #include "lsm/smbios_apply_answers.hpp"
 #include "lsm/daemon_json_string.hpp"
 #include "lsm/daemon_json_value.hpp"
@@ -5382,8 +5383,14 @@ int main(int argc, char** argv) {
                 resp = http_response(409, err_json(err));
             }
         } else if (method == "GET" && path == "/api/share") {
-            resp = http_response(200, std::string("{\"enabled\":") + (share.enabled() ? "true" : "false") +
-                                 ",\"mac_path\":\"~/Windows\"}");
+            // Linux contract (parity item 129):
+            // enabled/mac_path/guest_url with
+            // the Linux escaping; the
+            // guest_url field was missing.
+            resp = http_response(200,
+                lsm::runtime::share_status_json(
+                    share.enabled(), "~/Windows",
+                    share.guest_url()));
         } else if (method == "POST" && path == "/api/share") {
             // Body "on" / "off": the Windows drives in Mac apps.
             bool on = extract_http_body(req).find("on") != std::string::npos;
@@ -5392,7 +5399,8 @@ int main(int argc, char** argv) {
             else std::ofstream(share_off_file) << "off\n";
             share.set_enabled(on);
             streamer.set_share(share.guest_url(), on);
-            resp = http_response(200, std::string("{\"ok\":true,\"enabled\":") + (on ? "true" : "false") + "}");
+            resp = http_response(200,
+                lsm::runtime::share_toggle_json(on));
         } else if (path == "/api/vm/shared-folders" ||
                    path == "/api/vm/shared-folders/add" ||
                    path == "/api/vm/shared-folders/remove" ||

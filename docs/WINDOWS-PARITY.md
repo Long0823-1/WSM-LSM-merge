@@ -3814,6 +3814,46 @@ Linux packaging scripts only.
     Real-hardware daemon misc
     answers 🔬.
 
+129. ✅ Windows share answers
+    follow the Linux contract
+    (endpoint/CLI audit,
+    continuing items 42-128).
+    On Linux GET /api/share
+    answers enabled/mac_path/
+    guest_url with the Linux
+    escaping (quote, backslash,
+    newline and carriage
+    return; a tab or another
+    control character stays
+    raw), the guest_url empty
+    when its WebDAV server is
+    not up, and POST /api/share
+    answers ok/enabled. The
+    Windows daemon answered
+    the POST the same way but
+    its GET dropped the
+    guest_url field entirely,
+    so a client reading the
+    share state the Linux way
+    found no guest mount URL
+    on Windows. Both daemons
+    now build the answers
+    through the shared
+    header-only
+    `lsm/share_answers.hpp`
+    (the Linux bytes verbatim);
+    each keeps its own
+    mac_path value (~/Linux,
+    ~/Windows), share mechanics
+    and status codes. Pinned by
+    both-OS
+    `lsm_share_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware share
+    answers 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

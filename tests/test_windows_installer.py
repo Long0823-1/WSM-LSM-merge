@@ -4180,6 +4180,52 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 128", self.docs)
 
+    def test_share_answers_follow_linux(self):
+        # Parity item 129: the
+        # Windows GET /api/share
+        # dropped the guest_url
+        # field the Linux answer
+        # carries; both daemons
+        # now build the share
+        # answers through the
+        # shared header.
+        win = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        for fn in (
+                "share_status_json",
+                "share_toggle_json"):
+            self.assertIn(
+                "lsm::runtime::" + fn + "(",
+                win)
+            self.assertIn(
+                "lsm::runtime::" + fn + "(",
+                linux)
+        self.assertIn(
+            "share.guest_url()", win)
+        self.assertNotIn(
+            '",\\"mac_path\\":'
+            '\\"~/Windows\\"}"', win)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "share_answers.hpp")
+        self.assertIn(
+            "Parity item 129", header)
+        tests = read(
+            "tests/"
+            "lsm_share_answers_"
+            "tests.cpp")
+        self.assertIn("item 129", tests)
+        self.assertIn(
+            "129. \u2705 Windows share "
+            "answers\n"
+            "    follow the Linux contract",
+            self.parity)
+        self.assertIn(
+            "parity item 129", self.docs)
+
 
 
 if __name__ == "__main__":
