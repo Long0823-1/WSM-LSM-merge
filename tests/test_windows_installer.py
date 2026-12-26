@@ -2698,5 +2698,42 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn("parity item 103", self.docs)
 
 
+    def test_update_status_follows_linux(self):
+        # Parity item 104: Linux
+        # /api/update/status answers
+        # platform before error and
+        # error before checked_at, with
+        # Linux escaping; the Windows
+        # updater omitted platform,
+        # swapped error/checked_at and
+        # dropped control characters.
+        win = read(
+            "src/lsm-runtime/src/updater.cpp")
+        self.assertIn(
+            "update_status_json(", win)
+        self.assertIn('"windows"', win)
+        self.assertNotIn("jesc", win)
+        linux = read(
+            "src/lsm-runtime/src/"
+            "updater_linux.cpp")
+        self.assertIn(
+            "update_status_json(", linux)
+        self.assertIn('"linux"', linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "update_status_answers.hpp")
+        self.assertIn("Parity item 104", header)
+        self.assertIn(
+            ',\\"platform\\":\\"', header)
+        tests = read(
+            "tests/"
+            "lsm_update_status_answers_tests.cpp")
+        self.assertIn("item 104", tests)
+        self.assertIn(
+            "104. \u2705 Windows update status\n"
+            "    answer follows", self.parity)
+        self.assertIn("parity item 104", self.docs)
+
+
 if __name__ == "__main__":
     unittest.main()

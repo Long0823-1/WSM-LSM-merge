@@ -1,4 +1,5 @@
 #include "lsm/updater.hpp"
+#include "lsm/update_status_answers.hpp"
 #include "lsm/version.hpp"
 #include <algorithm>
 #include <cctype>
@@ -13,7 +14,6 @@
 namespace lsm::runtime {
 namespace {
 std::vector<long> parts(const std::string& s){std::vector<long> v;std::string cur;for(char c:s){if(std::isdigit((unsigned char)c))cur+=c;else if(c=='.'){v.push_back(cur.empty()?0:std::stol(cur));cur.clear();}}v.push_back(cur.empty()?0:std::stol(cur));return v;}
-std::string esc(const std::string& s){std::string o;for(char c:s){if(c=='"'||c=='\\')o+='\\';if(c=='\n')o+="\\n";else o+=c;}return o;}
 bool capture(const std::vector<std::string>& argv,std::string& out){
  int p[2];if(::pipe(p)!=0)return false;pid_t pid=::fork();if(pid<0){::close(p[0]);::close(p[1]);return false;}
  if(pid==0){::dup2(p[1],STDOUT_FILENO);::close(p[0]);::close(p[1]);std::vector<char*> a;for(auto&s:argv)a.push_back(const_cast<char*>(s.c_str()));a.push_back(nullptr);::execvp(a[0],a.data());::_exit(127);}
@@ -36,11 +36,11 @@ Updater::Updater(std::string root):root_(std::move(root)){
 Updater::~Updater(){if(worker_.joinable())worker_.join();}
 UpdateState Updater::state() const {std::lock_guard<std::mutex> lk(mu_);return st_;}
 std::string Updater::state_json() const {
- auto s=state();std::ostringstream o;
- o<<"{\"current\":\""<<esc(s.current)<<"\",\"latest\":\""<<esc(s.latest)<<"\",\"available\":"<<(s.available?"true":"false")
-  <<",\"checking\":"<<(s.checking?"true":"false")<<",\"installing\":false,\"automatic\":"<<(s.automatic?"true":"false")
-  <<",\"winget\":false,\"platform\":\"linux\",\"error\":\""<<esc(s.error)<<"\",\"checked_at\":"<<s.checked_at<<"}";
- return o.str();
+ // Shared with Windows (parity item 104);
+ // the JSON bytes are unchanged.
+ auto s=state();
+ return update_status_json(s.current,s.latest,s.available,s.checking,
+   false,s.automatic,false,"linux",s.error,s.checked_at);
 }
 void Updater::set_automatic(bool on){
  {std::lock_guard<std::mutex> lk(mu_);st_.automatic=on;}

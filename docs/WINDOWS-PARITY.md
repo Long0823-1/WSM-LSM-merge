@@ -2666,6 +2666,40 @@ Linux packaging scripts only.
     `sh`/WSL2 added. Real-hardware CLI
     usage exit 🔬.
 
+
+104. ✅ Windows update status
+    answer follows the Linux contract
+    (endpoint/CLI audit, continuing items
+    42-103). On Linux
+    `GET /api/update/status` answers
+    current/latest/available/checking/
+    installing/automatic/winget, then
+    `platform:"linux"`, then `error`
+    and `checked_at`, with the Linux
+    escaping (a newline in the error
+    becomes \n). The Windows updater
+    answered the same fields without
+    `platform`, with `checked_at`
+    before `error`, and dropped
+    control characters instead of
+    escaping them, so the two
+    daemons' status JSON did not have
+    the same shape. Both updaters now
+    build the answer through the
+    shared header-only
+    `lsm/update_status_answers.hpp`
+    (Linux bytes unchanged, including
+    its hardcoded installing/winget
+    false; Windows keeps its real
+    installing/winget values and
+    answers `platform:"windows"`).
+    Pinned by both-OS
+    `lsm_update_status_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged, no host
+    `sh`/WSL2 added. Real-hardware
+    update status answer 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
