@@ -36,6 +36,7 @@
 #include "lsm/smbios_apply_answers.hpp"
 #include "lsm/daemon_json_string.hpp"
 #include "lsm/daemon_json_value.hpp"
+#include "lsm/daemon_kv.hpp"
 #include "lsm/daemon_query.hpp"
 #include "lsm/daemon_http_request.hpp"
 #include "lsm/daemon_http_response.hpp"
@@ -1239,13 +1240,10 @@ struct Daemon{
    daemon_log("selected VM: "+name);
    return true;
  }
+ // Shared with Windows (parity item 134);
+ // the key=value reading is unchanged.
  std::map<std::string,std::string> parse_kv(const std::string& body)const{
-   std::map<std::string,std::string> kv;std::istringstream is(body);std::string line;
-   while(std::getline(is,line)){
-     if(!line.empty()&&line.back()=='\r')line.pop_back();
-     auto eq=line.find('=');if(eq!=std::string::npos)kv[line.substr(0,eq)]=line.substr(eq+1);
-   }
-   return kv;
+   return lsm::runtime::daemon_parse_kv(body);
  }
  static bool parse_ll(const std::string& s,long long& out){
    try{size_t used=0;out=std::stoll(s,&used);return used==s.size();}catch(...){return false;}
@@ -3757,8 +3755,7 @@ struct Daemon{
    }
    if(method=="POST"&&path=="/api/smbios/apply"){
      // Body: key=value lines: path, model, seed, product, serial, mlb, uuid, rom, board_product.
-     std::map<std::string,std::string> kv;std::istringstream is(body);std::string line;
-     while(std::getline(is,line)){auto eq=line.find('=');if(eq!=std::string::npos)kv[line.substr(0,eq)]=line.substr(eq+1);}
+     auto kv=lsm::runtime::daemon_parse_kv_raw(body); // parity item 134
      std::string cfg=kv.count("path")?kv["path"]:lsm::core::resolve_vm_dir(root)+"/EFI/OC/config.plist";
      // Shared with Windows (parity item 105);
      // presence semantics and bytes unchanged.
@@ -3783,8 +3780,7 @@ struct Daemon{
      return lsm::runtime::smbios_to_json(id);
    }
    if(method=="POST"&&path=="/api/smbios/esp-apply"){
-     std::map<std::string,std::string> kv;std::istringstream is(body);std::string line;
-     while(std::getline(is,line)){auto eq=line.find('=');if(eq!=std::string::npos)kv[line.substr(0,eq)]=line.substr(eq+1);}
+     auto kv=lsm::runtime::daemon_parse_kv_raw(body); // parity item 134
      if(kv["confirm"]!="apply"){code=400;return err_json("confirm=apply is required; this changes the SMBIOS identity at next boot");}
      std::string img=kv.count("path")?kv["path"]:lsm::core::resolve_vm_dir(root)+"/opencore.qcow2";
      if(kv.count("vm")){
@@ -3821,8 +3817,7 @@ struct Daemon{
      return lsm::runtime::disk_info_json(info);
    }
    if(method=="POST"&&path=="/api/disk/import"){
-     std::map<std::string,std::string> kv;std::istringstream is(body);std::string line;
-     while(std::getline(is,line)){auto eq=line.find('=');if(eq!=std::string::npos)kv[line.substr(0,eq)]=line.substr(eq+1);}
+     auto kv=lsm::runtime::daemon_parse_kv_raw(body); // parity item 134
      std::string dest=kv.count("dest")?kv["dest"]:lsm::core::resolve_vm_dir(root)+"/imported";
      std::string name=kv.count("name")?kv["name"]:"imported";
      auto mode=lsm::runtime::DiskImportMode::Auto;
@@ -3853,8 +3848,7 @@ struct Daemon{
      return lsm::runtime::disk_import_answer_json(res.mode_used,res.output_path,res.wrapped_path,res.note,marked,iso_attempted,iso_ok,iso_out,lsm::runtime::disk_info_json(res.info),"LSM_GUEST_SSH_TARGET");
    }
    if(method=="POST"&&path=="/api/disk/resize"){
-     std::map<std::string,std::string> kv;std::istringstream is(body);std::string line;
-     while(std::getline(is,line)){auto eq=line.find('=');if(eq!=std::string::npos)kv[line.substr(0,eq)]=line.substr(eq+1);}
+     auto kv=lsm::runtime::daemon_parse_kv_raw(body); // parity item 134
      uint64_t gib=std::strtoull(kv["size_gib"].c_str(),nullptr,10);
      std::string note,err;
      if(!lsm::runtime::disk_resize(kv["path"],gib*(1ull<<30),kv["allow_shrink"]=="1",note,err)){code=409;return err_json(err);}

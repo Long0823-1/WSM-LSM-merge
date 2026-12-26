@@ -4495,5 +4495,60 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 133", self.docs)
 
 
+    def test_daemon_kv_bodies_follow_linux(self):
+        # Parity item 134: Linux
+        # reads key=value bodies
+        # literally (first '=',
+        # no trimming, last value
+        # wins; one trailing
+        # carriage return dropped
+        # except on the SMBIOS
+        # apply and disk
+        # import/resize routes,
+        # which keep it). The
+        # Windows daemon trimmed
+        # line, key and value, so
+        # "action = start" was
+        # accepted there and
+        # refused on Linux. Both
+        # daemons now read through
+        # the shared header.
+        win = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "daemon_kv.hpp")
+        self.assertIn(
+            "Parity item 134", header)
+        self.assertIn(
+            "daemon_parse_kv(body)", win)
+        self.assertIn(
+            "daemon_parse_kv(body)", linux)
+        self.assertEqual(
+            win.count(
+                "daemon_parse_kv_raw("),
+            3)
+        self.assertEqual(
+            linux.count(
+                "daemon_parse_kv_raw(body)"),
+            4)
+        self.assertNotIn(
+            "kv[trim_copy(line.substr(0, eq))]",
+            win)
+        tests = read(
+            "tests/"
+            "lsm_daemon_kv_tests.cpp")
+        self.assertIn("item 134", tests)
+        self.assertIn(
+            "134. \u2705 Windows daemon\n"
+            "    key=value bodies follow",
+            self.parity)
+        self.assertIn(
+            "parity item 134", self.docs)
+
+
 if __name__ == "__main__":
     unittest.main()
