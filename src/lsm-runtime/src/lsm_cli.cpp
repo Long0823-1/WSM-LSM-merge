@@ -28,6 +28,7 @@
 #include "lsm/reims_registry.hpp"
 #include "lsm/guest_app_sync.hpp"
 #include "lsm/shell_association_target.hpp"
+#include "lsm/served_vm.hpp"
 #include "lsm/version.hpp"
 #include <cstdint>
 #include <cstdio>
@@ -342,7 +343,8 @@ static int run_disk_cli(int argc, char** argv) {
 // guest-agent ISO is not mounted automatically here (that is the WSL2
 // agent-iso command); the import prints the follow-up command instead.
 static bool daemon_http(const std::string& method, const std::string& path,
-                        const std::string& body, std::string& resp_body);
+                        const std::string& body, std::string& resp_body,
+                        bool quiet = false);
 static int run_vm_cli(int argc, char** argv) {
     using namespace lsm::runtime;
     std::string sub = argc >= 3 ? argv[2] : "";
@@ -898,19 +900,20 @@ static int run_share_cli(int argc, char** argv) {
                       << (f.read_only ? "\tread-only" : "\tread-write")
                       << (f.exists ? "" : "\t(missing)") << "\n";
     };
-    const std::string daemon_vm = lsm::core::resolve_vm_name();
-    const std::string pending =
-        vm == daemon_vm
-            ? "Note: the Windows daemon serves shared folders at ~/Linux "
-              "in macOS; if lsmd is running it picks this up within a "
-              "few seconds, otherwise it mounts when the VM next "
-              "starts.\n"
-            : "Note: saved for " + vm + ", but the Windows daemon serves "
-              "shared folders for " + daemon_vm + " only, so macOS "
-              "cannot see this folder until " + vm +
-              " is the daemon's VM.\n";
     std::string err;
     if (sub == "list") { print_all(); return 0; }
+    // The daemon serves/mounts its pinned VM (parity item 52),
+    // not a fresh selected-vm resolution: after selecting another
+    // VM the note must still name the served VM (parity item
+    // 72). No daemon answer falls back to the resolution, which
+    // the next start serves.
+    std::string vms_body;
+    daemon_http("GET", "/api/vms", "", vms_body, true);
+    const std::string daemon_vm = lsm::runtime::shared_folder_daemon_vm(
+        lsm::runtime::served_vm_from_vms_json(vms_body),
+        lsm::core::resolve_vm_name());
+    const std::string pending =
+        lsm::runtime::shared_folder_cli_note(vm, daemon_vm);
     if (sub == "add" && argc >= 4) {
         SharedFolder added;
         if (!add_shared_folder(folders, root, argv[3],
@@ -939,7 +942,8 @@ static int run_share_cli(int argc, char** argv) {
 // daemon is not auto-started here: on Windows the Manager owns its
 // lifecycle, so a refused connection is a clear error, not a spawn.
 static bool daemon_http(const std::string& method, const std::string& path,
-                        const std::string& body, std::string& resp_body) {
+                        const std::string& body, std::string& resp_body,
+                        bool quiet) {
     WSADATA wsa{};
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return false;
     SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -952,6 +956,7 @@ static bool daemon_http(const std::string& method, const std::string& path,
     addr.sin_port = htons(lsm::core::resolve_manager_port());
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     if (connect(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
+        if (!quiet)
         std::cerr << "Error: lsmd is not running on 127.0.0.1:"
                   << lsm::core::resolve_manager_port()
                   << "; start WSM Manager first.\n";
