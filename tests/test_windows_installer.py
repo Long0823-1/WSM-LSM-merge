@@ -3367,5 +3367,78 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 116", self.docs)
 
 
+    def test_vm_settings_answers_follow_linux(self):
+        # Parity item 117: Linux
+        # GET /api/vm/settings
+        # answers name/current/
+        # state/running/headless,
+        # display mode, rootless
+        # backend/scale, guest
+        # performance, cpu pinning,
+        # guest resolution/refresh,
+        # scales, monitors,
+        # cpus/memory, disk, smbios,
+        # sip, agent ISO, guest
+        # session, import, delete
+        # inspection and applies,
+        # with the Linux escaping,
+        # and the delete block
+        # reads running only when
+        # the inspection succeeded;
+        # the Windows daemon
+        # escaped its strings its
+        # own way and fell back to
+        # the VM running flag when
+        # the delete inspection
+        # failed.
+        win = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        self.assertIn(
+            "lsm::runtime::"
+            "vm_settings_json(",
+            win)
+        self.assertIn(
+            "vm_settings_answers.hpp",
+            win)
+        # The hand-built answer
+        # (Windows escaping,
+        # delete-running fallback)
+        # is gone.
+        self.assertNotIn(
+            "del_ok ? del_info.running"
+            " : running",
+            win)
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertIn(
+            "lsm::runtime::"
+            "vm_settings_json(",
+            linux)
+        self.assertIn(
+            "vm_settings_answers.hpp",
+            linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "vm_settings_answers.hpp")
+        self.assertIn(
+            "Parity item 117", header)
+        self.assertIn(
+            "/api/vm/settings", header)
+        tests = read(
+            "tests/"
+            "lsm_vm_settings_"
+            "answers_tests.cpp")
+        self.assertIn("item 117", tests)
+        self.assertIn(
+            "117. \u2705 Windows VM "
+            "settings\n"
+            "    answer follows the Linux\n"
+            "    contract",
+            self.parity)
+        self.assertIn(
+            "parity item 117", self.docs)
+
+
 if __name__ == "__main__":
     unittest.main()

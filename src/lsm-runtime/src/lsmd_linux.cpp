@@ -7,6 +7,7 @@
 #include "lsm/window_list_answers.hpp"
 #include "lsm/stream_status_answers.hpp"
 #include "lsm/vm_list_answers.hpp"
+#include "lsm/vm_settings_answers.hpp"
 #include "lsm/vm_status_answers.hpp"
 #include "lsm/compositor.hpp"
 #include "lsm/guest_bridge.hpp"
@@ -1670,62 +1671,61 @@ struct Daemon{
      lsm::runtime::FreshInstallState st;
      if(lsm::runtime::load_fresh_install_state(root,st)){origin=st.origin;phase=st.phase;}
    }
-   std::string imported="[";
-   bool first=true;std::error_code ec;
-   for(auto& e:fs::directory_iterator(dir/"imported",ec)){
-     if(!first)imported+=",";first=false;
-     imported+="\""+esc(e.path().filename().string())+"\"";
-   }
-   imported+="]";
+   std::vector<std::string> imported_files;std::error_code ec;
+   for(auto& e:fs::directory_iterator(dir/"imported",ec))
+     imported_files.push_back(e.path().filename().string());
    int perm=current?bridge.screen_recording():-1;
    lsm::runtime::VmDeleteInfo del_info;std::string del_err;
    bool del_ok=lsm::runtime::vm_delete_inspect(root,name,del_info,del_err);
-   std::string del_warnings="[";
-   if(del_ok)for(size_t i=0;i<del_info.warnings.size();++i){
-     if(i)del_warnings+=",";
-     del_warnings+="\""+esc(del_info.warnings[i])+"\"";
-   }
-   del_warnings+="]";
-   std::ostringstream o;
-   o<<"{\"ok\":true,\"name\":\""<<esc(name)<<"\",\"current\":"<<(current?"true":"false")
-    <<",\"state\":\""<<lsm::runtime::vm_run_state(running,headless)<<"\""
-    <<",\"running\":"<<(running?"true":"false")<<",\"headless\":"<<(headless?"true":"false")
-    <<",\"display_mode\":\""<<display<<"\""
-    <<",\"rootless_backend\":\""<<settings.rootless_backend<<"\""
-    <<",\"rootless_backend_active\":\""<<compositor.active_backend()<<"\""
-    <<",\"rootless_backend_note\":\""<<esc(compositor.backend_note())<<"\""
-    <<",\"rootless_scale\":\""<<settings.rootless_scale<<"\""
-    <<",\"guest_performance\":\""<<vm_guest_performance(name)<<"\""
-    <<",\"cpu_pinning\":"<<(settings.cpu_pinning?"true":"false")
-    <<",\"guest_resolution\":\""<<esc(toml_value(toml,"resolution"))<<"\""
-    <<",\"guest_resolution_auto\":"<<(toml_value(toml,"LSM_AUTO_RESOLUTION")=="0"?"false":"true")
-    <<",\"guest_refresh_rate\":\""<<esc(toml_value(toml,"refresh_rate"))<<"\""
-    <<",\"host_scale\":"<<compositor.host_scale()
-    <<",\"effective_scale\":"<<compositor.effective_scale()
-    <<",\"guest_density\":"<<compositor.guest_density()
-    <<",\"monitors\":"<<monitors_json()
-    <<",\"cpus\":"<<cpus<<",\"memory_mib\":"<<memory
-    <<",\"disk_path\":\""<<esc((dir/"disk.qcow2").string())<<"\""
-    <<",\"disk_virtual_bytes\":"<<(disk_ok?disk.virtual_bytes:0)
-    <<",\"disk_file_bytes\":"<<(disk_ok?disk.file_bytes:0)
-    <<",\"disk_format\":\""<<esc(disk_ok?disk.format:"")<<"\""
-    <<",\"smbios\":"<<smbios
-    <<",\"sip\":"<<sip_status_json(name,running)
-    <<",\"agent_iso\":{\"path\":\""<<esc(iso.string())<<"\",\"built\":"<<(fs::exists(iso)?"true":"false")
-    <<",\"mounted\":"<<(iso_mounted?"true":"false")<<",\"applies\":\"next-start\""
-    <<",\"auto_run_in_macos\":false"
-    <<",\"install_routes\":[\"offline repair: Repair guest integration in Manager (Recovery, no macOS password)\",\"ssh: lsm guest-agent install (Remote Login)\",\"iso: double-click install.command on the LSM_AGENT volume\"]}"
-    <<",\"guest\":{\"agent_connected\":"<<(current&&bridge.is_connected()?"true":"false")
-    <<",\"screen_recording\":\""<<(perm==1?"granted":perm==0?"denied":"unknown")<<"\""
-    <<",\"session_status\":\""<<(current&&bridge.is_connected()?"logged-in session connected":"unknown")<<"\"}"
-    <<",\"import\":{\"origin\":\""<<esc(origin)<<"\",\"phase\":\""<<esc(phase)<<"\",\"files\":"<<imported<<"}"
-    <<",\"delete\":{\"bytes\":"<<(del_ok?del_info.total_bytes:0)
-    <<",\"running\":"<<(del_ok&&del_info.running?"true":"false")
-    <<",\"warnings\":"<<del_warnings
-    <<",\"error\":\""<<esc(del_ok?"":del_err)<<"\"}"
-    <<",\"applies\":{\"display_mode\":\"next-start-or-desktop-open\",\"rootless_backend\":\"immediately\",\"rootless_scale\":\"immediately\",\"cpus\":\"next-start\",\"memory_mib\":\"next-start\",\"hdd\":\"stopped-only\",\"smbios\":\"next-start\",\"sip\":\"next-start\",\"agent_iso\":\"next-start\",\"guest_resolution\":\"next-start\",\"guest_refresh_rate\":\"next-start\",\"guest_performance\":\"immediately\",\"cpu_pinning\":\"immediately\"}"
-    <<"}";
-   return o.str();
+   // Parity item 117: the settings answer is built by the shared
+   // header (Linux bytes verbatim); scales keep the ostream
+   // formatting this daemon always used.
+   auto fmt_scale=[](double v){std::ostringstream o;o<<v;return o.str();};
+   lsm::runtime::VmSettingsAnswer a;
+   a.name=name;a.current=current;
+   a.state=lsm::runtime::vm_run_state(running,headless);
+   a.running=running;a.headless=headless;
+   a.display_mode=display;
+   a.rootless_backend=settings.rootless_backend;
+   a.rootless_backend_active=compositor.active_backend();
+   a.rootless_backend_note=compositor.backend_note();
+   a.rootless_scale=settings.rootless_scale;
+   a.guest_performance=vm_guest_performance(name);
+   a.cpu_pinning=settings.cpu_pinning;
+   a.guest_resolution=toml_value(toml,"resolution");
+   a.guest_resolution_auto=toml_value(toml,"LSM_AUTO_RESOLUTION")!="0";
+   a.guest_refresh_rate=toml_value(toml,"refresh_rate");
+   a.host_scale=fmt_scale(compositor.host_scale());
+   a.effective_scale=fmt_scale(compositor.effective_scale());
+   a.guest_density=fmt_scale(compositor.guest_density());
+   a.monitors_json=monitors_json();
+   a.cpus=cpus;a.memory_mib=memory;
+   a.disk_path=(dir/"disk.qcow2").string();
+   a.disk_ok=disk_ok;
+   a.disk_virtual_bytes=disk.virtual_bytes;
+   a.disk_file_bytes=disk.file_bytes;
+   a.disk_format=disk.format;
+   a.smbios_json=smbios;
+   a.sip_json=sip_status_json(name,running);
+   a.agent_iso_path=iso.string();
+   a.agent_iso_built=fs::exists(iso);
+   a.agent_iso_mounted=iso_mounted;
+   a.install_routes={"offline repair: Repair guest integration in Manager (Recovery, no macOS password)","ssh: lsm guest-agent install (Remote Login)","iso: double-click install.command on the LSM_AGENT volume"};
+   a.guest_agent_connected=current&&bridge.is_connected();
+   a.screen_recording=perm==1?"granted":perm==0?"denied":"unknown";
+   a.session_status=current&&bridge.is_connected()?"logged-in session connected":"unknown";
+   a.import_origin=origin;a.import_phase=phase;
+   a.import_files=imported_files;
+   a.delete_ok=del_ok;a.delete_bytes=del_info.total_bytes;
+   a.delete_running=del_info.running;
+   a.delete_warnings=del_info.warnings;
+   a.delete_error=del_err;
+   a.applies_display_mode="next-start-or-desktop-open";
+   a.applies_rootless_backend="immediately";
+   a.applies_rootless_scale="immediately";
+   a.applies_guest_performance="immediately";
+   a.applies_cpu_pinning="immediately";
+   return lsm::runtime::vm_settings_json(a);
  }
 
  std::vector<std::string> vm_names(){
