@@ -1740,8 +1740,11 @@ int main(int argc, char** argv) {
     auto rootless_scale_string = [&]() {
         return display_scale_setting();
     };
+    // Linux contract (parity item 127):
+    // {"ok":false,"error":"..."} with
+    // the Linux escaping.
     auto err_json = [](const std::string& message) {
-        return std::string("{\"ok\":false,\"error\":\"") + json_escape_str(message) + "\"}";
+        return lsm::runtime::daemon_error_json(message);
     };
     auto csr_hex = [](uint32_t v) {
         char buf[16];
@@ -5270,7 +5273,7 @@ int main(int argc, char** argv) {
             const bool safe = repair_req.valid;
             std::string err = safe ? "" : "Bad runtime name.";
             if (safe && provisioner.repair_first_boot(vm_name, port, err)) resp = http_response(200, "{\"ok\":true}");
-            else resp = http_response(400, "{\"ok\":false,\"error\":\"" + json_escape_str(err) + "\"}");
+            else resp = http_response(400, err_json(err));
         } else if (method == "GET" &&
                    lsm::runtime::daemon_ui_is_file_path(path)) {
             // Linux contract (parity item 112): one flat file of
@@ -5373,10 +5376,8 @@ int main(int argc, char** argv) {
             // enable/disable must run interactively so sudo/account
             // prompts stay inside macOS.
             resp = http_response(409,
-                "{\"ok\":false,\"error\":\"" +
-                json_escape_str(lsm::runtime::guest_session_api_refusal(
-                    path.find("enable") != std::string::npos)) +
-                "\"}");
+                err_json(lsm::runtime::guest_session_api_refusal(
+                    path.find("enable") != std::string::npos)));
         } else if (method == "POST" && path == "/api/guest-session/verify") {
             // Same check as the Linux daemon: a connected guest agent
             // verifies by itself, otherwise the guest is asked over
@@ -5397,9 +5398,7 @@ int main(int argc, char** argv) {
                 resp = http_response(200,
                                      "{\"ok\":true,\"session_ready\":true}");
             } else {
-                resp = http_response(409,
-                    "{\"ok\":false,\"error\":\"" + json_escape_str(err) +
-                    "\"}");
+                resp = http_response(409, err_json(err));
             }
         } else if (method == "GET" && path == "/api/share") {
             resp = http_response(200, std::string("{\"enabled\":") + (share.enabled() ? "true" : "false") +
@@ -5875,7 +5874,7 @@ int main(int argc, char** argv) {
                 const bool running = runtime.status().pid != 0;
                 resp = http_response(200, std::string("{\"ok\":true,\"restart_needed\":") + (running ? "true" : "false") + "}");
             } else {
-                resp = http_response(400, "{\"ok\":false,\"error\":\"" + json_escape_str(res_err) + "\"}");
+                resp = http_response(400, err_json(res_err));
             }
         } else if (method == "GET" && path == "/api/update/status") {
             resp = http_response(200, updater.state_json());
@@ -5900,7 +5899,7 @@ int main(int argc, char** argv) {
                 if (!runtime.shutdown(upd_err) && upd_err.empty()) upd_err = "macOS didn't shut down.";
             }
             if (upd_err.empty() && updater.install(upd_err)) resp = http_response(200, "{\"ok\":true}");
-            else resp = http_response(409, "{\"ok\":false,\"error\":\"" + json_escape_str(upd_err) + "\"}");
+            else resp = http_response(409, err_json(upd_err));
         } else if (method == "POST" && path == "/api/vm/compact") {
             // Settings > Free up space: done the next time no Mac app is open for a few minutes.
             // The request is the served VM's own (parity item 60),
@@ -6019,7 +6018,7 @@ int main(int argc, char** argv) {
             if (!share.enabled()) {
                 resp = http_response(409, "{\"ok\":false,\"error\":\"Turn on Windows drives in macOS first.\"}");
             } else if (!runtime.ensure_running(start_err)) {
-                resp = http_response(409, "{\"ok\":false,\"error\":\"" + json_escape_str(start_err) + "\"}");
+                resp = http_response(409, err_json(start_err));
             } else {
                 std::thread([&streamer] {
                     for (int i = 0; i < 60 && !streamer.watching(); ++i) Sleep(1000);

@@ -4071,6 +4071,59 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 126", self.docs)
 
+    def test_daemon_error_answers_follow_linux(self):
+        # Parity item 127: Linux
+        # err_json() answers
+        # {"ok":false,"error":"..."}
+        # with the Linux escaping;
+        # the Windows daemon built
+        # the same shape but escaped
+        # its message its own way
+        # (carriage return/control
+        # dropped, tab escaped), in
+        # its err_json lambda and
+        # the inline copies of it,
+        # keeping its own error
+        # texts and status codes.
+        win = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertIn(
+            "lsm::runtime::"
+            "daemon_error_json(", win)
+        self.assertIn(
+            "lsm::runtime::"
+            "daemon_error_json(e)",
+            linux)
+        # No inline ok/error answer
+        # is built with the Windows
+        # escaping any more.
+        self.assertNotIn(
+            '{\\"ok\\":false,'
+            '\\"error\\":\\"" + '
+            "json_escape_str", win)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "daemon_error_answers.hpp")
+        self.assertIn(
+            "Parity item 127", header)
+        self.assertIn(
+            "daemon_error_json", header)
+        tests = read(
+            "tests/"
+            "lsm_daemon_error_answers_"
+            "tests.cpp")
+        self.assertIn("item 127", tests)
+        self.assertIn(
+            "127. \u2705 Windows daemon "
+            "error answers\n"
+            "    follow the Linux contract",
+            self.parity)
+        self.assertIn(
+            "parity item 127", self.docs)
+
 
 if __name__ == "__main__":
     unittest.main()

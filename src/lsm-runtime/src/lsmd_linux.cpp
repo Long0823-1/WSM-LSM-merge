@@ -98,7 +98,7 @@ std::atomic<bool> g_stop{false};
 void on_signal(int){if(g_stop.exchange(true))std::_Exit(0);}
 std::string esc(const std::string& s){std::string o;for(char c:s){if(c=='"'||c=='\\')o+='\\';if(c=='\n')o+="\\n";else if(c=='\r')o+="\\r";else o+=c;}return o;}
 std::string ok_json(bool ok,const std::string& extra=""){return std::string("{\"ok\":")+(ok?"true":"false")+extra+"}";}
-std::string err_json(const std::string& e){return "{\"ok\":false,\"error\":\""+esc(e)+"\"}";}
+std::string err_json(const std::string& e){return lsm::runtime::daemon_error_json(e);}
 // User-facing text carries the LSM name only: upstream runtime
 // output quoted into an error is rebranded on the way out (the raw
 // output stays in the logs for diagnosis).

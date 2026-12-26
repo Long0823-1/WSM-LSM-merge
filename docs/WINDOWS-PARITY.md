@@ -3723,6 +3723,47 @@ Linux packaging scripts only.
     Real-hardware VM install
     answers 🔬.
 
+127. ✅ Windows daemon error answers
+    follow the Linux contract
+    (endpoint/CLI audit,
+    continuing items 42-126).
+    On Linux every route refusal
+    built through err_json() is
+    {"ok":false,"error":"..."}
+    with the Linux escaping
+    (quote, backslash, newline
+    and carriage return; a tab
+    or another control character
+    stays raw). The Windows
+    daemon built the same shape
+    but escaped its message its
+    own way (a carriage return
+    or a control character
+    dropped, a tab escaped), in
+    its err_json lambda and in
+    the inline copies of it
+    (first-boot repair,
+    guest-session refusal/verify,
+    resources, update install,
+    fs/open), so an error
+    carrying one (tool output,
+    a path, a VM name) did not
+    read back the same on
+    Windows. Both daemons now
+    build the answer through
+    the shared header-only
+    `lsm/daemon_error_answers.hpp`
+    (the Linux bytes verbatim);
+    each keeps its own error
+    texts and status codes.
+    Pinned by both-OS
+    `lsm_daemon_error_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware daemon error
+    answers 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
