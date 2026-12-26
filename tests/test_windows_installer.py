@@ -199,7 +199,10 @@ class WindowsInstallerContract(unittest.TestCase):
         self.assertNotIn("lsm-default-serial.log", self.daemon)
         self.assertIn("export_diagnostics(lsm_root, current_vm, out)",
                       self.daemon)
-        self.assertIn("runtime_size(current_vm)", self.daemon)
+        # Item 94: /api/vm/status sizes the named VM
+        # (the served VM when unnamed), not always
+        # the served VM.
+        self.assertIn("runtime_size(name)", self.daemon)
         self.assertIn("WSM diagnostic report", self.daemon)
         header = read("src/lsm-runtime/include/lsm/diagnostic_output.hpp")
         self.assertIn("diagnostic_vm_paths", header)
@@ -2221,6 +2224,42 @@ class WindowsNativeParityContract(unittest.TestCase):
             "93. \u2705 Windows stream status answers "
             "follow the Linux", self.parity)
         self.assertIn("parity item 93", self.docs)
+
+    def test_vm_status_answers_follow_linux(self):
+        # Parity item 94: Linux GET
+        # /api/vm/status?name=<vm> answers that VM's
+        # own state/vm_name/current/installed/pid/
+        # exit_code/uptime_ms/qmp_reachable/
+        # guest_connected/open_windows/last_error/
+        # qemu_log_tail/vcpus/ram_mb/working_set_mb/
+        # platform (invalid name a 400), and the
+        # Manager asks for the selected VM by name.
+        # Windows ignored the name and always answered
+        # the served VM's status without vm_name/
+        # current/installed/platform, so selecting
+        # another VM showed the served VM's state and
+        # memory as the selected VM's.
+        self.assertIn("vm_status_json(vs, extra)",
+                      self.daemon)
+        self.assertIn('query_get(query, "name")',
+                      self.daemon)
+        self.assertIn("vm_status_state(",
+                      self.daemon)
+        linux = read("src/lsm-runtime/src/lsmd_linux.cpp")
+        self.assertIn("vm_status_json(vs)", linux)
+        self.assertIn("vm_status_state(", linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "vm_status_answers.hpp")
+        self.assertIn("Parity item 94", header)
+        self.assertIn("/api/vm/status", header)
+        tests = read(
+            "tests/lsm_vm_status_answers_tests.cpp")
+        self.assertIn("item 94", tests)
+        self.assertIn(
+            "94. \u2705 Windows VM status answers "
+            "follow the Linux", self.parity)
+        self.assertIn("parity item 94", self.docs)
 
 
 if __name__ == "__main__":

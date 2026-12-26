@@ -2326,6 +2326,39 @@ Linux packaging scripts only.
     host `sh`/WSL2 added. Real-hardware stream
     status 🔬.
 
+94. ✅ Windows VM status answers follow the Linux
+    contract (endpoint/CLI audit, continuing
+    items 42-93). On Linux `GET /api/vm/status`
+    with `?name=<vm>` (or `?vm=`) answers that
+    VM's own `state`, `vm_name`, `current`,
+    `installed`, `pid`, `exit_code`, `uptime_ms`,
+    `qmp_reachable`, `guest_connected`,
+    `open_windows`, `last_error`, `qemu_log_tail`,
+    `vcpus`, `ram_mb`, `working_set_mb` and
+    `platform` (an invalid VM name is a 400; a
+    non-current VM's served-VM counters are
+    zeroed), and the Manager asks for the
+    selected VM by name and treats the answer as
+    that VM's own status. The Windows daemon
+    instead ignored the name and always answered
+    the served VM's status, without
+    `vm_name`/`current`/`installed`/`platform`,
+    so selecting another VM showed the served
+    VM's state and memory as the selected VM's.
+    The answer now follows the Linux contract via
+    the shared header-only
+    `lsm/vm_status_answers.hpp` (Linux escaping,
+    field order and state decision verbatim; Linux
+    bytes unchanged; Windows keeps its
+    `legacy_state`/`headless`/`reims_vgpu`/
+    `compositor_gpu`/`audio_device` diagnostics
+    after the Linux fields for the served VM, and
+    its richer served-VM state vocabulary).
+    Pinned by both-OS `lsm_vm_status_answers_tests`
+    and a contract test. Linux behaviour/strings
+    unchanged, no host `sh`/WSL2 added.
+    Real-hardware VM status 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
