@@ -84,6 +84,43 @@ int main() {
                tricky) ==
            "{\"error\":\"" + escaped +
                "\"}");
+    // Parity item 136: the
+    // input-test action is read
+    // literally, the Linux way.
+    assert(stream_input_test_action(
+               "{\"action\":\"text\","
+               "\"text\":\"hi\"}") ==
+           "text");
+    // Spacing around the colon
+    // reads as no action.
+    assert(stream_input_test_action(
+               "{\"action\": \"text\"}")
+               .empty());
+    assert(stream_input_test_action(
+               "{\"action\" :\"text\"}")
+               .empty());
+    // A non-string value and an
+    // unterminated string read
+    // as empty; a missing field
+    // too.
+    assert(stream_input_test_action(
+               "{\"action\":1}").empty());
+    assert(stream_input_test_action(
+               "{\"action\":\"text}")
+               .empty());
+    assert(stream_input_test_action(
+               "{}").empty());
+    // Escapes are not decoded:
+    // an escaped quote ends the
+    // action, and the first
+    // occurrence wins.
+    assert(stream_input_test_action(
+               "{\"action\":\"te\\\"xt\"}") ==
+           "te\\");
+    assert(stream_input_test_action(
+               "{\"action\":\"key\","
+               "\"action\":\"text\"}") ==
+           "key");
     assert(stream_input_test_json(
                tricky) ==
            "{\"ok\":true,\"action\":\"" +

@@ -4133,6 +4133,51 @@ Linux packaging scripts only.
     no host `sh`/WSL2 added.
     Real-hardware daemon
     license-accepted reading 🔬.
+136. ✅ Windows stream
+    input-test action reading
+    follows the Linux contract
+    (endpoint/CLI audit,
+    continuing items 42-135).
+    On Linux POST
+    /api/stream/input-test
+    reads its action literally:
+    the first "\"action\":\""
+    in the body, up to the next
+    quote, with no whitespace
+    tolerated around the colon
+    and no escape decoding, so
+    the spaced JSON a script
+    posts ("{\"action\":
+    \"text\"}", Python
+    json.dumps by default)
+    reads as no action and is
+    refused as unknown. The
+    Windows daemon read the
+    action with the general
+    JSON string reader (item
+    106), which tolerates the
+    spacing and decodes
+    escapes, so the same body
+    ran the action on Windows
+    and was refused on Linux.
+    Both daemons now read the
+    action through the shared
+    header-only
+    `lsm/daemon_misc_answers.hpp`
+    (the Linux reader
+    verbatim); the text field
+    keeps the item 106 reader
+    on both, and each keeps its
+    own input mechanics,
+    answers and status codes.
+    Pinned by both-OS
+    `lsm_daemon_misc_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware stream
+    input-test action reading
+    🔬.
 
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not

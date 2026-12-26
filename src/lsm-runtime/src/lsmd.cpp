@@ -6450,7 +6450,13 @@ int main(int argc, char** argv) {
                 if (pos == std::string::npos) return 0;
                 return std::strtoll(body.c_str() + pos + pat.size(), nullptr, 10);
             };
-            const std::string action = lsm::runtime::daemon_json_string(body, "action");
+            // Linux contract (parity item 136):
+            // the action is read literally
+            // (first "\"action\":\"", up to
+            // the next quote), not with the
+            // general JSON string reader.
+            const std::string action =
+                lsm::runtime::stream_input_test_action(body);
             if (action == "text") {
                 const std::string text = lsm::runtime::daemon_json_string(body, "text");
                 if (text.empty()) {

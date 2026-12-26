@@ -4599,5 +4599,50 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 135", self.docs)
 
+    def test_stream_input_test_action_follows_linux(self):
+        # Parity item 136: Linux
+        # reads the input-test
+        # action literally (first
+        # "\"action\":\"", up to
+        # the next quote, no
+        # spacing tolerated, no
+        # escape decoding). The
+        # Windows daemon used the
+        # general JSON string
+        # reader. Both daemons now
+        # read through the shared
+        # header.
+        win = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "daemon_misc_answers.hpp")
+        self.assertIn(
+            "Parity item 136", header)
+        self.assertEqual(
+            win.count(
+                "stream_input_test_action(body)"),
+            1)
+        self.assertEqual(
+            linux.count(
+                "stream_input_test_action(body)"),
+            1)
+        self.assertNotIn(
+            'daemon_json_string(body, "action")',
+            win)
+        tests = read(
+            "tests/"
+            "lsm_daemon_misc_answers_tests.cpp")
+        self.assertIn("item 136", tests)
+        self.assertIn(
+            "136. \u2705 Windows stream\n"
+            "    input-test action reading",
+            self.parity)
+        self.assertIn(
+            "parity item 136", self.docs)
+
 if __name__ == "__main__":
     unittest.main()
