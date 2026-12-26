@@ -41,6 +41,7 @@
 #include "lsm/apps_shortcut_remove_answers.hpp"
 #include "lsm/setup_storage_answers.hpp"
 #include "lsm/path_answers.hpp"
+#include "lsm/vm_install_answers.hpp"
 #include "lsm/vm_status_answers.hpp"
 #include "lsm/diagnostic_output.hpp"
 #include "lsm/setup_repair_contract.hpp"
@@ -4386,9 +4387,11 @@ int main(int argc, char** argv) {
                     resp = http_response(400, err_json(gg_error));
                 } else {
                     save_selected_vm(gg_vm);
+                    // Linux contract (parity item 126):
+                    // ok/vm_name/progress with the
+                    // Linux escaping.
                     resp = http_response(200,
-                        "{\"ok\":true,\"vm_name\":\"" + json_escape_str(gg_vm) +
-                        "\",\"progress\":\"/api/setup/progress\"}");
+                        lsm::runtime::vm_install_json(gg_vm));
                 }
             } else if (kind != lsm::runtime::VmOsKind::Tahoe) {
                 const auto& os = lsm::runtime::vm_os_info(kind);
@@ -4428,9 +4431,11 @@ int main(int argc, char** argv) {
                         resp = http_response(400, err_json(err));
                     } else {
                         save_selected_vm(check.vm_name);
+                        // Linux contract (parity item 126):
+                        // ok/vm_name/progress with the
+                        // Linux escaping.
                         resp = http_response(200,
-                            "{\"ok\":true,\"vm_name\":\"" + json_escape_str(check.vm_name) +
-                            "\",\"progress\":\"/api/setup/progress\"}");
+                            lsm::runtime::vm_install_json(check.vm_name));
                     }
                 }
             }
@@ -4466,9 +4471,11 @@ int main(int argc, char** argv) {
                                                    static_cast<int>(ssh_port), err)) {
                     resp = http_response(400, err_json(err));
                 } else {
+                    // Linux contract (parity item 126):
+                    // ok/repair/progress, the Linux
+                    // bytes verbatim.
                     resp = http_response(200,
-                        "{\"ok\":true,\"repair\":\"started\","
-                        "\"progress\":\"/api/setup/progress\"}");
+                        lsm::runtime::offline_repair_started_json());
                 }
             }
         } else if (method == "POST" && path == "/api/vm/action") {

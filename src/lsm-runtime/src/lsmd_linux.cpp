@@ -15,6 +15,7 @@
 #include "lsm/apps_shortcut_remove_answers.hpp"
 #include "lsm/setup_storage_answers.hpp"
 #include "lsm/path_answers.hpp"
+#include "lsm/vm_install_answers.hpp"
 #include "lsm/vm_status_answers.hpp"
 #include "lsm/compositor.hpp"
 #include "lsm/guest_bridge.hpp"
@@ -2816,7 +2817,7 @@ struct Daemon{
      if(user.empty()&&bridge.agent_ready())user=bridge.guest_user();
      std::string err;
      if(provisioner.offline_agent_repair(cfg.name,cfg.ssh_forward_port,user,err))
-       return ok_json(true,",\"repair\":\"started\",\"progress\":\"/api/setup/progress\"");
+       return lsm::runtime::offline_repair_started_json();
      code=400;return err_json(err);
    }
    if(path=="/api/guest/permissions"){
@@ -2856,7 +2857,7 @@ struct Daemon{
      bool ok=start_vm_install(body,err,vm_name);
      std::fill(body.begin(),body.end(),'\0');body.clear();body.shrink_to_fit();
      if(!ok){code=400;return err_json(err);}
-     return ok_json(true,",\"vm_name\":\""+esc(vm_name)+"\",\"progress\":\"/api/setup/progress\"");
+     return lsm::runtime::vm_install_json(vm_name);
    }
    if(path=="/api/vms"){
      // Shared with Windows (parity item 95); the
