@@ -1796,5 +1796,31 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn("parity item 79", self.docs)
 
+    def test_setup_progress_cli_matches_linux(self):
+        # Parity item 80: Windows setup-progress dumped the raw
+        # progress JSON and decided failure by "failed":true,
+        # which the provisioner progress JSON never emits
+        # (state:"failed"), so a failed fresh install exited 0.
+        self.assertIn("setup_progress_cli_format(body)", self.cli)
+        self.assertIn("setup_progress_cli_exit_code(body, watch)",
+                      self.cli)
+        self.assertIn("lsmd is not running; start it with: ",
+                      self.cli)
+        self.assertNotIn('body.find("\\"failed\\":true")', self.cli)
+        linux_cli = read("src/lsm-runtime/src/lsm_cli_linux.cpp")
+        self.assertIn("setup_progress_cli_format(j)", linux_cli)
+        self.assertIn("setup_progress_cli_exit_code(j,watch)",
+                      linux_cli)
+        header = read(
+            "src/lsm-runtime/include/lsm/setup_progress_cli.hpp")
+        self.assertIn("Parity item 80", header)
+        self.assertIn("setup_progress_cli_format", header)
+        tests = read("tests/lsm_setup_progress_cli_tests.cpp")
+        self.assertIn("parity item 80", tests)
+        self.assertIn(
+            "80. \u2705 Windows `setup-progress` CLI follows the "
+            "Linux report", self.parity)
+        self.assertIn("parity item 80", self.docs)
+
 if __name__ == "__main__":
     unittest.main()

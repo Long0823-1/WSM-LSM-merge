@@ -18,6 +18,7 @@
 #include "lsm/guest_app_sync.hpp"
 #include "lsm/graphical_session_linux.hpp"
 #include "lsm/setup_options.hpp"
+#include "lsm/setup_progress_cli.hpp"
 #include "lsm/smbios.hpp"
 #include "lsm/tcc_grant.hpp"
 #include "lsm/usb_devices_linux.hpp"
@@ -330,42 +331,16 @@ int main(int argc,char** argv){
    return run_agent_iso(sub,lsm::core::resolve_lsm_root());
  }
  if(cmd=="setup-progress"){
+   // Report format/exit decision shared with Windows
+   // (lsm/setup_progress_cli.hpp, parity item 80); output and
+   // exit codes are the historical Linux ones.
    bool watch=argc>=3&&std::string(argv[2])=="--watch";
-   auto field=[&](const std::string& j,const std::string& k)->std::string{
-     std::string n="\""+k+"\":\"";auto p=j.find(n);if(p==std::string::npos)return {};
-     p+=n.size();auto e=j.find('"',p);return e==std::string::npos?"":j.substr(p,e-p);};
-   auto num=[&](const std::string& j,const std::string& k)->long long{
-     std::string n="\""+k+"\":";auto p=j.find(n);if(p==std::string::npos)return 0;
-     return std::atoll(j.c_str()+p+n.size());};
-   static const char* stages[]={"preflight","download","vm-create","installer-prep",
-     "macos-install","offline-provisioning","first-boot","desktop-check","guest-sync","done"};
    while(true){
      std::string j=http_request("GET","/api/setup/progress");
      if(j.empty()){std::cerr<<"lsmd is not running; start it with: lsm manager\n";return 1;}
-     long long idx=num(j,"stage_index"),count=num(j,"stage_count");
-     if(count<=0)count=10; if(idx<=0)idx=1;
-     long long elapsed=num(j,"elapsed_sec");
-     std::string state=field(j,"state");
-     std::cout<<"[";for(long long i=1;i<=count;++i)
-       std::cout<<(i<idx||state=="ready"?"#":(i==idx?(state=="failed"?"x":">"):"."));
-     std::cout<<"] stage "<<idx<<"/"<<count<<" "<<field(j,"stage")
-       <<" ("<<stages[std::min<long long>(idx,10)-1]<<")"
-       <<"  elapsed "<<elapsed/60<<"m "<<elapsed%60<<"s"
-       <<"  state="<<state<<"\n";
-     std::cout<<"  "<<field(j,"title");
-     std::string detail=field(j,"detail");if(!detail.empty())std::cout<<" — "<<detail;
-     long long bytes=num(j,"bytes_done");
-     if(bytes>0)std::cout<<"  ["<<(bytes/1000000000.0)<<" GB measured]";
-     if(j.find("\"indeterminate\":true")!=std::string::npos&&state!="ready")
-       std::cout<<"  (stage progress indeterminate)";
-     std::cout<<"\n";
-     if(state=="failed"){
-       std::cout<<"  error: "<<field(j,"error")<<"\n";
-       std::cout<<"  resumable: "<<(j.find("\"resumable\":true")!=std::string::npos
-         ?"yes — re-enter settings in Manager/CLI to resume":"no")<<"\n";
-       return 1;
-     }
-     if(!watch||state=="ready"||state=="idle")return 0;
+     std::cout<<lsm::runtime::setup_progress_cli_format(j)<<std::flush;
+     int rc=lsm::runtime::setup_progress_cli_exit_code(j,watch);
+     if(rc>=0)return rc;
      std::this_thread::sleep_for(std::chrono::seconds(5));
    }
  }
