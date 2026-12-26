@@ -196,9 +196,9 @@ private:
     bool boot_into_recovery();      // OpenCore Cmd+R hotkey, then Terminal (Shift+Cmd+T)
     bool restart_vm();              // power off, wait for QEMU to be gone, start (retried)
     struct SetupLock {              // runtime\config\setup-running while setup drives the VM
-        explicit SetupLock(const std::string& root);
+        SetupLock(const std::string& root, const std::string& vm);
         ~SetupLock();
-        std::string path_;
+        std::string root_;
     };
     bool ssh_ok(uint32_t timeout_ms, bool require_desktop = true) const;
     bool ssh_signin_status(uint32_t timeout_ms, std::string& summary) const;

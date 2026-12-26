@@ -1544,6 +1544,36 @@ Linux packaging scripts only.
     `sh`/WSL2 added. Real-hardware multi-VM password
     show/change/reconcile 🔬.
 
+63. ✅ Windows stale setup-running marker no longer blocks
+    everything (shared-state audit, continuing items 42-62).
+    While setup drives the runtime the provisioner leaves
+    `runtime\config\setup-running` behind and every other actor
+    (RuntimeHost start/set-resources, the WindowMode streamer,
+    warm boot, idle pause/shutdown, the updater, storage change)
+    refuses to touch the runtime while it exists. The marker
+    contained only the word `setup`, so a daemon killed or
+    crashed mid-setup left it behind with no owner to check:
+    every later start failed forever with "macOS is still being
+    set up", the streamer never reconnected, and deleting the
+    file by hand was the only recovery. Linux has no such marker
+    (it gates on the in-process `provisioner.busy()`). The marker
+    now records its owner through the shared header-only
+    `lsm/setup_lock.hpp` (daemon pid, that process's creation
+    time so a recycled pid is not mistaken for the owner, and
+    the VM being set up; the first line stays the historical
+    `setup`). All readers go through `setup_lock_active`, which
+    treats a dead/recycled owner's marker as absent and removes
+    it; the provisioner removes the marker on exit only while
+    it is still its own. A legacy ownerless marker is cleared
+    at daemon start only when no other daemon answers on the
+    Manager port, so a live daemon's setup is never cleared
+    from under it. Pinned by both-OS `lsm_setup_lock_tests`
+    (parse/decision arithmetic, plus the file behaviour on
+    Windows) and a contract test forbidding open-coded
+    `setup-running` paths returning. Linux behaviour/strings
+    unchanged, no host `sh`/WSL2 added. Real-hardware
+    crash-mid-setup recovery 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

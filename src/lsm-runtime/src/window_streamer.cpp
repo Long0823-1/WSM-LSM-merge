@@ -16,6 +16,7 @@
 #include "lsm/app_icon_cache.hpp"
 #include "lsm/recent_apps.hpp"
 #include "lsm/post_setup_cleanup.hpp"
+#include "lsm/setup_lock.hpp"
 #include "lsm/paths.hpp"
 
 #include <winsock2.h>
@@ -683,8 +684,7 @@ void WindowStreamer::watch_loop() {
         // Never connect over SSH, run lsm-trim/prewarm_apps, or mark the guest "watching" while
         // provisioning owns the runtime; doing so competes with UserAccountUpdater on first sign-in
         // and used to trigger lsmd's idle auto-pause right in the middle of 96% setup.
-        std::error_code ec;
-        if (std::filesystem::exists(root_ + "\\runtime\\config\\setup-running", ec) ||
+        if (setup_lock_active(root_) ||
             !lsm::core::runtime_ready(root_)) {
             Sleep(2000);
             continue;

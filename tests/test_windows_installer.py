@@ -1196,5 +1196,39 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn("parity item 62", self.docs)
 
+    def test_setup_lock_stale_marker_cleared(self):
+        # Parity item 63: runtime\config\setup-running gated
+        # runtime start, the streamer, warm boot, idle and the
+        # updater, but contained only the word "setup" -- a
+        # daemon killed mid-setup left it behind and every later
+        # start failed forever. The marker now records its owner
+        # (pid + process creation time + VM) through the shared
+        # header, readers treat a dead owner's marker as absent,
+        # and a legacy ownerless marker is cleared at daemon
+        # start only when no other daemon is live.
+        for name in ("provisioner", "runtime_host", "window_streamer",
+                     "lsmd"):
+            src = read(f"src/lsm-runtime/src/{name}.cpp")
+            self.assertIn("lsm/setup_lock.hpp", src, name)
+            self.assertNotIn("config\\\\setup-running", src, name)
+        provisioner = read("src/lsm-runtime/src/provisioner.cpp")
+        self.assertIn("write_setup_lock(root_, vm)", provisioner)
+        self.assertIn("remove_own_setup_lock(root_)", provisioner)
+        for name in ("runtime_host", "window_streamer"):
+            src = read(f"src/lsm-runtime/src/{name}.cpp")
+            self.assertIn("setup_lock_active(root_)", src, name)
+        daemon = read("src/lsm-runtime/src/lsmd.cpp")
+        self.assertIn("lsm::runtime::setup_lock_active(lsm_root)", daemon)
+        self.assertIn("lsm::runtime::clear_stale_setup_lock(lsm_root,",
+                      daemon)
+        header = read("src/lsm-runtime/include/lsm/setup_lock.hpp")
+        self.assertIn("setup_lock_stale", header)
+        self.assertIn("setup_lock_legacy_clearable", header)
+        self.assertIn("SetupLockOwner::Recycled", header)
+        self.assertIn(
+            "63. \u2705 Windows stale setup-running marker",
+            self.parity)
+        self.assertIn("parity item 63", self.docs)
+
 if __name__ == "__main__":
     unittest.main()

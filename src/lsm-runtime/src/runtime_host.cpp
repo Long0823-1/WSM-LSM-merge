@@ -7,6 +7,7 @@
 #include "lsm/ssh_port.hpp"
 #include "lsm/setup_options.hpp"
 #include "lsm/runtime_ready.hpp"
+#include "lsm/setup_lock.hpp"
 
 #include <windows.h>
 #include <psapi.h>
@@ -126,7 +127,7 @@ bool RuntimeHost::ensure_running(std::string& err, uint64_t* took_ms) {
     if (st.state == RtState::NotInstalled) { err = "The macOS runtime isn't installed."; return false; }
     // Setup drives the runtime itself (stops, boots Recovery, restarts): never start it alongside
     // (two QEMUs on one disk) or change its options meanwhile.
-    if (std::filesystem::exists(root_ + "\\runtime\\config\\setup-running")) { err = "macOS is still being set up."; return false; }
+    if (setup_lock_active(root_)) { err = "macOS is still being set up."; return false; }
     if (st.state == RtState::Running || st.state == RtState::Starting) return done();
     if (st.state == RtState::Paused) {
         if (!resume(err)) return false;
@@ -202,7 +203,7 @@ void RuntimeHost::resources(int& cpus, uint64_t& memory_mib) const {
 
 bool RuntimeHost::set_resources(int cpus, uint64_t memory_mib, std::string& err) {
     if (!fs::exists(vm_dir_ + "\\vm.toml")) { err = "The macOS runtime isn't installed."; return false; }
-    if (fs::exists(root_ + "\\runtime\\config\\setup-running")) { err = "macOS is still being set up."; return false; }
+    if (setup_lock_active(root_)) { err = "macOS is still being set up."; return false; }
     std::lock_guard<std::mutex> l(mu_);
     if (reims("set " + vm_ + " --cpus " + std::to_string(cpus) + " --memory " + std::to_string(memory_mib) + "M") != 0) {
         err = "LSM couldn't save the runtime's resources."; return false;
