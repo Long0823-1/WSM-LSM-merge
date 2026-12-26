@@ -2006,5 +2006,34 @@ class WindowsNativeParityContract(unittest.TestCase):
             "VM", self.parity)
         self.assertIn("parity item 87", self.docs)
 
+    def test_daemon_diagnostic_answers_follow_linux(self):
+        # Parity item 88: Linux /api/health carries the
+        # real version and platform, and /api/vm/log and
+        # /api/vm/cmdline are plain text (200-line tail /
+        # raw command). Windows hardcoded version 0.1.0
+        # with no platform and wrapped both in JSON.
+        self.assertIn("daemon_health_json(", self.daemon)
+        self.assertIn("kDaemonVmLogTailLines", self.daemon)
+        self.assertIn("kDaemonPlainTextContentType",
+                      self.daemon)
+        self.assertNotIn('\\"version\\":\\"0.1.0\\"',
+                         self.daemon)
+        linux = read("src/lsm-runtime/src/lsmd_linux.cpp")
+        self.assertIn(
+            'daemon_health_json(lsm::kLsmVersion,"linux")',
+            linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "daemon_diagnostic_answers.hpp")
+        self.assertIn("Parity item 88", header)
+        self.assertIn("daemon_health_json", header)
+        tests = read(
+            "tests/lsm_daemon_diagnostic_answers_tests.cpp")
+        self.assertIn("item 88", tests)
+        self.assertIn(
+            "88. \u2705 Windows daemon diagnostic answers "
+            "follow the", self.parity)
+        self.assertIn("parity item 88", self.docs)
+
 if __name__ == "__main__":
     unittest.main()

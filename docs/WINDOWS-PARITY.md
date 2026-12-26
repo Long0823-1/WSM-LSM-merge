@@ -2160,6 +2160,31 @@ Linux packaging scripts only.
     behaviour/strings unchanged, no host `sh`/WSL2 added.
     Real-hardware cold-boot launch hint 🔬.
 
+88. ✅ Windows daemon diagnostic answers follow the
+    Linux contract (endpoint/CLI audit, continuing
+    items 42-87). The Linux daemon answers
+    `GET /api/health` with
+    `{"status":"ok","version":"<kLsmVersion>",
+    "service":"lsmd","platform":"linux"}`, and
+    `GET /api/vm/log` / `GET /api/vm/cmdline` as plain
+    text (`text/plain; charset=utf-8`): the last 200
+    QEMU log lines and the raw QEMU command line. The
+    Windows daemon hardcoded health version `0.1.0`
+    with no platform, and wrapped log/cmdline in JSON
+    (`{"log":...}` with only 100 lines,
+    `{"cmdline":...}`), so a version probe read a
+    stale build and the fetch that prints the
+    log/command on Linux printed escaped JSON on
+    Windows. The answers now follow the Linux contract
+    via the shared header-only
+    `lsm/daemon_diagnostic_answers.hpp` (Linux bytes
+    unchanged; Windows reports platform `windows`).
+    Pinned by both-OS
+    `lsm_daemon_diagnostic_answers_tests` and a
+    contract test. Linux behaviour/strings unchanged,
+    no host `sh`/WSL2 added. Real-hardware diagnostic
+    fetch 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
