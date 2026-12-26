@@ -2050,6 +2050,27 @@ Linux packaging scripts only.
     behaviour/strings unchanged, no host `sh`/WSL2 added.
     Real-hardware USB attach failure 🔬.
 
+83. ✅ Windows `launch` CLI target follows the named/served VM
+    (endpoint/CLI audit, continuing items 42-82). Linux
+    `lsm launch <bundle-id>` selects its CLI VM and posts
+    `/api/apps/launch?vm=<that VM>`; the Windows CLI posted
+    with no VM at all, so an explicit `WSM_VM_NAME` /
+    `LSM_VM_NAME` was silently ignored and the still-served
+    VM's copy of the app launched instead -- while `lsm apps`
+    (item 75) had just listed the named VM's library and that
+    VM's shortcut (`lsmlaunch --vm`) answers the daemon's
+    explicit 409 `restart_required`. The CLI now targets the
+    item 73-76 rule (explicit env wins, then the daemon's
+    served VM from `GET /api/vms`, then the resolution the
+    next start serves) and always sends `?vm=<target>` like
+    Linux, so a non-served target gets the 409 instead of
+    launching the wrong VM's app. Decision/path are the
+    shared header-only `lsm/served_vm.hpp`
+    (`launch_target_vm`/`launch_cli_path`). Pinned by
+    both-OS `lsm_served_vm_tests` and a contract test.
+    Linux behaviour/strings unchanged, no host `sh`/WSL2
+    added. Real-hardware launch after VM selection 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
