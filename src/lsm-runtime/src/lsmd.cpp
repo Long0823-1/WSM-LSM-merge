@@ -68,6 +68,7 @@
 #include "lsm/desktop_open_answers.hpp"
 #include "lsm/daemon_unknown_route_answers.hpp"
 #include "lsm/daemon_toggle_answers.hpp"
+#include "lsm/ui_scale_answers.hpp"
 #include <shobjidl.h>
 
 #include <winsock2.h>
@@ -5625,20 +5626,38 @@ int main() {
                       lsm::runtime::daemon_toggle_error_json(
                           "Could not change startup settings."));
         } else if (method == "GET" && path == "/api/settings/ui-scale") {
-            resp = http_response(200, "OK", "{\"setting\":\"" + ui_scale_setting() + "\",\"scale\":" +
-                                 std::to_string(static_cast<int>(std::lround(compositor.ui_scale() * 100))) +
-                                 ",\"windows\":" + std::to_string(static_cast<int>(std::lround(GetDpiForSystem() * 100.0 / 96))) + "}");
+            // Linux contract (parity item 101):
+            // {"setting":...,"scale":N} with the
+            // setting escaped; the real scale
+            // and the Windows DPI field stay
+            // after the Linux fields.
+            resp = http_response(200, "OK",
+                lsm::runtime::ui_scale_setting_json(
+                    ui_scale_setting(),
+                    static_cast<int>(std::lround(compositor.ui_scale() * 100)),
+                    ",\"windows\":" + std::to_string(static_cast<int>(std::lround(GetDpiForSystem() * 100.0 / 96)))));
         } else if (method == "POST" && path == "/api/settings/ui-scale") {
-            std::string value = extract_http_body(req);
-            const int pct = std::atoi(value.c_str());
-            if (value == "auto" || (pct >= 50 && pct <= 300)) {
-                char buf[32];
-                std::snprintf(buf, sizeof(buf), "%g", pct / 100.0);
-                save_display_scale(value == "auto" ? "auto" : buf);
+            // Linux contract (parity item 101):
+            // an empty body is "auto" and a
+            // script's "auto\n" is the Manager's
+            // "auto", answered {"ok":true} --
+            // no longer a bare 400 {"ok":false}.
+            // A percent outside 50-300 stays a
+            // 400, now carrying the error.
+            const auto post =
+                lsm::runtime::parse_ui_scale_post(
+                    extract_http_body(req));
+            if (post.ok) {
+                save_display_scale(post.is_auto
+                    ? "auto"
+                    : lsm::runtime::ui_scale_ratio_string(post.percent));
                 apply_ui_scale();
-                resp = http_response(200, "OK", "{\"ok\":true}");
+                resp = http_response(200, "OK",
+                    lsm::runtime::ui_scale_success_json());
             } else {
-                resp = http_response(400, "Bad Request", "{\"ok\":false}");
+                resp = http_response(400, "Bad Request",
+                    lsm::runtime::ui_scale_error_json(
+                        lsm::runtime::kUiScaleInvalidError));
             }
         } else if (method == "GET" && path == "/api/settings/display-scale") {
             resp = http_response(200, "OK",

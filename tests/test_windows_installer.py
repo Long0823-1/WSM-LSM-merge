@@ -2569,6 +2569,51 @@ class WindowsNativeParityContract(unittest.TestCase):
             "    answers follow", self.parity)
         self.assertIn("parity item 100", self.docs)
 
+    def test_ui_scale_answers_follow_linux(self):
+        # Parity item 101: the Mac app size
+        # setting (settings/ui-scale) answers
+        # the Linux way -- GET
+        # {"setting":...,"scale":N} escaped,
+        # an empty POST body read as "auto",
+        # success {"ok":true}. Windows
+        # demanded the exact body, so a
+        # script's "auto\n" or an empty body
+        # was a bare 400 {"ok":false} (the
+        # last one in the Windows daemon)
+        # while "125\n" slipped through atoi.
+        self.assertIn(
+            "ui_scale_setting_json(", self.daemon)
+        self.assertIn(
+            "parse_ui_scale_post(", self.daemon)
+        self.assertIn(
+            "ui_scale_success_json()", self.daemon)
+        self.assertIn(
+            "ui_scale_error_json(", self.daemon)
+        self.assertIn(
+            "kUiScaleInvalidError", self.daemon)
+        self.assertNotIn(
+            '"{\\"ok\\":false}"', self.daemon)
+        linux = read("src/lsm-runtime/src/lsmd_linux.cpp")
+        self.assertIn(
+            "ui_scale_setting_json(settings.ui_scale,100)",
+            linux)
+        self.assertIn(
+            "ui_scale_success_json()", linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "ui_scale_answers.hpp")
+        self.assertIn("Parity item 101", header)
+        self.assertIn(
+            "ui scale must be auto or 50-300",
+            header)
+        tests = read(
+            "tests/lsm_ui_scale_answers_tests.cpp")
+        self.assertIn("item 101", tests)
+        self.assertIn(
+            "101. \u2705 Windows ui-scale answers\n"
+            "    follow", self.parity)
+        self.assertIn("parity item 101", self.docs)
+
 
 if __name__ == "__main__":
     unittest.main()

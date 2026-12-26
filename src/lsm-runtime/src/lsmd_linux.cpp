@@ -18,6 +18,7 @@
 #include "lsm/desktop_open_answers.hpp"
 #include "lsm/daemon_unknown_route_answers.hpp"
 #include "lsm/daemon_toggle_answers.hpp"
+#include "lsm/ui_scale_answers.hpp"
 #include "lsm/paths.hpp"
 #include "lsm/provisioner.hpp"
 #include "lsm/fresh_install.hpp"
@@ -3711,10 +3712,13 @@ struct Daemon{
        ",\"guest_density\":"+std::to_string(compositor.guest_density())+"}";
    }
    if(path=="/api/settings/ui-scale"){
+     // Shared with Windows (parity item 101);
+     // the empty-body-is-auto rule and JSON
+     // bytes are unchanged.
      if(method=="POST"){settings.ui_scale=body.empty()?"auto":body;save_settings();
        float scale=1.0f;try{if(settings.ui_scale!="auto")scale=std::stof(settings.ui_scale)/100.0f;}catch(...){}
-       compositor.set_ui_scale(scale);return ok_json(true);}
-     return "{\"setting\":\""+esc(settings.ui_scale)+"\",\"scale\":100}";
+       compositor.set_ui_scale(scale);return lsm::runtime::ui_scale_success_json();}
+     return lsm::runtime::ui_scale_setting_json(settings.ui_scale,100);
    }
    if(path=="/api/settings/idle-shutdown"){
      // Shared with Windows (parity item 100);
