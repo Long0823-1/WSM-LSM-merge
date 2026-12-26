@@ -1380,5 +1380,40 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn("parity item 63", self.docs)
 
+    def test_apps_sync_ssh_backfill(self):
+        # Parity item 68: the fresh-install SSH backfill ran only
+        # on Linux. A VM whose finish never wrote
+        # guest-ssh-<vm>.conf (older GoldenGate finish, or a root
+        # imported from Linux) still records its account in
+        # fresh-install-<vm>.state; the Windows daemon endpoint
+        # and `lsm apps-sync` reported it not connected (or fell
+        # through to the environment route) while Linux synced
+        # it. The shared route resolution now backfills, strictly
+        # per-VM.
+        sync = read("src/lsm-runtime/src/guest_app_sync_linux.cpp")
+        self.assertIn("Parity item 68", sync)
+        self.assertIn("lsm/fresh_install.hpp", sync)
+        self.assertIn(
+            "load_or_backfill_guest_ssh_config(root, vm_name, cfg)",
+            sync)
+        self.assertNotIn(
+            "load_guest_ssh_config(root, vm_name, cfg)", sync)
+        header = read(
+            "src/lsm-runtime/include/lsm/guest_app_sync.hpp")
+        self.assertIn("parity item 68", header)
+        self.assertNotIn("without the Linux fresh-install "
+                         "backfill", header)
+        daemon = read("src/lsm-runtime/src/lsmd.cpp")
+        self.assertNotIn("the fresh-install backfill is not",
+                         daemon)
+        tests = read("tests/lsm_guest_app_sync_tests.cpp")
+        self.assertIn("Parity item 68", tests)
+        self.assertIn(
+            "68. \u2705 Windows app sync runs the "
+            "fresh-install SSH backfill",
+            self.parity)
+        self.assertIn("parity item 68", self.docs)
+
+
 if __name__ == "__main__":
     unittest.main()

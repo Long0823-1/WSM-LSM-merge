@@ -3573,8 +3573,8 @@ struct Daemon{
    }
    if(method=="POST"&&path=="/api/apps/sync-guest"){
      // Shared JSON/error text with the Windows daemon (byte-identical
-     // here); the per-VM library and fresh-install SSH backfill stay
-     // Linux-side. No request body is read.
+     // here); the per-VM library and fresh-install SSH backfill are
+     // shared too (parity item 68). No request body is read.
      std::string name=apps_vm();
      if(!valid_vm_name(name)){code=400;return lsm::runtime::apps_sync_error_json("invalid VM name");}
      int port=vm_ssh_port(name);

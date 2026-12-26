@@ -5858,10 +5858,11 @@ int main() {
             // Manager Refresh apps: same endpoint and JSON as Linux,
             // driving the sync core the Windows `lsm apps-sync` CLI
             // already uses (ssh.exe/scp.exe, tar.exe icons, no
-            // shortcuts). SSH route: per-VM guest-ssh-<vm>.conf first,
-            // then WSM_GUEST_SSH_TARGET/WSM_GUEST_SSH_KEY (LSM_*
-            // aliases), because the fresh-install backfill is not
-            // ported. No request body is read, so no password can be
+            // shortcuts). SSH route: per-VM guest-ssh-<vm>.conf first
+            // (backfilled from fresh-install-<vm>.state like Linux,
+            // parity item 68), then WSM_GUEST_SSH_TARGET/
+            // WSM_GUEST_SSH_KEY (LSM_* aliases). No request body is
+            // read, so no password can be
             // accepted here. apps_mu/api_mutex are already held for
             // this request, as the Linux daemon holds its lock across
             // the sync.

@@ -1,4 +1,5 @@
 #include "lsm/guest_app_sync.hpp"
+#include "lsm/fresh_install.hpp"
 #include "lsm/guest_session_policy.hpp"
 #include "lsm/shell_integration.hpp"
 #include "lsm/paths.hpp"
@@ -691,8 +692,17 @@ GuestAppsSyncRoute resolve_guest_apps_sync_route(const std::string& root,
     }
   }
   {
+    // Parity item 68: same fresh-install backfill the Linux
+    // daemon/CLI run. A VM whose finish never wrote
+    // guest-ssh-<vm>.conf (older GoldenGate finish, or a root
+    // imported from Linux) still carries its chosen account in
+    // fresh-install-<vm>.state; without this the Windows daemon
+    // endpoint and `lsm apps-sync` reported it not connected
+    // (or fell through to the environment route) while Linux
+    // synced it. The backfill is strictly per-VM: the legacy
+    // unscoped state/conf are never attributed to this VM.
     GuestSshConfig cfg;
-    if (load_guest_ssh_config(root, vm_name, cfg)) {
+    if (load_or_backfill_guest_ssh_config(root, vm_name, cfg)) {
       route.target = cfg.target;
       route.key = cfg.key;
     }
