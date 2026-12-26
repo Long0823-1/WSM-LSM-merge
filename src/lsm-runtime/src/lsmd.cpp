@@ -81,6 +81,7 @@
 #include "lsm/daemon_ui_file.hpp"
 #include "lsm/setup_plan_answers.hpp"
 #include "lsm/runtime_command_answers.hpp"
+#include "lsm/vm_install_catalog_answers.hpp"
 #include <shobjidl.h>
 
 #include <winsock2.h>
@@ -4327,56 +4328,14 @@ int main(int argc, char** argv) {
             std::sort(existing.begin(), existing.end());
             lsm::runtime::StorageInfo info; std::string serr;
             lsm::runtime::inspect_storage_path(lsm_root, info, serr);
-            std::ostringstream o;
-            o << "{\"ok\":true,\"free_bytes\":" << info.free_bytes
-              << ",\"storage_path\":\"" << json_escape_str(lsm_root) << "\""
-              << ",\"existing_vms\":[";
-            for (size_t i = 0; i < existing.size(); ++i)
-                o << (i ? "," : "") << "\"" << json_escape_str(existing[i]) << "\"";
-            o << "],\"os\":[";
-            bool first = true;
-            for (const auto& os : lsm::runtime::vm_os_catalog()) {
-                if (!first) o << ",";
-                first = false;
-                // Tahoe and Golden Gate are installable (item 35);
-                // planned legacy releases stay catalog-only, like
-                // Linux (support != Planned is the installable rule).
-                const bool installable =
-                    os.support != lsm::runtime::VmOsSupport::Planned;
-                const std::string note = os.note;
-                o << "{\"id\":\"" << os.id << "\""
-                  << ",\"label\":\"" << json_escape_str(os.label) << "\""
-                  << ",\"version\":\"" << os.version << "\""
-                  << ",\"support\":\"" << lsm::runtime::vm_os_support_id(os.support) << "\""
-                  << ",\"installable\":" << (installable ? "true" : "false")
-                  << ",\"suggested_name\":\"" << json_escape_str(lsm::runtime::unique_vm_name(
-                         lsm::runtime::vm_os_default_name(os.kind), existing)) << "\""
-                  << ",\"required_bytes\":" << (os.kind == lsm::runtime::VmOsKind::GoldenGate
-                         ? goldengate_required()
-                         : lsm::runtime::vm_install_required_bytes(os.kind))
-                  << ",\"smbios\":\"" << json_escape_str(os.smbios) << "\""
-                  << ",\"cpu\":\"" << json_escape_str(os.cpu) << "\""
-                  << ",\"gpu\":\"" << json_escape_str(os.gpu) << "\""
-                  << ",\"guest_agent\":\"" << json_escape_str(os.guest_agent) << "\""
-                  << ",\"route\":\"" << json_escape_str(os.route) << "\""
-                  << ",\"note\":\"" << json_escape_str(note) << "\""
-                  << ",\"macrecovery_command\":\""
-                  << json_escape_str(lsm::runtime::macrecovery_command(os.kind)) << "\"";
-                if (const auto* profile = lsm::runtime::vm_legacy_profile(os.kind)) {
-                    const auto plan = lsm::runtime::legacy_installer_plan(os.kind, ".");
-                    o << ",\"legacy_profile\":{\"qemu_cpu\":\"" << json_escape_str(profile->qemu_cpu)
-                      << "\",\"nic\":\"" << json_escape_str(profile->nic_device)
-                      << "\",\"gpu\":\"" << json_escape_str(profile->gpu_device)
-                      << "\",\"opencore\":\"" << json_escape_str(profile->opencore)
-                      << "\",\"agent_mode\":\"" << json_escape_str(profile->agent_mode)
-                      << "\",\"installer_url\":\"" << json_escape_str(plan.ok ? plan.url : "")
-                      << "\",\"promotion_blockers\":"
-                      << lsm::runtime::legacy_promotion_blockers(os.kind).size() << "}";
-                }
-                o << "}";
-            }
-            o << "]}";
-            resp = http_response(200, o.str());
+            // Linux contract (parity item 115): same
+            // fields and Linux escaping, keeping the
+            // Windows env-aware Golden Gate
+            // required-bytes figure.
+            resp = http_response(200,
+                lsm::runtime::vm_install_catalog_json(
+                    info.free_bytes, lsm_root, existing,
+                    goldengate_required()));
         } else if (method == "POST" && path == "/api/vm/install") {
             std::string body = extract_http_body(req);
             const std::string os_text = lsm::runtime::daemon_json_string(body, "os");
