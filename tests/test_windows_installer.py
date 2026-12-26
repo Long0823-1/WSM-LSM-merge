@@ -3964,6 +3964,113 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 125", self.docs)
 
+    def test_vm_install_answers_follow_linux(self):
+        # Parity item 126: Linux
+        # POST /api/vm/install success
+        # answers ok/vm_name/progress
+        # and POST
+        # /api/guest/offline-repair
+        # success answers
+        # ok/repair/progress, with
+        # the Linux escaping; the
+        # Windows daemon escaped its
+        # vm_name its own way
+        # (carriage return/control
+        # dropped, tab escaped) and
+        # built the repair answer as
+        # a literal, keeping its own
+        # install and repair
+        # mechanics, error answers
+        # and status codes.
+        fns = ("vm_install_json(",
+               "offline_repair_started_"
+               "json()")
+        win = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        for fn in fns:
+            self.assertIn(
+                "lsm::runtime::" + fn, win)
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        for fn in fns:
+            self.assertIn(
+                "lsm::runtime::" + fn,
+                linux)
+        # Both Windows install
+        # answers (GoldenGate and
+        # Tahoe) use the shared
+        # function, no longer
+        # json_escape_str.
+        win_install = win.split(
+            'path == "/api/vm/install"',
+            1)[1].split(
+                '"/api/guest/permissions"',
+                1)[0]
+        self.assertEqual(
+            win_install.count(
+                "vm_install_json("), 2)
+        self.assertNotIn(
+            "json_escape_str",
+            win_install)
+        win_repair = win.split(
+            '"/api/guest/offline-repair"',
+            1)[1].split(
+                '"/api/vm/action"', 1)[0]
+        self.assertIn(
+            "offline_repair_started_"
+            "json()",
+            win_repair)
+        self.assertNotIn(
+            "json_escape_str", win_repair)
+        # The Linux answers no
+        # longer build inline with
+        # esc().
+        linux_repair = linux.split(
+            'path=="/api/guest/'
+            'offline-repair"',
+            1)[1].split(
+                'path=="/api/guest/'
+                'permissions"',
+                1)[0]
+        self.assertIn(
+            "offline_repair_started_"
+            "json()",
+            linux_repair)
+        self.assertNotIn(
+            "esc(", linux_repair)
+        linux_install = linux.split(
+            'path=="/api/vm/install"',
+            1)[1].split(
+                'path=="/api/vms"', 1)[0]
+        self.assertIn(
+            "vm_install_json(",
+            linux_install)
+        self.assertNotIn(
+            "esc(", linux_install)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "vm_install_answers.hpp")
+        self.assertIn(
+            "Parity item 126", header)
+        self.assertIn(
+            "/api/vm/install", header)
+        self.assertIn(
+            "/api/guest/offline-repair",
+            header)
+        tests = read(
+            "tests/"
+            "lsm_vm_install_answers_"
+            "tests.cpp")
+        self.assertIn("item 126", tests)
+        self.assertIn(
+            "126. \u2705 Windows VM install "
+            "answers\n"
+            "    follow the Linux contract",
+            self.parity)
+        self.assertIn(
+            "parity item 126", self.docs)
+
 
 if __name__ == "__main__":
     unittest.main()

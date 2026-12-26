@@ -3679,6 +3679,50 @@ Linux packaging scripts only.
     Real-hardware path answers
     🔬.
 
+126. ✅ Windows VM install answers
+    follow the Linux contract
+    (endpoint/CLI audit,
+    continuing items 42-125).
+    On Linux the success answer
+    of `POST /api/vm/install`
+    carries ok, vm_name and
+    progress="/api/setup/progress",
+    with the Linux escaping
+    (quote, backslash, newline
+    and carriage return; a tab
+    or another control character
+    stays raw), and the success
+    answer of
+    `POST /api/guest/offline-repair`
+    carries ok, repair="started"
+    and the same progress. The
+    Windows daemon answered the
+    same fields in the same
+    order but escaped its
+    vm_name its own way (a
+    carriage return or a
+    control character dropped,
+    a tab escaped), so a VM name
+    carrying one did not read
+    back the same on Windows,
+    and built the repair answer
+    as a literal string. Both
+    daemons now build the
+    answers through the shared
+    header-only
+    `lsm/vm_install_answers.hpp`
+    (the Linux bytes verbatim);
+    each keeps its own install
+    and repair mechanics, error
+    answers and status codes.
+    Pinned by both-OS
+    `lsm_vm_install_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware VM install
+    answers 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
