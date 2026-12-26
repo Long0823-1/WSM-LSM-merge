@@ -76,6 +76,7 @@
 #include "lsm/daemon_json_value.hpp"
 #include "lsm/daemon_query.hpp"
 #include "lsm/daemon_http_request.hpp"
+#include "lsm/daemon_args.hpp"
 #include <shobjidl.h>
 
 #include <winsock2.h>
@@ -738,7 +739,7 @@ std::pair<int, int> runtime_size(const std::string& vm) {
     return lsm::runtime::parse_runtime_size_toml(text);
 }
 
-int main() {
+int main(int argc, char** argv) {
     SetConsoleCtrlHandler(console_ctrl_handler, TRUE);
     if (!lsm::runtime::initialize_child_processes()) return 1;
 
@@ -748,7 +749,27 @@ int main() {
         return 1;
     }
 
-    const std::string lsm_root = lsm::core::resolve_lsm_root();
+    // Linux daemon arguments (parity item 110): --root/--port
+    // name the root and Manager port this daemon serves. An
+    // explicit choice is recorded in the environment first so
+    // every root/port resolver below (selected VM, registry
+    // isolation, UI dir, child processes) follows the same
+    // root instead of the default installation.
+    const auto daemon_args = lsm::runtime::parse_daemon_args(
+        argc, argv, lsm::core::resolve_lsm_root(),
+        lsm::core::resolve_manager_port());
+    if (daemon_args.root_given && !daemon_args.root.empty()) {
+        SetEnvironmentVariableA("WSM_ROOT", daemon_args.root.c_str());
+        SetEnvironmentVariableA("LSM_ROOT", daemon_args.root.c_str());
+    }
+    if (daemon_args.port_given) {
+        const std::string port_text =
+            std::to_string(daemon_args.port);
+        SetEnvironmentVariableA("WSM_MANAGER_PORT", port_text.c_str());
+        SetEnvironmentVariableA("LSM_MANAGER_PORT", port_text.c_str());
+    }
+    const std::string lsm_root = daemon_args.root;
+    const uint16_t daemon_port = daemon_args.port;
     // Keep existing installations on their legacy registry; isolate new installations so
     // another copy's lsm-default cannot block creation or be accidentally controlled.
     if (!GetEnvironmentVariableA("REIMS_CTL_CONFIG_DIR", nullptr, 0) &&
@@ -795,7 +816,7 @@ int main() {
         if (probe != INVALID_SOCKET) {
             sockaddr_in addr{};
             addr.sin_family = AF_INET;
-            addr.sin_port = htons(lsm::core::resolve_manager_port());
+            addr.sin_port = htons(daemon_port);
             addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
             other_daemon_live =
                 connect(probe, reinterpret_cast<sockaddr*>(&addr),
@@ -3601,10 +3622,10 @@ int main() {
 
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
-    // Same port resolution as the CLI/Manager (WSM_MANAGER_PORT,
-    // LSM_MANAGER_PORT compatibility alias, default 17421); the
-    // daemon used to hardcode 17421 and ignore the setting.
-    const uint16_t manager_port = lsm::core::resolve_manager_port();
+    // The port resolved at startup: --port when given (parity
+    // item 110), else the CLI/Manager resolution
+    // (WSM_MANAGER_PORT, LSM_MANAGER_PORT alias, 17421).
+    const uint16_t manager_port = daemon_port;
     addr.sin_port = htons(manager_port);
     inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
 
