@@ -4644,5 +4644,48 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 136", self.docs)
 
+    def test_smbios_esp_apply_target_follows_linux(self):
+        # Parity item 137: Linux
+        # selects the esp-apply
+        # target by presence -- a
+        # present vm= wins over
+        # path= (an empty vm= is
+        # the 400), a present-but-
+        # empty path= is literal.
+        # The Windows daemon read
+        # both by non-empty value
+        # and let path= win. Both
+        # daemons now select
+        # through the shared
+        # header.
+        win = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "smbios_apply_answers.hpp")
+        self.assertIn(
+            "Parity item 137", header)
+        self.assertEqual(
+            win.count(
+                "smbios_esp_apply_target("),
+            1)
+        self.assertEqual(
+            linux.count(
+                "smbios_esp_apply_target("),
+            1)
+        tests = read(
+            "tests/"
+            "lsm_smbios_apply_answers_tests.cpp")
+        self.assertIn("item 137", tests)
+        self.assertIn(
+            "137. \u2705 Windows SMBIOS\n"
+            "    esp-apply target selection",
+            self.parity)
+        self.assertIn(
+            "parity item 137", self.docs)
+
 if __name__ == "__main__":
     unittest.main()
