@@ -29,6 +29,7 @@
 #include "lsm/daemon_args.hpp"
 #include "lsm/daemon_ui_file.hpp"
 #include "lsm/setup_plan_answers.hpp"
+#include "lsm/runtime_command_answers.hpp"
 #include "lsm/paths.hpp"
 #include "lsm/provisioner.hpp"
 #include "lsm/fresh_install.hpp"
@@ -3868,14 +3869,17 @@ struct Daemon{
      if(!lsm::runtime::smbios_read_opencore_qcow2(img,back,err)){code=500;return err_json(err);}
      return lsm::runtime::smbios_apply_success_json(backup,lsm::runtime::smbios_to_json(back));
    }
-   if(path=="/api/runtime/doctor"||path=="/api/runtime/list"||path=="/api/runtime/show"||path=="/api/runtime/command"||
-      path=="/api/reims/doctor"||path=="/api/reims/list"||path=="/api/reims/show"||path=="/api/reims/command"){  // /api/reims/* is a compat alias
-     std::string sub=path.substr(path.rfind('/')+1);
+   if(lsm::runtime::runtime_command_endpoint(path)){  // /api/reims/* is a compat alias
+     // Shared with Windows (parity item 114);
+     // the endpoint spellings, arguments and
+     // answer bytes are unchanged, and the
+     // output is still rebranded to LSM.
+     std::string sub=lsm::runtime::runtime_command_sub(path);
      std::string vm=query_get(query,"vm");if(vm.empty())vm=lsm::core::resolve_vm_name();
-     std::string args=sub=="doctor"||sub=="list"?sub:sub+" "+vm;
+     std::string args=lsm::runtime::runtime_command_args(sub,vm);
      std::string out;int rc=provisioner.reims(args,&out);
-     if(rc==127){code=409;return err_json("The LSM runtime is not installed; run packaging/linux/install-lsm-runtime.sh");}
-     return std::string("{\"ok\":")+(rc==0?"true":"false")+",\"exit_code\":"+std::to_string(rc)+",\"output\":\""+esc(rebrand_display(out))+"\"}";
+     if(rc==127){code=409;return err_json(lsm::runtime::kRuntimeCommandNotInstalledErrorLinux);}
+     return lsm::runtime::runtime_command_json(rc,rebrand_display(out));
    }
 
    if(path=="/api/disk/inspect"){

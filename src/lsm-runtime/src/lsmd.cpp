@@ -80,6 +80,7 @@
 #include "lsm/daemon_args.hpp"
 #include "lsm/daemon_ui_file.hpp"
 #include "lsm/setup_plan_answers.hpp"
+#include "lsm/runtime_command_answers.hpp"
 #include <shobjidl.h>
 
 #include <winsock2.h>
@@ -6409,29 +6410,33 @@ int main(int argc, char** argv) {
         } else if (method == "GET" && path == "/api/apps/install/status") {
             resp = http_response(200, installer.status_json());
         } else if (method == "GET" &&
-                   (path == "/api/runtime/doctor" || path == "/api/runtime/list" ||
-                    path == "/api/runtime/show" || path == "/api/runtime/command" ||
-                    path == "/api/reims/doctor" || path == "/api/reims/list" ||
-                    path == "/api/reims/show" || path == "/api/reims/command")) {
-            const std::string sub = path.substr(path.rfind('/') + 1);
+                   lsm::runtime::runtime_command_endpoint(path)) {
+            // Linux contract (parity item 114):
+            // the same endpoint spellings,
+            // arguments and answer bytes,
+            // including the Linux escaping, so
+            // CRLF/tabbed runtime output reads
+            // back as printed; the GET
+            // requirement, VM-name validation
+            // and WSM remedy stay.
+            const std::string sub =
+                lsm::runtime::runtime_command_sub(path);
             std::string vm = query_get(query, "vm");
             if (vm.empty()) vm = current_vm;
             if (!valid_vm_name(vm)) {
                 resp = http_response(400, err_json("invalid VM name"));
             } else {
                 const std::string args =
-                    (sub == "doctor" || sub == "list") ? sub : sub + " " + vm;
+                    lsm::runtime::runtime_command_args(sub, vm);
                 std::string out;
                 const int rc = provisioner.reims(args, &out);
                 if (rc == 127) {
                     resp = http_response(409, err_json(
-                        "The WSM runtime is not installed; run WSM Setup "
-                        "(environment setup) from the Start menu."));
+                        lsm::runtime::
+                            kRuntimeCommandNotInstalledErrorWindows));
                 } else {
                     resp = http_response(200,
-                        std::string("{\"ok\":") + (rc == 0 ? "true" : "false") +
-                        ",\"exit_code\":" + std::to_string(rc) +
-                        ",\"output\":\"" + json_escape_str(out) + "\"}");
+                        lsm::runtime::runtime_command_json(rc, out));
                 }
             }
         } else if (method == "POST" && path == "/api/stream/input-test") {
