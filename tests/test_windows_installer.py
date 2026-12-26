@@ -297,9 +297,6 @@ class WindowsInstallerContract(unittest.TestCase):
                       self.parity)
         self.assertIn("parity item 47", self.docs)
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class WindowsNativeParityContract(unittest.TestCase):
     """Native-first policy: host sh replaced by ps1, WSL2 optional,
@@ -1126,3 +1123,33 @@ class WindowsNativeParityContract(unittest.TestCase):
             "request are",
             self.parity)
         self.assertIn("parity item 60", self.docs)
+
+    def test_runtime_ready_marker_is_per_vm_proof(self):
+        # Parity item 61: runtime-ready.json is shared, but it is
+        # proof of finished setup for the VM it names only. The
+        # provisioner used its mere existence for lsm-default
+        # (and, in first-boot repair, for any VM), so a VM still
+        # installing after another VM finished first skipped the
+        # install I/O profile, the free-space preflight, the
+        # legacy-resume marker and the welcome restart, and
+        # repair never ran its finish step. Every such decision
+        # now goes through runtime_ready_for_vm in the shared
+        # header, and finishing a later VM records that VM in
+        # the marker instead of keeping the first name forever.
+        provisioner = read("src/lsm-runtime/src/provisioner.cpp")
+        self.assertIn("runtime_ready_for_vm(root_, vm_)", provisioner)
+        self.assertNotIn("runtime-ready.json", provisioner)
+        streamer = read("src/lsm-runtime/src/window_streamer.cpp")
+        self.assertIn("runtime_ready_for_vm(root_, vm_)", streamer)
+        self.assertNotIn("runtime-ready.json", streamer)
+        ready = read("src/lsm-core/include/lsm/runtime_ready.hpp")
+        self.assertIn("runtime_ready_for_vm", ready)
+        self.assertIn("runtime_ready_marker_vm", ready)
+        self.assertIn("lsm-installing", ready)
+        self.assertIn(
+            "61. \u2705 Windows runtime-ready marker is per-VM proof",
+            self.parity)
+        self.assertIn("parity item 61", self.docs)
+
+if __name__ == "__main__":
+    unittest.main()

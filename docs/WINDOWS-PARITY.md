@@ -1472,6 +1472,37 @@ Linux packaging scripts only.
     host `sh`/WSL2 added. Real-hardware cleanup/compact
     isolation across VMs 🔬.
 
+
+61. ✅ Windows runtime-ready marker is per-VM proof
+    (fixed-name audit, continuing items 42-60).
+    `runtime\config\runtime-ready.json` is shared by every VM
+    and names the VM whose setup finished, but the provisioner
+    used its mere existence as proof that `lsm-default` had
+    finished (and first-boot repair used it for any VM), so a
+    root where another VM finished first treated a
+    still-installing `lsm-default` as already set up: the
+    install I/O profile, the free-space preflight, the
+    legacy-resume marker and the welcome restart were skipped,
+    and repair never ran its finish step for the VM it had
+    just repaired. The streamer's post-setup cleanup was
+    likewise gated on the shared marker. Those decisions now
+    go through `runtime_ready_for_vm` in the shared header-only
+    `lsm/runtime_ready.hpp`: a VM still installing is never
+    ready (even when an older marker names it, i.e. a
+    reinstall), a complete VM on disk is ready even when the
+    marker names another VM, and a legacy marker with no `vm`
+    field counts for `lsm-default` alone. Finishing a later VM
+    now records that VM in the marker instead of keeping the
+    first VM's name forever; the earlier VM stays recognised
+    from its complete folder. The global `runtime_ready`
+    (at least one VM finished, Manager wizard vs main UI) is
+    unchanged. Pinned by both-OS `lsm_runtime_ready_tests`
+    and a contract test forbidding open-coded
+    `runtime-ready.json` paths returning in the
+    provisioner/streamer. Linux behaviour/strings unchanged,
+    no host `sh`/WSL2 added. Real-hardware multi-VM
+    provisioning order 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
