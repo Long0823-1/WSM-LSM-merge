@@ -436,6 +436,29 @@ int main() {
     CHECK(!picker_autoboot_should_run("stop Tahoe", false));
   }
 
+  // ---- Picker auto-boot guard, CLI passthrough (Parity
+  // item 84) ----
+  // `lsm runtime start <vm>` is a normal start too: the argv
+  // form follows the same target rule, and the failure line
+  // is the Linux CLI's verbatim (the start proceeds anyway).
+  {
+    CHECK(picker_autoboot_cli_start_target({"start", "Tahoe"}) ==
+          "Tahoe");
+    CHECK(picker_autoboot_cli_start_target(
+              {"start", "--headless", "Tahoe"}) == "Tahoe");
+    CHECK(picker_autoboot_cli_start_target({"start"}).empty());
+    CHECK(picker_autoboot_cli_start_target({"doctor"}).empty());
+    CHECK(picker_autoboot_cli_start_target({"stop", "Tahoe"})
+              .empty());
+    CHECK(picker_autoboot_cli_start_target(
+              {"start", "..\\..\\evil"})
+              .empty());
+    CHECK(picker_autoboot_cli_start_target({}).empty());
+    CHECK(picker_autoboot_cli_failure_message("Tahoe", "boom") ==
+          "OpenCore picker auto-boot check failed for Tahoe: "
+          "boom (starting anyway)");
+  }
+
   fs::remove_all(base, ec);
   if (failures) { std::cerr << failures << " failure(s)\n"; return 1; }
   std::cout << "lsm_shared_folders_tests: all checks passed\n";

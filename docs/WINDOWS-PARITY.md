@@ -2071,6 +2071,28 @@ Linux packaging scripts only.
     Linux behaviour/strings unchanged, no host `sh`/WSL2
     added. Real-hardware launch after VM selection 🔬.
 
+84. ✅ Windows `runtime start` CLI runs the picker auto-boot guard
+    (endpoint/CLI audit, continuing items 42-83). Item 67
+    guarded the Windows daemon start paths (RuntimeHost,
+    Provisioner::reims), but a plain `lsm runtime start
+    <vm>` passthrough -- a normal start too -- still ran no
+    OpenCore picker auto-boot guard on Windows, while the
+    Linux CLI runs `opencore_ensure_autoboot` before handing
+    `start` to reims-ctl. A VM left at the offline-repair
+    temporary picker value (ShowPicker=true, Timeout=0), or
+    imported from a Linux root, sat at the picker forever
+    when started from the CLI. The passthrough now runs the
+    guard first, reporting the restore detail or the Linux
+    CLI's failure line verbatim and starting anyway. Target
+    decision/message are the shared header-only
+    `lsm/picker_autoboot.hpp`
+    (`picker_autoboot_cli_start_target`/
+    `picker_autoboot_cli_failure_message`). Pinned by
+    both-OS `lsm_shared_folders_tests` and a contract test.
+    Linux behaviour/strings unchanged, no host `sh`/WSL2
+    added. Real-hardware CLI start of a picker-temporary VM
+    🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

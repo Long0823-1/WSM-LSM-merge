@@ -31,6 +31,7 @@
 #include "lsm/guest_app_sync.hpp"
 #include "lsm/import_agent_iso_cli.hpp"
 #include "lsm/shell_association_target.hpp"
+#include "lsm/picker_autoboot.hpp"
 #include "lsm/served_vm.hpp"
 #include "lsm/version.hpp"
 #include <cstdint>
@@ -1412,7 +1413,30 @@ static int run_runtime_cli(int argc, char** argv) {
     std::vector<std::string> args;
     if (argc < 3) args.push_back("doctor");
     for (int i = 2; i < argc; ++i) args.push_back(argv[i]);
-    return run_reims_ctl_cli(lsm::core::resolve_lsm_root(), args);
+    const std::string root = lsm::core::resolve_lsm_root();
+    // Parity item 84: a plain `lsm runtime start <vm>` is a
+    // normal start too, so run the OpenCore picker auto-boot
+    // guard before the passthrough, as the Linux CLI does
+    // (item 67 guarded only the daemon start paths). A VM
+    // left at the offline-repair temporary picker value
+    // would otherwise sit at the picker forever. Failure
+    // never blocks the start; it is reported in the Linux
+    // CLI's words.
+    const std::string vm =
+        lsm::runtime::picker_autoboot_cli_start_target(args);
+    if (!vm.empty()) {
+        std::string detail, perr;
+        if (lsm::runtime::opencore_ensure_autoboot(root, vm, detail,
+                                                   perr)) {
+            if (!detail.empty()) std::cerr << detail << "\n";
+        } else {
+            std::cerr << lsm::runtime::
+                             picker_autoboot_cli_failure_message(vm,
+                                                                 perr)
+                      << "\n";
+        }
+    }
+    return run_reims_ctl_cli(root, args);
 }
 static int run_usb_cli(int argc, char** argv) {
     using namespace lsm::runtime;
