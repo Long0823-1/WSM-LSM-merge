@@ -1503,5 +1503,39 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn("parity item 70", self.docs)
 
+    def test_goldengate_kit_update_and_driver_env(self):
+        # Parity item 71: goldengate-install.sh rebuilds a stale
+        # installer kit automatically when LSM_GG_KIT_UPDATE_CMD
+        # is set (never in check mode) and rechecks it; the
+        # Windows ps1 stopped at the stale error even with the
+        # command set. The shared Python boot driver / kit
+        # checker also read LSM_GG_* only, so WSM_GG_DISPLAY /
+        # WSM_GG_CPUS / ... set for a direct ps1 run never
+        # reached them. The ps1 now runs WSM_GG_KIT_UPDATE_CMD
+        # (LSM_ alias) like Linux and mirrors every non-empty
+        # WSM_GG_* onto LSM_GG_* for its children.
+        ps1 = read("scripts/goldengate-install.ps1")
+        self.assertIn('Env-First "WSM_GG_KIT_UPDATE_CMD"', ps1)
+        self.assertIn('"LSM_GG_KIT_UPDATE_CMD"', ps1)
+        self.assertIn("did not produce a current image", ps1)
+        self.assertIn("Golden Gate installer kit updated.", ps1)
+        self.assertIn('Get-ChildItem Env:', ps1)
+        self.assertIn('$entry.Name -like "WSM_GG_*"', ps1)
+        self.assertIn('"LSM_" + $entry.Name.Substring(4)', ps1)
+        self.assertIn("$env:WSM_GG_ACCOUNT_PAYLOAD", ps1)
+        # Linux keeps its own spelling and behaviour.
+        sh = read("packaging/linux/goldengate-install.sh")
+        self.assertIn("LSM_GG_KIT_UPDATE_CMD", sh)
+        self.assertNotIn("WSM_GG_KIT_UPDATE_CMD", sh)
+        driver = read("packaging/linux/goldengate-boot-install.py")
+        self.assertIn('os.environ.get("LSM_GG_DISPLAY")', driver)
+        self.assertIn(
+            "goldengate kit update env mirror OK", self.ci)
+        self.assertIn(
+            "71. \u2705 Windows Golden Gate kit update command "
+            "and driver env",
+            self.parity)
+        self.assertIn("parity item 71", self.docs)
+
 if __name__ == "__main__":
     unittest.main()

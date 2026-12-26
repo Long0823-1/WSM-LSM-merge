@@ -1298,6 +1298,37 @@ jobs:
             }
             $global:LASTEXITCODE = 0
             Write-Host "goldengate WSM_ env spelling OK"
+            # Parity item 71: a stale kit runs the configured kit
+            # update command (WSM_GG_KIT_UPDATE_CMD, LSM_ alias)
+            # like goldengate-install.sh instead of stopping at the
+            # stale error, and WSM_GG_* values are mirrored onto
+            # LSM_GG_* for the shared Python driver/kit checker
+            # children (WSM_ wins over a stale LSM_ value). The
+            # fixture image has no kit manifest, so it is stale;
+            # the update command only records what it saw, so the
+            # recheck still fails and nothing is created.
+            $ggKitMarker = Join-Path $env:TEMP "wsm-gg-kit-update-marker.txt"
+            Remove-Item $ggKitMarker -Force -ErrorAction SilentlyContinue
+            $env:WSM_GG_INSTALLER_IMG = $ggImg
+            $env:WSM_GG_DISPLAY = "none"
+            $env:LSM_GG_DISPLAY = "gtk"
+            $env:WSM_GG_KIT_UPDATE_CMD = "[IO.File]::WriteAllText('$ggKitMarker', `$env:LSM_GG_DISPLAY)"
+            $ggKitUpdate = & powershell.exe -NoProfile -ExecutionPolicy Bypass `
+              -File (Join-Path $app "scripts\goldengate-install.ps1") `
+              -Root $env:WSM_ROOT 2>&1 | Out-String
+            $ggKitRc = $LASTEXITCODE
+            Remove-Item Env:WSM_GG_INSTALLER_IMG, Env:WSM_GG_DISPLAY, `
+              Env:LSM_GG_DISPLAY, Env:WSM_GG_KIT_UPDATE_CMD
+            if ($ggKitRc -ne 3 -or
+                $ggKitUpdate -notmatch "running WSM_GG_KIT_UPDATE_CMD" -or
+                $ggKitUpdate -notmatch "did not produce a current image" -or
+                -not (Test-Path $ggKitMarker) -or
+                ([IO.File]::ReadAllText($ggKitMarker)) -ne "none") {
+              throw "goldengate kit update / env mirror failed (rc=$ggKitRc): $ggKitUpdate"
+            }
+            Remove-Item $ggKitMarker -Force -ErrorAction SilentlyContinue
+            $global:LASTEXITCODE = 0
+            Write-Host "goldengate kit update env mirror OK"
             # Import job persistence across daemon restarts (queue
             # item 17): the ready import from earlier is still the
             # progress record after a restart, and a job recorded

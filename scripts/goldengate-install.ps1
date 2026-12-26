@@ -30,6 +30,24 @@ function Env-First($wsmName, $lsmName) {
     return ""
 }
 
+# The bundled Python boot driver and kit checker are shared with
+# Linux and read LSM_GG_* only (parity item 71): display, physical
+# input, recovery storage, OCR language, timeouts, CPU/memory
+# sizing, hao freshness inputs and the rest. Item 49 made this
+# script honour WSM_GG_*, but the children it launches still saw
+# only the LSM_* spelling, so WSM_GG_DISPLAY / WSM_GG_CPUS / ...
+# set for a direct run were silently ignored by the driver (the
+# daemon route masked it by setting both spellings of the sizing).
+# Mirror every non-empty WSM_GG_* onto its LSM_GG_* name for the
+# child processes, WSM_* winning like Env-First; an empty WSM_*
+# counts as unset and leaves the alias alone.
+foreach ($entry in @(Get-ChildItem Env:)) {
+    if ($entry.Name -like "WSM_GG_*" -and $entry.Value) {
+        [Environment]::SetEnvironmentVariable(
+            "LSM_" + $entry.Name.Substring(4), $entry.Value)
+    }
+}
+
 # Resolve the data root exactly like the daemon/CLI
 # (resolve_lsm_root, lsm/root_resolution.hpp; parity item 53):
 # explicit parameter, then WSM_ROOT / LSM_ROOT, then the recorded
@@ -136,8 +154,35 @@ if ($Installer -and -not $ResumeAccount -and -not $BootCmd -and
     } elseif ($Python) {
         & $Python $KitCheck --installer $Installer > $null 2>&1
         if ($LASTEXITCODE -ne 0) {
-            $detail = (& $Python $KitCheck --installer $Installer 2>&1 | Out-String).Trim()
-            $missing += "Golden Gate installer kit is stale. $detail"
+            # Parity item 71: like goldengate-install.sh, a stale
+            # kit is rebuilt automatically when a kit update
+            # command is configured (never in -Check mode, which
+            # creates and changes nothing), then rechecked; only
+            # a still-stale kit is a missing input. This script
+            # used to stop at the stale error even with the
+            # command set.
+            $kitUpdateCmd = Env-First "WSM_GG_KIT_UPDATE_CMD" `
+                "LSM_GG_KIT_UPDATE_CMD"
+            if ($kitUpdateCmd -and -not $Check) {
+                Write-Output "Golden Gate installer kit is stale; running WSM_GG_KIT_UPDATE_CMD to rebuild it"
+                Progress-Line "preflight" "Updating the Golden Gate installer kit"
+                & powershell.exe -NoProfile -ExecutionPolicy Bypass `
+                    -Command $kitUpdateCmd
+                $kitUpdateRc = $LASTEXITCODE
+                if ($kitUpdateRc -eq 0) {
+                    & $Python $KitCheck --installer $Installer > $null 2>&1
+                }
+                if ($kitUpdateRc -eq 0 -and $LASTEXITCODE -eq 0) {
+                    Write-Output "Golden Gate installer kit updated."
+                } else {
+                    $detail = (& $Python $KitCheck --installer $Installer 2>&1 |
+                        Select-Object -First 2 | Out-String).Trim()
+                    $missing += "Golden Gate installer kit is stale and WSM_GG_KIT_UPDATE_CMD did not produce a current image. $detail"
+                }
+            } else {
+                $detail = (& $Python $KitCheck --installer $Installer 2>&1 | Out-String).Trim()
+                $missing += "Golden Gate installer kit is stale. $detail"
+            }
         }
     }
 }
@@ -267,6 +312,7 @@ if ($BootCmd) {
     $cmd = $BootCmd.Replace("{vm}", $Vm).Replace("{root}", $Root).
         Replace("{disk}", $Disk).Replace("{installer}", $Installer).
         Replace("{work}", $Work).Replace("{account_payload}", $AccountPayload)
+    $env:WSM_GG_ACCOUNT_PAYLOAD = $AccountPayload
     $env:LSM_GG_ACCOUNT_PAYLOAD = $AccountPayload
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command $cmd
     $rc = $LASTEXITCODE
