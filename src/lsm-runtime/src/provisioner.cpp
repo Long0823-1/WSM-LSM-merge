@@ -25,6 +25,8 @@
 #include "lsm/guest_script_windows.hpp"
 #include "lsm/recovery_screen_wake.hpp"
 #include "lsm/setup_options.hpp"
+#include "lsm/picker_autoboot.hpp"
+#include "lsm/smbios.hpp"
 
 #include <ctime>
 
@@ -330,6 +332,26 @@ ProvPlan Provisioner::plan() const {
 // ---------------------------------------------------------------- process helpers
 
 int Provisioner::reims(const std::string& args, std::string* out) const {
+    // Normal-start auto-boot guard (parity item 67), as on
+    // Linux: a picker left at the offline-repair temporary
+    // value (ShowPicker=true, Timeout=0) waits forever, so a
+    // plain start would sit at the OpenCore picker instead of
+    // booting macOS. Restore it before starting. Skipped while
+    // setup/repair is running: those flows show the picker on
+    // purpose and restore it themselves. The target is parsed
+    // from the arguments, not vm_: the daemon starts other
+    // VMs through here too.
+    if (picker_autoboot_should_run(args, running_.load())) {
+        const std::string target = picker_autoboot_start_target(args);
+        std::string detail, perr;
+        if (opencore_ensure_autoboot(root_, target, detail, perr)) {
+            if (!detail.empty()) log(detail);
+        } else {
+            log("OpenCore picker auto-boot check failed for " + target +
+                ": " + perr +
+                " (starting anyway; the picker may need a manual Return)");
+        }
+    }
     // Before any start: another program on the SSH port would make QEMU's forward fail (setup
     // then waited 20 minutes at 96% for a sign-in that could never connect).
     if (args.rfind("start ", 0) == 0 && !vm_running()) {

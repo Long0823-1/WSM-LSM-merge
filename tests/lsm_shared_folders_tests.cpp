@@ -1,6 +1,7 @@
 // Shared-folder configuration layer (shared Linux/Windows code).
 #include "lsm/shared_folder_cleanup.hpp"
 #include "lsm/vm_delete_cleanup.hpp"
+#include "lsm/picker_autoboot.hpp"
 #include "lsm/shared_folders_linux.hpp"
 #include <filesystem>
 #include <iostream>
@@ -304,6 +305,32 @@ int main() {
     CHECK(!runtime_ready_marker_removable_on_delete("Tahoe",
                                                     "..\\evil"));
     CHECK(!runtime_ready_marker_removable_on_delete("", ""));
+  }
+
+  // ---- Picker auto-boot guard target (parity item 67) ----
+  // A plain start restores a repair-temporary OpenCore picker
+  // before booting; setup/repair starts and non-start commands
+  // are never guarded, and an invalid name cannot aim the
+  // guard outside the VMs directory.
+  {
+    CHECK(picker_autoboot_start_target("start Tahoe") == "Tahoe");
+    CHECK(picker_autoboot_start_target("start --headless Tahoe") ==
+          "Tahoe");
+    CHECK(picker_autoboot_start_target("start lsm-default") ==
+          "lsm-default");
+    CHECK(picker_autoboot_start_target("start").empty());
+    CHECK(picker_autoboot_start_target("start --headless").empty());
+    CHECK(picker_autoboot_start_target("stop Tahoe").empty());
+    CHECK(picker_autoboot_start_target("show Tahoe").empty());
+    CHECK(picker_autoboot_start_target("set Tahoe --memory 8G")
+              .empty());
+    CHECK(picker_autoboot_start_target("start ..\\..\\evil")
+              .empty());
+    CHECK(picker_autoboot_start_target("start a/b").empty());
+    CHECK(picker_autoboot_start_target("").empty());
+    CHECK(picker_autoboot_should_run("start Tahoe", false));
+    CHECK(!picker_autoboot_should_run("start Tahoe", true));
+    CHECK(!picker_autoboot_should_run("stop Tahoe", false));
   }
 
   fs::remove_all(base, ec);

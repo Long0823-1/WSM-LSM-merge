@@ -1258,6 +1258,49 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn("parity item 66", self.docs)
 
+    def test_normal_start_restores_temporary_picker(self):
+        # Parity item 67: the normal-start OpenCore picker
+        # auto-boot guard ran only on Linux. A VM left at the
+        # offline-repair temporary value (ShowPicker=true,
+        # Timeout=0) -- repair interrupted, or imported from
+        # a Linux root -- sat at the picker forever on every
+        # Windows start, with nothing logged. Both Windows
+        # start paths (RuntimeHost for the served VM,
+        # Provisioner::reims for other-VM start/restart) now
+        # run the shared guard before a plain start, never
+        # while setup/repair is running.
+        header = read(
+            "src/lsm-runtime/include/lsm/picker_autoboot.hpp")
+        self.assertIn("Parity item 67", header)
+        self.assertIn("picker_autoboot_start_target", header)
+        self.assertIn("picker_autoboot_should_run", header)
+        provisioner = read("src/lsm-runtime/src/provisioner.cpp")
+        self.assertIn("lsm/picker_autoboot.hpp", provisioner)
+        self.assertIn(
+            "picker_autoboot_should_run(args, running_.load())",
+            provisioner)
+        self.assertIn("opencore_ensure_autoboot(root_, target",
+                      provisioner)
+        host = read("src/lsm-runtime/src/runtime_host.cpp")
+        self.assertIn("lsm/picker_autoboot.hpp", host)
+        self.assertIn("picker_autoboot_should_run(args, false)",
+                      host)
+        self.assertIn("opencore_ensure_autoboot(root_, target",
+                      host)
+        for src in (provisioner, host):
+            self.assertIn(
+                "OpenCore picker auto-boot check failed for ",
+                src)
+            self.assertIn("starting anyway; the picker may need a",
+                          src)
+        tests = read("tests/lsm_shared_folders_tests.cpp")
+        self.assertIn("parity item 67", tests)
+        self.assertIn(
+            "67. \u2705 Windows normal start restores a "
+            "repair-temporary",
+            self.parity)
+        self.assertIn("parity item 67", self.docs)
+
     def test_runtime_password_is_per_vm(self):
         # Parity item 62: the saved guest-account password was one
         # file shared by every VM (runtime\config\guest\password),
