@@ -2449,6 +2449,43 @@ class WindowsNativeParityContract(unittest.TestCase):
             "follow the", self.parity)
         self.assertIn("parity item 98", self.docs)
 
+    def test_daemon_unknown_route_answers_follow_linux(self):
+        # Parity item 99: on Linux an unmatched
+        # daemon route (unknown path, or a known
+        # path with the wrong method) is a 404
+        # {"ok":false,"error":"unknown route:
+        # <method> <path>"}. The Windows daemon
+        # answered a bare {"error":"not_found"}
+        # with no ok field and no method/path.
+        self.assertIn(
+            "daemon_unknown_route_json(\n"
+            "                    method, path)",
+            self.daemon)
+        self.assertIn(
+            "kDaemonUnknownRouteHttpCode",
+            self.daemon)
+        self.assertNotIn(
+            '\\"error\\":\\"not_found\\"', self.daemon)
+        linux = read("src/lsm-runtime/src/lsmd_linux.cpp")
+        self.assertIn(
+            "daemon_unknown_route_json(method,path)",
+            linux)
+        self.assertIn(
+            "kDaemonUnknownRouteHttpCode", linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "daemon_unknown_route_answers.hpp")
+        self.assertIn("Parity item 99", header)
+        self.assertIn("unknown route: ", header)
+        tests = read(
+            "tests/"
+            "lsm_daemon_unknown_route_answers_tests.cpp")
+        self.assertIn("item 99", tests)
+        self.assertIn(
+            "99. \u2705 Windows daemon unknown-route "
+            "answers follow", self.parity)
+        self.assertIn("parity item 99", self.docs)
+
 
 if __name__ == "__main__":
     unittest.main()
