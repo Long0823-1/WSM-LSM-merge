@@ -4875,9 +4875,18 @@ int main(int argc, char** argv) {
                 auto it = kv.find(key);
                 return it == kv.end() ? std::string() : it->second;
             };
-            const std::string dest = get("dest").empty()
-                ? vm_dir_for(current_vm) + "\\imported" : get("dest");
-            const std::string name = get("name").empty() ? "imported" : get("name");
+            // Linux contract (parity item 138):
+            // dest/name are read by presence,
+            // so a present-but-empty dest= or
+            // name= is the literal empty
+            // target, not the served VM's
+            // imported folder / "imported".
+            const auto import_target =
+                lsm::runtime::disk_import_target(
+                    kv, vm_dir_for(current_vm) +
+                            "\\imported");
+            const std::string& dest = import_target.dest;
+            const std::string& name = import_target.name;
             auto mode = lsm::runtime::DiskImportMode::Auto;
             if (get("mode") == "system") mode = lsm::runtime::DiskImportMode::System;
             else if (get("mode") == "data") mode = lsm::runtime::DiskImportMode::Data;

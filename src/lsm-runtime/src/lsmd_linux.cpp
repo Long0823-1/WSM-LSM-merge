@@ -3818,8 +3818,12 @@ struct Daemon{
    }
    if(method=="POST"&&path=="/api/disk/import"){
      auto kv=lsm::runtime::daemon_parse_kv_raw(body); // parity item 134
-     std::string dest=kv.count("dest")?kv["dest"]:lsm::core::resolve_vm_dir(root)+"/imported";
-     std::string name=kv.count("name")?kv["name"]:"imported";
+     // Shared with Windows (parity item 138);
+     // presence semantics unchanged.
+     const auto import_target=lsm::runtime::disk_import_target(
+         kv,lsm::core::resolve_vm_dir(root)+"/imported");
+     const std::string& dest=import_target.dest;
+     const std::string& name=import_target.name;
      auto mode=lsm::runtime::DiskImportMode::Auto;
      if(kv["mode"]=="system")mode=lsm::runtime::DiskImportMode::System;
      else if(kv["mode"]=="data")mode=lsm::runtime::DiskImportMode::Data;

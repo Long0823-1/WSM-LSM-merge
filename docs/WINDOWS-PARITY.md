@@ -4219,6 +4219,48 @@ Linux packaging scripts only.
     esp-apply target selection
     🔬.
 
+138. ✅ Windows disk
+    import target selection
+    follows the Linux contract
+    (endpoint/CLI audit,
+    continuing items 42-137).
+    On Linux POST
+    /api/disk/import reads its
+    target by presence: a
+    present `dest=` is the
+    destination folder and a
+    present `name=` is the
+    imported name,
+    present-but-empty included,
+    and only an absent key
+    takes the default (the
+    served VM's imported folder
+    / "imported"). The Windows
+    daemon read both by
+    non-empty value, so a body
+    carrying `dest=` or `name=`
+    empty silently imported
+    into the served VM's
+    imported folder under the
+    name "imported" instead of
+    the literal empty target
+    Linux passes to the import.
+    Both daemons now select the
+    target through the shared
+    header-only
+    `lsm/disk_answers.hpp`
+    (the Linux rule verbatim);
+    each keeps its own import
+    mechanics, answers and
+    status codes. Pinned by
+    both-OS
+    `lsm_disk_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware disk import
+    target selection 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

@@ -4687,5 +4687,50 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 137", self.docs)
 
+    def test_disk_import_target_follows_linux(self):
+        # Parity item 138: Linux
+        # reads the disk import
+        # dest/name by presence --
+        # a present-but-empty
+        # dest= or name= is the
+        # literal empty target,
+        # only an absent key takes
+        # the default. The Windows
+        # daemon read both by
+        # non-empty value and
+        # silently imported into
+        # the served VM. Both
+        # daemons now select
+        # through the shared
+        # header.
+        win = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "disk_answers.hpp")
+        self.assertIn(
+            "Parity item 138", header)
+        self.assertEqual(
+            win.count(
+                "disk_import_target("),
+            1)
+        self.assertEqual(
+            linux.count(
+                "disk_import_target("),
+            1)
+        tests = read(
+            "tests/"
+            "lsm_disk_answers_tests.cpp")
+        self.assertIn("item 138", tests)
+        self.assertIn(
+            "138. \u2705 Windows disk\n"
+            "    import target selection",
+            self.parity)
+        self.assertIn(
+            "parity item 138", self.docs)
+
 if __name__ == "__main__":
     unittest.main()
