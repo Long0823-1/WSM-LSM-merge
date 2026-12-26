@@ -2990,6 +2990,57 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn("parity item 110", self.docs)
 
+    def test_daemon_http_response_follows_linux(self):
+        # Parity item 111: Linux daemon
+        # answers carry reason "X",
+        # Content-Length first, a
+        # charset-carrying JSON default
+        # and CORS limited to the
+        # Manager origin; the Windows
+        # daemon answered with a
+        # spelled-out reason, a
+        # charset-less JSON default,
+        # Access-Control-Allow-Origin
+        # "*" and DELETE among the
+        # allowed methods.
+        win = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        self.assertIn(
+            "lsm::runtime::"
+            "daemon_http_response(",
+            win)
+        self.assertNotIn(
+            "Access-Control-Allow-Origin: *",
+            win)
+        self.assertNotIn(
+            '"application/json")', win)
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertIn(
+            "lsm::runtime::"
+            "daemon_http_response(",
+            linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "daemon_http_response.hpp")
+        self.assertIn("Parity item 111", header)
+        self.assertIn(
+            "Access-Control-Allow-Origin: ",
+            header)
+        tests = read(
+            "tests/"
+            "lsm_daemon_http_response_"
+            "tests.cpp")
+        self.assertIn("item 111", tests)
+        self.assertIn(
+            "111. \u2705 Windows daemon HTTP "
+            "response\n"
+            "    head follows the Linux "
+            "contract",
+            self.parity)
+        self.assertIn("parity item 111", self.docs)
+
 
 if __name__ == "__main__":
     unittest.main()
