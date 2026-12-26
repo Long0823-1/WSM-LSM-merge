@@ -84,6 +84,42 @@ inline std::string app_launch_not_registered_error(
            "installed list.";
 }
 
+// Parity item 130: which refusal a launch naming a VM
+// gets. On Linux the named VM is validated first -- an
+// invalid name is a 400 {"ok":false,"error":"invalid VM
+// name"}, the answer every per-VM apps route gives --
+// and a valid name launches in that VM. The Windows
+// daemon serves one VM at a time, so a valid name naming
+// another VM keeps its 409 restart_required answer, but
+// it never validated the name: an invalid name fell into
+// that 409, telling the caller to select and restart
+// into a VM that cannot exist (the install/add-builtin
+// routes already validate before their restart_required
+// answer). Both daemons now decide through here, invalid
+// first; Linux passes vm_name_is_served=true (it launches
+// in the named VM), so its behaviour/bytes are unchanged.
+enum class AppLaunchVmGate {
+    Proceed,
+    InvalidVmName,
+    RestartRequired,
+};
+
+inline AppLaunchVmGate app_launch_vm_gate(
+    bool vm_name_valid, bool vm_name_is_served) {
+    if (!vm_name_valid) return AppLaunchVmGate::InvalidVmName;
+    if (!vm_name_is_served)
+        return AppLaunchVmGate::RestartRequired;
+    return AppLaunchVmGate::Proceed;
+}
+
+// The Linux invalid-VM-name refusal, verbatim: HTTP 400
+// with the err_json() bytes.
+inline constexpr int kAppLaunchInvalidVmHttpCode = 400;
+
+inline std::string app_launch_invalid_vm_json() {
+    return "{\"ok\":false,\"error\":\"invalid VM name\"}";
+}
+
 // The Linux err_json(), verbatim.
 inline std::string app_launch_error_json(const std::string& error) {
     return "{\"ok\":false,\"error\":\"" +

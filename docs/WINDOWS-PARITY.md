@@ -3854,6 +3854,51 @@ Linux packaging scripts only.
     Real-hardware share
     answers 🔬.
 
+130. ✅ Windows app launch
+    invalid-VM refusal follows
+    the Linux contract
+    (endpoint/CLI audit,
+    continuing items 42-129).
+    On Linux POST
+    /api/apps/launch validates
+    the named VM first: an
+    invalid name is a 400
+    {"ok":false,"error":
+    "invalid VM name"}, the
+    answer every per-VM apps
+    route gives, and a valid
+    name launches in that VM.
+    The Windows daemon serves
+    one VM at a time, so a
+    valid name naming another
+    VM keeps its 409
+    restart_required answer,
+    but it never validated the
+    name: an invalid name fell
+    into that 409, telling the
+    caller to select and
+    restart into a VM that
+    cannot exist (the install
+    and add-builtin routes
+    already validate before
+    their restart_required
+    answer). Both daemons now
+    decide through the shared
+    header-only
+    `lsm/app_launch_status.hpp`
+    gate (invalid first; Linux
+    passes served=true, so its
+    behaviour/bytes are
+    unchanged), and the 400
+    answer is the Linux bytes
+    verbatim. Pinned by both-OS
+    `lsm_app_launch_status_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware app launch
+    refusal 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

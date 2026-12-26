@@ -1,7 +1,10 @@
 // Parity item 87: the app-launch contract carries
 // vm_name and the queued-launch starting hint on both
 // OSes, and an unregistered app is the Linux 409 error
-// naming the VM. Linux JSON bytes are pinned verbatim.
+// naming the VM. Parity item 130: an invalid VM name is
+// the Linux 400 refusal, decided before the Windows
+// other-VM restart_required 409. Linux JSON bytes are
+// pinned verbatim.
 #include "lsm/app_launch_status.hpp"
 
 #include <cassert>
@@ -53,6 +56,22 @@ int main() {
            "Apps to fetch that VM's installed list.");
     assert(app_launch_error_json("nope \"x\"") ==
            "{\"ok\":false,\"error\":\"nope \\\"x\\\"\"}");
+
+    // Item 130 gate: invalid beats restart_required;
+    // a valid served (or unnamed, resolved to served)
+    // name proceeds; a valid other VM is the Windows
+    // restart_required refusal. Linux passes served=true.
+    assert(app_launch_vm_gate(false, false) ==
+           AppLaunchVmGate::InvalidVmName);
+    assert(app_launch_vm_gate(false, true) ==
+           AppLaunchVmGate::InvalidVmName);
+    assert(app_launch_vm_gate(true, false) ==
+           AppLaunchVmGate::RestartRequired);
+    assert(app_launch_vm_gate(true, true) ==
+           AppLaunchVmGate::Proceed);
+    assert(kAppLaunchInvalidVmHttpCode == 400);
+    assert(app_launch_invalid_vm_json() ==
+           "{\"ok\":false,\"error\":\"invalid VM name\"}");
 
     std::cout << "lsm_app_launch_status_tests: ok\n";
     return 0;

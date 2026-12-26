@@ -4226,6 +4226,55 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 129", self.docs)
 
+    def test_app_launch_invalid_vm_follows_linux(self):
+        # Parity item 130: the
+        # Windows POST
+        # /api/apps/launch never
+        # validated the named VM,
+        # so an invalid name fell
+        # into the other-VM 409
+        # restart_required instead
+        # of the Linux 400 invalid
+        # VM name answer; both
+        # daemons now decide
+        # through the shared gate.
+        win = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        for fn in (
+                "app_launch_vm_gate",
+                "app_launch_invalid_vm_json"):
+            self.assertIn(
+                "lsm::runtime::" + fn + "(",
+                win)
+            self.assertIn(
+                "lsm::runtime::" + fn + "(",
+                linux)
+        self.assertIn(
+            "kAppLaunchInvalidVmHttpCode",
+            win)
+        self.assertIn(
+            "kAppLaunchInvalidVmHttpCode",
+            linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_launch_status.hpp")
+        self.assertIn(
+            "Parity item 130", header)
+        tests = read(
+            "tests/"
+            "lsm_app_launch_status_"
+            "tests.cpp")
+        self.assertIn("item 130", tests)
+        self.assertIn(
+            "130. \u2705 Windows app launch\n"
+            "    invalid-VM refusal follows",
+            self.parity)
+        self.assertIn(
+            "parity item 130", self.docs)
+
 
 
 if __name__ == "__main__":

@@ -6133,7 +6133,27 @@ int main(int argc, char** argv) {
             {
                 std::string vm_name = query_get(query, "vm");
                 if (vm_name.empty()) vm_name = query_get(query, "name");
-                if (!vm_name.empty() && vm_name != current_vm) {
+                // Linux contract (parity item 130): an
+                // invalid VM name is the 400 every per-VM
+                // apps route gives, decided before the
+                // other-VM restart_required 409 below --
+                // not a restart into a VM that cannot
+                // exist. An unnamed launch is the served
+                // VM, as on Linux.
+                const auto gate = lsm::runtime::app_launch_vm_gate(
+                    vm_name.empty() || valid_vm_name(vm_name),
+                    vm_name.empty() || vm_name == current_vm);
+                if (gate ==
+                    lsm::runtime::AppLaunchVmGate::InvalidVmName) {
+                    resp = http_response(
+                        lsm::runtime::kAppLaunchInvalidVmHttpCode,
+                        lsm::runtime::app_launch_invalid_vm_json());
+                    send(client, resp.c_str(), static_cast<int>(resp.size()), 0);
+                    closesocket(client);
+                    continue;
+                }
+                if (gate ==
+                    lsm::runtime::AppLaunchVmGate::RestartRequired) {
                     resp = http_response(409,
                         "{\"ok\":false,\"restart_required\":true,\"error\":\"Select "
                         "this VM and restart WSM first; the Windows daemon serves "
