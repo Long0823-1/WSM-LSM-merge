@@ -397,6 +397,13 @@ int main() {
     CHECK(unexpected_setup_stop("guest-panicked"));
     CHECK(!unexpected_setup_stop("running"));
     CHECK(!unexpected_setup_stop("shutdown"));
+    // Setup Assistant idle trickle (64-128 KiB cluster allocations) is quiet;
+    // install-time growth is not.
+    CHECK(setup_disk_quiet(0));
+    CHECK(setup_disk_quiet(512 * 1024));
+    CHECK(setup_disk_quiet(16ull * 1024 * 1024));
+    CHECK(!setup_disk_quiet(16ull * 1024 * 1024 + 1));
+    CHECK(!setup_disk_quiet(1024ull * 1024 * 1024));
     for (auto name : {"ssh.exe", "scp.exe", "ssh-keygen.exe"}) fs::remove(standalone_ssh / name);
     fs::remove(standalone_ssh);
     fs::create_directories(root / "runtime" / "config" / "guest");

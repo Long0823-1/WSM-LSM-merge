@@ -932,8 +932,8 @@ bool Provisioner::step_wait_first_boot() {
     bool first_poll = true;
     bool saw_dark = false;          // a restart (dark boot screen) happened since the install began
     int card_since = -1;            // a Setup Assistant card has been on screen since
-    int quiet_since = -1;           // the disk image has not grown since
-    uint64_t last_size = disk_bytes();
+    int quiet_since = -1;           // the disk image has grown negligibly since
+    uint64_t quiet_anchor = disk_bytes();
     for (int t = 0; t < 4 * 3600;) {
         if (!first_poll) {
             const int interval = t < 180 ? 5 : 10;
@@ -965,8 +965,9 @@ bool Provisioner::step_wait_first_boot() {
         const auto setup_screen = captured ? recognize_setup_assistant(frame.data(), frame_w, frame_h) : SetupAssistantAction{};
         if (captured) {
             const uint64_t size_now = disk_bytes();
-            if (size_now != last_size) { last_size = size_now; quiet_since = -1; }
-            else if (quiet_since < 0) quiet_since = t;
+            if (!setup_disk_quiet(size_now > quiet_anchor ? size_now - quiet_anchor : 0)) {
+                quiet_anchor = size_now; quiet_since = t;
+            } else if (quiet_since < 0) { quiet_anchor = size_now; quiet_since = t; }
             size_t lit = 0, total = 0;
             for (size_t i = 0; i + 2 < frame.size(); i += 3 * 97) { ++total; if (frame[i] + frame[i + 1] + frame[i + 2] > 60) ++lit; }
             if (total && lit * 20 < total) saw_dark = true;          // < 5 % lit: boot or install screen
