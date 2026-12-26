@@ -2771,6 +2771,41 @@ class WindowsNativeParityContract(unittest.TestCase):
             "    request follows", self.parity)
         self.assertIn("parity item 105", self.docs)
 
+    def test_daemon_json_string_follows_linux(self):
+        # Parity item 106: Linux decodes
+        # JSON string escapes (\n, \t,
+        # \r, \uXXXX to UTF-8) and
+        # reads a non-string value as
+        # empty; the Windows daemon
+        # copied the character after a
+        # backslash verbatim and stole
+        # the next string in the body
+        # for a non-string value.
+        win = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        self.assertIn(
+            "lsm::runtime::daemon_json_string(",
+            win)
+        self.assertNotIn("json_string_value", win)
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertIn(
+            "lsm::runtime::daemon_json_string(",
+            linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "daemon_json_string.hpp")
+        self.assertIn("Parity item 106", header)
+        tests = read(
+            "tests/"
+            "lsm_daemon_json_string_tests.cpp")
+        self.assertIn("item 106", tests)
+        self.assertIn(
+            "106. \u2705 Windows daemon JSON string\n"
+            "    fields follow", self.parity)
+        self.assertIn("parity item 106", self.docs)
+
 
 if __name__ == "__main__":
     unittest.main()

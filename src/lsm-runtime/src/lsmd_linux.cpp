@@ -21,6 +21,7 @@
 #include "lsm/ui_scale_answers.hpp"
 #include "lsm/daemon_error_answers.hpp"
 #include "lsm/smbios_apply_answers.hpp"
+#include "lsm/daemon_json_string.hpp"
 #include "lsm/paths.hpp"
 #include "lsm/provisioner.hpp"
 #include "lsm/fresh_install.hpp"
@@ -106,24 +107,11 @@ std::string query_get(const std::string& q,const std::string& key){
  for(size_t s=0;s<=q.size();){auto e=q.find('&',s);std::string part=q.substr(s,e==std::string::npos?std::string::npos:e-s);auto eq=part.find('=');
   if(eq!=std::string::npos&&part.substr(0,eq)==key)return url_decode(part.substr(eq+1));if(e==std::string::npos)break;s=e+1;}return {};
 }
+// Shared with Windows (parity item 106);
+// the escape decoding and bytes are
+// unchanged.
 std::string json_string(const std::string& body,const std::string& key){
- std::string pat="\""+key+"\"";size_t p=body.find(pat);if(p==std::string::npos)return {};
- p=body.find(':',p+pat.size());if(p==std::string::npos)return {};++p;
- while(p<body.size()&&(body[p]==' '||body[p]=='\t'||body[p]=='\n'||body[p]=='\r'))++p;
- if(p>=body.size()||body[p]!='"')return {};std::string o;
- for(++p;p<body.size();++p){char c=body[p];if(c=='"')return o;
-  if(c=='\\'&&p+1<body.size()){char n=body[++p];
-   if(n=='n')o+='\n';else if(n=='t')o+='\t';else if(n=='r')o+='\r';
-   else if(n=='u'&&p+4<body.size()){unsigned cp=0;bool ok=true;
-     for(int i=1;i<=4;++i){char h=body[p+i];cp<<=4;
-       if(h>='0'&&h<='9')cp+=h-'0';else if(h>='a'&&h<='f')cp+=h-'a'+10;
-       else if(h>='A'&&h<='F')cp+=h-'A'+10;else ok=false;}
-     p+=4;if(ok){if(cp<0x80)o+=static_cast<char>(cp);
-       else if(cp<0x800){o+=static_cast<char>(0xC0|(cp>>6));o+=static_cast<char>(0x80|(cp&63));}
-       else{o+=static_cast<char>(0xE0|(cp>>12));o+=static_cast<char>(0x80|((cp>>6)&63));o+=static_cast<char>(0x80|(cp&63));}}}
-   else o+=n;}
-  else o+=c;}
- return o;
+ return lsm::runtime::daemon_json_string(body,key);
 }
 bool json_bool(const std::string& body,const std::string& key,bool fallback){
  std::string pat="\""+key+"\"";size_t p=body.find(pat);if(p==std::string::npos)return fallback;
