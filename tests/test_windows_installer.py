@@ -3042,5 +3042,69 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn("parity item 111", self.docs)
 
 
+    def test_daemon_ui_file_follows_linux(self):
+        # Parity item 112: Linux serves
+        # one flat /ui/<name> file
+        # (".." or "/" is a 400, types
+        # are .css/.js/.png else
+        # octet-stream, a missing or
+        # empty file is a 404
+        # text/plain); the Windows
+        # daemon served nested paths,
+        # typed .svg/.webp as images,
+        # answered a missing file with
+        # the unknown-route JSON, and
+        # answered a missing or empty
+        # setup.js/styles.css/app.js
+        # with 200 and an empty body.
+        win = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        self.assertIn(
+            "lsm::runtime::"
+            "daemon_ui_is_file_path(",
+            win)
+        self.assertIn(
+            "lsm::runtime::"
+            "daemon_ui_file(", win)
+        self.assertIn(
+            "daemon_ui_not_found_body(",
+            win)
+        self.assertNotIn(
+            '"image/svg+xml"', win)
+        self.assertNotIn(
+            '"image/webp"', win)
+        self.assertNotIn(
+            'path == "/ui/setup.js"', win)
+        self.assertNotIn(
+            'path == "/ui/styles.css"',
+            win)
+        self.assertNotIn(
+            'path == "/ui/app.js"', win)
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertIn(
+            "lsm::runtime::"
+            "daemon_ui_file(", linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "daemon_ui_file.hpp")
+        self.assertIn("Parity item 112", header)
+        self.assertIn(
+            "UI file not found: ", header)
+        tests = read(
+            "tests/"
+            "lsm_daemon_ui_file_"
+            "tests.cpp")
+        self.assertIn("item 112", tests)
+        self.assertIn(
+            "112. \u2705 Windows daemon /ui/ "
+            "static\n"
+            "    files follow the Linux "
+            "contract",
+            self.parity)
+        self.assertIn("parity item 112", self.docs)
+
+
 if __name__ == "__main__":
     unittest.main()

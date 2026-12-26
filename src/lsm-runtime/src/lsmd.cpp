@@ -78,6 +78,7 @@
 #include "lsm/daemon_http_request.hpp"
 #include "lsm/daemon_http_response.hpp"
 #include "lsm/daemon_args.hpp"
+#include "lsm/daemon_ui_file.hpp"
 #include <shobjidl.h>
 
 #include <winsock2.h>
@@ -5326,23 +5327,46 @@ int main(int argc, char** argv) {
             std::string err = safe ? "" : "Bad runtime name.";
             if (safe && provisioner.repair_first_boot(vm_name, port, err)) resp = http_response(200, "{\"ok\":true}");
             else resp = http_response(400, "{\"ok\":false,\"error\":\"" + json_escape_str(err) + "\"}");
-        } else if (method == "GET" && path.rfind("/ui/", 0) == 0 &&
-                   path.find("..") == std::string::npos && path.find('\\') == std::string::npos &&
-                   std::filesystem::is_regular_file(ui_dir + "\\" + path.substr(4))) {
-            // Any file of the UI folder (styles, scripts, images), typed by extension.
-            std::string name = path.substr(4);
-            std::ifstream f(ui_dir + "\\" + name, std::ios::binary);
-            std::string data((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-            auto ext = std::filesystem::path(name).extension().string();
-            const char* ct = ext == ".css" ? "text/css; charset=utf-8"
-                           : ext == ".js" ? "application/javascript; charset=utf-8"
-                           : ext == ".png" ? "image/png"
-                           : ext == ".svg" ? "image/svg+xml"
-                           : ext == ".webp" ? "image/webp" : "application/octet-stream";
-            if (ext == ".js" || ext == ".html") data = wsm_branding(data);
-            resp = http_response(200, data, ct);
-        } else if (method == "GET" && path == "/ui/setup.js") {
-            resp = http_response(200, wsm_branding(read_file_text(ui_dir + "\\setup.js")), "application/javascript; charset=utf-8");
+        } else if (method == "GET" &&
+                   lsm::runtime::daemon_ui_is_file_path(path)) {
+            // Linux contract (parity item 112): one flat file of
+            // the UI folder, typed by the shared extension rule;
+            // ".." or "/" in the name is the Linux 400, and a
+            // missing or empty file is the Linux 404 instead of
+            // the unknown-route JSON or a 200 empty body. A
+            // backslash or colon (separator / alternate-stream
+            // syntax here, a plain filename character on Linux)
+            // and a trailing dot or space (stripped by Win32)
+            // name no flat file, so they take the same 404.
+            const auto ui = lsm::runtime::daemon_ui_file(path);
+            if (ui.bad) {
+                resp = http_response(
+                    lsm::runtime::kDaemonUiBadPathCode,
+                    lsm::runtime::daemon_ui_bad_path_json());
+            } else {
+                const bool plain_name =
+                    ui.name.find('\\') == std::string::npos &&
+                    ui.name.find(':') == std::string::npos &&
+                    (ui.name.empty() ||
+                     (ui.name.back() != '.' &&
+                      ui.name.back() != ' '));
+                std::string data = plain_name
+                    ? read_file_text(ui_dir + "\\" + ui.name)
+                    : std::string();
+                if (data.empty()) {
+                    resp = http_response(
+                        lsm::runtime::kDaemonUiNotFoundCode,
+                        lsm::runtime::daemon_ui_not_found_body(
+                            ui.name),
+                        lsm::runtime::kDaemonUiNotFoundType);
+                } else {
+                    if (ui.extension == ".js" ||
+                        ui.extension == ".html")
+                        data = wsm_branding(data);
+                    resp = http_response(200, data,
+                                         ui.content_type);
+                }
+            }
         } else if (method == "GET" && path == "/api/apps/icon") {
             const std::string id = query_get(query, "id");
             std::string vm_name = query_get(query, "vm");
@@ -5372,10 +5396,6 @@ int main(int argc, char** argv) {
             bool ok = export_diagnostics(lsm_root, current_vm, out);
             resp = http_response(200, std::string("{\"ok\":") + (ok ? "true" : "false") +
                                  ",\"path\":\"" + json_escape_str(out) + "\"}");
-        } else if (method == "GET" && path == "/ui/styles.css") {
-            resp = http_response(200, read_file_text(ui_dir + "\\styles.css"), "text/css; charset=utf-8");
-        } else if (method == "GET" && path == "/ui/app.js") {
-            resp = http_response(200, wsm_branding(read_file_text(ui_dir + "\\app.js")), "application/javascript; charset=utf-8");
         } else if (method == "GET" && path == "/api/health") {
             // Linux contract (parity item 88): real build
             // version and platform, not hardcoded 0.1.0.

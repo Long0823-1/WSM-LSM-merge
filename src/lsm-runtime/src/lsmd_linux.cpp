@@ -27,6 +27,7 @@
 #include "lsm/daemon_http_request.hpp"
 #include "lsm/daemon_http_response.hpp"
 #include "lsm/daemon_args.hpp"
+#include "lsm/daemon_ui_file.hpp"
 #include "lsm/paths.hpp"
 #include "lsm/provisioner.hpp"
 #include "lsm/fresh_install.hpp"
@@ -2702,19 +2703,21 @@ struct Daemon{
  std::string handle(const std::string& method,const std::string& path,const std::string& query,std::string body,int& code,std::string& type){
    std::lock_guard<std::recursive_mutex> state_lk(state_mu);
    code=200;type="application/json; charset=utf-8";
+   // Shared with Windows (parity item 112); the missing-file
+   // code, type and body are unchanged.
    auto file_resp=[&](const std::string& name,const std::string& ct){
      std::string data=read_file(fs::path(ui_dir)/name);type=ct;
-     if(data.empty()){code=404;type="text/plain";return std::string("UI file not found: ")+name;}return data;
+     if(data.empty()){code=lsm::runtime::kDaemonUiNotFoundCode;type=lsm::runtime::kDaemonUiNotFoundType;return lsm::runtime::daemon_ui_not_found_body(name);}return data;
    };
    if(method=="OPTIONS"){code=204;return {};}
    if(method=="GET"&&(path=="/"||path=="/index.html"))return file_resp("index.html","text/html; charset=utf-8");
    if(method=="GET"&&(path=="/setup"||path=="/setup.html"))return file_resp("setup.html","text/html; charset=utf-8");
-   if(method=="GET"&&path.rfind("/ui/",0)==0){
-     std::string name=path.substr(4);
-     if(name.find("..")!=std::string::npos||name.find('/')!=std::string::npos){code=400;return err_json("bad ui path");}
-     std::string ext=fs::path(name).extension().string();
-     std::string ct=ext==".css"?"text/css; charset=utf-8":ext==".js"?"application/javascript; charset=utf-8":ext==".png"?"image/png":"application/octet-stream";
-     return file_resp(name,ct);
+   if(method=="GET"&&lsm::runtime::daemon_ui_is_file_path(path)){
+     // Shared with Windows (parity item 112); the flat-name
+     // rule, types and answers are unchanged.
+     const auto ui=lsm::runtime::daemon_ui_file(path);
+     if(ui.bad){code=lsm::runtime::kDaemonUiBadPathCode;return lsm::runtime::daemon_ui_bad_path_json();}
+     return file_resp(ui.name,ui.content_type);
    }
    if(path=="/api/health")return lsm::runtime::daemon_health_json(lsm::kLsmVersion,"linux");
    if(path=="/api/system")return lsm::core::host_report_to_json(lsm::core::probe_host_system(root));
