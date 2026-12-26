@@ -1871,6 +1871,31 @@ Linux packaging scripts only.
     behaviour/strings unchanged, no host `sh`/WSL2 added.
     Real-hardware multi-VM app-library CLI 🔬.
 
+76. ✅ Windows agent-iso CLI target follows the served VM
+    (served-VM audit, continuing items 42-75). `lsm agent-iso
+    build|mount|unmount|status` handed `agent-iso.ps1` a fresh
+    `selected-vm` resolution as `WSM_VM_NAME` (the WSL2
+    fallback likewise as `LSM_VM_NAME`), while the daemon's
+    `/api/vm/agent-iso` defaults to the pinned served VM — so
+    after selecting another VM (`restart_required`) the CLI
+    built, mounted, ejected and reported the
+    selected-but-not-served VM's ISO. The ISO-staging route
+    of `lsm guest-agent install` calls the same CLI path, so
+    it staged the ISO for a VM that is not booted while its
+    SSH route already targets the served VM (item 73). The
+    CLI now reads the served VM from `GET /api/vms` (quietly;
+    no daemon answer falls back to the resolution the next
+    start serves), like items 72-75, through the shared
+    header-only `lsm/served_vm.hpp` (`agent_iso_target_vm`);
+    an explicit `WSM_VM_NAME` / `LSM_VM_NAME` still names the
+    target directly and wins. Running `agent-iso.ps1`
+    directly keeps its item 50 resolution (explicit `-Vm`,
+    env, persisted selection), since a script run has no
+    daemon to ask. Pinned by both-OS `lsm_served_vm_tests`
+    and a contract test. Linux behaviour/strings unchanged,
+    no host `sh`/WSL2 added. Real-hardware multi-VM
+    agent-iso CLI 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

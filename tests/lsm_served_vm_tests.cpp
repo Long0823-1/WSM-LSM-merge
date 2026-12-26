@@ -93,6 +93,19 @@ int main() {
     assert(app_library_target_vm("Tahoe", "GoldenGate", "../escape") ==
            "Tahoe");
 
+    // Parity item 76: `lsm agent-iso` (and guest-agent
+    // install's ISO staging) targets the daemon's served VM,
+    // like /api/vm/agent-iso's default, not a fresh
+    // selection; explicit env wins, no daemon answer falls
+    // back to the resolution.
+    assert(agent_iso_target_vm("Tahoe", "GoldenGate", "") == "Tahoe");
+    assert(agent_iso_target_vm("", "GoldenGate", "") == "GoldenGate");
+    assert(agent_iso_target_vm("", "", "") == "lsm-default");
+    assert(agent_iso_target_vm("Tahoe", "GoldenGate", "GoldenGate") ==
+           "GoldenGate");
+    assert(agent_iso_target_vm("Tahoe", "GoldenGate", "../escape") ==
+           "Tahoe");
+
     std::cout << "served vm tests passed\n";
     return 0;
 }
