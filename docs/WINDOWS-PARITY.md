@@ -2783,6 +2783,38 @@ Linux packaging scripts only.
     Real-hardware daemon JSON field
     answers 🔬.
 
+
+107. ✅ Windows daemon query strings
+    follow the Linux contract
+    (endpoint/CLI audit, continuing items
+    42-106). On Linux a query value is
+    percent-decoded only when both
+    characters after '%' are hex digits
+    ('+' reads as a space); anything
+    else stays literal and the key is
+    matched literally, so '?name=%zz'
+    names the VM "%zz" and
+    '?%6eame=X' selects nothing. The
+    Windows daemon decoded the key as
+    well and fed the two characters
+    after '%' to std::stoi unchecked:
+    '%zz' threw out of the request
+    handler and '%2G' silently read as
+    byte 0x02, so the same request
+    could kill the daemon or select a
+    different VM, path or app than on
+    Linux. Both daemons now read query
+    strings through the shared
+    header-only `lsm/daemon_query.hpp`
+    (the Linux reader verbatim).
+    Pinned by both-OS
+    `lsm_daemon_query_tests` and a
+    contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added.
+    Real-hardware daemon query answers
+    🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

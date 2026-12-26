@@ -2806,6 +2806,42 @@ class WindowsNativeParityContract(unittest.TestCase):
             "    fields follow", self.parity)
         self.assertIn("parity item 106", self.docs)
 
+    def test_daemon_query_follows_linux(self):
+        # Parity item 107: Linux decodes
+        # only '%XX' with two hex digits
+        # ('+' is a space), keeps other
+        # '%' sequences literal and
+        # matches the key literally; the
+        # Windows daemon decoded the key
+        # and fed the characters after
+        # '%' to std::stoi unchecked, so
+        # '%zz' threw out of the handler
+        # and '%2G' read as byte 0x02.
+        win = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        self.assertIn(
+            "lsm::runtime::daemon_query_get(",
+            win)
+        self.assertNotIn("url_decode", win)
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertIn(
+            "lsm::runtime::daemon_query_get(",
+            linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "daemon_query.hpp")
+        self.assertIn("Parity item 107", header)
+        tests = read(
+            "tests/"
+            "lsm_daemon_query_tests.cpp")
+        self.assertIn("item 107", tests)
+        self.assertIn(
+            "107. \u2705 Windows daemon query strings\n"
+            "    follow", self.parity)
+        self.assertIn("parity item 107", self.docs)
+
 
 if __name__ == "__main__":
     unittest.main()

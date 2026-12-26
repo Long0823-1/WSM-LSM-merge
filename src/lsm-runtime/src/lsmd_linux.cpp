@@ -22,6 +22,7 @@
 #include "lsm/daemon_error_answers.hpp"
 #include "lsm/smbios_apply_answers.hpp"
 #include "lsm/daemon_json_string.hpp"
+#include "lsm/daemon_query.hpp"
 #include "lsm/paths.hpp"
 #include "lsm/provisioner.hpp"
 #include "lsm/fresh_install.hpp"
@@ -102,10 +103,10 @@ std::string failure_detail(const std::string& out,int rc,const std::string& what
         "Check that the LSM/QEMU runtime assets are installed in the current LSM root, then try again.";
 }
 std::string read_file(const fs::path& p){std::ifstream f(p,std::ios::binary);return std::string(std::istreambuf_iterator<char>(f),std::istreambuf_iterator<char>());}
-std::string url_decode(const std::string& s){std::string o;for(size_t i=0;i<s.size();++i){if(s[i]=='%'&&i+2<s.size()&&std::isxdigit((unsigned char)s[i+1])&&std::isxdigit((unsigned char)s[i+2])){o+=static_cast<char>(std::stoi(s.substr(i+1,2),nullptr,16));i+=2;}else if(s[i]=='+')o+=' ';else o+=s[i];}return o;}
+// Shared with Windows (parity item 107);
+// the decoding and bytes are unchanged.
 std::string query_get(const std::string& q,const std::string& key){
- for(size_t s=0;s<=q.size();){auto e=q.find('&',s);std::string part=q.substr(s,e==std::string::npos?std::string::npos:e-s);auto eq=part.find('=');
-  if(eq!=std::string::npos&&part.substr(0,eq)==key)return url_decode(part.substr(eq+1));if(e==std::string::npos)break;s=e+1;}return {};
+ return lsm::runtime::daemon_query_get(q,key);
 }
 // Shared with Windows (parity item 106);
 // the escape decoding and bytes are
