@@ -4706,8 +4706,7 @@ int main(int argc, char** argv) {
             if (!gate.proceed) {
                 resp = http_response(gate.code,
                     gate.needs_stop
-                        ? "{\"ok\":false,\"needs_stop\":true,\"error\":\"" +
-                              json_escape_str(gate.error) + "\"}"
+                        ? lsm::runtime::vm_delete_needs_stop_json(name)
                         : err_json(gate.error));
             } else {
                 bool stopped = true;
@@ -4801,20 +4800,11 @@ int main(int argc, char** argv) {
                                 }
                             }
                         }
-                        std::ostringstream o;
-                        o << "{\"ok\":true,\"deleted\":\"" << json_escape_str(name)
-                          << "\",\"bytes\":" << info.total_bytes
-                          << ",\"was_current\":" << (was_current ? "true" : "false")
-                          << ",\"current\":\"" << json_escape_str(current)
-                          << "\",\"restart_required\":" << (was_current ? "true" : "false")
-                          << ",\"remaining\":[";
-                        for (size_t i = 0; i < remaining.size(); ++i)
-                            o << (i ? "," : "") << "\"" << json_escape_str(remaining[i]) << "\"";
-                        o << "],\"warnings\":[";
-                        for (size_t i = 0; i < info.warnings.size(); ++i)
-                            o << (i ? "," : "") << "\"" << json_escape_str(info.warnings[i]) << "\"";
-                        o << "]}";
-                        resp = http_response(200, o.str());
+                        resp = http_response(200,
+                            lsm::runtime::vm_delete_deleted_json(
+                                name, info.total_bytes, was_current,
+                                current, &was_current, remaining,
+                                info.warnings));
                     }
                 }
             }

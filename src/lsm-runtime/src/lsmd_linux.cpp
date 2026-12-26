@@ -1764,8 +1764,7 @@ struct Daemon{
    bool running=info.running||show_running(vm_show(name));
    if(running&&!stop_if_running){
      code=409;
-     return "{\"ok\":false,\"needs_stop\":true,\"error\":\"VM '"+esc(name)+
-            "' is running. Stop it before deleting, or confirm stopping it as part of deletion.\"}";
+     return lsm::runtime::vm_delete_needs_stop_json(name);
    }
    if(running){
      bool stopped=false;
@@ -1835,21 +1834,9 @@ struct Daemon{
      current=cfg.name;
      if(remaining.empty())current="";
    }
-   std::ostringstream o;
-   o<<"{\"ok\":true,\"deleted\":\""<<esc(name)<<"\",\"bytes\":"<<info.total_bytes
-    <<",\"was_current\":"<<(was_current?"true":"false")
-    <<",\"current\":\""<<esc(current)<<"\",\"remaining\":[";
-   for(size_t i=0;i<remaining.size();++i){
-     if(i)o<<",";
-     o<<"\""<<esc(remaining[i])<<"\"";
-   }
-   o<<"],\"warnings\":[";
-   for(size_t i=0;i<info.warnings.size();++i){
-     if(i)o<<",";
-     o<<"\""<<esc(info.warnings[i])<<"\"";
-   }
-   o<<"]}";
-   return o.str();
+   return lsm::runtime::vm_delete_deleted_json(
+       name,info.total_bytes,was_current,current,nullptr,
+       remaining,info.warnings);
  }
  void update_env_file(const std::string& key,const std::string& value){
    const char* env_file=std::getenv("LSM_ENV_FILE");

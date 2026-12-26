@@ -1,9 +1,12 @@
-// Parity item 118: the daemon
-// VM export/delete answers
-// (GET /api/vm/export-info,
-// POST /api/vm/export,
-// GET /api/vm/export/progress,
-// GET /api/vm/delete-info)
+// Parity items 118/120: the
+// daemon VM export/delete
+// answers (GET
+// /api/vm/export-info, POST
+// /api/vm/export, GET
+// /api/vm/export/progress,
+// GET /api/vm/delete-info,
+// POST /api/vm/delete and its
+// needs_stop refusal)
 // follow the Linux contract on
 // both OSes, with the Linux
 // escaping.
@@ -15,7 +18,9 @@
 #include <vector>
 
 namespace {
+using lsm::runtime::vm_delete_deleted_json;
 using lsm::runtime::vm_delete_info_json;
+using lsm::runtime::vm_delete_needs_stop_json;
 using lsm::runtime::vm_export_delete_json_escape;
 using lsm::runtime::vm_export_info_json;
 using lsm::runtime::vm_export_progress_json;
@@ -100,6 +105,50 @@ int main() {
            "\"current\":false,"
            "\"warnings\":[\"keep\tthis\"]}",
            "delete-info");
+
+    // Item 120: the delete answer
+    // itself, Linux form (no
+    // restart_required) and the
+    // Windows form keeping that
+    // field after current.
+    expect(vm_delete_deleted_json(
+               "Tahoe\r", 456, true, "Next\t1",
+               nullptr, {"Next\t1", "Old\x01"},
+               {"keep\r\n"}),
+           "{\"ok\":true,\"deleted\":\"Tahoe\\r\","
+           "\"bytes\":456,\"was_current\":true,"
+           "\"current\":\"Next\t1\","
+           "\"remaining\":[\"Next\t1\",\"Old\x01\"],"
+           "\"warnings\":[\"keep\\r\\n\"]}",
+           "deleted linux");
+    const bool restart = true;
+    expect(vm_delete_deleted_json(
+               "Tahoe", 456, true, "Next", &restart,
+               {"Next"}, {}),
+           "{\"ok\":true,\"deleted\":\"Tahoe\","
+           "\"bytes\":456,\"was_current\":true,"
+           "\"current\":\"Next\","
+           "\"restart_required\":true,"
+           "\"remaining\":[\"Next\"],"
+           "\"warnings\":[]}",
+           "deleted windows");
+    const bool no_restart = false;
+    expect(vm_delete_deleted_json(
+               "Old", 0, false, "", &no_restart,
+               {}, {}),
+           "{\"ok\":true,\"deleted\":\"Old\","
+           "\"bytes\":0,\"was_current\":false,"
+           "\"current\":\"\","
+           "\"restart_required\":false,"
+           "\"remaining\":[],\"warnings\":[]}",
+           "deleted windows empty");
+
+    expect(vm_delete_needs_stop_json("Tahoe\r\t"),
+           "{\"ok\":false,\"needs_stop\":true,"
+           "\"error\":\"VM 'Tahoe\\r\t' is running. "
+           "Stop it before deleting, or confirm "
+           "stopping it as part of deletion.\"}",
+           "needs_stop");
 
     std::cout << "vm export/delete answers ok\n";
     return 0;

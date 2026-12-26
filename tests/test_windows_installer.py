@@ -3479,7 +3479,7 @@ class WindowsNativeParityContract(unittest.TestCase):
             "src/lsm-runtime/include/lsm/"
             "vm_export_delete_answers.hpp")
         self.assertIn(
-            "Parity item 118", header)
+            "Parity items 118/120", header)
         self.assertIn(
             "/api/vm/export-info", header)
         self.assertIn(
@@ -3488,7 +3488,7 @@ class WindowsNativeParityContract(unittest.TestCase):
             "tests/"
             "lsm_vm_export_delete_"
             "answers_tests.cpp")
-        self.assertIn("item 118", tests)
+        self.assertIn("items 118/120", tests)
         self.assertIn(
             "118. \u2705 Windows VM "
             "export/delete\n"
@@ -3555,6 +3555,52 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn(
             "parity item 119", self.docs)
+
+
+    def test_vm_delete_answers_follow_linux(self):
+        # Parity item 120: Linux
+        # POST /api/vm/delete (and
+        # its needs_stop refusal)
+        # answers with the Linux
+        # escaping; the Windows
+        # daemon escaped its
+        # strings its own way
+        # (carriage return/control
+        # dropped, tab escaped),
+        # keeping its
+        # restart_required field.
+        win = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        for fn in ("vm_delete_deleted_json(",
+                   "vm_delete_needs_stop_json("):
+            self.assertIn(
+                "lsm::runtime::" + fn, win)
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        for fn in ("vm_delete_deleted_json(",
+                   "vm_delete_needs_stop_json("):
+            self.assertIn(
+                "lsm::runtime::" + fn, linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "vm_export_delete_answers.hpp")
+        self.assertIn(
+            "Parity items 118/120", header)
+        self.assertIn(
+            "/api/vm/delete", header)
+        tests = read(
+            "tests/"
+            "lsm_vm_export_delete_"
+            "answers_tests.cpp")
+        self.assertIn("Item 120", tests)
+        self.assertIn(
+            "120. \u2705 Windows VM delete\n"
+            "    answers follow the Linux\n"
+            "    contract",
+            self.parity)
+        self.assertIn(
+            "parity item 120", self.docs)
 
 
 if __name__ == "__main__":
