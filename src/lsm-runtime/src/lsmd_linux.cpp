@@ -6,6 +6,7 @@
 #include "lsm/vm_power_answers.hpp"
 #include "lsm/window_list_answers.hpp"
 #include "lsm/stream_status_answers.hpp"
+#include "lsm/vm_status_answers.hpp"
 #include "lsm/compositor.hpp"
 #include "lsm/guest_bridge.hpp"
 #include "lsm/graphical_session_linux.hpp"
@@ -3380,26 +3381,28 @@ struct Daemon{
      if(parse_ll(toml_value(toml,"memory_mib"),parsed))memory=parsed;
      bool installed=vm_installed(name);
      bool running=fs::is_directory(dir)&&show_running(vm_show(name));
-     if(!installed&&!running)state="not_installed";
-     else if(running){
-       state=bridge_for(name)?"ready":"booting";
+     // Shared JSON/state decision with the Windows daemon
+     // (byte-identical here, parity item 94).
+     state=lsm::runtime::vm_status_state(installed,running,bridge_for(name));
+     if(running){
        pid=vm_qemu_pid(name);
        if(current){
          std::string resp;
          qmp=vm.send_qmp_command("{\"execute\":\"query-status\"}",resp);
        }
-     }else state="stopped";
-     std::ostringstream o;
-     o<<"{\"state\":\""<<state<<"\",\"vm_name\":\""<<esc(name)<<"\""
-      <<",\"current\":"<<(current?"true":"false")
-      <<",\"installed\":"<<(installed?"true":"false")
-      <<",\"pid\":"<<pid<<",\"exit_code\":"<<(current?st.last_exit_code:0)
-      <<",\"uptime_ms\":"<<(current?st.uptime_ms:0)<<",\"qmp_reachable\":"<<(qmp?"true":"false")
-      <<",\"guest_connected\":"<<(bridge_for(name)?"true":"false")
-      <<",\"open_windows\":"<<(bridge_for(name)?compositor.list_windows().size():0)
-      <<",\"last_error\":\""<<esc(current?st.last_error:"")<<"\""
-      <<",\"qemu_log_tail\":\""<<esc(current?vm.read_qemu_log_tail(25):"")<<"\""
-      <<",\"vcpus\":"<<cpus<<",\"ram_mb\":"<<memory<<",\"working_set_mb\":0,\"platform\":\"linux\"}";return o.str();
+     }
+     lsm::runtime::VmStatus vs;
+     vs.state=state;vs.vm_name=name;vs.current=current;
+     vs.installed=installed;vs.pid=pid;
+     vs.exit_code=current?st.last_exit_code:0;
+     vs.uptime_ms=current?st.uptime_ms:0;
+     vs.qmp_reachable=qmp;
+     vs.guest_connected=bridge_for(name);
+     vs.open_windows=bridge_for(name)?compositor.list_windows().size():0;
+     vs.last_error=current?st.last_error:"";
+     vs.qemu_log_tail=current?vm.read_qemu_log_tail(25):"";
+     vs.vcpus=cpus;vs.ram_mb=memory;
+     return lsm::runtime::vm_status_json(vs);
    }
    if(path=="/api/vm/log"){type=lsm::runtime::kDaemonPlainTextContentType;return vm.read_qemu_log_tail(lsm::runtime::kDaemonVmLogTailLines);}
    if(path=="/api/vm/cmdline"){type=lsm::runtime::kDaemonPlainTextContentType;build_cfg();return vm.build_qemu_command(cfg);}

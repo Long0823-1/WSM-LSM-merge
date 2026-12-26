@@ -32,6 +32,7 @@
 #include "lsm/vm_power_answers.hpp"
 #include "lsm/window_list_answers.hpp"
 #include "lsm/stream_status_answers.hpp"
+#include "lsm/vm_status_answers.hpp"
 #include "lsm/diagnostic_output.hpp"
 #include "lsm/setup_repair_contract.hpp"
 #include "lsm/reims_registry.hpp"
@@ -5360,32 +5361,81 @@ int main() {
             auto rep = lsm::core::probe_host_system(lsm_root);
             resp = http_response(200, "OK", lsm::core::host_report_to_json(rep));
         } else if (method == "GET" && path == "/api/vm/status") {
-            auto st = vm.status(guest_bridge.is_connected());
-            auto rt = runtime.status();
-            std::ostringstream body;
-            // Runtime state comes from the single runtime owner (reims-ctl); "ready" additionally
-            // requires the in-guest helper to be connected.
-            std::string state = lsm::runtime::rt_state_name(rt.state);
-            if (rt.state == lsm::runtime::RtState::Running && !streamer.desktop_ready()) state = "waiting_for_guest";
-            if (rt.state == lsm::runtime::RtState::Running && streamer.setup_active() && streamer.setup_needs_attention()) state = "setup_attention";
-            body << "{\"state\":\"" << state << "\",\"working_set_mb\":" << rt.working_set_mb
-                 << ",\"legacy_state\":\"" << vm_state_to_string(st.state)
-                 << "\",\"pid\":" << rt.pid
-                 << ",\"exit_code\":" << st.last_exit_code
-                 << ",\"uptime_ms\":" << st.uptime_ms
-                 << ",\"qmp_reachable\":" << (rt.qmp_reachable ? "true" : "false")
-                 << ",\"guest_connected\":" << (streamer.watching() ? "true" : "false")
-                 << ",\"open_windows\":" << streamer.window_count()
-                 << ",\"last_error\":\"" << json_escape_str(st.last_error) << "\""
-                 << ",\"qemu_log_tail\":\"" << json_escape_str(vm.read_qemu_log_tail(25)) << "\""
-                 << ",\"vcpus\":" << runtime_size(current_vm).first
-                 << ",\"ram_mb\":" << runtime_size(current_vm).second
-                 << ",\"headless\":" << (vm_cfg.headless ? "true" : "false")
-                 << ",\"reims_vgpu\":" << (vm_cfg.enable_reims_vgpu ? "true" : "false")
-                 << ",\"compositor_gpu\":\"" << json_escape_str(compositor.gpu_adapter_name())
-                 << "\",\"audio_device\":\"" << json_escape_str(audio.device_name())
-                 << "\"}";
-            resp = http_response(200, "OK", body.str());
+            // Linux contract (parity item 94): ?name=/?vm=
+            // names the VM whose own status is answered
+            // (the Manager asks for the selected VM);
+            // no name is the served VM. An invalid name
+            // is a 400, as on Linux.
+            std::string name = query_get(query, "name");
+            if (name.empty()) name = query_get(query, "vm");
+            if (name.empty()) name = current_vm;
+            if (!valid_vm_name(name)) {
+                resp = http_response(400, "Bad Request",
+                                     err_json("invalid VM name"));
+            } else {
+                const bool current = name == current_vm;
+                std::error_code iec;
+                const bool installed =
+                    std::filesystem::exists(
+                        vm_dir_for(name) + "\\disk.qcow2", iec) &&
+                    std::filesystem::exists(
+                        vm_dir_for(name) + "\\opencore.qcow2", iec);
+                lsm::runtime::VmStatus vs;
+                vs.vm_name = name;
+                vs.current = current;
+                vs.installed = installed;
+                vs.vcpus = runtime_size(name).first;
+                vs.ram_mb = runtime_size(name).second;
+                vs.platform = "windows";
+                std::string extra;
+                if (current) {
+                    auto st = vm.status(guest_bridge.is_connected());
+                    auto rt = runtime.status();
+                    // Runtime state comes from the single runtime owner (reims-ctl); "ready" additionally
+                    // requires the in-guest helper to be connected.
+                    std::string state = lsm::runtime::rt_state_name(rt.state);
+                    if (rt.state == lsm::runtime::RtState::Running && !streamer.desktop_ready()) state = "waiting_for_guest";
+                    if (rt.state == lsm::runtime::RtState::Running && streamer.setup_active() && streamer.setup_needs_attention()) state = "setup_attention";
+                    vs.state = state;
+                    vs.pid = rt.pid;
+                    vs.exit_code = st.last_exit_code;
+                    vs.uptime_ms = st.uptime_ms;
+                    vs.qmp_reachable = rt.qmp_reachable;
+                    vs.guest_connected = streamer.watching();
+                    vs.open_windows = streamer.window_count();
+                    vs.last_error = st.last_error;
+                    vs.qemu_log_tail = vm.read_qemu_log_tail(25);
+                    vs.working_set_mb = rt.working_set_mb;
+                    // Windows diagnostics after the Linux
+                    // fields, served VM only.
+                    extra = ",\"legacy_state\":\"" +
+                            std::string(vm_state_to_string(st.state)) +
+                            "\",\"headless\":" +
+                            (vm_cfg.headless ? "true" : "false") +
+                            ",\"reims_vgpu\":" +
+                            (vm_cfg.enable_reims_vgpu ? "true" : "false") +
+                            ",\"compositor_gpu\":\"" +
+                            json_escape_str(compositor.gpu_adapter_name()) +
+                            "\",\"audio_device\":\"" +
+                            json_escape_str(audio.device_name()) + "\"";
+                } else {
+                    // Another VM: its own installed/running
+                    // state and size, with the served-VM
+                    // counters zeroed, as on Linux.
+                    const bool running = vm_running(name);
+                    vs.state = lsm::runtime::vm_status_state(
+                        installed, running, false);
+                    if (running) {
+                        std::ifstream pf(vm_dir_for(name) +
+                                         "\\qemu.pid");
+                        long long pid = 0;
+                        if (pf >> pid) vs.pid = pid;
+                    }
+                }
+                resp = http_response(
+                    200, "OK",
+                    lsm::runtime::vm_status_json(vs, extra));
+            }
         } else if (method == "GET" && path == "/api/vm/log") {
             // Linux contract (parity item 88): plain text,
             // last 200 lines, not a JSON wrapper.
