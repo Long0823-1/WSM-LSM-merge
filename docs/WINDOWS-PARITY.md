@@ -2700,6 +2700,43 @@ Linux packaging scripts only.
     `sh`/WSL2 added. Real-hardware
     update status answer 🔬.
 
+105. ✅ Windows SMBIOS apply
+    request follows the Linux contract
+    (endpoint/CLI audit, continuing items
+    42-104). On Linux
+    `POST /api/smbios/apply` and
+    `POST /api/smbios/esp-apply` read
+    the key=value body by presence: a
+    `model=` line generates the identity
+    for that model (an empty or unknown
+    model is a 400), and each
+    `product=`/`serial=`/`mlb=`/`uuid=`/
+    `rom=`/`board_product=` line
+    overrides the generated value even
+    when empty, so a field can be
+    cleared. The Windows daemon read
+    the same body by non-empty value
+    instead: `model=` was skipped, an
+    unknown model was a 409 (the
+    apply-failure code) instead of
+    Linux's 400, and an empty override
+    kept the generated value instead of
+    clearing it, so the same request
+    produced a different identity on
+    Windows. Both daemons now build the
+    identity and the success answer
+    through the shared header-only
+    `lsm/smbios_apply_answers.hpp`
+    (Linux bytes unchanged; Windows
+    keeps its `vm=` targeting, trimmed
+    key=value parsing and read-back
+    500). Pinned by both-OS
+    `lsm_smbios_apply_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged, no host
+    `sh`/WSL2 added. Real-hardware
+    SMBIOS apply answer 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
