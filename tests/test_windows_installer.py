@@ -2402,6 +2402,53 @@ class WindowsNativeParityContract(unittest.TestCase):
             "follows the Linux", self.parity)
         self.assertIn("parity item 97", self.docs)
 
+    def test_desktop_open_answers_follow_linux(self):
+        # Parity item 98: on Linux
+        # POST /api/desktop/open answers
+        # {"ok":true,"display_mode":"desktop",
+        # "action":...} and the current-VM
+        # desktop action routes through that
+        # handler. The Windows vm/action desktop
+        # answer omitted display_mode (its own
+        # desktop/open answer carried it), and
+        # both Windows start-failure errors
+        # omitted the VM name.
+        self.assertIn(
+            "desktop_open_already_open_json(raised)",
+            self.daemon)
+        self.assertIn(
+            'desktop_open_success_json("started")',
+            self.daemon)
+        self.assertIn(
+            "desktop_open_start_error(name, err)",
+            self.daemon)
+        self.assertIn(
+            "desktop_open_start_error(current_vm, "
+            "start_err)",
+            self.daemon)
+        self.assertNotIn(
+            "Could not start the macOS desktop: ",
+            self.daemon)
+        linux = read("src/lsm-runtime/src/lsmd_linux.cpp")
+        self.assertIn(
+            "desktop_open_success_json(action)",
+            linux)
+        self.assertIn(
+            "desktop_open_needs_restart_json()",
+            linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "desktop_open_answers.hpp")
+        self.assertIn("Parity item 98", header)
+        self.assertIn("display_mode", header)
+        tests = read(
+            "tests/lsm_desktop_open_answers_tests.cpp")
+        self.assertIn("item 98", tests)
+        self.assertIn(
+            "98. \u2705 Windows desktop-open answers "
+            "follow the", self.parity)
+        self.assertIn("parity item 98", self.docs)
+
 
 if __name__ == "__main__":
     unittest.main()
