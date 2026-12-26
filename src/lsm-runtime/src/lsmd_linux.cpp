@@ -14,6 +14,7 @@
 #include "lsm/host_probe.hpp"
 #include "lsm/install_progress.hpp"
 #include "lsm/setup_progress_answers.hpp"
+#include "lsm/provision_status_answers.hpp"
 #include "lsm/paths.hpp"
 #include "lsm/provisioner.hpp"
 #include "lsm/fresh_install.hpp"
@@ -2804,7 +2805,7 @@ struct Daemon{
      if(!lsm::runtime::restore_temporary_csr(root,err,restored)){code=409;return err_json(err);}
      return ok_json(true,std::string(",\"restored\":")+(restored?"true":"false"));
    }
-   if(path=="/api/setup/progress"||path=="/api/provision/status"){
+   if(lsm::runtime::setup_progress_endpoint(path)){  // /api/provision/status alias (parity item 97)
      if(provisioner.busy())return provisioner.to_json();
      bool import_active=false;int64_t import_started=0;
      {std::lock_guard<std::mutex> lk(import_job.mu);

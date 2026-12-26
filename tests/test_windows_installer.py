@@ -2359,6 +2359,49 @@ class WindowsNativeParityContract(unittest.TestCase):
             "follow the Linux", self.parity)
         self.assertIn("parity item 96", self.docs)
 
+    def test_provision_status_alias_follows_linux(self):
+        # Parity item 97: on Linux
+        # GET /api/provision/status is the alias of
+        # GET /api/setup/progress, and the Manager
+        # status pill reads running / stage_index /
+        # stage_total / stage_name / title from it
+        # to show the installing stage. Windows
+        # answered the alias from its legacy
+        # provision state (only the template-save
+        # job drives it), so the pill never showed
+        # the stage during a fresh install/import
+        # and the alias disagreed with
+        # /api/setup/progress.
+        self.assertIn(
+            "lsm::runtime::setup_progress_endpoint(path)",
+            self.daemon)
+        self.assertIn(
+            "provision_status_with_legacy",
+            self.daemon)
+        self.assertIn("provision.legacy_status()",
+                      self.daemon)
+        self.assertNotIn("provision.to_json()",
+                         self.daemon)
+        self.assertNotIn("Use /api/setup/begin.",
+                         self.daemon)
+        linux = read("src/lsm-runtime/src/lsmd_linux.cpp")
+        self.assertIn(
+            "lsm::runtime::setup_progress_endpoint(path)",
+            linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "provision_status_answers.hpp")
+        self.assertIn("Parity item 97", header)
+        self.assertIn("/api/provision/status", header)
+        self.assertIn("legacy_running", header)
+        tests = read(
+            "tests/lsm_provision_status_answers_tests.cpp")
+        self.assertIn("item 97", tests)
+        self.assertIn(
+            "97. \u2705 Windows provision status alias "
+            "follows the Linux", self.parity)
+        self.assertIn("parity item 97", self.docs)
+
 
 if __name__ == "__main__":
     unittest.main()

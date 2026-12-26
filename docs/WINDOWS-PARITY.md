@@ -2424,6 +2424,43 @@ Linux packaging scripts only.
     unchanged, no host `sh`/WSL2 added.
     Real-hardware setup progress 🔬.
 
+97. ✅ Windows provision status alias follows the Linux
+    contract (endpoint/CLI audit, continuing
+    items 42-96). On Linux
+    `GET /api/provision/status` is the alias of
+    `GET /api/setup/progress` -- one handler
+    answers both with the item 96 setup progress
+    JSON -- and the Manager's status pill reads
+    `running` / `stage_index` / `stage_total` /
+    `stage_name` / `title` from the alias to show
+    "Installing - stage x/y". The Windows daemon
+    instead answered the alias from its legacy
+    provision state (`running` / `stage` /
+    `percent` / `exit_code` / `reims_ctl_ready` /
+    `qemu_ready` / `vm_exists` / `logs`), which
+    only the template-save job drives, so during
+    a fresh install or import the pill never
+    showed the installing stage and the alias
+    disagreed with `/api/setup/progress`. Both
+    daemons now classify the two paths through
+    the shared header-only
+    `lsm/provision_status_answers.hpp` (Linux
+    bytes unchanged); Windows keeps its legacy
+    fields after the Linux fields
+    (`legacy_running` / `legacy_stage` /
+    `legacy_percent`, `exit_code` /
+    `reims_ctl_ready` / `qemu_ready` / `logs`)
+    so the template-save job stays observable,
+    and the unreachable legacy
+    `POST /api/provision/start` 410 handler is
+    removed (`provision/start` already routed
+    to the setup/begin handler, as on Linux).
+    Pinned by both-OS
+    `lsm_provision_status_answers_tests` and a
+    contract test. Linux behaviour/strings
+    unchanged, no host `sh`/WSL2 added.
+    Real-hardware installing-stage pill 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
