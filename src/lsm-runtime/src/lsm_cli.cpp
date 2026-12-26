@@ -29,6 +29,7 @@
 #include "lsm/setup_repair_contract.hpp"
 #include "lsm/reims_registry.hpp"
 #include "lsm/guest_app_sync.hpp"
+#include "lsm/import_agent_iso_cli.hpp"
 #include "lsm/shell_association_target.hpp"
 #include "lsm/served_vm.hpp"
 #include "lsm/version.hpp"
@@ -286,6 +287,12 @@ static int run_smbios_cli(int argc, char** argv) {
     std::cerr << "usage: lsm smbios models|generate|show|set|apply|esp-show|esp-apply|esp-restore ...\n";
     return 2;
 }
+// Guest-agent ISO mount for one named VM (parity item 81);
+// defined with run_agent_iso_cli below, whose served-VM target
+// resolution the import CLIs must not use (they mount for the
+// resolved / destination VM, like Linux).
+static int run_agent_iso_for_vm(const std::string& sub,
+                                const std::string& target_vm);
 static int run_disk_cli(int argc, char** argv) {
     using namespace lsm::runtime;
     std::string sub = argc >= 3 ? argv[2] : "";
@@ -326,11 +333,27 @@ static int run_disk_cli(int argc, char** argv) {
         std::cout << disk_info_json(res.info) << "\n"
                   << "Imported (" << res.mode_used << "): " << res.output_path << "\n"
                   << res.note << "\nSource image unchanged.\n";
-        if (res.mode_used != "data" && !cli_flag(argc, argv, "--no-agent-iso"))
-            std::cout << "Guest-agent ISO: run 'lsm agent-iso mount' so it is "
-                         "present at the next VM start, then install the agent inside "
-                         "macOS (SSH or double-click install.command; macOS never "
-                         "auto-runs ISO content).\n";
+        // Parity item 81: build (if stale) + mount the
+        // guest-agent ISO automatically, like Linux, for the
+        // resolved VM the disk was imported into. A mount
+        // failure warns with the retry command; the import
+        // already succeeded, so the exit code stays 0.
+        const bool no_agent_iso =
+            cli_flag(argc, argv, "--no-agent-iso");
+        if (!disk_import_agent_iso_should_mount(res.mode_used,
+                                                no_agent_iso)) {
+            std::cout << disk_import_agent_iso_skipped_message(
+                res.mode_used, no_agent_iso);
+            return 0;
+        }
+        std::cout << disk_import_agent_iso_before_message()
+                  << std::flush;
+        const int iso_rc = run_agent_iso_for_vm(
+            "mount", lsm::core::resolve_vm_name());
+        if (iso_rc != 0)
+            std::cout << disk_import_agent_iso_warning(iso_rc);
+        std::cout << disk_import_agent_iso_next_message(
+            "WSM_GUEST_SSH_TARGET");
         return 0;
     }
     if (sub == "resize" && argc >= 5) {
@@ -351,9 +374,9 @@ static int run_disk_cli(int argc, char** argv) {
     return 2;
 }
 
-// VM folder import/export/delete, mirroring lsm_cli_linux.cpp. The
-// guest-agent ISO is not mounted automatically here (that is the WSL2
-// agent-iso command); the import prints the follow-up command instead.
+// VM folder import/export/delete, mirroring lsm_cli_linux.cpp,
+// including the automatic guest-agent ISO mount after import
+// (parity item 81; agent-iso.ps1 is native since item 1).
 static bool daemon_http(const std::string& method, const std::string& path,
                         const std::string& body, std::string& resp_body,
                         bool quiet = false, DWORD timeout_ms = 5000);
@@ -424,9 +447,21 @@ static int run_vm_cli(int argc, char** argv) {
           mark_imported_install(root, o.dest_name, mark_err); }
         std::cout << "Imported WSM VM '" << o.dest_name << "' to "
                   << res.dest_dir << "\n" << res.note << "\n";
-        if (!cli_flag(argc, argv, "--no-agent-iso"))
-            std::cout << "Guest-agent ISO: run 'lsm agent-iso mount' "
-                         "so it is attached on first start.\n";
+        // Parity item 81: mount the guest-agent ISO for the
+        // destination VM automatically, like Linux (not the
+        // daemon's served VM: the imported VM is not served
+        // yet). A mount failure warns; exit code stays 0.
+        const bool no_agent_iso =
+            cli_flag(argc, argv, "--no-agent-iso");
+        if (!vm_import_agent_iso_should_mount(no_agent_iso)) {
+            std::cout << vm_import_agent_iso_skipped_message(
+                no_agent_iso);
+            return 0;
+        }
+        const int iso_rc =
+            run_agent_iso_for_vm("mount", o.dest_name);
+        if (iso_rc != 0)
+            std::cout << vm_import_agent_iso_warning(iso_rc);
         return 0;
     }
     if (sub == "export" && argc >= 5) {
@@ -918,8 +953,6 @@ static int run_agent_iso_cli(int argc, char** argv) {
         std::cerr << "usage: lsm agent-iso build|mount|unmount|status\n";
         return 2;
     }
-    namespace fs = std::filesystem;
-    std::string root = lsm::core::resolve_lsm_root();
     // The ISO belongs to the daemon's pinned served VM, like
     // /api/vm/agent-iso's default, not a fresh selected-vm
     // resolution (parity item 76, like items 72-75): after
@@ -937,6 +970,12 @@ static int run_agent_iso_cli(int argc, char** argv) {
         lsm::runtime::served_vm_from_vms_json(vms_body),
         lsm::core::resolve_vm_name(),
         explicit_vm ? explicit_vm : "");
+    return run_agent_iso_for_vm(sub, target_vm);
+}
+static int run_agent_iso_for_vm(const std::string& sub,
+                                const std::string& target_vm) {
+    namespace fs = std::filesystem;
+    std::string root = lsm::core::resolve_lsm_root();
     char exe_buf[MAX_PATH] = {};
     GetModuleFileNameA(nullptr, exe_buf, MAX_PATH);
     fs::path exe_dir = fs::path(exe_buf).parent_path();

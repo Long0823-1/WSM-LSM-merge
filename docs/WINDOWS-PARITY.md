@@ -106,7 +106,7 @@ the LSM standard:
 |---|---|---|---|
 | `doctor`, `vm-cmd`, `inspect`, `apps`, `apps-sync`, `import`, `open`, `launch`, `register-shell`, `bench`, `compositor-verify`, `audio-verify`, `qmp-reset-hold` | ✅ | ✅ 🔬 | upstream Windows commands |
 | `smbios …`, `disk inspect\|import\|resize`, `vm inspect\|import\|export\|delete`, `vm catalog`, `vm sip show`, `share …`, `usb list\|attach\|detach`, `guest-agent btm-profile`, `guest-session …` | ✅ | ✅/⚠️ 🔬 | ported; limits in `docs/WINDOWS.md` table (shared-folder daemon sync) |
-| `agent-iso build\|mount\|unmount\|status` | ✅ sh | ✅ 🔬 | **ported to `scripts/agent-iso.ps1`** (IMAPI2FS, no WSL2); `.sh`+WSL2 is fallback only for pre-native installs. Joliet has no Unix exec bit: `install.command` double-click 🔬, SSH route unaffected |
+| `agent-iso build\|mount\|unmount\|status` | ✅ sh | ✅ 🔬 | **ported to `scripts/agent-iso.ps1`** (IMAPI2FS, no WSL2); `.sh`+WSL2 is fallback only for pre-native installs. Joliet has no Unix exec bit: `install.command` double-click 🔬, SSH route unaffected; `disk import`/`vm import` mount it automatically like Linux — item 81 |
 | `display-mode [window\|desktop]` | ✅ | ✅ 🔬 | added with this inventory (daemon endpoint + CLI) |
 | `display-backend [auto\|x11\|wayland]` | ✅ | ✅ 🔬 | auto = DirectComposition; x11/wayland refused 409 like the settings form — item 77 |
 | `display-scale` | ✅ | ✅ 🔬 | exact manual multiplier 0.5–3, `ui-scale` percent migrated/kept as legacy alias — item 11 |
@@ -2000,6 +2000,30 @@ Linux packaging scripts only.
     and exit codes) and a contract test. Linux
     behaviour/strings unchanged, no host `sh`/WSL2 added.
     Real-hardware setup-progress 🔬.
+
+81. ✅ Windows import CLIs mount the guest-agent ISO
+    (endpoint/CLI audit, continuing items 42-80). Linux
+    `lsm disk import` and `lsm vm import` build (if stale) and
+    mount the guest-agent ISO automatically after a successful
+    import -- for the resolved VM (disk) or the destination VM
+    (VM folder) -- unless `--no-agent-iso` or, for a disk, the
+    imported disk is a data disk; a mount failure is a warning
+    with the retry command and the exit code stays 0, and the
+    disk route prints the next-steps line. Windows only printed
+    "run 'lsm agent-iso mount'" and mounted nothing (the code
+    still called it the WSL2 agent-iso command, although
+    `agent-iso.ps1` has been native since item 1 and the daemon
+    import routes already mount on both OSes), so a CLI import
+    on Windows booted without the agent ISO present. Both CLIs
+    now mount through the native script for the same target VM
+    as Linux -- explicitly not the daemon's served VM (item 76),
+    since the imported VM is not served yet -- with the Linux
+    skipped/warning/next-steps lines (`WSM_GUEST_SSH_TARGET`
+    spelling on Windows). The decision/message arithmetic is
+    shared header-only `lsm/import_agent_iso_cli.hpp`. Pinned
+    by both-OS `lsm_import_agent_iso_cli_tests` and a contract
+    test. Linux behaviour/strings unchanged, no host
+    `sh`/WSL2 added. Real-hardware import mount 🔬.
 
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
