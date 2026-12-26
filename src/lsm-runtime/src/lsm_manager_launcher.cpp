@@ -314,34 +314,35 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
                                                 send_password_result(L"capabilities", true, "");
                                                 return S_OK;
                                             }
-                                            if (message == L"runtime-password:get" &&
-                                                lsm::runtime::runtime_password_pending(lsm::core::resolve_lsm_root())) {
-                                                // An earlier change was interrupted: ask macOS which password it
-                                                // accepts before showing one (off the UI thread; needs SSH).
+                                            if (message == L"runtime-password:get") {
+                                                // The saved password is per-VM (parity item 62), so
+                                                // resolve the served VM first (off the UI thread;
+                                                // daemon_served_vm does HTTP). An earlier change
+                                                // interrupted for that VM is reconciled -- asking
+                                                // macOS which password it accepts -- before
+                                                // showing one (needs SSH).
                                                 if (g_password_busy.exchange(true)) { send_password_result(L"get", false, "A password change is in progress."); return S_OK; }
                                                 const std::string root = lsm::core::resolve_lsm_root();
                                                 std::thread([hwnd, root] {
                                                     auto* result = new PasswordResult{};
                                                     result->get = true;
-                                                    wake_runtime();
                                                     const std::string vm = lsm::runtime::password_target_vm(
                                                         daemon_served_vm(), lsm::core::resolve_vm_name());
                                                     std::string error, password;
-                                                    if (lsm::runtime::reconcile_runtime_password(root, vm, error) &&
-                                                        lsm::runtime::read_runtime_password(root, password, error)) {
-                                                        result->ok = true; result->error = password;
-                                                    } else {
-                                                        result->ok = false; result->error = error;
+                                                    bool ok = true;
+                                                    if (lsm::runtime::runtime_password_pending(root, vm)) {
+                                                        wake_runtime();
+                                                        ok = lsm::runtime::reconcile_runtime_password(root, vm, error);
                                                     }
-                                                    if (!PostMessageW(hwnd, kPasswordResult, 0, reinterpret_cast<LPARAM>(result))) delete result;
+                                                    if (ok)
+                                                        ok = lsm::runtime::read_runtime_password(root, vm, password, error);
+                                                    result->ok = ok;
+                                                    result->error = ok ? password : error;
+                                                    if (!PostMessageW(hwnd, kPasswordResult, 0, reinterpret_cast<LPARAM>(result))) {
+                                                        delete result;
+                                                        g_password_busy = false;
+                                                    }
                                                 }).detach();
-                                                return S_OK;
-                                            }
-                                            if (message == L"runtime-password:get") {
-                                                std::string password, error;
-                                                bool ok = !g_password_busy && lsm::runtime::read_runtime_password(lsm::core::resolve_lsm_root(), password, error);
-                                                if (g_password_busy) error = "A password change is in progress.";
-                                                send_password_result(L"get", ok, ok ? password : error);
                                                 return S_OK;
                                             }
                                             const std::wstring prefix = L"runtime-password:set:";

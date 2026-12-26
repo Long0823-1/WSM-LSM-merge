@@ -470,8 +470,26 @@ int main() {
     AppBundleInfo found; CHECK(reopened.find(app.id, found));
     CHECK(found.name == app.name && found.bundle_path == app.bundle_path);
 
-    const fs::path password_file = root / "runtime" / "config" / "guest" / "password";
-    const fs::path pending_file = root / "runtime" / "config" / "guest" / "password.pending";
+    // Parity item 62: the saved password is per-VM
+    // (password-<vm>); the legacy shared file is claimed once by
+    // the first VM that reads it and never inherited by another.
+    const fs::path guest_dir = root / "runtime" / "config" / "guest";
+    const fs::path legacy_password_file = guest_dir / "password";
+    const fs::path password_file = guest_dir / "password-Tahoe";
+    const fs::path pending_file = guest_dir / "password-Tahoe.pending";
+    const fs::path other_password_file = guest_dir / "password-GoldenGate";
+    const fs::path other_pending_file =
+        guest_dir / "password-GoldenGate.pending";
+    { std::ofstream f(legacy_password_file); f << "legacy12345"; }
+    { std::string legacy_error, legacy_value;
+      CHECK(read_runtime_password(root.string(), "Tahoe", legacy_value,
+                                  legacy_error) &&
+            legacy_value == "legacy12345");
+      CHECK(fs::exists(password_file));
+      // Claimed by Tahoe: GoldenGate has no saved password yet.
+      CHECK(!read_runtime_password(root.string(), "GoldenGate",
+                                   legacy_value, legacy_error));
+      CHECK(!fs::exists(other_password_file)); }
     { std::ofstream f(password_file); f << "original123"; }
     std::string error, value;
     CHECK(!change_runtime_password_with_runner(root.string(), "Tahoe", "short", error, fake_guest));
@@ -483,20 +501,20 @@ int main() {
     guest_result = 12; error.clear();
     CHECK(!change_runtime_password_with_runner(root.string(), "Tahoe", "new password 123", error, fake_guest));
     CHECK(!fs::exists(pending_file));
-    CHECK(read_runtime_password(root.string(), value, error) && value == "original123");
+    CHECK(read_runtime_password(root.string(), "Tahoe", value, error) && value == "original123");
     // A saved password that macOS no longer accepts must not block a change (sudo resets it).
     CHECK(captured_script.find("authonly lsm \"$old\" >/dev/null 2>&1 || exit") == std::string::npos);
     guest_result = 255; error.clear();
     CHECK(!change_runtime_password_with_runner(root.string(), "Tahoe", "new password 123", error, fake_guest));
     CHECK(fs::exists(pending_file));
     // The saved password stays readable while a change is unresolved.
-    CHECK(read_runtime_password(root.string(), value, error) && value == "original123");
+    CHECK(read_runtime_password(root.string(), "Tahoe", value, error) && value == "original123");
     CHECK(captured_script.find("new password 123") == std::string::npos);
     // Interrupted change that macOS did apply: reconcile adopts the pending password.
     guest_result = 0; error.clear();
     CHECK(reconcile_runtime_password_with_runner(root.string(), "Tahoe", error, fake_guest));
     CHECK(!fs::exists(pending_file));
-    CHECK(read_runtime_password(root.string(), value, error) && value == "new password 123");
+    CHECK(read_runtime_password(root.string(), "Tahoe", value, error) && value == "new password 123");
     // Interrupted change that macOS did not apply: reconcile drops it, the next change proceeds.
     guest_result = 255; error.clear();
     CHECK(!change_runtime_password_with_runner(root.string(), "Tahoe", "third password 789", error, fake_guest));
@@ -504,16 +522,32 @@ int main() {
     guest_result = 1; error.clear();
     CHECK(reconcile_runtime_password_with_runner(root.string(), "Tahoe", error, fake_guest));
     CHECK(!fs::exists(pending_file));
-    CHECK(read_runtime_password(root.string(), value, error) && value == "new password 123");
+    CHECK(read_runtime_password(root.string(), "Tahoe", value, error) && value == "new password 123");
     // A pending file left behind is resolved automatically by the next change.
     guest_result = 255; error.clear();
     CHECK(!change_runtime_password_with_runner(root.string(), "Tahoe", "third password 789", error, fake_guest));
     guest_result = 0; error.clear();
     CHECK(change_runtime_password_with_runner(root.string(), "Tahoe", "fourth password 000", error, fake_guest));
     CHECK(!fs::exists(pending_file));
-    CHECK(read_runtime_password(root.string(), value, error) && value == "fourth password 000");
+    CHECK(read_runtime_password(root.string(), "Tahoe", value, error) && value == "fourth password 000");
     // The SSH session targets the served VM passed in (item 56).
     CHECK(captured_vm == "Tahoe");
+    // A change for another VM writes only its own file: Tahoe's
+    // saved password survives, and its pending transaction is
+    // separate too (item 62).
+    guest_result = 0; error.clear();
+    CHECK(change_runtime_password_with_runner(
+        root.string(), "GoldenGate", "golden password 123", error,
+        fake_guest));
+    CHECK(captured_vm == "GoldenGate");
+    CHECK(read_runtime_password(root.string(), "GoldenGate", value,
+                                error) &&
+          value == "golden password 123");
+    CHECK(read_runtime_password(root.string(), "Tahoe", value, error) &&
+          value == "fourth password 000");
+    CHECK(!fs::exists(other_pending_file));
+    CHECK(!runtime_password_pending(root.string(), "GoldenGate"));
+    CHECK(!runtime_password_pending(root.string(), "Tahoe"));
     fs::remove(programs / "Sketch.lnk"); fs::remove(programs / "Sketch (macOS).lnk");
     fs::remove(desktop / "Sketch.lnk"); fs::remove(desktop / "Sketch (macOS).lnk");
     fs::remove(programs / L"Čarobnjak.lnk"); fs::remove(desktop / L"Čarobnjak.lnk");
@@ -521,7 +555,10 @@ int main() {
     fs::remove(programs / "Sketch (GoldenGate).lnk"); fs::remove(desktop / "Sketch (GoldenGate).lnk");
     fs::remove(programs); fs::remove(desktop);
     fs::remove(redirected / "report.txt"); fs::remove(redirected);
-    fs::remove(password_file); fs::remove(root / "apps.json");
+    fs::remove(password_file); fs::remove(other_password_file);
+    fs::remove(legacy_password_file);
+    fs::remove(guest_dir / ".password-legacy-owner");
+    fs::remove(root / "apps.json");
     fs::remove(root / "runtime" / "config" / "guest"); fs::remove(root / "runtime" / "config");
     fs::remove(root / "runtime"); fs::remove(root);
     std::cout << "App paths, registry and password transaction tests passed.\n";

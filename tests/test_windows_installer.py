@@ -1151,5 +1151,50 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn("parity item 61", self.docs)
 
+    def test_runtime_password_is_per_vm(self):
+        # Parity item 62: the saved guest-account password was one
+        # file shared by every VM (runtime\config\guest\password),
+        # so changing the served VM's password overwrote every
+        # other VM's saved password, an interrupted change's
+        # pending file was reconciled against whichever VM was
+        # served next, and a custom-account fresh install deleted
+        # another VM's saved password. It is password-<vm> now,
+        # derived through the shared header; the legacy shared
+        # files are claimed once by the first VM (daemon start /
+        # provisioner payload / Manager read) and removed with
+        # their owner on VM deletion.
+        password = read("src/lsm-runtime/src/runtime_password.cpp")
+        self.assertIn("lsm/runtime_password_paths.hpp", password)
+        self.assertIn("runtime_password_path(root, vm)", password)
+        self.assertIn("runtime_password_pending_path(root, vm)",
+                      password)
+        self.assertIn("migrate_legacy_runtime_password(root, vm)",
+                      password)
+        self.assertNotIn("config\\\\guest\\\\", password)
+        launcher = read("src/lsm-runtime/src/lsm_manager_launcher.cpp")
+        self.assertIn("runtime_password_pending(root, vm)", launcher)
+        self.assertIn("read_runtime_password(root, vm, password, error)",
+                      launcher)
+        provisioner = read("src/lsm-runtime/src/provisioner.cpp")
+        self.assertIn("lsm/runtime_password_paths.hpp", provisioner)
+        self.assertIn("runtime_password_path(root_, vm_)", provisioner)
+        self.assertIn("migrate_legacy_runtime_password(root_, vm_)",
+                      provisioner)
+        self.assertNotIn("guest\\\\password", provisioner)
+        daemon = read("src/lsm-runtime/src/lsmd.cpp")
+        self.assertIn("lsm/runtime_password_paths.hpp", daemon)
+        self.assertIn("migrate_legacy_runtime_password(lsm_root,",
+                      daemon)
+        self.assertIn("runtime_password_legacy_removable(", daemon)
+        header = read(
+            "src/lsm-runtime/include/lsm/runtime_password_paths.hpp")
+        self.assertIn("password-", header)
+        self.assertIn("runtime_password_should_migrate", header)
+        self.assertIn("runtime_password_legacy_removable", header)
+        self.assertIn(
+            "62. \u2705 Windows saved guest password is per-VM",
+            self.parity)
+        self.assertIn("parity item 62", self.docs)
+
 if __name__ == "__main__":
     unittest.main()

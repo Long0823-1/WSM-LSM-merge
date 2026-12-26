@@ -17,6 +17,7 @@
 #include "lsm/app_icon_cache.hpp"
 #include "lsm/recent_apps.hpp"
 #include "lsm/post_setup_cleanup.hpp"
+#include "lsm/runtime_password_paths.hpp"
 #include "lsm/protocol.hpp"
 #include "lsm/provisioner.hpp"
 #include "lsm/webdav_server.hpp"
@@ -890,6 +891,18 @@ int main() {
             lsm::runtime::compact_pending_path(lsm_root, current_vm),
             lsm::runtime::legacy_compact_pending_path(lsm_root),
             lsm::runtime::legacy_compact_pending_owner_path(lsm_root));
+    }
+
+    {
+        // Parity item 62: the saved guest-account password was one
+        // file shared by every VM (runtime\config\guest\password),
+        // so a password change for the served VM overwrote every
+        // other VM's saved password. It is per-VM now
+        // (password-<vm>); the legacy shared files are claimed once
+        // by the VM served at first start, like recent-apps above,
+        // so a VM served later never inherits another's password.
+        lsm::runtime::migrate_legacy_runtime_password(lsm_root,
+                                                      current_vm);
     }
 
     lsm::runtime::GuestBridge guest_bridge(compositor, clipboard, audio);
@@ -4627,6 +4640,52 @@ int main() {
                                     lsm::runtime::
                                         legacy_compact_pending_owner_path(
                                             lsm_root));
+                            }
+                            // Parity item 62: the deleted VM's own
+                            // saved password (and an interrupted
+                            // change's pending file) goes with it;
+                            // the legacy shared files only when
+                            // this VM owns them (recorded claim, or
+                            // the legacy app-library owner like
+                            // hidden-apps below), never another
+                            // VM's.
+                            {
+                                const std::string saved =
+                                    lsm::runtime::runtime_password_path(
+                                        lsm_root, name);
+                                if (!saved.empty()) {
+                                    std::filesystem::remove(saved, dec);
+                                    std::filesystem::remove(
+                                        lsm::runtime::
+                                            runtime_password_pending_path(
+                                                lsm_root, name),
+                                        dec);
+                                }
+                                if (lsm::runtime::
+                                        runtime_password_legacy_removable(
+                                            lsm::runtime::
+                                                legacy_runtime_password_owner(
+                                                    lsm_root),
+                                            lsm::runtime::
+                                                legacy_app_registry_owner(
+                                                    lsm_root),
+                                            name)) {
+                                    std::filesystem::remove(
+                                        lsm::runtime::
+                                            legacy_runtime_password_path(
+                                                lsm_root),
+                                        dec);
+                                    std::filesystem::remove(
+                                        lsm::runtime::
+                                            legacy_runtime_password_pending_path(
+                                                lsm_root),
+                                        dec);
+                                    std::filesystem::remove(
+                                        lsm::runtime::
+                                            legacy_runtime_password_owner_path(
+                                                lsm_root),
+                                        dec);
+                                }
                             }
                             if (lsm::runtime::legacy_app_registry_owner(lsm_root) == name) {
                                 std::filesystem::remove(

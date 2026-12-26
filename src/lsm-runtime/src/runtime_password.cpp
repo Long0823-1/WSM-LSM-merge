@@ -1,5 +1,6 @@
 #include "lsm/child_processes.hpp"
 #include "lsm/runtime_password.hpp"
+#include "lsm/runtime_password_paths.hpp"
 #include "lsm/guest_app_path.hpp"
 #include "lsm/ssh_private_key.hpp"
 #include "lsm/ssh_tools.hpp"
@@ -13,10 +14,6 @@
 
 namespace lsm::runtime {
 namespace {
-std::string path_for(const std::string& root, const char* name) {
-    return root + "\\runtime\\config\\guest\\" + name;
-}
-
 // Account whose password this is: the one chosen at fresh install for
 // the served VM, else the historical fixed "lsm" account.
 std::string runtime_guest_user(const std::string& root,
@@ -68,10 +65,15 @@ int run_guest_script(const std::string& root, const std::string& vm,
 }
 } // namespace
 
-bool read_runtime_password(const std::string& root, std::string& password, std::string& error) {
-    // An unfinished change leaves password.pending; the saved password stays readable meanwhile
-    // (reconcile_runtime_password decides which of the two macOS accepts).
-    std::ifstream in(path_for(root, "password"), std::ios::binary);
+bool read_runtime_password(const std::string& root,
+                           const std::string& vm,
+                           std::string& password, std::string& error) {
+    // An unfinished change leaves password-<vm>.pending; the saved
+    // password stays readable meanwhile (reconcile_runtime_password
+    // decides which of the two macOS accepts). The legacy shared
+    // file is claimed for this VM first (parity item 62).
+    migrate_legacy_runtime_password(root, vm);
+    std::ifstream in(runtime_password_path(root, vm), std::ios::binary);
     if (!in) { error = "The runtime password is not available on this PC."; return false; }
     password.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
     while (!password.empty() && (password.back() == '\r' || password.back() == '\n')) password.pop_back();
@@ -79,9 +81,12 @@ bool read_runtime_password(const std::string& root, std::string& password, std::
     return true;
 }
 
-bool runtime_password_pending(const std::string& root) {
+bool runtime_password_pending(const std::string& root,
+                              const std::string& vm) {
+    migrate_legacy_runtime_password(root, vm);
     std::error_code ec;
-    return std::filesystem::exists(path_for(root, "password.pending"), ec);
+    return std::filesystem::exists(
+        runtime_password_pending_path(root, vm), ec);
 }
 
 namespace {
@@ -111,8 +116,9 @@ bool reconcile_runtime_password_with_runner(
     const std::string& root, const std::string& vm, std::string& error,
     int (*runner)(const std::string&, const std::string&,
                   const std::string&)) {
-    const std::string pending = path_for(root, "password.pending");
-    if (!runtime_password_pending(root)) return true;
+    const std::string pending =
+        runtime_password_pending_path(root, vm);
+    if (!runtime_password_pending(root, vm)) return true;
     std::string proposed;
     if (!read_file_trimmed(pending, proposed)) {
         std::error_code ec; std::filesystem::remove(pending, ec);   // empty/corrupt: nothing to keep
@@ -125,7 +131,9 @@ bool reconcile_runtime_password_with_runner(
     const int rc = runner(root, vm, script);
     std::error_code ec;
     if (rc == 0) {
-        if (!MoveFileExA(pending.c_str(), path_for(root, "password").c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        if (!MoveFileExA(pending.c_str(),
+                        runtime_password_path(root, vm).c_str(),
+                        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
             error = "LSM couldn't save the runtime password. Check that the LSM folder is writable."; return false;
         }
         return true;
@@ -152,8 +160,9 @@ bool change_runtime_password_with_runner(
     // is reset with LSM's passwordless sudo, so a saved password that no longer matches macOS
     // (the "shown password doesn't work" reports) can always be replaced.
     std::string old, ignored;
-    if (!read_runtime_password(root, old, ignored)) old.clear();
-    const std::string pending = path_for(root, "password.pending");
+    if (!read_runtime_password(root, vm, old, ignored)) old.clear();
+    const std::string pending =
+        runtime_password_pending_path(root, vm);
     // Exclusive creation prevents two manager windows from changing the account concurrently.
     HANDLE file = CreateFileA(pending.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE) { error = "Another password change is in progress. Try again in a moment."; return false; }
@@ -193,7 +202,9 @@ bool change_runtime_password_with_runner(
         }
         return false;
     }
-    if (!MoveFileExA(pending.c_str(), path_for(root, "password").c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    if (!MoveFileExA(pending.c_str(),
+                    runtime_password_path(root, vm).c_str(),
+                    MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
         error = "macOS accepted the new password, but LSM could not save it. It will be saved the next time you open Settings.";
         return false;
     }
