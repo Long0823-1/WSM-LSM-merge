@@ -3541,6 +3541,51 @@ Linux packaging scripts only.
     Real-hardware VM select
     answers 🔬.
 
+123. ✅ Windows apps
+    shortcut/remove answers
+    follow the Linux contract
+    (endpoint/CLI audit,
+    continuing items 42-122). On
+    Linux `POST
+    /api/apps/shortcut` answers
+    ok, path and vm_name, `POST
+    /api/apps/remove` answers ok
+    and vm_name, and the
+    invalid-VM, not-registered
+    and create-failed refusals
+    answer ok and error, all
+    with the Linux escaping
+    (quote, backslash, newline
+    and carriage return; a tab
+    or another control character
+    stays raw). The Windows
+    daemon answered the same
+    fields in the same order but
+    escaped its strings its own
+    way (a carriage return or a
+    control character dropped, a
+    tab escaped), so a shortcut
+    path or VM name carrying one
+    did not read back the same
+    on Windows. Both daemons now
+    build the answers through
+    the shared header-only
+    `lsm/apps_shortcut_remove_answers.hpp`
+    (the Linux bytes verbatim);
+    Windows keeps its 409
+    refusal for a shortcut
+    naming another VM, as the
+    daemon still serves one VM
+    at a time and live switching
+    stays excluded. Pinned by
+    both-OS
+    `lsm_apps_shortcut_remove_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware apps
+    shortcut/remove answers 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

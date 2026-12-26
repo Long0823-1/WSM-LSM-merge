@@ -3715,5 +3715,75 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 122", self.docs)
 
 
+    def test_apps_shortcut_remove_answers_follow_linux(self):
+        # Parity item 123: Linux
+        # POST /api/apps/shortcut
+        # answers ok/path/vm_name,
+        # POST /api/apps/remove
+        # answers ok/vm_name, and
+        # the invalid-VM,
+        # not-registered and
+        # create-failed refusals
+        # answer ok/error, with the
+        # Linux escaping; the
+        # Windows daemon escaped
+        # its strings its own way
+        # (carriage return/control
+        # dropped, tab escaped),
+        # keeping its 409 refusal
+        # for a shortcut naming
+        # another VM.
+        win = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        for fn in ("apps_invalid_vm_"
+                   "name_json(",
+                   "apps_shortcut_not_"
+                   "registered_json(",
+                   "apps_shortcut_create_"
+                   "failed_json(",
+                   "apps_shortcut_"
+                   "created_json(",
+                   "apps_remove_json("):
+            self.assertIn(
+                "lsm::runtime::" + fn, win)
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        for fn in ("apps_invalid_vm_"
+                   "name_json(",
+                   "apps_shortcut_not_"
+                   "registered_json(",
+                   "apps_shortcut_create_"
+                   "failed_json(",
+                   "apps_shortcut_"
+                   "created_json(",
+                   "apps_remove_json("):
+            self.assertIn(
+                "lsm::runtime::" + fn,
+                linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "apps_shortcut_remove_"
+            "answers.hpp")
+        self.assertIn(
+            "Parity item 123", header)
+        self.assertIn(
+            "/api/apps/shortcut", header)
+        self.assertIn(
+            "/api/apps/remove", header)
+        tests = read(
+            "tests/"
+            "lsm_apps_shortcut_remove_"
+            "answers_tests.cpp")
+        self.assertIn("item 123", tests)
+        self.assertIn(
+            "123. \u2705 Windows apps\n"
+            "    shortcut/remove answers\n"
+            "    follow the Linux contract",
+            self.parity)
+        self.assertIn(
+            "parity item 123", self.docs)
+
+
 if __name__ == "__main__":
     unittest.main()
