@@ -18,6 +18,7 @@
 #include "lsm/recent_apps.hpp"
 #include "lsm/post_setup_cleanup.hpp"
 #include "lsm/runtime_password_paths.hpp"
+#include "lsm/setup_lock.hpp"
 #include "lsm/protocol.hpp"
 #include "lsm/provisioner.hpp"
 #include "lsm/webdav_server.hpp"
@@ -758,6 +759,32 @@ int main() {
     vm_cfg.shared_dir = lsm_root + "\\fs";
     ProvisionState provision;
     const std::string current_vm = lsm::core::resolve_vm_name();
+    {
+        // Parity item 63: a setup-running marker left by a daemon
+        // that died mid-setup used to block every later start
+        // forever ("macOS is still being set up"), because the
+        // marker named no owner. It records its owner now, and
+        // readers already ignore a dead owner's marker; sweep it
+        // here too, plus a legacy ownerless marker when no other
+        // daemon answers on the Manager port (a live daemon's
+        // setup is never cleared from under it).
+        bool other_daemon_live = false;
+        SOCKET probe = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        if (probe != INVALID_SOCKET) {
+            sockaddr_in addr{};
+            addr.sin_family = AF_INET;
+            addr.sin_port = htons(lsm::core::resolve_manager_port());
+            addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            other_daemon_live =
+                connect(probe, reinterpret_cast<sockaddr*>(&addr),
+                        sizeof(addr)) == 0;
+            closesocket(probe);
+        }
+        if (lsm::runtime::clear_stale_setup_lock(lsm_root,
+                                                 other_daemon_live))
+            std::cerr << "[lsmd] Cleared a stale setup-running "
+                         "marker from a previous daemon\n";
+    }
     lsm::runtime::Provisioner provisioner(lsm_root);
     // Parity item 48: setup/resume/repair drive the served VM,
     // not the provisioner constructor's lsm-default.
@@ -917,7 +944,7 @@ int main() {
         Sleep(3 * 60 * 1000);
         for (;;) {
             const bool stopped = runtime.status().pid == 0 && !provisioner.busy() && !installer.busy() &&
-                                 !std::filesystem::exists(lsm_root + "\\runtime\\config\\setup-running");
+                                 !lsm::runtime::setup_lock_active(lsm_root);
             updater.tick(stopped);
             Sleep(10 * 60 * 1000);
         }
@@ -1474,8 +1501,7 @@ int main() {
                 guest_perf_retry_after > std::chrono::steady_clock::now())
                 return;
             if (!streamer.watching() ||
-                std::filesystem::exists(
-                    lsm_root + "\\runtime\\config\\setup-running"))
+                lsm::runtime::setup_lock_active(lsm_root))
                 return;
             guest_perf_applying = true;
         }
@@ -3175,7 +3201,7 @@ int main() {
             else if (idle_paused_at && std::filesystem::exists(lsm_root + "\\runtime\\config\\idle-shutdown")) {
                 const int64_t tnow = static_cast<int64_t>(GetTickCount64());
                 if (tnow - idle_paused_at > 7 * 60 * 1000 && !installer.busy() && !provisioner.busy() &&
-                    !std::filesystem::exists(lsm_root + "\\runtime\\config\\setup-running")) {
+                    !lsm::runtime::setup_lock_active(lsm_root)) {
                     idle_paused_at = 0;
                     runtime.resume(e);
                     if (streamer.watching()) streamer.quick("sudo shutdown -h now", nullptr, 5000);
@@ -3204,7 +3230,7 @@ int main() {
                         installer.busy() || provisioner.busy() || app_scan_busy.load() || streamer.launching(),
                         now - streamer.last_activity_ms()) &&
                         lsm::core::runtime_ready(lsm_root) &&
-                        !std::filesystem::exists(lsm_root + "\\runtime\\config\\setup-running") &&
+                        !lsm::runtime::setup_lock_active(lsm_root) &&
                         !std::filesystem::exists(lsm_root + "\\runtime\\config\\no-autopause") &&
                         ![&] { std::lock_guard<std::mutex> l(provision.mutex); return provision.running; }();
             if (!idle) { idle_since = 0; continue; }
@@ -3518,7 +3544,7 @@ int main() {
             std::lock_guard<std::mutex> usb_lock(usb_mu);
             if (usb_selected.empty()) { usb_sync_vm_pid(); continue; }
             if (usb_sync_vm_pid().empty() ||
-                std::filesystem::exists(lsm_root + "\\runtime\\config\\setup-running"))
+                lsm::runtime::setup_lock_active(lsm_root))
                 continue;
             std::vector<lsm::runtime::UsbWindowsDevice> devices;
             if (!lsm::runtime::enumerate_usb_windows(lsm_root, devices)) continue;
@@ -3605,8 +3631,7 @@ int main() {
                 shared_retry_after > std::chrono::steady_clock::now())
                 return;
             if (!streamer.watching() ||
-                std::filesystem::exists(
-                    lsm_root + "\\runtime\\config\\setup-running"))
+                lsm::runtime::setup_lock_active(lsm_root))
                 return;
             shared_applying = true;
         }
@@ -3883,7 +3908,7 @@ int main() {
                         usb_save_selection();
                         usb_retry_after.erase(key);
                         if (pid.empty() ||
-                            std::filesystem::exists(lsm_root + "\\runtime\\config\\setup-running")) {
+                            lsm::runtime::setup_lock_active(lsm_root)) {
                             resp = http_response(200, "OK",
                                 "{\"ok\":true,\"selected\":true,\"attached\":false,\"pending\":true,"
                                 "\"message\":\"Selected. It will be connected to macOS when the VM starts.\"}");
@@ -5046,7 +5071,7 @@ int main() {
             }
         } else if (method == "POST" && path == "/api/setup/storage") {
             std::string error;
-            if (provisioner.busy() || import_running() || runtime.status().pid || std::filesystem::exists(lsm_root + "\\runtime\\config\\setup-running")) {
+            if (provisioner.busy() || import_running() || runtime.status().pid || lsm::runtime::setup_lock_active(lsm_root)) {
                 error = "Stop setup before changing its storage location.";
             } else {
                 std::string selected = json_string_value(extract_http_body(req), "path");

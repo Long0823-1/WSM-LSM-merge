@@ -18,6 +18,7 @@
 #include "lsm/drive_kind.hpp"
 #include "lsm/runtime_ready.hpp"
 #include "lsm/runtime_password_paths.hpp"
+#include "lsm/setup_lock.hpp"
 #include "lsm/app_registry.hpp"
 #include "lsm/guest_app_sync.hpp"
 #include "lsm/guest_user.hpp"
@@ -1068,13 +1069,17 @@ bool Provisioner::make_payload(std::string& dir, std::string& err) {
     return true;
 }
 
-// While setup drives the runtime, nothing else may start it (RuntimeHost checks this file).
-Provisioner::SetupLock::SetupLock(const std::string& root) : path_(root + "\\runtime\\config\\setup-running") {
-    std::error_code ec;
-    fs::create_directories(fs::path(path_).parent_path(), ec);
-    std::ofstream(path_) << "setup\n";
+// While setup drives the runtime, nothing else may start it
+// (RuntimeHost checks this marker). The marker records this
+// process as its owner (parity item 63), so if the daemon dies
+// mid-setup the stale marker is recognised and cleared instead
+// of blocking every later start forever.
+Provisioner::SetupLock::SetupLock(const std::string& root,
+                                  const std::string& vm)
+    : root_(root) {
+    write_setup_lock(root_, vm);
 }
-Provisioner::SetupLock::~SetupLock() { std::error_code ec; fs::remove(path_, ec); }
+Provisioner::SetupLock::~SetupLock() { remove_own_setup_lock(root_); }
 
 // Power off, wait until that QEMU is really gone (it holds the SSH port and the disk for a
 // moment after the stop), then start; a start that fails is retried.
@@ -1583,7 +1588,7 @@ bool Provisioner::repair_first_boot(const std::string& vm, int ssh_port, std::st
     if (worker_.joinable()) worker_.join();
     setup_crash_restarts_ = 0;
     worker_ = std::thread([this] {
-        SetupLock lock(root_);
+        SetupLock lock(root_, vm_);
         if (step_first_boot_setup()) {
             // The account that just answered is this VM's SSH route
             // from now on (custom account or the fixed one alike).
@@ -1926,7 +1931,7 @@ bool Provisioner::start_setup(bool license_accepted, bool has_settings,
     }
     if (worker_.joinable()) worker_.join();
     worker_ = std::thread([this, additional] {
-        SetupLock lock(root_);
+        SetupLock lock(root_, vm_);
         run();
         if (additional) restore_served_target();
         running_ = false;
