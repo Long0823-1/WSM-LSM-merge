@@ -1617,5 +1617,38 @@ class WindowsNativeParityContract(unittest.TestCase):
             "served VM", self.parity)
         self.assertIn("parity item 74", self.docs)
 
+    def test_app_library_cli_target_follows_served_vm(self):
+        # Parity item 75: `lsm apps`, `app-shortcut`, `import`,
+        # `open` and `relink-shortcuts` opened the per-VM
+        # library of a fresh selected-vm resolution, while
+        # apps-sync (item 74) and the daemon use the pinned
+        # served VM's library, so after selecting another VM
+        # `lsm apps` listed the wrong library and
+        # `app-shortcut` demanded an apps-sync that had just
+        # filed the app under the served VM. The target now
+        # comes from GET /api/vms (quietly), an explicit
+        # WSM_VM_NAME / LSM_VM_NAME still wins, no daemon
+        # answer falls back to the resolution, and shortcuts
+        # embed that same VM.
+        self.assertIn("lsm::runtime::app_library_target_vm(",
+                      self.cli)
+        self.assertEqual(
+            self.cli.count("cli_app_library_vm()"), 6)
+        self.assertNotIn("cli_apps_registry()", self.cli)
+        self.assertNotIn(
+            "create_app_desktop_shortcut(\n"
+            "                info.name, info.id, ico, out,\n"
+            "                lsm::core::resolve_vm_name())",
+            self.cli)
+        header = read("src/lsm-runtime/include/lsm/served_vm.hpp")
+        self.assertIn("Parity item 75", header)
+        self.assertIn("app_library_target_vm", header)
+        tests = read("tests/lsm_served_vm_tests.cpp")
+        self.assertIn("Parity item 75", tests)
+        self.assertIn(
+            "75. \u2705 Windows app-library CLI target follows "
+            "the served VM", self.parity)
+        self.assertIn("parity item 75", self.docs)
+
 if __name__ == "__main__":
     unittest.main()

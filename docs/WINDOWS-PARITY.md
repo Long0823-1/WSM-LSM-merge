@@ -1848,6 +1848,29 @@ Linux packaging scripts only.
     test. Linux behaviour/strings unchanged, no host
     `sh`/WSL2 added. Real-hardware multi-VM apps-sync 🔬.
 
+75. ✅ Windows app-library CLI target follows the served VM
+    (served-VM audit, continuing items 42-74). `lsm apps`,
+    `app-shortcut`, `import`, `open` and `relink-shortcuts`
+    opened the per-VM library of a fresh `selected-vm`
+    resolution, while `apps-sync` (item 74) writes and the
+    daemon's `/api/apps` serves the pinned served VM's
+    library — so after selecting another VM
+    (`restart_required`) `lsm apps` listed the selected VM's
+    library instead of the one just synced, and
+    `app-shortcut` told the user to run `apps-sync` first for
+    an app the sync had just filed under the served VM. The
+    whole library command set now reads the served VM from
+    `GET /api/vms` (quietly; no daemon answer falls back to
+    the resolution the next start serves), like items 72-74,
+    through the shared header-only `lsm/served_vm.hpp`
+    (`app_library_target_vm`); an explicit `WSM_VM_NAME` /
+    `LSM_VM_NAME` still names the target directly and wins,
+    and shortcuts embed that same VM (`lsmlaunch --vm`)
+    instead of a second resolution. Pinned by both-OS
+    `lsm_served_vm_tests` and a contract test. Linux
+    behaviour/strings unchanged, no host `sh`/WSL2 added.
+    Real-hardware multi-VM app-library CLI 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

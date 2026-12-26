@@ -81,6 +81,18 @@ int main() {
     assert(apps_sync_target_vm("Tahoe", "GoldenGate", "../escape") ==
            "Tahoe");
 
+    // Parity item 75: the CLI app-library commands target the
+    // library apps-sync writes and the daemon serves (the
+    // pinned served VM), not a fresh selection; explicit env
+    // wins, no daemon answer falls back to the resolution.
+    assert(app_library_target_vm("Tahoe", "GoldenGate", "") == "Tahoe");
+    assert(app_library_target_vm("", "GoldenGate", "") == "GoldenGate");
+    assert(app_library_target_vm("", "", "") == "lsm-default");
+    assert(app_library_target_vm("Tahoe", "GoldenGate", "GoldenGate") ==
+           "GoldenGate");
+    assert(app_library_target_vm("Tahoe", "GoldenGate", "../escape") ==
+           "Tahoe");
+
     std::cout << "served vm tests passed\n";
     return 0;
 }

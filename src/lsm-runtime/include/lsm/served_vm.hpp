@@ -134,6 +134,25 @@ inline std::string apps_sync_target_vm(const std::string& daemon_current,
     return guest_ssh_target_vm(daemon_current, resolved, explicit_env_vm);
 }
 
+// Parity item 75: the CLI app-library commands (`lsm apps`,
+// `app-shortcut`, `import`, `open`, `relink-shortcuts`) opened
+// the per-VM library of a fresh selected-vm resolution, while
+// `apps-sync` (item 74) and the daemon's /api/apps use the
+// pinned served VM's library -- so after selecting another VM
+// (restart_required) `lsm apps` listed the selected VM's
+// library instead of the one just synced, and `app-shortcut`
+// told the user to run `apps-sync` first for an app the sync
+// had just filed under the served VM. The whole library
+// command set targets one VM by the item 73/74 rule: explicit
+// WSM_VM_NAME / LSM_VM_NAME wins, then the daemon's served VM,
+// then the resolution the next start serves. Shortcuts embed
+// that same VM (lsmlaunch --vm), never a second resolution.
+inline std::string app_library_target_vm(const std::string& daemon_current,
+                                         const std::string& resolved,
+                                         const std::string& explicit_env_vm) {
+    return guest_ssh_target_vm(daemon_current, resolved, explicit_env_vm);
+}
+
 inline std::string shared_folder_cli_note(const std::string& vm,
                                           const std::string& daemon_vm) {
     if (vm == daemon_vm)
