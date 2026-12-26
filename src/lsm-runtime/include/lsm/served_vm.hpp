@@ -117,6 +117,23 @@ inline std::string guest_ssh_target_vm(const std::string& daemon_current,
     return password_target_vm(daemon_current, resolved);
 }
 
+// Parity item 74: `lsm apps-sync` SSHes into the booted guest
+// and writes that guest's apps into a per-VM library, but both
+// the SSH route (guest-ssh-<vm>.conf / vm.toml ssh_port) and the
+// library came from a fresh selected-vm resolution -- so after
+// selecting another VM (restart_required) it synced with the
+// selected-but-not-served VM's account/port and, when that route
+// reached the still-served guest, filed the served guest's apps
+// under the selected VM, while the daemon's
+// /api/apps/sync-guest defaults to the pinned served VM. Same
+// target rule as item 73: explicit WSM_VM_NAME / LSM_VM_NAME
+// wins, then the daemon's served VM, then the resolution.
+inline std::string apps_sync_target_vm(const std::string& daemon_current,
+                                       const std::string& resolved,
+                                       const std::string& explicit_env_vm) {
+    return guest_ssh_target_vm(daemon_current, resolved, explicit_env_vm);
+}
+
 inline std::string shared_folder_cli_note(const std::string& vm,
                                           const std::string& daemon_vm) {
     if (vm == daemon_vm)

@@ -980,12 +980,15 @@ static bool daemon_http(const std::string& method, const std::string& path,
 }
 // Per-VM app library for the resolved VM (Linux layout), migrating
 // the legacy single apps.json to that VM once.
-static lsm::runtime::AppRegistry cli_apps_registry() {
+static lsm::runtime::AppRegistry cli_apps_registry_for(
+    const std::string& vm) {
     const std::string root = lsm::core::resolve_lsm_root();
-    const std::string vm = lsm::core::resolve_vm_name();
     lsm::runtime::migrate_legacy_app_registry(root, vm);
     return lsm::runtime::AppRegistry(
         lsm::runtime::app_registry_path(root, vm));
+}
+static lsm::runtime::AppRegistry cli_apps_registry() {
+    return cli_apps_registry_for(lsm::core::resolve_vm_name());
 }
 static int run_launch_cli(const std::string& bundle_id) {
     std::string body;
@@ -1772,14 +1775,27 @@ int main(int argc, char** argv) {
     if (cmd == "apps-sync") {
         // Mirror of the Linux CLI: discover guest apps over SSH into
         // the registry `lsm apps`/the daemon read, creating no
-        // shortcuts, into the resolved VM's per-VM library. The SSH
+        // shortcuts, into the target VM's per-VM library. The SSH
         // route may come from WSM_GUEST_SSH_TARGET/WSM_GUEST_SSH_KEY (LSM_*
         // aliases accepted) for imported disks; a fresh install
         // records guest-ssh-<vm>.conf with the chosen account, and
         // that per-VM config file is honoured first, as on Linux.
         std::string root = lsm::core::resolve_lsm_root();
-        std::string vm = lsm::core::resolve_vm_name();
-        lsm::runtime::AppRegistry reg = cli_apps_registry();
+        // The booted guest is the daemon's pinned served VM, not
+        // a fresh selected-vm resolution (parity item 74, like
+        // items 72/73): route and library both target it, an
+        // explicit WSM_VM_NAME / LSM_VM_NAME still wins, and no
+        // daemon answer falls back to the resolution.
+        std::string vms_body;
+        daemon_http("GET", "/api/vms", "", vms_body, true);
+        const char* explicit_vm = std::getenv("WSM_VM_NAME");
+        if (!explicit_vm || !*explicit_vm)
+            explicit_vm = std::getenv("LSM_VM_NAME");
+        std::string vm = lsm::runtime::apps_sync_target_vm(
+            lsm::runtime::served_vm_from_vms_json(vms_body),
+            lsm::core::resolve_vm_name(),
+            explicit_vm ? explicit_vm : "");
+        lsm::runtime::AppRegistry reg = cli_apps_registry_for(vm);
         int synced = 0;
         std::string err;
         // Same route resolution the daemon's /api/apps/sync-guest

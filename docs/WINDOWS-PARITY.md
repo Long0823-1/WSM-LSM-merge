@@ -1827,6 +1827,27 @@ Linux packaging scripts only.
     `sh`/WSL2 added. Real-hardware multi-VM guest-session
     🔬.
 
+74. ✅ Windows apps-sync CLI target follows the served VM
+    (served-VM audit, continuing items 42-73). `lsm apps-sync`
+    SSHes into the booted guest and writes that guest's apps
+    into a per-VM library, but both the SSH route
+    (`guest-ssh-<vm>.conf` / `vm.toml` `ssh_port`) and the
+    library came from a fresh `selected-vm` resolution, so
+    after selecting another VM (`restart_required`) it synced
+    with the selected-but-not-served VM's account/port and,
+    when that route reached the still-served guest, filed the
+    served guest's apps under the selected VM, while the
+    daemon's `/api/apps/sync-guest` defaults to the pinned
+    served VM. The CLI now reads the served VM from
+    `GET /api/vms` (quietly; no daemon answer falls back to
+    the resolution the next start serves), like items 72/73,
+    through the shared header-only `lsm/served_vm.hpp`
+    (`apps_sync_target_vm`); an explicit `WSM_VM_NAME` /
+    `LSM_VM_NAME` still names the target directly and wins.
+    Pinned by both-OS `lsm_served_vm_tests` and a contract
+    test. Linux behaviour/strings unchanged, no host
+    `sh`/WSL2 added. Real-hardware multi-VM apps-sync 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

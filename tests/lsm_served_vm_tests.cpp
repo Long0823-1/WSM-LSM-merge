@@ -69,6 +69,18 @@ int main() {
     assert(guest_ssh_target_vm("", "GoldenGate", "-bad") ==
            "GoldenGate");
 
+    // Parity item 74: `lsm apps-sync` targets the daemon's
+    // served VM for both its SSH route and the per-VM library
+    // it writes, not a fresh selection; explicit env wins, no
+    // daemon answer falls back to the resolution.
+    assert(apps_sync_target_vm("Tahoe", "GoldenGate", "") == "Tahoe");
+    assert(apps_sync_target_vm("", "GoldenGate", "") == "GoldenGate");
+    assert(apps_sync_target_vm("", "", "") == "lsm-default");
+    assert(apps_sync_target_vm("Tahoe", "GoldenGate", "GoldenGate") ==
+           "GoldenGate");
+    assert(apps_sync_target_vm("Tahoe", "GoldenGate", "../escape") ==
+           "Tahoe");
+
     std::cout << "served vm tests passed\n";
     return 0;
 }
