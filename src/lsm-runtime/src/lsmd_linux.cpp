@@ -14,6 +14,7 @@
 #include "lsm/vm_select_answers.hpp"
 #include "lsm/apps_shortcut_remove_answers.hpp"
 #include "lsm/setup_storage_answers.hpp"
+#include "lsm/path_answers.hpp"
 #include "lsm/vm_status_answers.hpp"
 #include "lsm/compositor.hpp"
 #include "lsm/guest_bridge.hpp"
@@ -3569,7 +3570,7 @@ struct Daemon{
    if(method=="POST"&&path=="/api/dialog/pick-app"){
      std::string p=pick_path(false);
      if(p.empty())return lsm::runtime::picker_cancelled_json(lsm::runtime::kAppPickerCancelledErrorLinux);
-     return ok_json(true,",\"path\":\""+esc(p)+"\"");
+     return lsm::runtime::pick_app_json(p);
    }
    if(path=="/api/settings/resources"){
      auto host=lsm::core::probe_host_system(root);
@@ -3702,7 +3703,7 @@ struct Daemon{
      code=409;return err_json("xdg-open is not available");
    }
    if(method=="POST"&&path=="/api/diagnostics/export"){
-     std::string out=diagnostics();return ok_json(true,",\"path\":\""+esc(out)+"\"");
+     std::string out=diagnostics();return lsm::runtime::diagnostics_export_json(true,out);
    }
    if(path=="/api/usb/devices")return usb_devices_json();
    if(method=="POST"&&path=="/api/usb/attach")return usb_attach(body,code);

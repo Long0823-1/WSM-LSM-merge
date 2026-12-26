@@ -3865,6 +3865,105 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 124", self.docs)
 
+    def test_path_answers_follow_linux(self):
+        # Parity item 125: Linux
+        # POST /api/diagnostics/export
+        # and the success answer of
+        # POST /api/dialog/pick-app
+        # both answer ok/path with
+        # the Linux escaping; the
+        # Windows daemon escaped its
+        # path its own way (carriage
+        # return/control dropped,
+        # tab escaped), keeping its
+        # own export and picker
+        # mechanics, the diagnostics
+        # ok false, and the item 102
+        # picker cancelled answer.
+        fns = ("diagnostics_export_"
+               "json(",
+               "pick_app_json(")
+        win = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        for fn in fns:
+            self.assertIn(
+                "lsm::runtime::" + fn, win)
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        for fn in fns:
+            self.assertIn(
+                "lsm::runtime::" + fn,
+                linux)
+        # The Windows answers no
+        # longer escape the path
+        # with json_escape_str.
+        win_diag = win.split(
+            '"/api/diagnostics/export"',
+            1)[1].split(
+                '"/api/health"', 1)[0]
+        self.assertIn(
+            "diagnostics_export_json(",
+            win_diag)
+        self.assertNotIn(
+            "json_escape_str", win_diag)
+        win_pick = win.split(
+            '"/api/dialog/pick-app"',
+            1)[1].split(
+                '"/api/apps"', 1)[0]
+        self.assertIn(
+            "pick_app_json(", win_pick)
+        self.assertNotIn(
+            "json_escape_str", win_pick)
+        self.assertIn(
+            "picker_cancelled_json(",
+            win_pick)
+        # The Linux answers no
+        # longer build the path
+        # inline with esc().
+        linux_pick = linux.split(
+            '"/api/dialog/pick-app"',
+            1)[1].split(
+                '"/api/settings/resources"',
+                1)[0]
+        self.assertIn(
+            "pick_app_json(", linux_pick)
+        self.assertNotIn(
+            "esc(", linux_pick)
+        self.assertIn(
+            "picker_cancelled_json(",
+            linux_pick)
+        linux_diag = linux.split(
+            '"/api/diagnostics/export"',
+            1)[1].split(
+                '"/api/usb/devices"', 1)[0]
+        self.assertIn(
+            "diagnostics_export_json(",
+            linux_diag)
+        self.assertNotIn(
+            "esc(", linux_diag)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "path_answers.hpp")
+        self.assertIn(
+            "Parity item 125", header)
+        self.assertIn(
+            "/api/diagnostics/export",
+            header)
+        self.assertIn(
+            "/api/dialog/pick-app",
+            header)
+        tests = read(
+            "tests/"
+            "lsm_path_answers_tests.cpp")
+        self.assertIn("item 125", tests)
+        self.assertIn(
+            "125. \u2705 Windows path answers\n"
+            "    follow the Linux contract",
+            self.parity)
+        self.assertIn(
+            "parity item 125", self.docs)
+
 
 if __name__ == "__main__":
     unittest.main()

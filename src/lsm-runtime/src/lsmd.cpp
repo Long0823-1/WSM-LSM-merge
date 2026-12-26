@@ -40,6 +40,7 @@
 #include "lsm/vm_select_answers.hpp"
 #include "lsm/apps_shortcut_remove_answers.hpp"
 #include "lsm/setup_storage_answers.hpp"
+#include "lsm/path_answers.hpp"
 #include "lsm/vm_status_answers.hpp"
 #include "lsm/diagnostic_output.hpp"
 #include "lsm/setup_repair_contract.hpp"
@@ -5330,8 +5331,11 @@ int main(int argc, char** argv) {
         } else if (method == "POST" && path == "/api/diagnostics/export") {
             std::string out;
             bool ok = export_diagnostics(lsm_root, current_vm, out);
-            resp = http_response(200, std::string("{\"ok\":") + (ok ? "true" : "false") +
-                                 ",\"path\":\"" + json_escape_str(out) + "\"}");
+            // Linux contract (parity item 125):
+            // ok/path with the Linux escaping;
+            // the Windows ok false is kept.
+            resp = http_response(200,
+                lsm::runtime::diagnostics_export_json(ok, out));
         } else if (method == "GET" && path == "/api/health") {
             // Linux contract (parity item 88): real build
             // version and platform, not hardcoded 0.1.0.
@@ -6026,7 +6030,10 @@ int main(int argc, char** argv) {
                     lsm::runtime::picker_cancelled_json(
                         lsm::runtime::kAppPickerCancelledErrorWindows));
             } else {
-                resp = http_response(200, "{\"ok\":true,\"path\":\"" + json_escape_str(picked) + "\"}");
+                // Linux contract (parity item 125):
+                // ok/path with the Linux escaping.
+                resp = http_response(200,
+                    lsm::runtime::pick_app_json(picked));
             }
         } else if (method == "GET" && path == "/api/apps") {
             // Per-VM library, like Linux: ?vm= names the library;
