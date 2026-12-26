@@ -84,6 +84,7 @@
 #include "lsm/daemon_error_answers.hpp"
 #include "lsm/daemon_misc_answers.hpp"
 #include "lsm/share_answers.hpp"
+#include "lsm/compositor_test_answers.hpp"
 #include "lsm/smbios_apply_answers.hpp"
 #include "lsm/daemon_json_string.hpp"
 #include "lsm/daemon_json_value.hpp"
@@ -5935,7 +5936,18 @@ int main(int argc, char** argv) {
             desc.pid = GetCurrentProcessId();
             desc.bounds = {160, 140, 560, 340};
             desc.visible = 1;
-            compositor.create_or_update_window(desc, "LSM Hardware Surface (RTX 3060 Ti)");
+            // Linux contract (parity item 132):
+            // a test-window failure is a 409
+            // carrying the error, not a 200
+            // {"ok":false} with the create
+            // result ignored.
+            if (!compositor.create_or_update_window(
+                    desc, "LSM Hardware Surface (RTX 3060 Ti)")) {
+                resp = http_response(
+                    lsm::runtime::kCompositorTestFailureHttpCode,
+                    lsm::runtime::compositor_test_error_json(
+                        "could not create DirectComposition window"));
+            } else {
             Sleep(120);
             std::vector<uint8_t> px(560u * 340u * 4u, 255);
             for (uint32_t y = 0; y < 340; ++y) {
@@ -5948,10 +5960,18 @@ int main(int argc, char** argv) {
                 }
             }
             bool ok = compositor.present_bgra_frame(9001, 560, 340, 560 * 4, px.data());
-            resp = http_response(200, std::string("{\"ok\":") + (ok ? "true" : "false") + "}");
+            resp = ok ? http_response(
+                            200,
+                            lsm::runtime::compositor_test_success_json())
+                      : http_response(
+                            lsm::runtime::kCompositorTestFailureHttpCode,
+                            lsm::runtime::compositor_test_error_json(
+                                "could not present test frame"));
+            }
         } else if (method == "POST" && path == "/api/compositor/close-test") {
             compositor.destroy_window(9001);
-            resp = http_response(200, "{\"ok\":true}");
+            resp = http_response(
+                200, lsm::runtime::compositor_test_success_json());
         // GET /api/provision/status is answered by
         // the setup-progress handler above (parity
         // item 97), and POST /api/provision/start by

@@ -3952,6 +3952,49 @@ Linux packaging scripts only.
     Real-hardware daemon route
     methods 🔬.
 
+
+132. ✅ Windows compositor
+    test-window answers follow
+    the Linux contract
+    (endpoint/CLI audit,
+    continuing items 42-131).
+    On Linux POST
+    /api/compositor/test-window
+    answers {"ok":true} once
+    the synthetic rootless
+    window is created, and a
+    failure to start the
+    compositor or create the
+    window is a 409
+    {"ok":false,"error":"..."}
+    carrying why. The Windows
+    daemon ignored the
+    create_or_update_window
+    result entirely and
+    answered a failed frame
+    present with 200
+    {"ok":false} and no error,
+    so a script probing the
+    rootless surface could not
+    tell a broken compositor
+    from a working one by the
+    status code, and got no
+    reason either way. Both
+    daemons now answer through
+    the shared header-only
+    `lsm/compositor_test_answers.hpp`
+    (the Linux bytes verbatim,
+    close-test included); each
+    keeps its own window
+    mechanics and error texts.
+    Pinned by both-OS
+    `lsm_compositor_test_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware compositor
+    test-window answers 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
