@@ -3563,11 +3563,13 @@ struct Daemon{
      std::string png=icon_png(name,query_get(query,"id"));type="image/png";
      if(png.empty()){code=404;type="text/plain";return {};}return png;
    }
-   if(method=="POST"&&(path=="/api/apps/install"||path=="/api/apps/import"||path=="/api/apps/add-builtin")){
+   if(method=="POST"&&lsm::runtime::app_install_endpoint(path)){
+     // install/import/add-builtin are one job (parity
+     // item 91; shared classification, bytes unchanged).
      std::string name=apps_vm();
      if(!valid_vm_name(name)){code=400;return err_json("invalid VM name");}
      if(body.empty()){code=400;return err_json("path is required");}
-     install_async(name,body,path=="/api/apps/add-builtin");
+     install_async(name,body,lsm::runtime::app_install_endpoint_builtin(path));
      std::lock_guard<std::mutex> lk(install.mu);
      return lsm::runtime::app_install_start_json(install.job,name);
    }

@@ -2239,6 +2239,33 @@ Linux packaging scripts only.
     host `sh`/WSL2 added. Real-hardware USB
     attach/detach answers 🔬.
 
+91. ✅ Windows app import is the install job
+    (endpoint/CLI audit, continuing items 42-90). On
+    Linux `POST /api/apps/import` is an alias of
+    `POST /api/apps/install`: one handler for
+    install/import/add-builtin answering
+    `{"ok":true,"job":N,"vm_name":"<vm>"}` (400
+    `invalid VM name` before 400 `path is required`),
+    with progress on `GET /api/apps/install/status`.
+    The Windows daemon instead ran import
+    synchronously and host-side only: it registered
+    the bundle, created a Start-menu shortcut, and
+    answered `{"ok":true,"id":...,"name":...}` (or a
+    400 register error) -- no job for a Linux-contract
+    caller to poll, and the app was listed without
+    ever being installed into macOS; an invalid VM
+    name on install/add-builtin also answered the
+    other-VM 409 instead of the Linux 400. Import now
+    starts the same Windows install job as install,
+    via the shared header-only endpoint
+    classification in `lsm/app_install_status.hpp`
+    (Linux bytes unchanged; the Windows other-VM 409
+    `restart_required` and busy-install 409 stay).
+    Pinned by both-OS `lsm_app_install_status_tests`
+    and a contract test. Linux behaviour/strings
+    unchanged, no host `sh`/WSL2 added.
+    Real-hardware app import 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

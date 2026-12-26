@@ -14,6 +14,24 @@
 // arithmetic lives here so both OSes pin it; the escaping
 // and field order are the Linux daemon's verbatim, so Linux
 // behaviour/strings are unchanged.
+//
+// Parity item 91: POST /api/apps/import is the same
+// install job as POST /api/apps/install on Linux --
+// one handler for install/import/add-builtin, the
+// {"ok":true,"job":N,"vm_name":"<vm>"} start answer,
+// 400 "invalid VM name" before 400 "path is
+// required", and progress on
+// GET /api/apps/install/status. The Windows daemon
+// instead ran import synchronously: it only
+// registered the bundle host-side (never installing
+// it into macOS), created a Start-menu shortcut,
+// and answered {"ok":true,"id":...,"name":...} (or
+// a 400 register error), so a caller following the
+// Linux contract got no job to poll and an app that
+// was listed but not installed. Import now starts
+// the same Windows install job as install; the
+// endpoint classification lives here so both OSes
+// pin it. Linux behaviour/strings are unchanged.
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -82,6 +100,25 @@ inline std::string app_install_start_json(uint64_t job,
 // The Linux empty-body answer, verbatim.
 inline const char* app_install_path_required_json() {
     return "{\"ok\":false,\"error\":\"path is required\"}";
+}
+
+// The Linux install-job endpoints, verbatim: import
+// is an alias of install, add-builtin is the same
+// job with the builtin flag set.
+inline bool app_install_endpoint(const std::string& path) {
+    return path == "/api/apps/install" ||
+           path == "/api/apps/import" ||
+           path == "/api/apps/add-builtin";
+}
+inline bool app_install_endpoint_builtin(
+    const std::string& path) {
+    return path == "/api/apps/add-builtin";
+}
+
+// The Linux invalid-VM-name answer, verbatim; it is
+// checked before the empty-body answer.
+inline const char* app_install_invalid_vm_json() {
+    return "{\"ok\":false,\"error\":\"invalid VM name\"}";
 }
 
 }  // namespace lsm::runtime
