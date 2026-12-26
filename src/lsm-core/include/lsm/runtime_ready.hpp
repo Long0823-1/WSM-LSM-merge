@@ -158,9 +158,13 @@ inline std::string adopt_existing_runtime(const std::string& root) {
         chosen = "lsm-default";
     else if (existing.size() == 1)
         runtime_ready_detail::ensure_selected_vm(root, chosen, existing);
-    // setup-cleaned first: if the marker landed without it, the
-    // post-setup cleanup could delete this VM's installer images.
-    const fs::path cleaned = runtime_config_dir(root) / "setup-cleaned";
+    // setup-cleaned-<vm> first: if the marker landed without it,
+    // the post-setup cleanup could delete this VM's installer
+    // images. The marker is the adopted VM's own (parity
+    // item 60): arming the old shared setup-cleaned would also
+    // skip the cleanup of a VM provisioned later.
+    const fs::path cleaned =
+        runtime_config_dir(root) / ("setup-cleaned-" + chosen);
     if (!fs::exists(cleaned, ec)) {
         fs::create_directories(cleaned.parent_path(), ec);
         std::ofstream out(cleaned, std::ios::trunc);

@@ -15,6 +15,7 @@
 #include "lsm/guest_script_windows.hpp"
 #include "lsm/app_icon_cache.hpp"
 #include "lsm/recent_apps.hpp"
+#include "lsm/post_setup_cleanup.hpp"
 #include "lsm/paths.hpp"
 
 #include <winsock2.h>
@@ -888,7 +889,18 @@ void WindowStreamer::post_setup_cleanup() {
     namespace fs = std::filesystem;
     std::error_code ec;
     const std::string cfg = root_ + "\\runtime\\config\\";
-    if (!fs::exists(cfg + "runtime-ready.json", ec) || fs::exists(cfg + "setup-cleaned", ec)) return;
+    // Per-VM markers (parity item 60): the cleanup is the pinned
+    // served VM's own one-shot, so a VM provisioned after another
+    // VM's cleanup (or after an adopted VM armed the shared
+    // marker) still gets its guest leftovers and installer
+    // images removed, and the compact note it leaves behind
+    // belongs to this VM, not whichever is served next.
+    const std::string cleaned =
+        lsm::runtime::setup_cleaned_path(root_, vm_);
+    const std::string compact_pending =
+        lsm::runtime::compact_pending_path(root_, vm_);
+    if (cleaned.empty() || compact_pending.empty()) return;
+    if (!fs::exists(cfg + "runtime-ready.json", ec) || fs::exists(cleaned, ec)) return;
     // Confirmed working: we got here because macOS booted, logged in, answers over SSH and its
     // window watcher runs. Inside macOS: the installer's own 17 GB copy ("Previous Content").
     std::string out;
@@ -919,10 +931,10 @@ void WindowStreamer::post_setup_cleanup() {
         uint64_t sz = e.file_size(ec);
         if (fs::remove(e.path(), ec)) freed += sz;
     }
-    std::ofstream(cfg + "setup-cleaned") << "installer images removed: " << (freed >> 20) << " MB\n" << out;
+    std::ofstream(cleaned) << "installer images removed: " << (freed >> 20) << " MB\n" << out;
     // The disk image only gives the freed space back when it's rewritten offline; lsmd does
     // that the next time the runtime is idle.
-    std::ofstream(cfg + "compact-pending") << "after setup\n";
+    std::ofstream(compact_pending) << "after setup\n";
 }
 
 void WindowStreamer::apply_window_list(const std::string& list) {

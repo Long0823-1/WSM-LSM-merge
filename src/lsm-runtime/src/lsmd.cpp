@@ -16,6 +16,7 @@
 #include "lsm/shell_association_target.hpp"
 #include "lsm/app_icon_cache.hpp"
 #include "lsm/recent_apps.hpp"
+#include "lsm/post_setup_cleanup.hpp"
 #include "lsm/protocol.hpp"
 #include "lsm/provisioner.hpp"
 #include "lsm/webdav_server.hpp"
@@ -830,6 +831,65 @@ int main() {
                         << current_vm << "\n";
             }
         }
+    }
+
+    {
+        // Parity item 60: the post-setup cleanup one-shot
+        // (setup-cleaned) and the Settings compact request
+        // (compact-pending) were single markers shared by every
+        // VM, so a VM provisioned after another VM's cleanup
+        // never got its own, and a compact asked for one VM was
+        // consumed by whichever VM was served at the idle tick.
+        // Both are per-VM now (setup-cleaned-<vm>,
+        // compact-pending-<vm>); each legacy shared marker is
+        // copied once to the VM served at first start and
+        // claimed in its .<marker>-legacy-owner file, like
+        // recent-apps above, so a VM served later never
+        // inherits it.
+        const auto claim_legacy_marker =
+            [&](const std::string& per_vm_file,
+                const std::string& legacy_file,
+                const std::string& owner_file) {
+                std::error_code mec;
+                if (per_vm_file.empty() ||
+                    !std::filesystem::is_regular_file(legacy_file, mec))
+                    return;
+                std::string recorded;
+                {
+                    std::ifstream f(owner_file);
+                    std::getline(f, recorded);
+                    while (!recorded.empty() &&
+                           (recorded.back() == '\r' ||
+                            recorded.back() == '\n' ||
+                            recorded.back() == ' '))
+                        recorded.pop_back();
+                }
+                if (!lsm::runtime::post_setup_legacy_claimable(
+                        recorded, current_vm))
+                    return;
+                if (lsm::runtime::post_setup_should_migrate(
+                        std::filesystem::exists(per_vm_file, mec), true,
+                        recorded, current_vm)) {
+                    mec.clear();
+                    std::filesystem::copy_file(legacy_file, per_vm_file,
+                                               mec);
+                }
+                // Claim even when the per-VM marker already
+                // existed (or the copy failed and a later start
+                // of this same VM retries it): the legacy marker
+                // is this VM's, never a later-served VM's.
+                if (recorded.empty())
+                    std::ofstream(owner_file, std::ios::trunc)
+                        << current_vm << "\n";
+            };
+        claim_legacy_marker(
+            lsm::runtime::setup_cleaned_path(lsm_root, current_vm),
+            lsm::runtime::legacy_setup_cleaned_path(lsm_root),
+            lsm::runtime::legacy_setup_cleaned_owner_path(lsm_root));
+        claim_legacy_marker(
+            lsm::runtime::compact_pending_path(lsm_root, current_vm),
+            lsm::runtime::legacy_compact_pending_path(lsm_root),
+            lsm::runtime::legacy_compact_pending_owner_path(lsm_root));
     }
 
     lsm::runtime::GuestBridge guest_bridge(compositor, clipboard, audio);
@@ -3138,7 +3198,12 @@ int main() {
             if (idle_since == 0) idle_since = now;
             if (now - idle_since > 3 * 60 * 1000) {
                 idle_since = 0;
-                const std::string pending = lsm_root + "\\runtime\\config\\compact-pending";
+                // The served VM's own compact request (parity
+                // item 60): a request asked for another VM waits
+                // for that VM instead of shutting this one down.
+                const std::string pending =
+                    lsm::runtime::compact_pending_path(lsm_root,
+                                                       current_vm);
                 const bool requested = lsm::runtime::compact_requested(read_file_text(pending));
                 static int compact_tries = 0;
                 if (requested && ++compact_tries > 3) {
@@ -4503,6 +4568,66 @@ int main() {
                                         dec);
                                 }
                             }
+                            // Parity item 60: the deleted VM's own
+                            // post-setup cleanup / compact markers
+                            // go with it; each legacy shared marker
+                            // only when this VM owns it (recorded
+                            // claim, or the legacy app-library
+                            // owner like hidden-apps below), never
+                            // another VM's.
+                            {
+                                const auto remove_marker =
+                                    [&](const std::string& per_vm_file,
+                                        const std::string& legacy_file,
+                                        const std::string& owner_file) {
+                                        if (!per_vm_file.empty())
+                                            std::filesystem::remove(
+                                                per_vm_file, dec);
+                                        std::string recorded;
+                                        {
+                                            std::ifstream f(owner_file);
+                                            std::getline(f, recorded);
+                                            while (!recorded.empty() &&
+                                                   (recorded.back() ==
+                                                        '\r' ||
+                                                    recorded.back() ==
+                                                        '\n' ||
+                                                    recorded.back() ==
+                                                        ' '))
+                                                recorded.pop_back();
+                                        }
+                                        if (lsm::runtime::
+                                                post_setup_legacy_removable(
+                                                    recorded,
+                                                    lsm::runtime::
+                                                        legacy_app_registry_owner(
+                                                            lsm_root),
+                                                    name)) {
+                                            std::filesystem::remove(
+                                                legacy_file, dec);
+                                            std::filesystem::remove(
+                                                owner_file, dec);
+                                        }
+                                    };
+                                remove_marker(
+                                    lsm::runtime::setup_cleaned_path(
+                                        lsm_root, name),
+                                    lsm::runtime::
+                                        legacy_setup_cleaned_path(
+                                            lsm_root),
+                                    lsm::runtime::
+                                        legacy_setup_cleaned_owner_path(
+                                            lsm_root));
+                                remove_marker(
+                                    lsm::runtime::compact_pending_path(
+                                        lsm_root, name),
+                                    lsm::runtime::
+                                        legacy_compact_pending_path(
+                                            lsm_root),
+                                    lsm::runtime::
+                                        legacy_compact_pending_owner_path(
+                                            lsm_root));
+                            }
                             if (lsm::runtime::legacy_app_registry_owner(lsm_root) == name) {
                                 std::filesystem::remove(
                                     lsm_root + "\\runtime\\config\\apps.json", dec);
@@ -5418,7 +5543,11 @@ int main() {
             else resp = http_response(409, "Conflict", "{\"ok\":false,\"error\":\"" + json_escape_str(upd_err) + "\"}");
         } else if (method == "POST" && path == "/api/vm/compact") {
             // Settings > Free up space: done the next time no Mac app is open for a few minutes.
-            std::ofstream(lsm_root + "\\runtime\\config\\compact-pending") << "asked\n";
+            // The request is the served VM's own (parity item 60),
+            // so selecting another VM cannot retarget it.
+            std::ofstream(lsm::runtime::compact_pending_path(
+                              lsm_root, current_vm))
+                << "asked\n";
             resp = http_response(200, "OK", "{\"ok\":true,\"scheduled\":true}");
         } else if (method == "GET" && path == "/api/vm/cmdline") {
             std::string cmd = vm.build_qemu_command(vm_cfg);

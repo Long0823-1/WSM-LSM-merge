@@ -1439,6 +1439,39 @@ Linux packaging scripts only.
     Linux behaviour/strings unchanged, no host `sh`/WSL2 added.
     Real-hardware recent/prewarm isolation across VMs 🔬.
 
+60. ✅ Windows post-setup cleanup and compact request are
+    per-VM (fixed-name audit, continuing items 42-59). The
+    streamer's one-shot post-setup cleanup (the installer's
+    17 GB guest leftovers plus the downloaded installer images)
+    was gated on one marker shared by every VM,
+    `<root>\runtime\config\setup-cleaned`, so once it had run --
+    or an adopted existing VM had armed it to skip cleanup --
+    a VM provisioned later never got its own cleanup. The
+    Settings compact request was likewise the shared
+    `compact-pending`: asked while one VM was served, it was
+    consumed by whichever VM was served at the idle tick,
+    shutting that VM down to compact it instead. Both markers
+    are per-VM now (`setup-cleaned-<vm>`, `compact-pending-<vm>`
+    for the pinned served VM, item 52), derived through the
+    shared header-only `lsm/post_setup_cleanup.hpp` (a VM name
+    that could escape the config directory is refused), and
+    adopting an existing VM arms only that VM's
+    `setup-cleaned-<vm>`. At daemon start each legacy shared
+    marker is copied once to the VM served at first start --
+    the same claim `recent-apps.txt` used (item 59) -- only
+    when that VM has no per-VM marker yet, and the claiming VM
+    is recorded in `.<marker>-legacy-owner` so a VM served
+    later never inherits it. Deleting a VM removes its own
+    markers, and each legacy marker (with its owner file) only
+    when the deleted VM owns it -- the recorded claim, or,
+    unclaimed, the legacy app-library owner, the same condition
+    that removes legacy `hidden-apps.txt`. Pinned by both-OS
+    `lsm_post_setup_cleanup_tests` and a contract test
+    forbidding the shared marker paths returning in the
+    streamer/daemon. Linux behaviour/strings unchanged, no
+    host `sh`/WSL2 added. Real-hardware cleanup/compact
+    isolation across VMs 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
