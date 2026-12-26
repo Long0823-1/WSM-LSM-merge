@@ -30,6 +30,9 @@ constexpr Sample samples[] = {
     {SetupAssistantStep::Country,          58,23,102,36, sample_country,           0,0, 1744, 984, true},
     {SetupAssistantStep::Country,          58,23,102,36, sample_country_25g342,    0,0, 1920,1080, true},
     {SetupAssistantStep::Country,          58,23,102,36, sample_country_tahoe_hidpi,0,0, 1744, 984, true},
+    // Japanese Country screen (prev-lang ja-JP, G83 2026-12-26): globe and title only,
+    // cropped above the list so the selected-country bar never enters the template.
+    {SetupAssistantStep::Country,          58,23,102,33, sample_country_ja,       0,0, 1200, 680, true},
     // Choose only downloading, never automatic installation, on this exact update screen.
     {SetupAssistantStep::Update,           58,23,104,46, sample_update,         325,414, 1744, 984, true},
     {SetupAssistantStep::Account,          58,24,100,57,sample_account,           335,401, 1920,1080, true},
