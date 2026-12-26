@@ -4089,6 +4089,51 @@ Linux packaging scripts only.
     Real-hardware daemon
     key=value bodies 🔬.
 
+135. ✅ Windows daemon
+    license-accepted reading
+    follows the Linux contract
+    (endpoint/CLI audit,
+    continuing items 42-134).
+    On Linux both spellings
+    count everywhere the flag
+    is read (POST
+    /api/vm/install for Tahoe
+    and GoldenGate, and POST
+    /api/setup/begin with its
+    /api/provision/start
+    alias): the Manager's JSON
+    "\"license_accepted\":true"
+    and the key=value form
+    "license_accepted=true" a
+    script posts, as a
+    substring match (spacing
+    variants such as
+    "\"license_accepted\": true"
+    or "license_accepted = true"
+    do not count). The Windows
+    daemon read both spellings
+    on setup/begin but only the
+    JSON spelling on
+    vm/install, so the same
+    install body was accepted
+    on Linux and refused for an
+    unaccepted license on
+    Windows. Both daemons now
+    read the flag through the
+    shared header-only
+    `lsm/vm_install_answers.hpp`
+    (the Linux rule verbatim);
+    each keeps its own install
+    and setup mechanics, error
+    answers and status codes.
+    Pinned by both-OS
+    `lsm_vm_install_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware daemon
+    license-accepted reading 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

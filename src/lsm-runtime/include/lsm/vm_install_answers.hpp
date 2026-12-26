@@ -72,4 +72,46 @@ offline_repair_started_json() {
            "\"/api/setup/progress\"}";
 }
 
+// Parity item 135: whether an
+// install/setup request body
+// accepts Apple's license. On
+// Linux both spellings count
+// everywhere the flag is read
+// (POST /api/vm/install for
+// Tahoe and GoldenGate, and
+// POST /api/setup/begin with
+// its /api/provision/start
+// alias): the Manager's JSON
+// "\"license_accepted\":true"
+// and the key=value form
+// "license_accepted=true" a
+// script posts. The Windows
+// daemon read both on
+// setup/begin but only the
+// JSON spelling on
+// vm/install, so the same
+// install body was accepted
+// on Linux and refused for an
+// unaccepted license on
+// Windows. Both daemons now
+// read the flag here (the
+// Linux rule verbatim -- a
+// substring match, so spacing
+// variants such as
+// "\"license_accepted\": true"
+// or "license_accepted = true"
+// still do not count); each
+// keeps its own install and
+// setup mechanics, error
+// answers and status codes.
+inline bool daemon_license_accepted(
+    const std::string& body) {
+    return body.find(
+               "\"license_accepted\":true") !=
+               std::string::npos ||
+           body.find(
+               "license_accepted=true") !=
+               std::string::npos;
+}
+
 }  // namespace lsm::runtime
