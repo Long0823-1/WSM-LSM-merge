@@ -8,6 +8,8 @@
 #include "lsm/setup_options.hpp"
 #include "lsm/runtime_ready.hpp"
 #include "lsm/setup_lock.hpp"
+#include "lsm/picker_autoboot.hpp"
+#include "lsm/smbios.hpp"
 
 #include <windows.h>
 #include <psapi.h>
@@ -41,6 +43,28 @@ RuntimeHost::RuntimeHost(std::string root, std::string vm) : root_(std::move(roo
 }
 
 int RuntimeHost::reims(const std::string& args, std::string* out) const {
+    // Normal-start auto-boot guard (parity item 67), as on
+    // Linux: a picker left at the offline-repair temporary
+    // value (ShowPicker=true, Timeout=0) waits forever, so a
+    // plain start would sit at the OpenCore picker instead of
+    // booting macOS. Restore it before starting. The only
+    // starts through here are ensure_running's, which already
+    // refuses while setup is driving the VM, so no setup
+    // check is needed (or wanted) at this layer.
+    if (picker_autoboot_should_run(args, false)) {
+        const std::string target = picker_autoboot_start_target(args);
+        std::string detail, perr;
+        std::ofstream log_file(root_ + "\\logs\\runtime.log",
+                               std::ios::app);
+        if (opencore_ensure_autoboot(root_, target, detail, perr)) {
+            if (!detail.empty()) log_file << detail << "\n";
+        } else {
+            log_file << "OpenCore picker auto-boot check failed for "
+                     << target << ": " << perr
+                     << " (starting anyway; the picker may need a "
+                        "manual Return)\n";
+        }
+    }
     SetEnvironmentVariableA("XDG_DATA_HOME", (root_ + "\\runtime").c_str());
     SetEnvironmentVariableA("XDG_CACHE_HOME", (root_ + "\\cache").c_str());
     std::string cmd = "\"" + reims_ctl_ + "\" " + args;

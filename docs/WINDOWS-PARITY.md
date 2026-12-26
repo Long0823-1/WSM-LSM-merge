@@ -1665,6 +1665,35 @@ Linux packaging scripts only.
     behaviour/strings unchanged, no host `sh`/WSL2 added.
     Real-hardware delete/recreate 🔬.
 
+67. ✅ Windows normal start restores a repair-temporary
+    OpenCore picker (shared-state audit, continuing items
+    42-66). Offline repair on Linux temporarily sets
+    ShowPicker=true with Timeout=0 (the picker waits forever)
+    and records the original in
+    `runtime/config/picker/<vm>.conf`; before any plain start
+    the Linux provisioner and CLI run the shared
+    `opencore_ensure_autoboot` so a VM left at that temporary
+    value -- repair interrupted, or a VM folder imported from
+    a Linux root -- restores its saved picker value (or the
+    auto-boot default) instead of sitting at the OpenCore
+    picker forever. No Windows start path ran the guard:
+    neither RuntimeHost (the served VM's `ensure_running`,
+    both its normal and paused-restart starts) nor
+    `Provisioner::reims` (the daemon's other-VM
+    start/restart and non-setup repair resumes), so such a
+    VM never booted macOS on Windows and nothing logged why.
+    Both now run the guard before a plain start, parsing the
+    target VM from the start arguments via the shared
+    header-only `lsm/picker_autoboot.hpp` (invalid names
+    yield no target); starts issued while setup/repair is
+    running are never guarded, as on Linux, and a guard
+    failure logs the Linux text and starts anyway. Pinned by
+    both-OS `lsm_shared_folders_tests` (start-target parsing,
+    setup-running and non-start exclusion, path-escape names
+    empty) and a contract test. Linux behaviour/strings
+    unchanged, no host `sh`/WSL2 added. Real-hardware start
+    of a picker-temporary VM 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
