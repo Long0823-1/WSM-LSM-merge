@@ -1803,6 +1803,30 @@ Linux packaging scripts only.
     and a contract test. Linux behaviour/strings unchanged, no
     host `sh`/WSL2 added. Real-hardware multi-VM share note 🔬.
 
+73. ✅ Windows guest SSH CLI target follows the served VM
+    (served-VM audit, continuing items 42-72). `lsm
+    guest-session` and the SSH route of `lsm guest-agent
+    install` talk to the booted guest, but their SSH port came
+    from the `vm.toml` of a fresh `selected-vm` resolution
+    (item 46 named it "for the served VM" without asking the
+    daemon) and their best-effort QMP hostfwd used the same
+    fresh resolution, so after selecting another VM
+    (`restart_required`) both SSHed to the
+    selected-but-not-served VM's forwarded port while the
+    daemon's guest-session status/verify used the pinned
+    served VM's. The CLI now reads the served VM from
+    `GET /api/vms` (quietly; no daemon answer falls back to
+    the resolution the next start serves), like the share
+    note (item 72), through the shared header-only
+    `lsm/served_vm.hpp` (`guest_ssh_target_vm`); an explicit
+    `WSM_VM_NAME` / `LSM_VM_NAME` still names the target
+    directly and wins, and the `WSM_QMP_SOCKET` /
+    `LSM_QMP_SOCKET` dev override still wins for the hostfwd.
+    Pinned by both-OS `lsm_served_vm_tests` and a contract
+    test. Linux behaviour/strings unchanged, no host
+    `sh`/WSL2 added. Real-hardware multi-VM guest-session
+    🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

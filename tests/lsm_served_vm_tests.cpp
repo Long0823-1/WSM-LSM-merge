@@ -52,6 +52,23 @@ int main() {
     assert(saved.find("shared folders for Tahoe only") !=
            std::string::npos);
 
+    // Parity item 73: the guest-session / guest-agent SSH route
+    // targets the daemon's served VM, not a fresh selection; an
+    // explicit WSM_VM_NAME / LSM_VM_NAME still names the target
+    // directly, and no daemon answer falls back to the
+    // resolution.
+    assert(guest_ssh_target_vm("Tahoe", "GoldenGate", "") == "Tahoe");
+    assert(guest_ssh_target_vm("", "GoldenGate", "") == "GoldenGate");
+    assert(guest_ssh_target_vm("", "", "") == "lsm-default");
+    assert(guest_ssh_target_vm("Tahoe", "GoldenGate", "GoldenGate") ==
+           "GoldenGate");
+    assert(guest_ssh_target_vm("", "GoldenGate", "Tahoe") == "Tahoe");
+    // An invalid explicit name is ignored, never a path escape.
+    assert(guest_ssh_target_vm("Tahoe", "GoldenGate", "../escape") ==
+           "Tahoe");
+    assert(guest_ssh_target_vm("", "GoldenGate", "-bad") ==
+           "GoldenGate");
+
     std::cout << "served vm tests passed\n";
     return 0;
 }

@@ -270,7 +270,8 @@ class WindowsInstallerContract(unittest.TestCase):
         self.assertIn("resolve_guest_ssh_port", header)
         self.assertIn("guest_ssh_port_for_served_vm", self.cli)
         self.assertEqual(
-            self.cli.count("guest_ssh_port_for_served_vm(root)"), 2)
+            self.cli.count(
+                "guest_ssh_port_for_served_vm(root, ssh_vm)"), 2)
         self.assertNotIn(
             'guest_session_env_port("WSM_SSH_PORT"', self.cli)
         self.assertEqual(self.daemon.count("resolve_guest_ssh_port("), 2)
@@ -1564,6 +1565,37 @@ class WindowsNativeParityContract(unittest.TestCase):
             "72. \u2705 Windows share CLI note follows the "
             "served VM", self.parity)
         self.assertIn("parity item 72", self.docs)
+
+    def test_guest_ssh_cli_target_follows_served_vm(self):
+        # Parity item 73: `lsm guest-session` and the SSH route
+        # of `lsm guest-agent install` took their SSH port (and
+        # best-effort QMP hostfwd target) from a fresh
+        # selected-vm resolution, so after selecting another VM
+        # they SSHed to the selected-but-not-served VM's port
+        # while the daemon's guest-session status/verify used
+        # the pinned served VM's. The target now comes from
+        # GET /api/vms (quietly), an explicit WSM_VM_NAME /
+        # LSM_VM_NAME still wins, and no daemon answer falls
+        # back to the resolution.
+        self.assertIn("guest_ssh_target_vm()", self.cli)
+        self.assertEqual(
+            self.cli.count("guest_qmp_client(root, ssh_vm)"), 2)
+        self.assertIn(
+            'daemon_http("GET", "/api/vms", "", vms_body, true)',
+            self.cli)
+        self.assertIn("lsm::runtime::guest_ssh_target_vm(", self.cli)
+        self.assertNotIn(
+            '"vms" / lsm::core::resolve_vm_name() / "vm.toml"',
+            self.cli)
+        header = read("src/lsm-runtime/include/lsm/served_vm.hpp")
+        self.assertIn("Parity item 73", header)
+        self.assertIn("guest_ssh_target_vm", header)
+        tests = read("tests/lsm_served_vm_tests.cpp")
+        self.assertIn("Parity item 73", tests)
+        self.assertIn(
+            "73. \u2705 Windows guest SSH CLI target follows the "
+            "served VM", self.parity)
+        self.assertIn("parity item 73", self.docs)
 
 if __name__ == "__main__":
     unittest.main()
