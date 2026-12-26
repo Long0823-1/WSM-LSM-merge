@@ -1,4 +1,5 @@
 #include "lsm/updater.hpp"
+#include "lsm/update_status_answers.hpp"
 #include "lsm/updater_release.hpp"
 #include "lsm/version.hpp"
 
@@ -30,15 +31,6 @@ std::wstring widen(const std::string& s) {
     std::wstring w(static_cast<size_t>(n > 0 ? n : 0), L'\0');
     if (n > 0) MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), w.data(), n);
     return w;
-}
-
-std::string jesc(const std::string& s) {
-    std::string o;
-    for (char c : s) {
-        if (c == '"' || c == '\\') { o += '\\'; o += c; }
-        else if (static_cast<unsigned char>(c) >= 0x20) o += c;
-    }
-    return o;
 }
 
 // HTTPS GET with redirects (release assets redirect to GitHub's object storage). Writes the
@@ -182,14 +174,14 @@ UpdateState Updater::state() const {
 }
 
 std::string Updater::state_json() const {
+    // Linux contract (parity item 104):
+    // platform before error, error
+    // before checked_at, Linux escaping.
     const UpdateState s = state();
-    std::ostringstream o;
-    o << "{\"current\":\"" << jesc(s.current) << "\",\"latest\":\"" << jesc(s.latest) << "\",\"available\":"
-      << (s.available ? "true" : "false") << ",\"checking\":" << (s.checking ? "true" : "false")
-      << ",\"installing\":" << (s.installing ? "true" : "false") << ",\"automatic\":" << (s.automatic ? "true" : "false")
-      << ",\"winget\":" << (s.winget ? "true" : "false") << ",\"checked_at\":" << s.checked_at
-      << ",\"error\":\"" << jesc(s.error) << "\"}";
-    return o.str();
+    return update_status_json(
+        s.current, s.latest, s.available, s.checking,
+        s.installing, s.automatic, s.winget, "windows",
+        s.error, s.checked_at);
 }
 
 void Updater::set_automatic(bool on) {
