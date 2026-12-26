@@ -13,6 +13,7 @@
 #include "lsm/guest_user.hpp"
 #include "lsm/served_vm.hpp"
 #include "lsm/guest_script_windows.hpp"
+#include "lsm/app_icon_cache.hpp"
 #include "lsm/paths.hpp"
 
 #include <winsock2.h>
@@ -1065,7 +1066,7 @@ void WindowStreamer::sync_host_window(GuestWin& g) {
     compositor_.create_or_update_window(d, g.owner);
     if (!g.created) {
         g.created = true;
-        std::string bundle = g.bundle, owner = g.owner, icon = root_ + "\\runtime\\apps\\icons\\" + g.bundle + ".ico";
+        std::string bundle = g.bundle, owner = g.owner, icon = app_icon_cache_path(root_, g.bundle, ".ico");
         uint64_t id = d.window_id;
         // The HWND is created asynchronously on the compositor thread.
         std::thread([this, id, bundle, icon] {

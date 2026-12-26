@@ -6,6 +6,7 @@
 #include "lsm/compositor.hpp"
 #include "lsm/services.hpp"
 #include "lsm/app_registry.hpp"
+#include "lsm/app_icon_cache.hpp"
 #include "lsm/shell_integration.hpp"
 #include "lsm/paths.hpp"
 #include "lsm/smbios.hpp"
@@ -1600,7 +1601,7 @@ int main(int argc, char** argv) {
             // Scoped file plus the pre-per-VM legacy file, then
             // recreate only the VM-scoped shortcut.
             lsm::runtime::remove_app_shortcuts(a.name, a.id, vm);
-            std::string ico = lsm::core::resolve_lsm_root() + "\\runtime\\apps\\icons\\" + a.id + ".ico";
+            std::string ico = lsm::runtime::app_icon_cache_path(lsm::core::resolve_lsm_root(), a.id, ".ico");
             if (!std::filesystem::exists(ico) && !a.icon_path.empty()) lsm::runtime::convert_icns_to_ico(a.icon_path, ico);
             std::string lnk;
             bool ok = lsm::runtime::create_app_start_menu_shortcut(a.name, a.id, ico, lnk, vm);
@@ -1737,8 +1738,8 @@ int main(int argc, char** argv) {
                          "'lsm apps-sync' first.\n";
             return 1;
         }
-        std::string ico = lsm::core::resolve_lsm_root() +
-                          "\\runtime\\apps\\icons\\" + info.id + ".ico";
+        std::string ico = lsm::runtime::app_icon_cache_path(
+            lsm::core::resolve_lsm_root(), info.id, ".ico");
         if (!std::filesystem::exists(ico) && !info.icon_path.empty())
             lsm::runtime::convert_icns_to_ico(info.icon_path, ico);
         if (!std::filesystem::exists(ico)) ico.clear();
@@ -1762,7 +1763,7 @@ int main(int argc, char** argv) {
             std::cerr << "Import failed: " << err << "\n";
             return 1;
         }
-        std::string ico_out = lsm::core::resolve_lsm_root() + "\\runtime\\apps\\icons\\" + info.id + ".ico";
+        std::string ico_out = lsm::runtime::app_icon_cache_path(lsm::core::resolve_lsm_root(), info.id, ".ico");
         if (!info.icon_path.empty()) {
             lsm::runtime::convert_icns_to_ico(info.icon_path, ico_out);
         }
@@ -1784,7 +1785,7 @@ int main(int argc, char** argv) {
             std::cerr << "Open failed: " << err << "\n";
             return 1;
         }
-        std::string ico_out = lsm::core::resolve_lsm_root() + "\\runtime\\apps\\icons\\" + info.id + ".ico";
+        std::string ico_out = lsm::runtime::app_icon_cache_path(lsm::core::resolve_lsm_root(), info.id, ".ico");
         if (!info.icon_path.empty()) lsm::runtime::convert_icns_to_ico(info.icon_path, ico_out);
         std::string lnk;
         lsm::runtime::create_app_start_menu_shortcut(info.name, info.id, ico_out, lnk, lsm::core::resolve_vm_name());

@@ -2,6 +2,7 @@
 #include "lsm/guest_app_path.hpp"
 #include "lsm/shell_integration.hpp"
 #include "lsm/guest_script_windows.hpp"
+#include "lsm/app_icon_cache.hpp"
 
 #include <windows.h>
 
@@ -323,9 +324,9 @@ void AppInstaller::run(uint64_t, std::string path, bool open_after, bool builtin
     set(85, "Adding to Start menu and Desktop");
     std::vector<std::string> ids, names;
     for (auto& a : found) {
-        std::string png = root_ + "\\runtime\\apps\\icons\\" + a.id + ".png";
-        std::string ico = root_ + "\\runtime\\apps\\icons\\" + a.id + ".ico";
-        fs::create_directories(root_ + "\\runtime\\apps\\icons", ec);
+        std::string png = app_icon_cache_path(root_, a.id, ".png");
+        std::string ico = app_icon_cache_path(root_, a.id, ".ico");
+        fs::create_directories(app_icon_cache_dir(root_), ec);
         if (streamer_.copy_from_guest(a.png, png)) png_to_ico(png, ico);
 
         AppBundleInfo info;
