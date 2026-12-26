@@ -98,8 +98,8 @@ static void print_usage() {
               << "  lsm share list|add <folder> [--read-only]|remove <id> [--vm NAME]\n"
               << "                          Shared folders (served by the daemon at ~/Linux in macOS)\n"
               << "  lsm usb list            List host USB devices the daemon can pass through\n"
-              << "  lsm usb attach <vvvv:pppp|bus:address>  Give that USB device to macOS (remembered; reconnects on VM start/replug)\n"
-              << "  lsm usb detach <vvvv:pppp|bus:address>  Return that USB device to Windows\n"
+              << "  lsm usb attach <key|vvvv:pppp|bus:address>  Give that USB device to macOS (remembered; reconnects on VM start/replug)\n"
+              << "  lsm usb detach <key|vvvv:pppp|bus:address>  Return that USB device to Windows and forget the selection\n"
               << "  lsm guest-agent install  Copy + register the macOS guest agent over SSH (WSM_GUEST_SSH_TARGET; interactive sudo in guest); without an SSH target, stage the agent ISO\n"
               << "  lsm guest-agent offline-repair [--user USER]  Recovery repair via the daemon (no macOS password)\n"
               << "  lsm guest-agent btm-profile [path]  Write a notifications-only profile that suppresses BTM advisories (manual install in macOS, admin password; never staged automatically)\n"
@@ -1405,8 +1405,8 @@ static int run_usb_cli(int argc, char** argv) {
         return 1;
     }
     if (sub != "list" && sub != "attach" && sub != "detach") {
-        std::cerr << "usage: lsm usb list|attach <vvvv:pppp|bus:address>|"
-                     "detach <vvvv:pppp|bus:address>\n";
+        std::cerr << "usage: lsm usb list|attach <key|vvvv:pppp|bus:address>|"
+                     "detach <key|vvvv:pppp|bus:address>|grant-permission\n";
         return 2;
     }
     std::string json;
@@ -1418,13 +1418,14 @@ static int run_usb_cli(int argc, char** argv) {
     }
     if (sub == "list") {
         if (devices.empty())
-            std::cout << "No Apple or Bluetooth USB devices found "
-                         "(the Windows daemon lists only those kinds).\n";
+            std::cout << "No USB devices found (hubs are not listed).\n";
         for (auto& d : devices) std::cout << usb_cli_format(d);
+        std::cout << usb_cli_list_footer(json);
         return 0;
     }
     if (argc < 4) {
-        std::cerr << "usage: lsm usb " << sub << " <vvvv:pppp|bus:address>\n";
+        std::cerr << "usage: lsm usb " << sub
+                  << " <key|vvvv:pppp|bus:address>\n";
         return 2;
     }
     UsbCliDevice dev;
