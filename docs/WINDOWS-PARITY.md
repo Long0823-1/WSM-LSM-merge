@@ -3172,6 +3172,57 @@ Linux packaging scripts only.
     Real-hardware VM install
     catalog answer 🔬.
 
+116. ✅ Windows USB devices
+    answer follows the Linux
+    contract (endpoint/CLI
+    audit, continuing items
+    42-115). On Linux
+    `GET /api/usb/devices`
+    answers each device with
+    bus, address, vendor,
+    product, kind, name,
+    manufacturer, serial,
+    speed, port, key, writable,
+    selected and attached (plus
+    error when the last attach
+    failed), keeps a remembered
+    selection whose device is
+    absent listed with
+    present:false, and closes
+    with permission_needed, all
+    with the Linux escaping
+    (quote, backslash, newline
+    and carriage return; a tab
+    or another control character
+    stays raw). The Windows
+    daemon swapped vendor and
+    product, omitted speed and
+    port, added present:true to
+    plugged-in devices, left
+    kind unescaped and escaped
+    its other strings its own
+    way (a carriage return or a
+    control character dropped, a
+    tab escaped), so the same
+    device did not read back the
+    same on Windows. Both
+    daemons now build the answer
+    through the shared
+    header-only
+    `lsm/usb_devices_answers.hpp`
+    (the Linux bytes verbatim);
+    Windows passes empty
+    speed/port (no sysfs),
+    writable:true and
+    permission_needed:false, as
+    before. Pinned by both-OS
+    `lsm_usb_devices_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware USB devices
+    answer 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

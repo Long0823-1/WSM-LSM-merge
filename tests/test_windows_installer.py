@@ -407,7 +407,7 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn("SPDRP_MFG", passthrough)
         self.assertIn("usb_choose_device_name", passthrough)
         self.assertIn("setupapi", read("src/lsm-runtime/CMakeLists.txt"))
-        self.assertIn("json_escape_str(d.name)", self.daemon)
+        self.assertIn("row.name = d.name", self.daemon)
         self.assertIn("usb_selection_label", self.daemon)
         self.assertIn("usb_device_name.hpp", self.parity)
 
@@ -3297,6 +3297,74 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn(
             "parity item 115", self.docs)
+
+
+
+    def test_usb_devices_answers_follow_linux(self):
+        # Parity item 116: Linux
+        # GET /api/usb/devices
+        # answers bus/address/
+        # vendor/product/kind/name/
+        # manufacturer/serial/
+        # speed/port/key/writable/
+        # selected/attached (error
+        # on a failed attach),
+        # present:false only on an
+        # absent remembered
+        # selection, and
+        # permission_needed, with
+        # the Linux escaping; the
+        # Windows daemon swapped
+        # vendor/product, omitted
+        # speed/port, added
+        # present:true, left kind
+        # unescaped and escaped
+        # its other strings its
+        # own way.
+        win = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        self.assertIn(
+            "lsm::runtime::"
+            "usb_devices_json(",
+            win)
+        self.assertIn(
+            "usb_devices_answers.hpp",
+            win)
+        # The hand-built answer
+        # (Windows escaping,
+        # present:true) is gone.
+        self.assertNotIn(
+            '\\"present\\":true', win)
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertIn(
+            "lsm::runtime::"
+            "usb_devices_json(",
+            linux)
+        self.assertIn(
+            "usb_devices_answers.hpp",
+            linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "usb_devices_answers.hpp")
+        self.assertIn(
+            "Parity item 116", header)
+        self.assertIn(
+            "/api/usb/devices", header)
+        tests = read(
+            "tests/"
+            "lsm_usb_devices_"
+            "answers_tests.cpp")
+        self.assertIn("item 116", tests)
+        self.assertIn(
+            "116. \u2705 Windows USB "
+            "devices\n"
+            "    answer follows the Linux\n"
+            "    contract",
+            self.parity)
+        self.assertIn(
+            "parity item 116", self.docs)
 
 
 if __name__ == "__main__":

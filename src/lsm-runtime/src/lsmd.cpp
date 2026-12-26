@@ -40,6 +40,7 @@
 #include "lsm/usb_passthrough.hpp"
 #include "lsm/usb_cli.hpp"
 #include "lsm/usb_daemon_answers.hpp"
+#include "lsm/usb_devices_answers.hpp"
 #include "lsm/usb_selection.hpp"
 #include "lsm/shared_folder_cleanup.hpp"
 #include "lsm/vm_delete_cleanup.hpp"
@@ -4056,10 +4057,7 @@ int main(int argc, char** argv) {
                 // PnP instance id provides one (parity item 34).
                 // Writability is a driver question, not a permission
                 // the daemon can grant, so permission_needed stays off.
-                std::ostringstream out;
-                out << "{\"ok\":true,\"vm_running\":" << (pid.empty() ? "false" : "true")
-                    << ",\"devices\":[";
-                bool first = true;
+                std::vector<lsm::runtime::UsbDeviceAnswer> rows;
                 for (const auto& d : devices) {
                     const std::string key = selection_key_for(d);
                     bool attached = false;
@@ -4067,23 +4065,27 @@ int main(int argc, char** argv) {
                         if (lsm::runtime::usb_selection_matches_present(
                                 attached_key, present_of(d)))
                             attached = true;
-                    if (!first) out << ','; first = false;
-                    out << "{\"bus\":" << d.bus << ",\"address\":" << d.address
-                        << ",\"product\":" << d.product << ",\"vendor\":" << d.vendor
-                        << ",\"kind\":\"" << d.kind << "\""
-                        << ",\"name\":\"" << json_escape_str(d.name)
-                        << "\",\"manufacturer\":\""
-                        << json_escape_str(d.manufacturer) << "\""
-                        << ",\"serial\":\"" << json_escape_str(d.serial) << "\""
-                        << ",\"key\":\"" << json_escape_str(d.key) << "\""
-                        << ",\"writable\":true"
-                        << ",\"selected\":" << (usb_selected.count(key) ? "true" : "false")
-                        << ",\"attached\":" << (attached ? "true" : "false");
+                    lsm::runtime::UsbDeviceAnswer row;
+                    row.bus = d.bus;
+                    row.address = d.address;
+                    row.vendor = d.vendor;
+                    row.product = d.product;
+                    row.kind = d.kind;
+                    row.name = d.name;
+                    row.manufacturer = d.manufacturer;
+                    row.serial = d.serial;
+                    // No sysfs on Windows: speed/port stay
+                    // empty, as on an absent Linux device.
+                    row.key = d.key;
+                    row.writable = true;
+                    row.selected = usb_selected.count(key) != 0;
+                    row.attached = attached;
                     const auto usb_err = usb_errors.find(key);
-                    if (usb_err != usb_errors.end())
-                        out << ",\"error\":\"" << json_escape_str(usb_err->second)
-                            << "\"";
-                    out << ",\"present\":true}";
+                    if (usb_err != usb_errors.end()) {
+                        row.has_error = true;
+                        row.error = usb_err->second;
+                    }
+                    rows.push_back(std::move(row));
                 }
                 // Selected devices that are not plugged in right now
                 // stay visible so the user can see (and remove) the
@@ -4096,19 +4098,21 @@ int main(int argc, char** argv) {
                                 key, present_of(d)))
                             present = true;
                     if (present) continue;
-                    if (!first) out << ','; first = false;
-                    out << "{\"bus\":0,\"address\":0"
-                        << ",\"product\":" << lsm::runtime::usb_selection_product(key)
-                        << ",\"vendor\":" << lsm::runtime::usb_selection_vendor(key)
-                        << ",\"kind\":\"other\""
-                        << ",\"name\":\"" << json_escape_str(name) << "\""
-                        << ",\"manufacturer\":\"\",\"serial\":\"\""
-                        << ",\"key\":\"" << json_escape_str(key) << "\""
-                        << ",\"writable\":false,\"selected\":true"
-                        << ",\"attached\":false,\"present\":false}";
+                    lsm::runtime::UsbDeviceAnswer row;
+                    row.vendor =
+                        lsm::runtime::usb_selection_vendor(key);
+                    row.product =
+                        lsm::runtime::usb_selection_product(key);
+                    row.kind = "other";
+                    row.name = name;
+                    row.key = key;
+                    row.selected = true;
+                    row.present = false;
+                    rows.push_back(std::move(row));
                 }
-                out << "],\"permission_needed\":false}";
-                resp = http_response(200, out.str());
+                resp = http_response(200,
+                    lsm::runtime::usb_devices_json(
+                        !pid.empty(), rows, false));
             } else {
                 // Body: the selection key (Manager / CLI: serial, ECID
                 // or legacy vp form) or the legacy
