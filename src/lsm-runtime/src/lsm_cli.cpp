@@ -987,8 +987,22 @@ static lsm::runtime::AppRegistry cli_apps_registry_for(
     return lsm::runtime::AppRegistry(
         lsm::runtime::app_registry_path(root, vm));
 }
-static lsm::runtime::AppRegistry cli_apps_registry() {
-    return cli_apps_registry_for(lsm::core::resolve_vm_name());
+// Which VM the CLI app-library commands target (parity item
+// 75): the same library `apps-sync` writes (item 74) and the
+// daemon serves -- the pinned served VM from GET /api/vms,
+// not a fresh selected-vm resolution. An explicit
+// WSM_VM_NAME / LSM_VM_NAME wins; no daemon answer falls back
+// to the resolution the next start serves.
+static std::string cli_app_library_vm() {
+    std::string vms_body;
+    daemon_http("GET", "/api/vms", "", vms_body, true);
+    const char* explicit_vm = std::getenv("WSM_VM_NAME");
+    if (!explicit_vm || !*explicit_vm)
+        explicit_vm = std::getenv("LSM_VM_NAME");
+    return lsm::runtime::app_library_target_vm(
+        lsm::runtime::served_vm_from_vms_json(vms_body),
+        lsm::core::resolve_vm_name(),
+        explicit_vm ? explicit_vm : "");
 }
 static int run_launch_cli(const std::string& bundle_id) {
     std::string body;
@@ -1679,9 +1693,9 @@ int main(int argc, char** argv) {
 
     if (cmd == "relink-shortcuts") {
         // Re-creates every installed app's Start menu and Desktop shortcuts (used after upgrades).
-        lsm::runtime::AppRegistry reg = cli_apps_registry();
+        const std::string vm = cli_app_library_vm();
+        lsm::runtime::AppRegistry reg = cli_apps_registry_for(vm);
         reg.load();
-        const std::string vm = lsm::core::resolve_vm_name();
         for (const auto& a : reg.list()) {
             // Scoped file plus the pre-per-VM legacy file, then
             // recreate only the VM-scoped shortcut.
@@ -1766,7 +1780,8 @@ int main(int argc, char** argv) {
     }
 
     if (cmd == "apps") {
-        lsm::runtime::AppRegistry reg = cli_apps_registry();
+        lsm::runtime::AppRegistry reg =
+            cli_apps_registry_for(cli_app_library_vm());
         reg.load();
         std::cout << reg.to_json();
         return 0;
@@ -1827,8 +1842,10 @@ int main(int argc, char** argv) {
         // request only (apps-sync/launch never create shortcuts).
         // Windows form is the VM-scoped "App (VM).lnk" on the Start
         // menu + Desktop via lsmlaunch --vm (item 20), from the
-        // resolved VM's per-VM library (item 19).
-        lsm::runtime::AppRegistry reg = cli_apps_registry();
+        // target VM's per-VM library (items 19/75: the library
+        // apps-sync writes, shortcut embeds that same VM).
+        const std::string vm = cli_app_library_vm();
+        lsm::runtime::AppRegistry reg = cli_apps_registry_for(vm);
         reg.load();
         lsm::runtime::AppBundleInfo info;
         if (!reg.find(argv[2], info)) {
@@ -1843,8 +1860,7 @@ int main(int argc, char** argv) {
         if (!std::filesystem::exists(ico)) ico.clear();
         std::string out;
         if (!lsm::runtime::create_app_desktop_shortcut(
-                info.name, info.id, ico, out,
-                lsm::core::resolve_vm_name())) {
+                info.name, info.id, ico, out, vm)) {
             std::cerr << "Error: could not create desktop shortcut.\n";
             return 1;
         }
@@ -1853,7 +1869,8 @@ int main(int argc, char** argv) {
     }
 
     if (cmd == "import" && argc >= 3) {
-        lsm::runtime::AppRegistry reg = cli_apps_registry();
+        const std::string vm = cli_app_library_vm();
+        lsm::runtime::AppRegistry reg = cli_apps_registry_for(vm);
         reg.load();
         lsm::runtime::AppBundleInfo info;
         std::string err;
@@ -1866,7 +1883,7 @@ int main(int argc, char** argv) {
             lsm::runtime::convert_icns_to_ico(info.icon_path, ico_out);
         }
         std::string lnk_path;
-        lsm::runtime::create_app_start_menu_shortcut(info.name, info.id, ico_out, lnk_path, lsm::core::resolve_vm_name());
+        lsm::runtime::create_app_start_menu_shortcut(info.name, info.id, ico_out, lnk_path, vm);
         std::cout << "Imported: " << info.name << " (" << info.id << ") ["
                   << lsm::runtime::arch_to_string(info.arch) << "]\n"
                   << "Start Menu: " << lnk_path << "\n";
@@ -1875,7 +1892,8 @@ int main(int argc, char** argv) {
 
     if (cmd == "open" && argc >= 3) {
         // Double-click handler for .dmg / .pkg / .app from Windows Explorer
-        lsm::runtime::AppRegistry reg = cli_apps_registry();
+        const std::string vm = cli_app_library_vm();
+        lsm::runtime::AppRegistry reg = cli_apps_registry_for(vm);
         reg.load();
         lsm::runtime::AppBundleInfo info;
         std::string err;
@@ -1886,7 +1904,7 @@ int main(int argc, char** argv) {
         std::string ico_out = lsm::runtime::app_icon_cache_path(lsm::core::resolve_lsm_root(), info.id, ".ico");
         if (!info.icon_path.empty()) lsm::runtime::convert_icns_to_ico(info.icon_path, ico_out);
         std::string lnk;
-        lsm::runtime::create_app_start_menu_shortcut(info.name, info.id, ico_out, lnk, lsm::core::resolve_vm_name());
+        lsm::runtime::create_app_start_menu_shortcut(info.name, info.id, ico_out, lnk, vm);
         std::cout << "Registered & ready to launch: " << info.name << " (" << info.id << ")\n";
         return 0;
     }
