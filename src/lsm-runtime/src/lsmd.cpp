@@ -72,6 +72,7 @@
 #include "lsm/ui_scale_answers.hpp"
 #include "lsm/daemon_error_answers.hpp"
 #include "lsm/smbios_apply_answers.hpp"
+#include "lsm/daemon_json_string.hpp"
 #include <shobjidl.h>
 
 #include <winsock2.h>
@@ -1943,22 +1944,13 @@ int main() {
         out << name << "\n";
         return static_cast<bool>(out);
     };
-    auto json_string_value = [&](const std::string& body, const std::string& key) {
-        const std::string needle = "\"" + key + "\"";
-        auto pos = body.find(needle);
-        if (pos == std::string::npos) return std::string();
-        pos = body.find(':', pos + needle.size());
-        if (pos == std::string::npos) return std::string();
-        pos = body.find('"', pos + 1);
-        if (pos == std::string::npos) return std::string();
-        std::string out;
-        for (size_t i = pos + 1; i < body.size(); ++i) {
-            if (body[i] == '\\' && i + 1 < body.size()) { out.push_back(body[++i]); continue; }
-            if (body[i] == '"') break;
-            out.push_back(body[i]);
-        }
-        return out;
-    };
+    // JSON string fields are read through
+    // lsm::runtime::daemon_json_string, the
+    // Linux reader (parity item 106): JSON
+    // escapes decode (\n, \t, \r, \uXXXX
+    // to UTF-8) and a non-string value reads
+    // as empty instead of stealing the next
+    // string in the body.
     auto vm_select_json = [&](const std::string& name, int& code) {
         if (!valid_vm_name(name)) { code = 400; return err_json("invalid VM name"); }
         std::error_code ec;
@@ -2629,7 +2621,7 @@ int main() {
         // Resume: assembly finished but account creation (or a later
         // step) failed, leaving assembled disk + work disk and no
         // opencore.qcow2 yet (Linux rule, shared header).
-        const std::string requested = json_string_value(body, "vm_name");
+        const std::string requested = lsm::runtime::daemon_json_string(body, "vm_name");
         const std::string want_dir = vm_dir_for(requested);
         const bool gg_resume = lsm::runtime::goldengate_resume_eligible(
             valid_vm_name(requested),
@@ -3054,8 +3046,8 @@ int main() {
     };
     auto start_import = [&](const std::string& body, std::string& error) {
         std::lock_guard<std::mutex> start_lk(import_start_mu);
-        const std::string source_kind = json_string_value(body, "source_kind");
-        const std::string path = json_string_value(body, "path");
+        const std::string source_kind = lsm::runtime::daemon_json_string(body, "source_kind");
+        const std::string path = lsm::runtime::daemon_json_string(body, "path");
         lsm::runtime::CsrOptions csr;
         if (!lsm::runtime::parse_csr_options_json(body, csr, error))
             return false;
@@ -3071,12 +3063,12 @@ int main() {
         std::error_code ec;
         const bool vm_source = source_kind == "vm" ||
             std::filesystem::is_directory(std::filesystem::u8path(path), ec);
-        std::string name = json_string_value(body, "vm_name");
+        std::string name = lsm::runtime::daemon_json_string(body, "vm_name");
         // Defaults resolve per source kind below, like Linux:
         // request value, then the source VM's recorded value, then
         // the daemon setting (disk route: request, then setting).
         const std::string requested_display =
-            json_string_value(body, "display_mode");
+            lsm::runtime::daemon_json_string(body, "display_mode");
         const bool agent_iso_specified =
             body.find("\"agent_iso\"") != std::string::npos;
         const bool requested_agent_iso =
@@ -3113,7 +3105,7 @@ int main() {
         if (vm_source) {
             std::vector<lsm::runtime::VmImportCandidate> candidates;
             if (!lsm::runtime::vm_import_inspect(path, candidates, error)) return false;
-            const std::string source_name = json_string_value(body, "source_vm_name");
+            const std::string source_name = lsm::runtime::daemon_json_string(body, "source_vm_name");
             const lsm::runtime::VmImportCandidate* chosen = nullptr;
             for (const auto& c : candidates)
                 if (source_name.empty() || c.name == source_name) { chosen = &c; break; }
@@ -4387,19 +4379,19 @@ int main() {
             resp = http_response(200, "OK", o.str());
         } else if (method == "POST" && path == "/api/vm/install") {
             std::string body = extract_http_body(req);
-            const std::string os_text = json_string_value(body, "os");
-            const std::string requested = json_string_value(body, "vm_name");
+            const std::string os_text = lsm::runtime::daemon_json_string(body, "os");
+            const std::string requested = lsm::runtime::daemon_json_string(body, "vm_name");
             const bool accepted =
                 body.find("\"license_accepted\":true") != std::string::npos;
             // Account/locale fields, when present, are applied exactly
             // as Linux; absent fields keep the fixed-account install.
-            const bool has_account = !json_string_value(body, "username").empty() ||
-                                     !json_string_value(body, "password").empty() ||
-                                     !json_string_value(body, "display_name").empty() ||
-                                     !json_string_value(body, "language").empty() ||
-                                     !json_string_value(body, "region").empty() ||
-                                     !json_string_value(body, "keyboard").empty() ||
-                                     !json_string_value(body, "timezone").empty();
+            const bool has_account = !lsm::runtime::daemon_json_string(body, "username").empty() ||
+                                     !lsm::runtime::daemon_json_string(body, "password").empty() ||
+                                     !lsm::runtime::daemon_json_string(body, "display_name").empty() ||
+                                     !lsm::runtime::daemon_json_string(body, "language").empty() ||
+                                     !lsm::runtime::daemon_json_string(body, "region").empty() ||
+                                     !lsm::runtime::daemon_json_string(body, "keyboard").empty() ||
+                                     !lsm::runtime::daemon_json_string(body, "timezone").empty();
             // Body may hold a transient password; destroy this copy on
             // every path out of the handler (the parsed settings copy
             // is owned by the provisioner and wiped after payload use).
@@ -4648,7 +4640,7 @@ int main() {
             std::string name = query_get(query, "name");
             if (name.empty()) name = current_vm;
             const std::string body = extract_http_body(req);
-            const std::string dest = json_string_value(body, "dest");
+            const std::string dest = lsm::runtime::daemon_json_string(body, "dest");
             const bool include_runtime = json_bool_value(body, "include_runtime", true);
             bool export_busy = false;
             { std::lock_guard<std::mutex> lk(export_job.mu);
@@ -4992,7 +4984,7 @@ int main() {
             const std::string body = extract_http_body(req);
             const std::string oc = vm_dir_for(name) + "\\opencore.qcow2";
             lsm::runtime::CsrOptions csr; std::string err;
-            std::string apply_when = json_string_value(body, "apply_when");
+            std::string apply_when = lsm::runtime::daemon_json_string(body, "apply_when");
             if (apply_when.empty()) apply_when = "next_start";
             if (!valid_vm_name(name)) {
                 resp = http_response(400, "Bad Request", err_json("invalid VM name"));
@@ -5035,7 +5027,7 @@ int main() {
             std::string name = query_get(query, "name");
             if (name.empty()) name = current_vm;
             const std::string body = extract_http_body(req);
-            std::string apply_when = json_string_value(body, "apply_when");
+            std::string apply_when = lsm::runtime::daemon_json_string(body, "apply_when");
             if (apply_when.empty()) apply_when = "next_start";
             const std::string oc = vm_dir_for(name) + "\\opencore.qcow2";
             std::string err;
@@ -5150,7 +5142,7 @@ int main() {
               << ",\"storage\":" << lsm::runtime::storage_info_json(sinfo) << "}";
             resp = http_response(200, "OK", o.str());
         } else if (method == "POST" && path == "/api/setup/storage/validate") {
-            const std::string selected = json_string_value(extract_http_body(req), "path");
+            const std::string selected = lsm::runtime::daemon_json_string(extract_http_body(req), "path");
             if (selected.empty()) {
                 resp = http_response(400, "Bad Request",
                     "{\"ok\":false,\"error\":\"Enter a folder path or choose one.\"}");
@@ -5168,7 +5160,7 @@ int main() {
             }
         } else if (method == "POST" &&
                    (path == "/api/setup/import/inspect" || path == "/api/vm/import/inspect")) {
-            const std::string img = json_string_value(extract_http_body(req), "path");
+            const std::string img = lsm::runtime::daemon_json_string(extract_http_body(req), "path");
             if (img.empty()) {
                 resp = http_response(400, "Bad Request",
                     "{\"ok\":false,\"error\":\"Choose a disk image or an LSM VM folder first.\"}");
@@ -5217,7 +5209,7 @@ int main() {
             if (provisioner.busy() || import_running() || runtime.status().pid || lsm::runtime::setup_lock_active(lsm_root)) {
                 error = "Stop setup before changing its storage location.";
             } else {
-                std::string selected = json_string_value(extract_http_body(req), "path");
+                std::string selected = lsm::runtime::daemon_json_string(extract_http_body(req), "path");
                 if (selected.empty()) selected = pick_storage_folder();
                 if (selected.empty()) {
                     // Linux contract (parity item 102):
@@ -5294,13 +5286,13 @@ int main() {
             // in memory by the provisioner until the offline payload is
             // written, then wiped; the body copy is destroyed below).
             // No account fields keeps the historical fixed-account setup.
-            const bool has_account = !json_string_value(body, "username").empty() ||
-                                     !json_string_value(body, "password").empty() ||
-                                     !json_string_value(body, "display_name").empty() ||
-                                     !json_string_value(body, "language").empty() ||
-                                     !json_string_value(body, "region").empty() ||
-                                     !json_string_value(body, "keyboard").empty() ||
-                                     !json_string_value(body, "timezone").empty();
+            const bool has_account = !lsm::runtime::daemon_json_string(body, "username").empty() ||
+                                     !lsm::runtime::daemon_json_string(body, "password").empty() ||
+                                     !lsm::runtime::daemon_json_string(body, "display_name").empty() ||
+                                     !lsm::runtime::daemon_json_string(body, "language").empty() ||
+                                     !lsm::runtime::daemon_json_string(body, "region").empty() ||
+                                     !lsm::runtime::daemon_json_string(body, "keyboard").empty() ||
+                                     !lsm::runtime::daemon_json_string(body, "timezone").empty();
             if (err.empty() && has_account &&
                 !lsm::runtime::parse_fresh_install_settings_json(body, settings, err)) {
                 // err set by parser
@@ -5857,7 +5849,7 @@ int main() {
         } else if (method == "POST" && path == "/api/vm/select") {
             std::string name = query_get(query, "name");
             const std::string body = extract_http_body(req);
-            if (name.empty()) name = json_string_value(body, "name");
+            if (name.empty()) name = lsm::runtime::daemon_json_string(body, "name");
             if (name.empty()) {
                 auto kv = parse_kv(body);
                 auto it = kv.find("name");
@@ -6442,9 +6434,9 @@ int main() {
                 if (pos == std::string::npos) return 0;
                 return std::strtoll(body.c_str() + pos + pat.size(), nullptr, 10);
             };
-            const std::string action = json_string_value(body, "action");
+            const std::string action = lsm::runtime::daemon_json_string(body, "action");
             if (action == "text") {
-                const std::string text = json_string_value(body, "text");
+                const std::string text = lsm::runtime::daemon_json_string(body, "text");
                 if (text.empty()) {
                     resp = http_response(400, "Bad Request",
                         err_json("text action needs a text field"));

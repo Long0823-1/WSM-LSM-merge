@@ -2737,6 +2737,52 @@ Linux packaging scripts only.
     `sh`/WSL2 added. Real-hardware
     SMBIOS apply answer 🔬.
 
+106. ✅ Windows daemon JSON string
+    fields follow the Linux contract
+    (endpoint/CLI audit, continuing items
+    42-105). On Linux every endpoint
+    that reads a string field from a
+    JSON request body (storage path,
+    VM name, account fields, SIP
+    `apply_when`, stream input text,
+    ...) decodes the JSON escapes:
+    `\n`, `\t` and `\r` become the
+    control characters and `\uXXXX`
+    becomes UTF-8, so a script that
+    sends ASCII-escaped JSON (Python
+    `json.dumps` by default) names
+    the same folder or VM as the
+    Manager's raw UTF-8, and a
+    non-string value reads as empty.
+    The Windows daemon had its own
+    reader that copied the character
+    after a backslash verbatim (`\n`
+    read as "n", `\u30c7` as
+    "u30c7") and, for a non-string
+    value, skipped ahead to the next
+    string in the body and returned
+    that instead, so the same request
+    could validate a different
+    folder, select a different VM or
+    read a password field as present
+    on Windows. Both daemons now read
+    string fields through the shared
+    header-only
+    `lsm/daemon_json_string.hpp`
+    (the Linux reader verbatim,
+    quirks included: an invalid
+    `\u` escape emits nothing and
+    skips four characters, a
+    surrogate pair encodes as two
+    three-byte sequences). Pinned by
+    both-OS
+    `lsm_daemon_json_string_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added.
+    Real-hardware daemon JSON field
+    answers 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
