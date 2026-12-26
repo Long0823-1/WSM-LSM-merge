@@ -15,6 +15,7 @@
 #include "lsm/shell_integration.hpp"
 #include "lsm/shell_association_target.hpp"
 #include "lsm/app_icon_cache.hpp"
+#include "lsm/recent_apps.hpp"
 #include "lsm/protocol.hpp"
 #include "lsm/provisioner.hpp"
 #include "lsm/webdav_server.hpp"
@@ -782,6 +783,53 @@ int main() {
         if (!std::filesystem::exists(hidden_apps_file, hec) &&
             std::filesystem::is_regular_file(legacy_hidden, hec))
             std::filesystem::copy_file(legacy_hidden, hidden_apps_file, hec);
+    }
+    {
+        // Parity item 59: the streamer's recent-apps list was one
+        // file shared by every VM, so another VM's recent apps
+        // were prewarmed in this VM's guest. It is per-VM now
+        // (recent-apps-<vm>.txt, the streamer's pinned VM). The
+        // legacy shared list is copied once to the VM served at
+        // first start -- like hidden-apps above -- only when that
+        // VM has no per-VM list yet, and the claiming VM is
+        // recorded so a VM served later never inherits it.
+        const std::string recent_file =
+            lsm::runtime::recent_apps_path(lsm_root, current_vm);
+        const std::string legacy_recent =
+            lsm::runtime::legacy_recent_apps_path(lsm_root);
+        const std::string recent_owner_file =
+            lsm::runtime::legacy_recent_apps_owner_path(lsm_root);
+        std::error_code rec;
+        if (!recent_file.empty() &&
+            std::filesystem::is_regular_file(legacy_recent, rec)) {
+            std::string recorded;
+            {
+                std::ifstream f(recent_owner_file);
+                std::getline(f, recorded);
+                while (!recorded.empty() &&
+                       (recorded.back() == '\r' ||
+                        recorded.back() == '\n' ||
+                        recorded.back() == ' '))
+                    recorded.pop_back();
+            }
+            if (lsm::runtime::recent_apps_legacy_claimable(
+                    recorded, current_vm)) {
+                if (lsm::runtime::recent_apps_should_migrate(
+                        std::filesystem::exists(recent_file, rec), true,
+                        recorded, current_vm)) {
+                    rec.clear();
+                    std::filesystem::copy_file(legacy_recent, recent_file,
+                                               rec);
+                }
+                // Claim even when the per-VM list already existed
+                // (or the copy failed and a later start of this
+                // same VM retries it): the legacy list is this
+                // VM's, never a later-served VM's.
+                if (recorded.empty())
+                    std::ofstream(recent_owner_file, std::ios::trunc)
+                        << current_vm << "\n";
+            }
+        }
     }
 
     lsm::runtime::GuestBridge guest_bridge(compositor, clipboard, audio);
@@ -4410,6 +4458,51 @@ int main() {
                                 lsm_root + "\\runtime\\config\\hidden-apps-" +
                                     name + ".txt",
                                 dec);
+                            // Parity item 59: the deleted VM's own
+                            // recent-apps list goes with it; the
+                            // legacy shared list only when this VM
+                            // owns it (recorded claim, or the legacy
+                            // app-library owner like hidden-apps
+                            // below), never another VM's.
+                            {
+                                const std::string recent_file =
+                                    lsm::runtime::recent_apps_path(
+                                        lsm_root, name);
+                                if (!recent_file.empty())
+                                    std::filesystem::remove(recent_file,
+                                                            dec);
+                                std::string recorded;
+                                {
+                                    std::ifstream f(
+                                        lsm::runtime::
+                                            legacy_recent_apps_owner_path(
+                                                lsm_root));
+                                    std::getline(f, recorded);
+                                    while (!recorded.empty() &&
+                                           (recorded.back() == '\r' ||
+                                            recorded.back() == '\n' ||
+                                            recorded.back() == ' '))
+                                        recorded.pop_back();
+                                }
+                                if (lsm::runtime::
+                                        recent_apps_legacy_removable(
+                                            recorded,
+                                            lsm::runtime::
+                                                legacy_app_registry_owner(
+                                                    lsm_root),
+                                            name)) {
+                                    std::filesystem::remove(
+                                        lsm::runtime::
+                                            legacy_recent_apps_path(
+                                                lsm_root),
+                                        dec);
+                                    std::filesystem::remove(
+                                        lsm::runtime::
+                                            legacy_recent_apps_owner_path(
+                                                lsm_root),
+                                        dec);
+                                }
+                            }
                             if (lsm::runtime::legacy_app_registry_owner(lsm_root) == name) {
                                 std::filesystem::remove(
                                     lsm_root + "\\runtime\\config\\apps.json", dec);

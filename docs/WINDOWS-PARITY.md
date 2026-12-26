@@ -1413,6 +1413,32 @@ Linux packaging scripts only.
     streamer). Linux behaviour/strings unchanged, no host
     `sh`/WSL2 added. Real-hardware icon survival across VMs 🔬.
 
+59. ✅ Windows WindowMode recent apps are per-VM (fixed-name
+    audit, continuing items 42-58). The app library and
+    `hidden-apps-<vm>.txt` are per-VM (item 19), but the
+    streamer's recent-apps list was one file shared by every VM,
+    `<root>\runtime\config\recent-apps.txt`: launching an app in
+    the served VM wrote its bundle id there, and `prewarm_apps`
+    read the same list when another VM was served, warming the
+    previous VM's recent apps in that VM's guest. The list is now
+    `recent-apps-<vm>.txt` for the streamer's pinned served VM
+    (item 52), derived through the shared header-only
+    `lsm/recent_apps.hpp` (a VM name that could escape the config
+    directory is refused). At daemon start the legacy shared list
+    is copied once to the VM served at first start -- the same
+    copy `hidden-apps.txt` used -- only when that VM has no
+    per-VM list yet, and the claiming VM is recorded in
+    `.recent-apps-legacy-owner` so a VM served later never
+    inherits it. Deleting a VM removes its
+    `recent-apps-<name>.txt`, and the legacy file (with its owner
+    marker) only when the deleted VM owns it -- the recorded
+    claim, or, unclaimed, the legacy app-library owner, the same
+    condition that removes legacy `hidden-apps.txt`. Pinned by
+    both-OS `lsm_recent_apps_tests` and a contract test forbidding
+    the shared `recent-apps.txt` path returning in the streamer.
+    Linux behaviour/strings unchanged, no host `sh`/WSL2 added.
+    Real-hardware recent/prewarm isolation across VMs 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
