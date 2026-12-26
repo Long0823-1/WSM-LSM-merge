@@ -2666,5 +2666,37 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn("parity item 102", self.docs)
 
 
+    def test_cli_usage_exit_code_follows_linux(self):
+        # Parity item 103: an unknown
+        # top-level command, or a known
+        # command missing its required
+        # argument, exits 2 on Linux (the
+        # usage-error code every subcommand
+        # handler already returns); the
+        # Windows CLI exited 1, the
+        # runtime-failure code.
+        self.assertIn(
+            "cli_usage_exit_code(cmd)", self.cli)
+        self.assertNotIn(
+            "    print_usage();\n    return 1;\n}",
+            self.cli)
+        linux = read(
+            "src/lsm-runtime/src/lsm_cli_linux.cpp")
+        self.assertIn(
+            "cli_usage_exit_code(cmd)", linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "cli_usage_answers.hpp")
+        self.assertIn("Parity item 103", header)
+        self.assertIn("kCliUsageExitCode = 2", header)
+        tests = read(
+            "tests/lsm_cli_usage_answers_tests.cpp")
+        self.assertIn("item 103", tests)
+        self.assertIn(
+            "103. \u2705 Windows CLI usage exit code\n"
+            "    follows", self.parity)
+        self.assertIn("parity item 103", self.docs)
+
+
 if __name__ == "__main__":
     unittest.main()

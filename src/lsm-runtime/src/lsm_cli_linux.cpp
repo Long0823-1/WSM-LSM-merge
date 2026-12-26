@@ -5,6 +5,7 @@
 #include "lsm/host_probe.hpp"
 #include "lsm/paths.hpp"
 #include "lsm/qmp_type_cli.hpp"
+#include "lsm/cli_usage_answers.hpp"
 #include "lsm/qmp_unix.hpp"
 #include "lsm/services.hpp"
 #include "lsm/shell_integration.hpp"
@@ -1401,5 +1402,5 @@ int main(int argc,char** argv){
    }
    std::cout<<http_request("GET","/api/settings/display-scale")<<"\n";return 0;
  }
- usage();return cmd=="--help"||cmd=="-h"||cmd=="help"?0:2;
+ usage();return lsm::runtime::cli_usage_exit_code(cmd);
 }
