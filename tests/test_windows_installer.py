@@ -1436,6 +1436,34 @@ class WindowsNativeParityContract(unittest.TestCase):
                       '\\"stage_started_at\\":', '\\"vm_name\\":'):
             self.assertIn(field, prov)
 
+    def test_hidden_apps_legacy_claim(self):
+        # Parity item 69: the per-VM hidden-apps list (item 19)
+        # was migrated from the legacy shared hidden-apps.txt by
+        # copying it into whichever VM was served, with no owner
+        # recorded and the legacy file left in place, so every VM
+        # served later copied it too and one VM's removed apps
+        # stayed hidden in all of them. The legacy list is now
+        # claimed once (recorded owner, or the legacy app-library
+        # owner), like recent-apps (item 59).
+        daemon = read("src/lsm-runtime/src/lsmd.cpp")
+        self.assertIn("lsm/hidden_apps.hpp", daemon)
+        self.assertIn("hidden_apps_legacy_claimable(", daemon)
+        self.assertIn("hidden_apps_should_migrate(", daemon)
+        self.assertIn("hidden_apps_legacy_removable(", daemon)
+        self.assertNotIn("config\\\\hidden-apps", daemon)
+        header = read(
+            "src/lsm-runtime/include/lsm/hidden_apps.hpp")
+        self.assertIn("Parity item 69", header)
+        self.assertIn(".hidden-apps-legacy-owner", header)
+        tests = read("tests/lsm_hidden_apps_tests.cpp")
+        self.assertIn("Parity item 69", tests)
+        cmake = read("tests/CMakeLists.txt")
+        self.assertEqual(cmake.count("lsm_hidden_apps_tests"), 10)
+        self.assertIn(
+            "69. \u2705 Windows legacy hidden-apps list is "
+            "claimed once",
+            self.parity)
+        self.assertIn("parity item 69", self.docs)
 
 if __name__ == "__main__":
     unittest.main()
