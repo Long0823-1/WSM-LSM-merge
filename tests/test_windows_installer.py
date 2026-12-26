@@ -4355,6 +4355,61 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 131", self.docs)
 
+    def test_compositor_test_answers_follow_linux(self):
+        # Parity item 132: the
+        # Windows POST
+        # /api/compositor/test-window
+        # ignored the window-create
+        # result and answered a
+        # failed frame present with
+        # 200 {"ok":false} and no
+        # error, where Linux
+        # answers a failure with a
+        # 409 carrying the error;
+        # both daemons now build
+        # the answers through the
+        # shared header.
+        win = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        for fn in (
+                "compositor_test_success_json",
+                "compositor_test_error_json",
+                "kCompositorTestFailureHttpCode"):
+            self.assertIn(
+                "lsm::runtime::" + fn,
+                win)
+            self.assertIn(
+                "lsm::runtime::" + fn,
+                linux)
+        self.assertIn(
+            "if (!compositor."
+            "create_or_update_window(",
+            win)
+        self.assertNotIn(
+            "present_bgra_frame(9001, 560, 340, "
+            "560 * 4, px.data());\n"
+            "            resp = http_response(200,",
+            win)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "compositor_test_answers.hpp")
+        self.assertIn(
+            "Parity item 132", header)
+        tests = read(
+            "tests/"
+            "lsm_compositor_test_answers_"
+            "tests.cpp")
+        self.assertIn("item 132", tests)
+        self.assertIn(
+            "132. \u2705 Windows compositor\n"
+            "    test-window answers follow",
+            self.parity)
+        self.assertIn(
+            "parity item 132", self.docs)
+
 
 
 if __name__ == "__main__":

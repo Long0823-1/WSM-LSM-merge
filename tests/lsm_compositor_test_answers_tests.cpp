@@ -1,0 +1,70 @@
+// Parity item 132: the
+// compositor test-window
+// answers. The Windows daemon
+// ignored the window-create
+// result and answered a failed
+// frame present with 200
+// {"ok":false} and no error,
+// where Linux answers a
+// failure with a 409 carrying
+// the error; both daemons now
+// build the answers through
+// the shared header (Linux
+// bytes, including its error
+// escaping), pinned here.
+#include "lsm/compositor_test_answers.hpp"
+
+#include <cassert>
+#include <iostream>
+#include <string>
+
+int main() {
+    using namespace lsm::runtime;
+
+    // A failure is a 409, as on
+    // Linux, not a 200.
+    assert(kCompositorTestFailureHttpCode ==
+           409);
+
+    // The Linux success answer,
+    // byte-identical; the
+    // close-test answer is the
+    // same bytes.
+    assert(compositor_test_success_json() ==
+           "{\"ok\":true}");
+
+    // The Linux create-failure
+    // answer, byte-identical.
+    assert(compositor_test_error_json(
+               "could not create X11 window") ==
+           "{\"ok\":false,\"error\":"
+           "\"could not create X11 window\"}");
+
+    // The Windows reasons keep
+    // the same shape.
+    assert(compositor_test_error_json(
+               "could not create "
+               "DirectComposition window") ==
+           "{\"ok\":false,\"error\":"
+           "\"could not create "
+           "DirectComposition window\"}");
+    assert(compositor_test_error_json(
+               "could not present test frame") ==
+           "{\"ok\":false,\"error\":"
+           "\"could not present test frame\"}");
+
+    // CR/tab/control in a reason
+    // read back as printed: CR
+    // escaped, tab and control
+    // raw, quote/backslash
+    // escaped (item 127).
+    const std::string tricky =
+        "a\rb\tc\x01\"d\\e\nf";
+    assert(compositor_test_error_json(
+               tricky) ==
+           "{\"ok\":false,\"error\":"
+           "\"a\\rb\tc\x01\\\"d\\\\e\\nf\"}");
+
+    std::cout << "compositor test answers ok\n";
+    return 0;
+}

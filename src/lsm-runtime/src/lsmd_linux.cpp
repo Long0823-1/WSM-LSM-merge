@@ -32,6 +32,7 @@
 #include "lsm/daemon_error_answers.hpp"
 #include "lsm/daemon_misc_answers.hpp"
 #include "lsm/share_answers.hpp"
+#include "lsm/compositor_test_answers.hpp"
 #include "lsm/smbios_apply_answers.hpp"
 #include "lsm/daemon_json_string.hpp"
 #include "lsm/daemon_json_value.hpp"
@@ -3727,13 +3728,16 @@ struct Daemon{
    if(method=="POST"&&path=="/api/usb/detach")return usb_detach(body,code);
    if(method=="POST"&&path=="/api/usb/grant-permission")return usb_grant_permission(code);
    if(method=="POST"&&path=="/api/compositor/test-window"){
-     std::string err;if(!compositor.is_running()&&!compositor.start({},err)){code=409;return err_json(err);}
+     // Shared with Windows (parity item 132);
+     // the 409/error and {"ok":true} bytes
+     // are unchanged.
+     std::string err;if(!compositor.is_running()&&!compositor.start({},err)){code=lsm::runtime::kCompositorTestFailureHttpCode;return lsm::runtime::compositor_test_error_json(err);}
      lsm::proto::WindowDescriptor d{};d.window_id=0x57534d;d.bounds={100,100,640,400};d.visible=1;
-     if(!compositor.create_or_update_window(d,"LSM Linux test window")){code=409;return err_json("could not create X11 window");}
+     if(!compositor.create_or_update_window(d,"LSM Linux test window")){code=lsm::runtime::kCompositorTestFailureHttpCode;return lsm::runtime::compositor_test_error_json("could not create X11 window");}
      std::vector<uint8_t> px(640*400*4);for(size_t i=0;i<px.size();i+=4){px[i]=0x40;px[i+1]=0x80;px[i+2]=0xff;px[i+3]=0xff;}
-     compositor.present_bgra_frame(d.window_id,640,400,640*4,px.data());return ok_json(true);
+     compositor.present_bgra_frame(d.window_id,640,400,640*4,px.data());return lsm::runtime::compositor_test_success_json();
    }
-   if(method=="POST"&&path=="/api/compositor/close-test"){compositor.destroy_window(0x57534d);return ok_json(true);}
+   if(method=="POST"&&path=="/api/compositor/close-test"){compositor.destroy_window(0x57534d);return lsm::runtime::compositor_test_success_json();}
 
    if(path=="/api/smbios/models"&&lsm::runtime::daemon_route_any_method(path))return lsm::runtime::smbios_models_json();
    if(path=="/api/smbios/generate"&&lsm::runtime::daemon_route_any_method(path)){
