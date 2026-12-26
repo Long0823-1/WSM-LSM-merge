@@ -1740,6 +1740,23 @@ Linux packaging scripts only.
     behaviour/strings unchanged, no host `sh`/WSL2 added.
     Real-hardware multi-VM hidden-apps 🔬.
 
+70. ✅ Windows Manager window size follows the environment
+    (env-alias audit, continuing items 42-69). The Linux Manager
+    honours `LSM_MANAGER_WIDTH` / `LSM_MANAGER_HEIGHT` for its
+    initial window size (a value below 420 / 480, or none, keeps
+    the default), but the Windows WebView2 Manager ignored both
+    and always opened at a fixed 1280x820, so the environment
+    that sizes the Manager on Linux did nothing on Windows. It
+    now reads `WSM_MANAGER_WIDTH` / `WSM_MANAGER_HEIGHT` first
+    with the `LSM_*` spellings as aliases (shared header-only
+    `lsm/manager_window_size.hpp`): per dimension, an unset,
+    non-numeric or below-minimum value keeps the Windows
+    default, and an invalid primary does not fall through to
+    the alias, matching the `WSM_*`/`LSM_*` port resolution.
+    Pinned by both-OS `lsm_manager_window_size_tests` and a
+    contract test. Linux behaviour/strings unchanged, no host
+    `sh`/WSL2 added. Real-hardware Manager sizing 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

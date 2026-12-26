@@ -1465,5 +1465,43 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn("parity item 69", self.docs)
 
+    def test_manager_window_size_env(self):
+        # Parity item 70: the Linux Manager honours
+        # LSM_MANAGER_WIDTH / LSM_MANAGER_HEIGHT for its initial
+        # window size, but the Windows WebView2 Manager always
+        # opened at a fixed 1280x820. It now reads
+        # WSM_MANAGER_WIDTH / WSM_MANAGER_HEIGHT first with the
+        # LSM_* spellings as aliases, through the shared
+        # decision header.
+        launcher = read(
+            "src/lsm-runtime/src/lsm_manager_launcher.cpp")
+        self.assertIn("lsm/manager_window_size.hpp", launcher)
+        self.assertIn("manager_window_size(", launcher)
+        for name in ("WSM_MANAGER_WIDTH", "LSM_MANAGER_WIDTH",
+                     "WSM_MANAGER_HEIGHT", "LSM_MANAGER_HEIGHT"):
+            self.assertIn(name, launcher)
+        self.assertNotIn("int w = 1280, h = 820;", launcher)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "manager_window_size.hpp")
+        self.assertIn("Parity item 70", header)
+        linux = read("src/lsm-manager-app/main.cpp")
+        self.assertIn(
+            'qEnvironmentVariableIntValue("LSM_MANAGER_WIDTH")',
+            linux)
+        self.assertIn(
+            'qEnvironmentVariableIntValue("LSM_MANAGER_HEIGHT")',
+            linux)
+        tests = read("tests/lsm_manager_window_size_tests.cpp")
+        self.assertIn("Parity item 70", tests)
+        cmake = read("tests/CMakeLists.txt")
+        self.assertEqual(
+            cmake.count("lsm_manager_window_size_tests"), 10)
+        self.assertIn(
+            "70. \u2705 Windows Manager window size follows "
+            "the environment",
+            self.parity)
+        self.assertIn("parity item 70", self.docs)
+
 if __name__ == "__main__":
     unittest.main()
