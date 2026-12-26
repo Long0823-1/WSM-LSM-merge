@@ -25,6 +25,7 @@
 #include "lsm/setup_progress_answers.hpp"
 #include "lsm/provision_status_answers.hpp"
 #include "lsm/desktop_open_answers.hpp"
+#include "lsm/daemon_route_methods.hpp"
 #include "lsm/daemon_unknown_route_answers.hpp"
 #include "lsm/daemon_toggle_answers.hpp"
 #include "lsm/ui_scale_answers.hpp"
@@ -2681,12 +2682,17 @@ struct Daemon{
      if(ui.bad){code=lsm::runtime::kDaemonUiBadPathCode;return lsm::runtime::daemon_ui_bad_path_json();}
      return file_resp(ui.name,ui.content_type);
    }
-   if(path=="/api/health")return lsm::runtime::daemon_health_json(lsm::kLsmVersion,"linux");
-   if(path=="/api/system")return lsm::core::host_report_to_json(lsm::core::probe_host_system(root));
-   if(path=="/api/system/storage"){
+   // Shared with Windows (parity item 131):
+   // these read routes match on the path
+   // alone, and the settings/share routes
+   // below write on POST and read for every
+   // other method; the answers are unchanged.
+   if(path=="/api/health"&&lsm::runtime::daemon_route_any_method(path))return lsm::runtime::daemon_health_json(lsm::kLsmVersion,"linux");
+   if(path=="/api/system"&&lsm::runtime::daemon_route_any_method(path))return lsm::core::host_report_to_json(lsm::core::probe_host_system(root));
+   if(path=="/api/system/storage"&&lsm::runtime::daemon_route_any_method(path)){
      return lsm::runtime::system_storage_json(root,"unknown",false,false);
    }
-   if(path=="/api/setup/plan"){
+   if(path=="/api/setup/plan"&&lsm::runtime::daemon_route_any_method(path)){
      build_cfg();
      auto p=provisioner.plan();
      lsm::runtime::StorageInfo sinfo;std::string serr;
@@ -2822,7 +2828,7 @@ struct Daemon{
        return lsm::runtime::offline_repair_started_json();
      code=400;return err_json(err);
    }
-   if(path=="/api/guest/permissions"){
+   if(path=="/api/guest/permissions"&&lsm::runtime::daemon_route_any_method(path)){
      int perm=bridge.screen_recording();
      int ax=bridge.accessibility();int post=bridge.post_event();
      std::string provisioning;
@@ -2861,7 +2867,7 @@ struct Daemon{
      if(!ok){code=400;return err_json(err);}
      return lsm::runtime::vm_install_json(vm_name);
    }
-   if(path=="/api/vms"){
+   if(path=="/api/vms"&&lsm::runtime::daemon_route_any_method(path)){
      // Shared with Windows (parity item 95); the
      // JSON bytes are unchanged.
      build_cfg();std::error_code ec;
@@ -3283,7 +3289,7 @@ struct Daemon{
      build_cfg();
      return lsm::runtime::vm_select_current_json(cfg.name);
    }
-   if(path=="/api/vm/status"){
+   if(path=="/api/vm/status"&&lsm::runtime::daemon_route_any_method(path)){
      build_cfg();
      std::string name=query_get(query,"name");
      if(name.empty())name=query_get(query,"vm");
@@ -3332,8 +3338,8 @@ struct Daemon{
      vs.vcpus=cpus;vs.ram_mb=memory;
      return lsm::runtime::vm_status_json(vs);
    }
-   if(path=="/api/vm/log"){type=lsm::runtime::kDaemonPlainTextContentType;return vm.read_qemu_log_tail(lsm::runtime::kDaemonVmLogTailLines);}
-   if(path=="/api/vm/cmdline"){type=lsm::runtime::kDaemonPlainTextContentType;build_cfg();return vm.build_qemu_command(cfg);}
+   if(path=="/api/vm/log"&&lsm::runtime::daemon_route_any_method(path)){type=lsm::runtime::kDaemonPlainTextContentType;return vm.read_qemu_log_tail(lsm::runtime::kDaemonVmLogTailLines);}
+   if(path=="/api/vm/cmdline"&&lsm::runtime::daemon_route_any_method(path)){type=lsm::runtime::kDaemonPlainTextContentType;build_cfg();return vm.build_qemu_command(cfg);}
    if(method=="POST"&&path=="/api/desktop/open"){
      build_cfg();
      if(!fs::exists(cfg.system_disk)||!fs::exists(cfg.opencore_disk)){
@@ -3514,7 +3520,7 @@ struct Daemon{
      std::lock_guard<std::mutex> lk(install.mu);
      return lsm::runtime::app_install_start_json(install.job,name);
    }
-   if(path=="/api/apps/install/status")return install_status_json();
+   if(path=="/api/apps/install/status"&&lsm::runtime::daemon_route_any_method(path))return install_status_json();
    if(method=="POST"&&path=="/api/apps/launch"){
      std::string name=apps_vm();
      // Shared with Windows (parity item 130); Linux
@@ -3581,7 +3587,7 @@ struct Daemon{
      if(p.empty())return lsm::runtime::picker_cancelled_json(lsm::runtime::kAppPickerCancelledErrorLinux);
      return lsm::runtime::pick_app_json(p);
    }
-   if(path=="/api/settings/resources"){
+   if(path=="/api/settings/resources"&&lsm::runtime::daemon_route_read_fallback(path)){
      auto host=lsm::core::probe_host_system(root);
      if(method=="POST"){
        std::istringstream in(body);uint32_t cpus=0,ram=0;if(!(in>>cpus>>ram)||cpus<1||ram<1024){code=400;return err_json("expected '<cpus> <memory_mib>'");}
@@ -3593,7 +3599,7 @@ struct Daemon{
        <<",\"host_cpus\":"<<host.logical_cpus<<",\"host_mib\":"<<host.total_ram_bytes/1048576
        <<",\"max_cpus\":"<<host.logical_cpus<<",\"max_mib\":"<<host.total_ram_bytes/1048576<<"}";return o.str();
    }
-   if(path=="/api/settings/display-mode"){
+   if(path=="/api/settings/display-mode"&&lsm::runtime::daemon_route_read_fallback(path)){
      if(method=="POST"){
        std::string mode=body;
        while(!mode.empty()&&(mode.back()=='\n'||mode.back()=='\r'||mode.back()==' '))mode.pop_back();
@@ -3604,7 +3610,7 @@ struct Daemon{
      }
      return "{\"display_mode\":\""+settings.display_mode+"\",\"modes\":[\"window\",\"desktop\"]}";
    }
-   if(path=="/api/settings/display-backend"){
+   if(path=="/api/settings/display-backend"&&lsm::runtime::daemon_route_read_fallback(path)){
      if(method=="POST"){
        std::string backend=body;
        while(!backend.empty()&&(backend.back()=='\n'||backend.back()=='\r'||backend.back()==' '))backend.pop_back();
@@ -3624,7 +3630,7 @@ struct Daemon{
        "\",\"note\":\""+esc(compositor.backend_note())+
        "\",\"backends\":[\"auto\",\"x11\",\"wayland\"]}";
    }
-   if(path=="/api/settings/display-scale"){
+   if(path=="/api/settings/display-scale"&&lsm::runtime::daemon_route_read_fallback(path)){
      if(method=="POST"){
        std::string scale=body;
        while(!scale.empty()&&(scale.back()=='\n'||scale.back()=='\r'||scale.back()==' '))scale.pop_back();
@@ -3643,7 +3649,7 @@ struct Daemon{
        ",\"effective_scale\":"+std::to_string(compositor.effective_scale())+
        ",\"guest_density\":"+std::to_string(compositor.guest_density())+"}";
    }
-   if(path=="/api/settings/ui-scale"){
+   if(path=="/api/settings/ui-scale"&&lsm::runtime::daemon_route_read_fallback(path)){
      // Shared with Windows (parity item 101);
      // the empty-body-is-auto rule and JSON
      // bytes are unchanged.
@@ -3652,7 +3658,7 @@ struct Daemon{
        compositor.set_ui_scale(scale);return lsm::runtime::ui_scale_success_json();}
      return lsm::runtime::ui_scale_setting_json(settings.ui_scale,100);
    }
-   if(path=="/api/settings/idle-shutdown"){
+   if(path=="/api/settings/idle-shutdown"&&lsm::runtime::daemon_route_read_fallback(path)){
      // Shared with Windows (parity item 100);
      // the body rule and JSON bytes are
      // unchanged.
@@ -3660,7 +3666,7 @@ struct Daemon{
      auto host=lsm::core::probe_host_system(root);
      return lsm::runtime::daemon_toggle_enabled_json(settings.idle_shutdown,",\"host_mib\":"+std::to_string(host.total_ram_bytes/1048576));
    }
-   if(path=="/api/settings/auto-start"){
+   if(path=="/api/settings/auto-start"&&lsm::runtime::daemon_route_read_fallback(path)){
      if(method=="POST"){
        bool on=lsm::runtime::daemon_toggle_on(body);settings.auto_start=on;save_settings();
        fs::path unit=fs::path(lsm::core::linux_xdg_dir("XDG_CONFIG_HOME",".config"))/"systemd"/"user"/"lsmd.service";
@@ -3673,11 +3679,11 @@ struct Daemon{
      }
      return lsm::runtime::daemon_toggle_enabled_json(settings.auto_start);
    }
-   if(path=="/api/update/status")return updater.state_json();
+   if(path=="/api/update/status"&&lsm::runtime::daemon_route_any_method(path))return updater.state_json();
    if(method=="POST"&&path=="/api/update/check"){updater.check_async();return ok_json(true);}
    if(method=="POST"&&path=="/api/update/auto"){updater.set_automatic(lsm::runtime::daemon_toggle_on(body));return lsm::runtime::daemon_toggle_success_json();}
    if(method=="POST"&&path=="/api/update/install"){std::string err;updater.install(err);code=409;return err_json(err);}
-   if(path=="/api/share"){
+   if(path=="/api/share"&&lsm::runtime::daemon_route_read_fallback(path)){
      if(method=="POST"){bool on=body.find("on")!=std::string::npos;std::error_code ec;
        if(on)fs::remove(config_dir()/"share-off",ec);else{fs::create_directories(config_dir(),ec);std::ofstream(config_dir()/"share-off")<<"off\n";}
        if(webdav)webdav->set_enabled(on);return lsm::runtime::share_toggle_json(on);}
@@ -3716,7 +3722,7 @@ struct Daemon{
    if(method=="POST"&&path=="/api/diagnostics/export"){
      std::string out=diagnostics();return lsm::runtime::diagnostics_export_json(true,out);
    }
-   if(path=="/api/usb/devices")return usb_devices_json();
+   if(path=="/api/usb/devices"&&lsm::runtime::daemon_route_any_method(path))return usb_devices_json();
    if(method=="POST"&&path=="/api/usb/attach")return usb_attach(body,code);
    if(method=="POST"&&path=="/api/usb/detach")return usb_detach(body,code);
    if(method=="POST"&&path=="/api/usb/grant-permission")return usb_grant_permission(code);
@@ -3729,8 +3735,8 @@ struct Daemon{
    }
    if(method=="POST"&&path=="/api/compositor/close-test"){compositor.destroy_window(0x57534d);return ok_json(true);}
 
-   if(path=="/api/smbios/models")return lsm::runtime::smbios_models_json();
-   if(path=="/api/smbios/generate"){
+   if(path=="/api/smbios/models"&&lsm::runtime::daemon_route_any_method(path))return lsm::runtime::smbios_models_json();
+   if(path=="/api/smbios/generate"&&lsm::runtime::daemon_route_any_method(path)){
      std::string model=query_get(query,"model");if(model.empty())model="iMac20,1";
      std::string seed_s=query_get(query,"seed");
      lsm::runtime::SmbiosIdentity id;std::string err;
@@ -3738,7 +3744,7 @@ struct Daemon{
      if(!lsm::runtime::smbios_generate(model,seed,id,err)){code=400;return err_json(err);}
      return lsm::runtime::smbios_to_json(id);
    }
-   if(path=="/api/smbios/show"){
+   if(path=="/api/smbios/show"&&lsm::runtime::daemon_route_any_method(path)){
      std::string cfg=query_get(query,"path");
      if(cfg.empty())cfg=lsm::core::resolve_vm_dir(root)+"/EFI/OC/config.plist";
      lsm::runtime::SmbiosIdentity id;std::string err;
@@ -3760,7 +3766,7 @@ struct Daemon{
      return lsm::runtime::smbios_apply_success_json(backup,lsm::runtime::smbios_to_json(back));
    }
 
-   if(path=="/api/smbios/esp-show"){
+   if(path=="/api/smbios/esp-show"&&lsm::runtime::daemon_route_any_method(path)){
      std::string img=query_get(query,"path");
      std::string vm_name=query_get(query,"vm");
      if(!vm_name.empty()){
@@ -3805,7 +3811,7 @@ struct Daemon{
      return lsm::runtime::runtime_command_json(rc,rebrand_display(out));
    }
 
-   if(path=="/api/disk/inspect"){
+   if(path=="/api/disk/inspect"&&lsm::runtime::daemon_route_any_method(path)){
      lsm::runtime::DiskImageInfo info;std::string err;
      if(!lsm::runtime::disk_inspect(query_get(query,"path"),info,err)){code=404;return err_json(err);}
      return lsm::runtime::disk_info_json(info);
@@ -3877,7 +3883,7 @@ struct Daemon{
      if(!ok){code=409;return err_json("input-test failed: unknown window or action '"+action+"'");}
      return ok_json(true,",\"action\":\""+esc(action)+"\"");
    }
-   if(path=="/api/stream/status"){
+   if(path=="/api/stream/status"&&lsm::runtime::daemon_route_any_method(path)){
      // Linux contract (parity item 93): the shared
      // stream-status answer; the Windows daemon
      // answers the same fields instead of its own
