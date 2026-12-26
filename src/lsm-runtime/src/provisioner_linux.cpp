@@ -506,7 +506,10 @@ bool picker_selection_centroid_from_pixels(const std::vector<uint8_t>& px,
       p[0]>=80&&p[0]<=180&&std::abs(p[0]-p[1])<18&&
       std::abs(p[1]-p[2])<18){++gray;sx+=x;}
  }
- if(!n||lit*20>=n||gray<300)return false;
+ // Lit bound 10% and area-scaled gray bound: at 1200x680 the
+ // picker icons alone are 6.1-6.3% lit with 360-385 gray samples
+ // (G83 2026-12-26); the old 5% / fixed-300 bounds missed it.
+ if(!n||lit*10>=n||gray*50<n)return false;
  cx=sx/static_cast<double>(gray)/w;
  return true;
 }

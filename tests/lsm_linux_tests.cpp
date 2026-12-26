@@ -373,7 +373,22 @@ int main(){
     std::vector<uint8_t> lit(static_cast<size_t>(1920)*1080*3,200);
     CHECK(!picker_selection_centroid_from_pixels(lit,1920,1080,cx));
     std::vector<uint8_t> black(static_cast<size_t>(1920)*1080*3,0);
-    CHECK(!picker_selection_centroid_from_pixels(black,1920,1080,cx));}
+    CHECK(!picker_selection_centroid_from_pixels(black,1920,1080,cx));
+    // 1200x680 frame (the Windows runtime's dump size): the picker
+    // icons alone push the lit fraction to ~6.2% and the selection
+    // rectangle is ~400 gray samples (G83 fresh install 2026-12-26,
+    // measured cx 0.453 macOS / 0.507 Recovery). The old lit<5%
+    // bound never detected this picker.
+    {int w=1200,h=680;
+     std::vector<uint8_t> px(static_cast<size_t>(w)*h*3,0);
+     auto fill=[&](int x0,int y0,int x1,int y1,uint8_t v){
+       for(int y=y0;y<y1;++y)for(int x=x0;x<x1;++x){
+         uint8_t* pp=&px[(static_cast<size_t>(y)*w+x)*3];
+         pp[0]=pp[1]=pp[2]=v;}};
+     fill(484,248,644,408,120);
+     fill(316,272,428,384,200);
+     fill(780,272,892,384,200);
+     CHECK(picker_selection_centroid_from_pixels(px,w,h,cx)&&cx>0.44&&cx<0.49);}}
    // Existing NVRAM without Delete: entry is added exactly once.
    {std::ofstream f(cfgp);f<<"<?xml version=\"1.0\"?>\n<plist version=\"1.0\">\n<dict>\n"
      "\t<key>NVRAM</key>\n\t<dict>\n\t\t<key>Add</key>\n\t\t<dict>\n"
