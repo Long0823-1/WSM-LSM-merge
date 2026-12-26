@@ -28,6 +28,7 @@
 #include "lsm/daemon_http_response.hpp"
 #include "lsm/daemon_args.hpp"
 #include "lsm/daemon_ui_file.hpp"
+#include "lsm/setup_plan_answers.hpp"
 #include "lsm/paths.hpp"
 #include "lsm/provisioner.hpp"
 #include "lsm/fresh_install.hpp"
@@ -2726,17 +2727,29 @@ struct Daemon{
    }
    if(path=="/api/setup/plan"){
      build_cfg();
-     auto p=provisioner.plan();std::ostringstream o;
+     auto p=provisioner.plan();
      lsm::runtime::StorageInfo sinfo;std::string serr;
      lsm::runtime::inspect_storage_path(root,sinfo,serr);
-     o<<"{\"reuse_installer\":"<<(p.reuse_installer?"true":"false")<<",\"whpx_ready\":"<<(p.whpx_ready?"true":"false")
-      <<",\"kvm_ready\":"<<(p.whpx_ready?"true":"false")<<",\"macos_name\":\""<<esc(p.macos_name)<<"\",\"download_bytes\":"<<p.download_bytes
-      <<",\"disk_needed_bytes\":"<<p.disk_needed_bytes<<",\"free_bytes\":"<<p.free_bytes<<",\"drive\":\""<<esc(p.drive)
-      <<"\",\"drive_kind\":\"\",\"fast_drive\":\"\",\"fast_drive_kind\":\"\",\"fast_drive_free\":0,\"storage_path\":\""<<esc(root)
-      <<"\",\"minutes\":"<<p.minutes
-      <<",\"vm_name\":\""<<esc(cfg.name)<<"\",\"cpus\":"<<settings.cpus
-      <<",\"memory_mib\":"<<settings.ram_mb<<",\"display_mode\":\""<<settings.display_mode
-      <<"\",\"storage\":"<<lsm::runtime::storage_info_json(sinfo)<<"}";return o.str();
+     // Shared with Windows (parity item 113);
+     // field order, both readiness spellings
+     // and escaping are unchanged, and Linux
+     // still answers no drive kind/fast drive.
+     lsm::runtime::SetupPlanAnswer plan;
+     plan.reuse_installer=p.reuse_installer;
+     plan.hypervisor_ready=p.whpx_ready;
+     plan.macos_name=p.macos_name;
+     plan.download_bytes=p.download_bytes;
+     plan.disk_needed_bytes=p.disk_needed_bytes;
+     plan.free_bytes=p.free_bytes;
+     plan.drive=p.drive;
+     plan.storage_path=root;
+     plan.minutes=p.minutes;
+     plan.vm_name=cfg.name;
+     plan.cpus=settings.cpus;
+     plan.memory_mib=settings.ram_mb;
+     plan.display_mode=settings.display_mode;
+     plan.storage_json=lsm::runtime::storage_info_json(sinfo);
+     return lsm::runtime::setup_plan_json(plan);
    }
    if(method=="POST"&&path=="/api/setup/storage/validate"){
      std::string selected=json_string(body,"path");

@@ -3106,5 +3106,55 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn("parity item 112", self.docs)
 
 
+    def test_setup_plan_follows_linux(self):
+        # Parity item 113: Linux
+        # GET /api/setup/plan carries
+        # both readiness spellings
+        # (whpx_ready and kvm_ready,
+        # the same value) with the
+        # Linux escaping; the Windows
+        # daemon answered without
+        # kvm_ready and escaped its
+        # strings its own way (CR and
+        # control characters dropped,
+        # tab escaped).
+        win = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        self.assertIn(
+            "lsm::runtime::"
+            "setup_plan_json(", win)
+        self.assertIn(
+            "setup_plan_answers.hpp", win)
+        # The hand-built plan (no
+        # kvm_ready) is gone.
+        self.assertNotIn(
+            '\\"whpx_ready\\":', win)
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertIn(
+            "lsm::runtime::"
+            "setup_plan_json(", linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "setup_plan_answers.hpp")
+        self.assertIn(
+            "Parity item 113", header)
+        self.assertIn(
+            "kvm_ready", header)
+        tests = read(
+            "tests/"
+            "lsm_setup_plan_answers_"
+            "tests.cpp")
+        self.assertIn("item 113", tests)
+        self.assertIn(
+            "113. \u2705 Windows setup plan\n"
+            "    answer follows the Linux\n"
+            "    contract",
+            self.parity)
+        self.assertIn(
+            "parity item 113", self.docs)
+
+
 if __name__ == "__main__":
     unittest.main()

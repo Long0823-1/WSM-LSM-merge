@@ -3031,6 +3031,47 @@ Linux packaging scripts only.
     Real-hardware daemon /ui/ static
     files 🔬.
 
+113. ✅ Windows setup plan
+    answer follows the Linux
+    contract (endpoint/CLI audit,
+    continuing items 42-112). On
+    Linux `GET /api/setup/plan`
+    carries both readiness
+    spellings -- `whpx_ready` and
+    `kvm_ready`, the same value --
+    then the macOS name, sizes,
+    drive, storage path, estimate,
+    VM name, resources, display
+    mode and the storage object,
+    with the Linux escaping
+    (quote, backslash, newline and
+    carriage return; a tab or
+    another control character
+    stays raw). The Windows daemon
+    answered the same fields
+    without `kvm_ready` and
+    escaped its strings its own
+    way (a carriage return or a
+    control character dropped, a
+    tab escaped), so the two
+    daemons' plan JSON did not
+    have the same shape. Both
+    daemons now build the answer
+    through the shared header-only
+    `lsm/setup_plan_answers.hpp`
+    (the Linux bytes verbatim);
+    Windows keeps its real
+    `drive_kind`/`fast_drive`
+    values, where Linux answers
+    the empty kind and no fast
+    drive. Pinned by both-OS
+    `lsm_setup_plan_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware setup plan
+    answer 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
