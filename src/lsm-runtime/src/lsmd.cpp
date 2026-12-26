@@ -34,6 +34,7 @@
 #include "lsm/stream_status_answers.hpp"
 #include "lsm/vm_list_answers.hpp"
 #include "lsm/vm_settings_answers.hpp"
+#include "lsm/vm_export_delete_answers.hpp"
 #include "lsm/vm_status_answers.hpp"
 #include "lsm/diagnostic_output.hpp"
 #include "lsm/setup_repair_contract.hpp"
@@ -4585,19 +4586,12 @@ int main(int argc, char** argv) {
                                                  include_runtime, info, err)) {
                 resp = http_response(409, err_json(err));
             } else {
-                std::ostringstream o;
-                o << "{\"ok\":true,\"name\":\"" << json_escape_str(info.name)
-                  << "\",\"source_dir\":\"" << json_escape_str(info.source_dir)
-                  << "\",\"dest_dir\":\"" << json_escape_str(info.dest_dir)
-                  << "\",\"required_bytes\":" << info.required_bytes
-                  << ",\"free_bytes\":" << info.free_bytes
-                  << ",\"include_runtime\":" << (info.include_runtime ? "true" : "false")
-                  << ",\"running\":" << ((info.running || vm_running(name)) ? "true" : "false")
-                  << ",\"warnings\":[";
-                for (size_t i = 0; i < info.warnings.size(); ++i)
-                    o << (i ? "," : "") << "\"" << json_escape_str(info.warnings[i]) << "\"";
-                o << "]}";
-                resp = http_response(200, o.str());
+                // Shared with Linux (parity item 118).
+                resp = http_response(200, lsm::runtime::vm_export_info_json(
+                    info.name, info.source_dir, info.dest_dir,
+                    info.required_bytes, info.free_bytes,
+                    info.include_runtime,
+                    info.running || vm_running(name), info.warnings));
             }
         } else if (method == "POST" && path == "/api/vm/export") {
             std::string name = query_get(query, "name");
@@ -4650,28 +4644,17 @@ int main(int argc, char** argv) {
                     export_job.error = ok ? "" : e;
                     if (ok) export_job.dest_dir = res.dest_dir;
                 });
-                resp = http_response(200,
-                    "{\"ok\":true,\"dest_dir\":\"" + json_escape_str(info.dest_dir) +
-                    "\",\"required_bytes\":" + std::to_string(info.required_bytes) +
-                    ",\"free_bytes\":" + std::to_string(info.free_bytes) + "}");
+                resp = http_response(200, lsm::runtime::vm_export_started_json(
+                    info.dest_dir, info.required_bytes, info.free_bytes));
             }
         } else if (method == "GET" && path == "/api/vm/export/progress") {
             std::lock_guard<std::mutex> lk(export_job.mu);
             const long long now = static_cast<long long>(std::time(nullptr));
-            std::ostringstream o;
-            o << "{\"ok\":true,\"active\":" << (export_job.active ? "true" : "false")
-              << ",\"running\":" << (export_job.running ? "true" : "false")
-              << ",\"ready\":" << (export_job.ready ? "true" : "false")
-              << ",\"failed\":" << (export_job.failed ? "true" : "false")
-              << ",\"vm_name\":\"" << json_escape_str(export_job.vm_name)
-              << "\",\"dest_dir\":\"" << json_escape_str(export_job.dest_dir)
-              << "\",\"title\":\"" << json_escape_str(export_job.title)
-              << "\",\"detail\":\"" << json_escape_str(export_job.detail)
-              << "\",\"error\":\"" << json_escape_str(export_job.error)
-              << "\",\"elapsed_sec\":"
-              << (export_job.started ? std::max<long long>(0, now - export_job.started) : 0)
-              << "}";
-            resp = http_response(200, o.str());
+            resp = http_response(200, lsm::runtime::vm_export_progress_json(
+                export_job.active, export_job.running, export_job.ready,
+                export_job.failed, export_job.vm_name, export_job.dest_dir,
+                export_job.title, export_job.detail, export_job.error,
+                export_job.started ? std::max<long long>(0, now - export_job.started) : 0));
         } else if (method == "GET" && path == "/api/vm/delete-info") {
             std::string name = query_get(query, "name");
             if (name.empty()) name = current_vm;
@@ -4680,17 +4663,10 @@ int main(int argc, char** argv) {
                 resp = http_response(err.rfind("VM not found", 0) == 0 ? 404 : 409,
                                      err_json(err));
             } else {
-                std::ostringstream o;
-                o << "{\"ok\":true,\"name\":\"" << json_escape_str(info.name)
-                  << "\",\"path\":\"" << json_escape_str(info.path)
-                  << "\",\"bytes\":" << info.total_bytes
-                  << ",\"running\":" << ((info.running || vm_running(name)) ? "true" : "false")
-                  << ",\"current\":" << (name == current_vm ? "true" : "false")
-                  << ",\"warnings\":[";
-                for (size_t i = 0; i < info.warnings.size(); ++i)
-                    o << (i ? "," : "") << "\"" << json_escape_str(info.warnings[i]) << "\"";
-                o << "]}";
-                resp = http_response(200, o.str());
+                resp = http_response(200, lsm::runtime::vm_delete_info_json(
+                    info.name, info.path, info.total_bytes,
+                    info.running || vm_running(name),
+                    name == current_vm, info.warnings));
             }
         } else if (method == "POST" && path == "/api/vm/delete") {
             // Linux delete_vm contract (parity item 32): same
