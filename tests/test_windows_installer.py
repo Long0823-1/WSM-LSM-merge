@@ -2188,6 +2188,40 @@ class WindowsNativeParityContract(unittest.TestCase):
             "follow the Linux", self.parity)
         self.assertIn("parity item 92", self.docs)
 
+    def test_stream_status_answers_follow_linux(self):
+        # Parity item 93: Linux GET /api/stream/status
+        # answers guest_connected, compositor_running,
+        # display_mode, rootless_visible, the rootless
+        # backend/scale fields, agent_version,
+        # presented totals/fps, the guest-bridge and
+        # guest-agent counters, physical_input and
+        # monitors. Windows answered only its streamer
+        # shape (watching/launching/windows/frames/
+        # transport), so the Linux diagnostic fields
+        # were absent even though the Windows guest
+        # bridge/compositor track the same counters.
+        self.assertIn("stream_status_json(st)",
+                      self.daemon)
+        self.assertIn("stream_presented_fps(",
+                      self.daemon)
+        self.assertIn("guest_bridge.agent_version()",
+                      self.daemon)
+        linux = read("src/lsm-runtime/src/lsmd_linux.cpp")
+        self.assertIn("stream_status_json(st)", linux)
+        self.assertIn("stream_presented_fps(", linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "stream_status_answers.hpp")
+        self.assertIn("Parity item 93", header)
+        self.assertIn("/api/stream/status", header)
+        tests = read(
+            "tests/lsm_stream_status_answers_tests.cpp")
+        self.assertIn("item 93", tests)
+        self.assertIn(
+            "93. \u2705 Windows stream status answers "
+            "follow the Linux", self.parity)
+        self.assertIn("parity item 93", self.docs)
+
 
 if __name__ == "__main__":
     unittest.main()
