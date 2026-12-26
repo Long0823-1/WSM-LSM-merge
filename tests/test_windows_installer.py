@@ -1224,6 +1224,40 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn("parity item 65", self.docs)
 
+    def test_vm_delete_removes_identity_state(self):
+        # Parity item 66: deleting a VM on Windows left its
+        # guest-ssh-<vm>.conf (recorded account/SSH target),
+        # fresh-install-<vm>.state and sip/<vm>.conf
+        # (temporary-CSR state, incl. a queued pending apply)
+        # behind in both the daemon delete and `lsm vm delete`,
+        # and the runtime-ready marker kept naming the deleted
+        # VM. A same-name recreate inherited the account, a
+        # stale not-ready phase, or a queued CSR relaxation,
+        # and a root with no VM left still counted as
+        # configured. Both delete paths now remove the
+        # shared-header cleanup set plus the legacy-aware
+        # helpers, and the marker only when it names the
+        # deleted VM (or is a legacy lsm-default marker).
+        header = read(
+            "src/lsm-runtime/include/lsm/vm_delete_cleanup.hpp")
+        self.assertIn("Parity item 66", header)
+        self.assertIn("vm_delete_identity_cleanup_paths", header)
+        self.assertIn(
+            "runtime_ready_marker_removable_on_delete", header)
+        for src in (self.daemon, self.cli):
+            self.assertIn("vm_delete_identity_cleanup_paths(", src)
+            self.assertIn("remove_guest_ssh_config(", src)
+            self.assertIn("clear_temporary_csr_state(", src)
+            self.assertIn(
+                "runtime_ready_marker_removable_on_delete(", src)
+            self.assertIn("runtime_ready_marker_vm(", src)
+        tests = read("tests/lsm_shared_folders_tests.cpp")
+        self.assertIn("parity item 66", tests)
+        self.assertIn(
+            "66. \u2705 Windows VM delete removes identity state",
+            self.parity)
+        self.assertIn("parity item 66", self.docs)
+
     def test_runtime_password_is_per_vm(self):
         # Parity item 62: the saved guest-account password was one
         # file shared by every VM (runtime\config\guest\password),

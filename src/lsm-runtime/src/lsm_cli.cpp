@@ -17,6 +17,8 @@
 #include "lsm/setup_options.hpp"
 #include "lsm/fresh_install.hpp"
 #include "lsm/shared_folder_cleanup.hpp"
+#include "lsm/vm_delete_cleanup.hpp"
+#include "lsm/runtime_ready.hpp"
 #include "lsm/shared_folders_linux.hpp"
 #include "lsm/usb_cli.hpp"
 #include "lsm/btm_profile.hpp"
@@ -464,6 +466,28 @@ static int run_vm_cli(int argc, char** argv) {
              lsm::runtime::shared_folder_cleanup_paths(root, name)) {
             std::error_code dec;
             std::filesystem::remove(p, dec);
+        }
+        // Parity item 66: the deleted VM's identity state goes
+        // with it -- its recorded guest account/SSH target (as
+        // on Linux), fresh-install state and temporary-CSR
+        // state -- so a VM recreated under the same name cannot
+        // inherit the account, a stale not-ready phase, or a
+        // queued CSR relaxation. The runtime-ready marker goes
+        // only when it names the deleted VM (or is a legacy
+        // marker for lsm-default).
+        for (const std::string& p :
+             lsm::runtime::vm_delete_identity_cleanup_paths(root,
+                                                            name)) {
+            std::error_code dec;
+            std::filesystem::remove(p, dec);
+        }
+        lsm::runtime::remove_guest_ssh_config(root, name);
+        lsm::runtime::clear_temporary_csr_state(root, name);
+        if (lsm::runtime::runtime_ready_marker_removable_on_delete(
+                lsm::core::runtime_ready_marker_vm(root), name)) {
+            std::error_code dec;
+            std::filesystem::remove(
+                lsm::core::runtime_ready_marker(root), dec);
         }
         std::cout << "Deleted VM '" << name << "'. This cannot be undone.\n";
         return 0;

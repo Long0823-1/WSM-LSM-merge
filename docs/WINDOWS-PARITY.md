@@ -1627,6 +1627,44 @@ Linux packaging scripts only.
     and a contract test. Linux behaviour/strings unchanged, no
     host `sh`/WSL2 added. Real-hardware delete/recreate 🔬.
 
+66. ✅ Windows VM delete removes identity state
+    (shared-state audit, continuing items 42-65). Deleting a VM
+    removed its app library, hidden/recent apps,
+    cleanup/compact markers, saved password and shared-folder
+    state (items 58-62, 65), but left its identity state
+    behind in both the daemon's `/api/vm/delete` and `lsm vm
+    delete`: `runtime\config\guest-ssh-<vm>.conf` (the recorded
+    guest account/SSH target; the Linux daemon and CLI both
+    remove it), `runtime\config\fresh-install-<vm>.state` (the
+    account/locale chosen at install and the setup phase) and
+    `runtime\config\sip\<vm>.conf` (the temporary-CSR state,
+    including a queued pending apply). A VM later created or
+    imported under the same name therefore inherited the
+    deleted VM's guest account for SSH and the
+    runtime-password session, a stale not-ready phase could
+    refuse the legacy setup path demanding the deleted VM's
+    account be re-entered, and a queued CSR relaxation could
+    be applied to -- or the recorded originals restored over
+    -- the new VM's OpenCore image. The shared
+    `runtime-ready.json` marker also kept naming the deleted
+    VM, so a root with no VM left still counted as configured
+    and the marker remained that name's per-VM proof
+    (item 61). Both Windows delete paths now remove the
+    cleanup set from the shared header-only
+    `lsm/vm_delete_cleanup.hpp` (invalid VM names yield no
+    paths) plus the existing legacy-aware
+    `remove_guest_ssh_config` / `clear_temporary_csr_state`
+    (unscoped files drop only when their `vm=` field names the
+    deleted VM); the runtime-ready marker goes only when it
+    names the deleted VM, or is a legacy no-`vm` marker for
+    `lsm-default`, so a remaining VM's proof and a
+    still-installing VM's not-ready state are untouched.
+    Pinned by both-OS `lsm_shared_folders_tests` (cleanup set,
+    another VM's files excluded, path-escape names empty,
+    marker decision) and a contract test. Linux
+    behaviour/strings unchanged, no host `sh`/WSL2 added.
+    Real-hardware delete/recreate 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

@@ -1,5 +1,6 @@
 // Shared-folder configuration layer (shared Linux/Windows code).
 #include "lsm/shared_folder_cleanup.hpp"
+#include "lsm/vm_delete_cleanup.hpp"
 #include "lsm/shared_folders_linux.hpp"
 #include <filesystem>
 #include <iostream>
@@ -260,6 +261,49 @@ int main() {
     CHECK(!shared_folder_serving_stops("GoldenGate", "Tahoe"));
     CHECK(!shared_folder_serving_stops("..\\evil", "..\\evil"));
     CHECK(!shared_folder_serving_stops("", ""));
+  }
+
+  // ---- VM-delete identity cleanup (parity item 66) ----
+  // Deleting a VM removes exactly its guest-ssh config,
+  // fresh-install state and temporary-CSR state; a recreated
+  // same-name VM inherits none of them.
+  {
+    const auto paths =
+        vm_delete_identity_cleanup_paths("C:\\WSM", "Tahoe");
+    CHECK(paths.size() == 3);
+    if (paths.size() == 3) {
+      CHECK(paths[0] ==
+            "C:\\WSM\\runtime\\config\\guest-ssh-Tahoe.conf");
+      CHECK(paths[1] ==
+            "C:\\WSM\\runtime\\config\\fresh-install-Tahoe.state");
+      CHECK(paths[2] ==
+            "C:\\WSM\\runtime\\config\\sip\\Tahoe.conf");
+    }
+    // Another VM's files are never in the cleanup set.
+    const auto other =
+        vm_delete_identity_cleanup_paths("C:\\WSM", "GoldenGate");
+    CHECK(other.size() == 3 &&
+          other[0].find("Tahoe") == std::string::npos &&
+          other[1].find("Tahoe") == std::string::npos &&
+          other[2].find("Tahoe") == std::string::npos);
+    // A VM name is data, not a path: nothing may escape the
+    // config directory through delete.
+    CHECK(vm_delete_identity_cleanup_paths("C:\\WSM", "..\\..\\evil")
+              .empty());
+    CHECK(vm_delete_identity_cleanup_paths("C:\\WSM", "a/b").empty());
+    CHECK(vm_delete_identity_cleanup_paths("C:\\WSM", "").empty());
+    CHECK(vm_delete_identity_cleanup_paths("", "Tahoe").empty());
+    // The runtime-ready marker goes only with the VM it names;
+    // a legacy marker with no vm field was lsm-default's alone.
+    CHECK(runtime_ready_marker_removable_on_delete("Tahoe", "Tahoe"));
+    CHECK(!runtime_ready_marker_removable_on_delete("Tahoe",
+                                                    "GoldenGate"));
+    CHECK(runtime_ready_marker_removable_on_delete("",
+                                                   "lsm-default"));
+    CHECK(!runtime_ready_marker_removable_on_delete("", "Tahoe"));
+    CHECK(!runtime_ready_marker_removable_on_delete("Tahoe",
+                                                    "..\\evil"));
+    CHECK(!runtime_ready_marker_removable_on_delete("", ""));
   }
 
   fs::remove_all(base, ec);
