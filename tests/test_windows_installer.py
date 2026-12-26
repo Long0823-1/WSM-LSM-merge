@@ -346,6 +346,27 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn('"display-mode"', self.cli)
         self.assertIn("display-mode", self.ci)
 
+    def test_desktop_mode_not_double_displayed(self):
+        # 2026-12-26 G83: Desktop mode showed the Manager plus a
+        # rootless Apple menu, with no desktop/Dock. Three causes:
+        # REIMS_VGPU_WINDOW=0 meant no QEMU desktop window existed
+        # to unpark; the compositor showed rootless windows created
+        # after the switch; the guest was never told rootless hid.
+        host = read("src/lsm-runtime/src/runtime_host.cpp")
+        prov = read("src/lsm-runtime/src/provisioner.cpp")
+        comp = read("src/lsm-compositor/src/compositor.cpp")
+        self.assertIn("--env REIMS_VGPU_WINDOW=1", host)
+        self.assertNotIn("--env REIMS_VGPU_WINDOW=0", host)
+        self.assertNotIn("--env REIMS_VGPU_WINDOW=0", prov)
+        self.assertIn("entry->visible && windows_visible.load()", comp)
+        self.assertIn("!entry.visible || !windows_visible.load()", comp)
+        self.assertIn("MsgType::SetRootlessVisible", self.daemon)
+        self.assertIn("needs_restart", self.daemon)
+        # Fresh Tahoe finish syncs the app library (only six seeded
+        # apps showed) and the auto scan covers system apps.
+        self.assertIn('log("apps-sync: "', prov)
+        self.assertIn("/System/Applications/*.app", self.daemon)
+
     def test_vm_settings_endpoints(self):
         for endpoint in ('"/api/vms"', '"/api/vm/select"', '"/api/vm/settings"'):
             self.assertIn(endpoint, self.daemon)
@@ -2413,8 +2434,14 @@ class WindowsNativeParityContract(unittest.TestCase):
         # desktop/open answer carried it), and
         # both Windows start-failure errors
         # omitted the VM name.
+        # A running VM with no desktop window to raise
+        # (REIMS_VGPU_WINDOW=0 start) is needs_restart,
+        # not ok/raised:false with nothing on screen.
         self.assertIn(
-            "desktop_open_already_open_json(raised)",
+            "desktop_open_already_open_json(true)",
+            self.daemon)
+        self.assertIn(
+            "desktop_open_needs_restart_json()",
             self.daemon)
         self.assertIn(
             'desktop_open_success_json("started")',

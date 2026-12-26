@@ -21,9 +21,12 @@
 // not say which VM failed to start. Both daemons
 // now build these answers here (Linux bytes
 // unchanged); Windows keeps its seamless
-// unpark (already_open for a running VM, no
-// needs_restart) because it can show the
-// runtime window without a restart.
+// unpark (already_open for a running VM)
+// because it can show the runtime window
+// without a restart -- unless the VM was
+// started with REIMS_VGPU_WINDOW=0 and has
+// no desktop window to raise, which is the
+// same needs_restart answer as Linux.
 #include <string>
 
 namespace lsm::runtime {
@@ -55,11 +58,12 @@ inline std::string desktop_open_already_open_json(
            "}";
 }
 
-// Linux only in practice: Windows unparks the
-// runtime window instead of asking for a
-// restart. Kept here so the shape stays the
-// one the Manager's needs_restart prompt
-// reads.
+// Windows unparks the runtime window instead
+// of asking for a restart, except when the
+// VM was started without one
+// (REIMS_VGPU_WINDOW=0). Kept here so the
+// shape stays the one the Manager's
+// needs_restart prompt reads.
 inline std::string desktop_open_needs_restart_json() {
     return "{\"ok\":false,\"needs_restart\":true,"
            "\"display_mode\":\"desktop\",\"error\":"

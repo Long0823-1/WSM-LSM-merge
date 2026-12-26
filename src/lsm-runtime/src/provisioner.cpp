@@ -2179,9 +2179,11 @@ bool Provisioner::step_finish() {
     set(ProvState::Finishing, 94, "Finishing up");
     reims("eject " + vm_);
     reims("set " + vm_ + " --network true");
-    // The install ran with macOS's screen in a window (REIMS_VGPU_WINDOW=1). From now on macOS is
-    // never shown: no window at all, so no Apple logo or progress bar at boot.
-    reims("set " + vm_ + " --env REIMS_VGPU_WINDOW=0");
+    // The install ran with macOS's screen in a window
+    // (REIMS_VGPU_WINDOW=1). Keep the window: Desktop mode unparks
+    // it, WindowMode parks it off-screen. Turning it off left
+    // Desktop mode with no desktop (measured 2026-12-26).
+    reims("set " + vm_ + " --env REIMS_VGPU_WINDOW=1");
     {
         // Install-time memory boost (see step_create_runtime) back to the everyday size; a size
         // the user chose in Settings is never below 4 GB and is kept only if they set it later.
@@ -2257,6 +2259,22 @@ bool Provisioner::step_finish() {
     // before reporting ready, so the first apps sync / streamer
     // connection already resolves the right user.
     record_setup_result(true);
+    // Sync the guest app library before reporting ready, as on
+    // Linux and in the Golden Gate path above. Without this a
+    // fresh Tahoe install showed only the six seeded apps in Mac
+    // apps (measured 2026-12-26). Deferred on failure, never fatal.
+    set(ProvState::Finishing, 99, "Syncing macOS apps");
+    {
+        AppRegistry registry(app_registry_path(root_, vm_));
+        int synced = 0; std::string sync_err;
+        const std::string user = guest_user();
+        if (sync_guest_apps(registry, runtime_ssh_port(root_, vm_),
+                            user + "@127.0.0.1",
+                            fresh_install_ssh_key_path(root_), synced, sync_err))
+            log("apps-sync: " + std::to_string(synced) + " apps");
+        else
+            log("apps-sync deferred: " + sync_err);
+    }
     set(ProvState::Ready, 100, "macOS is ready");
     return true;
 }

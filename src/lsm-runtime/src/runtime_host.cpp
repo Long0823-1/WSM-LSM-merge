@@ -261,12 +261,15 @@ void RuntimeHost::apply_profile() {
         all.assign(std::istreambuf_iterator<char>(toml), std::istreambuf_iterator<char>());
     }
     // Always, once this VM is installed (parity item 64: another VM's
-    // finished setup is not proof for this one): no window for macOS's
-    // screen (setup leaves it on; it showed the
-    // Apple logo and progress bar at every boot).
+    // finished setup is not proof for this one): the reims-vgpu
+    // desktop window must exist so Desktop mode can unpark it
+    // seamlessly (the daemon parks it off-screen in WindowMode and
+    // hides it on creation). REIMS_VGPU_WINDOW=0 left Desktop mode
+    // with no desktop window at all -- only the Manager and stray
+    // rootless menus (measured 2026-12-26).
     if (lsm::core::runtime_ready_for_vm(root_, vm_) &&
-        all.find("REIMS_VGPU_WINDOW = \"0\"") == std::string::npos)
-        reims("set " + vm_ + " --env REIMS_VGPU_WINDOW=0");
+        all.find("REIMS_VGPU_WINDOW = \"1\"") == std::string::npos)
+        reims("set " + vm_ + " --env REIMS_VGPU_WINDOW=1");
     // LSM's QEMU options, checked against vm.toml itself (setup replaces the extra args, so a
     // marker file could claim options that are gone): frames pushed by QEMU's VNC server, zero
     // writes stored as nothing (so the image can shrink), and two QMP sockets of LSM's own,
