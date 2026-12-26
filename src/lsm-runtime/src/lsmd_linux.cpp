@@ -15,6 +15,7 @@
 #include "lsm/install_progress.hpp"
 #include "lsm/setup_progress_answers.hpp"
 #include "lsm/provision_status_answers.hpp"
+#include "lsm/desktop_open_answers.hpp"
 #include "lsm/paths.hpp"
 #include "lsm/provisioner.hpp"
 #include "lsm/fresh_install.hpp"
@@ -3409,7 +3410,7 @@ struct Daemon{
    if(method=="POST"&&path=="/api/desktop/open"){
      build_cfg();
      if(!fs::exists(cfg.system_disk)||!fs::exists(cfg.opencore_disk)){
-       code=409;return err_json("macOS is not installed yet. Finish setup before opening the desktop.");
+       code=409;return err_json(lsm::runtime::kDesktopOpenNotInstalledError);
      }
      set_display_mode("desktop",true);
      std::string show;int show_rc=provisioner.reims("show "+cfg.name,&show);
@@ -3422,13 +3423,13 @@ struct Daemon{
           code=409;return err_json("Queued SIP settings could not be applied before starting "+cfg.name+": "+sip_err);}}
        std::string ignored;provisioner.reims("set "+cfg.name+" --ssh-port "+std::to_string(cfg.ssh_forward_port),&ignored);
        std::string out;int rc=provisioner.reims("start "+cfg.name,&out);
-       if(rc!=0){code=409;return err_json("Could not start the macOS desktop for "+cfg.name+": "+failure_detail(out,rc,"LSM runtime start"));}
+       if(rc!=0){code=409;return err_json(lsm::runtime::desktop_open_start_error(cfg.name,failure_detail(out,rc,"LSM runtime start")));}
        compositor.clear_windows();
        ensure_hostfwds(20);
        // The press that started it may bring its window forward;
        // a plain start never does (focus rule).
        activate_desktop_explicit();
-       return ok_json(true,",\"display_mode\":\"desktop\",\"action\":\""+action+"\"");
+       return lsm::runtime::desktop_open_success_json(action);
      };
      if(!running)return start_desktop("started");
      wake_vm_best_effort();
@@ -3436,12 +3437,12 @@ struct Daemon{
        // Explicit macOS Desktop press: the one place activation
        // is allowed, matched to this VM's window by pid.
        bool raised=desktop_window_set_visible(true,true);
-       return ok_json(true,std::string(",\"display_mode\":\"desktop\",\"action\":\"already_open\",\"raised\":")+(raised?"true":"false"));
+       return lsm::runtime::desktop_open_already_open_json(raised);
      }
      bool restart=body.find("\"restart_if_headless\":true")!=std::string::npos||body.find("restart_if_headless=true")!=std::string::npos;
      if(!restart){
        code=409;
-       return "{\"ok\":false,\"needs_restart\":true,\"display_mode\":\"desktop\",\"error\":\"macOS is running headless; restart it to open the full desktop window.\"}";
+       return lsm::runtime::desktop_open_needs_restart_json();
      }
      std::string out;int rc=provisioner.reims("stop "+cfg.name,&out);
      if(rc!=0){code=409;return err_json("Could not stop "+cfg.name+" to open the desktop: "+failure_detail(out,rc,"LSM runtime stop"));}

@@ -65,6 +65,7 @@
 #include "lsm/install_progress.hpp"
 #include "lsm/setup_progress_answers.hpp"
 #include "lsm/provision_status_answers.hpp"
+#include "lsm/desktop_open_answers.hpp"
 #include <shobjidl.h>
 
 #include <winsock2.h>
@@ -4465,14 +4466,17 @@ int main() {
                     auto rt = runtime.status();
                     if (rt.state == lsm::runtime::RtState::NotInstalled) {
                         resp = http_response(409, "Conflict", err_json(
-                            "macOS is not installed yet. Finish setup before opening the desktop."));
+                            lsm::runtime::kDesktopOpenNotInstalledError));
                     } else if (rt.pid) {
                         apply_display_mode("desktop", true);
                         save_vm_setting(current_vm, "display_mode", "desktop");
                         const bool raised = show_runtime_windows_once();
+                        // Linux contract (parity item 98):
+                        // the current-VM desktop action is
+                        // the desktop/open answer, display_mode
+                        // included.
                         resp = http_response(200, "OK",
-                            std::string("{\"ok\":true,\"action\":\"already_open\",\"raised\":") +
-                            (raised ? "true" : "false") + "}");
+                            lsm::runtime::desktop_open_already_open_json(raised));
                     } else {
                         ++foreground_requests;
                         apply_display_mode("desktop", true);
@@ -4481,10 +4485,10 @@ int main() {
                         if (runtime.ensure_running(err, &ms)) {
                             show_runtime_windows_once();
                             resp = http_response(200, "OK",
-                                "{\"ok\":true,\"action\":\"started\"}");
+                                lsm::runtime::desktop_open_success_json("started"));
                         } else {
                             resp = http_response(409, "Conflict",
-                                err_json("Could not start the macOS desktop: " + err));
+                                err_json(lsm::runtime::desktop_open_start_error(name, err)));
                         }
                     }
                 }
@@ -5673,14 +5677,14 @@ int main() {
             auto rt = runtime.status();
             if (rt.state == lsm::runtime::RtState::NotInstalled) {
                 resp = http_response(409, "Conflict",
-                    "{\"ok\":false,\"error\":\"macOS is not installed yet. Finish setup before opening the desktop.\"}");
+                    err_json(lsm::runtime::kDesktopOpenNotInstalledError));
             } else if (rt.pid) {
                 apply_display_mode("desktop", true);
                 if (std::filesystem::is_directory(vm_dir_for(current_vm)))
                     save_vm_setting(current_vm, "display_mode", "desktop");
                 const bool raised = show_runtime_windows_once();
-                resp = http_response(200, "OK", std::string("{\"ok\":true,\"display_mode\":\"desktop\",\"action\":\"already_open\",\"raised\":") +
-                                     (raised ? "true" : "false") + "}");
+                resp = http_response(200, "OK",
+                    lsm::runtime::desktop_open_already_open_json(raised));
             } else {
                 ++foreground_requests;
                 apply_display_mode("desktop", true);
@@ -5691,10 +5695,10 @@ int main() {
                 if (runtime.ensure_running(start_err, &ms)) {
                     show_runtime_windows_once();
                     resp = http_response(200, "OK",
-                        "{\"ok\":true,\"display_mode\":\"desktop\",\"action\":\"started\"}");
+                        lsm::runtime::desktop_open_success_json("started"));
                 } else {
-                    resp = http_response(409, "Conflict", "{\"ok\":false,\"error\":\"Could not start the macOS desktop: " +
-                                         json_escape_str(start_err) + "\"}");
+                    resp = http_response(409, "Conflict", err_json(
+                        lsm::runtime::desktop_open_start_error(current_vm, start_err)));
                 }
             }
         } else if (method == "GET" && path == "/api/vms") {

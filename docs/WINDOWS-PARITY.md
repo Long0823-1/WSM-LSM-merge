@@ -2461,6 +2461,41 @@ Linux packaging scripts only.
     unchanged, no host `sh`/WSL2 added.
     Real-hardware installing-stage pill 🔬.
 
+98. ✅ Windows desktop-open answers follow the
+    Linux contract (endpoint/CLI audit,
+    continuing items 42-97). On Linux
+    `POST /api/desktop/open` answers
+    `{"ok":true,"display_mode":"desktop",
+    "action":"started"|"restarted"|
+    "already_open"}` (`already_open` also
+    carries `raised`; a headless VM not asked
+    to restart is a 409 `needs_restart` answer
+    naming `display_mode` too), and the
+    current-VM `desktop` action routes through
+    that same handler, so the per-VM settings
+    page press gets the same answer. The
+    Windows `/api/desktop/open` answer carried
+    `display_mode`, but its current-VM
+    `/api/vm/action` desktop answer omitted it,
+    so the two Windows routes disagreed with
+    each other and with Linux; and both Windows
+    start-failure errors omitted the VM name
+    ("Could not start the macOS desktop: ..."
+    where Linux says "... desktop for <vm>:
+    ..."), so the failure toast did not say
+    which VM failed to start. Both daemons now
+    build these answers through the shared
+    header-only `lsm/desktop_open_answers.hpp`
+    (Linux bytes unchanged); Windows keeps its
+    seamless unpark (`already_open` for a
+    running VM, no `needs_restart`) because it
+    can show the runtime window without a
+    restart. Pinned by both-OS
+    `lsm_desktop_open_answers_tests` and a
+    contract test. Linux behaviour/strings
+    unchanged, no host `sh`/WSL2 added.
+    Real-hardware desktop open 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
