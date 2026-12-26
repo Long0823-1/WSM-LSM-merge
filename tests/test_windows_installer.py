@@ -4275,6 +4275,86 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 130", self.docs)
 
+    def test_daemon_route_methods_follow_linux(self):
+        # Parity item 131: the
+        # Linux daemon matches its
+        # read routes on the path
+        # alone (any method reads)
+        # and its settings/share
+        # routes write on POST and
+        # read for every other
+        # method; the Windows
+        # daemon required GET for
+        # all of them, so the same
+        # request was a 404 unknown
+        # route there. Both
+        # daemons now classify
+        # through the shared
+        # header.
+        win = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertIn(
+            "lsm::runtime::"
+            "daemon_route_reads_with_method(",
+            win)
+        for fn in (
+                "daemon_route_any_method",
+                "daemon_route_read_fallback"):
+            self.assertIn(
+                "lsm::runtime::" + fn + "(",
+                linux)
+        # No GET-only guard is left
+        # on a path-only or
+        # read-fallback route.
+        for route in (
+                "/api/health", "/api/system",
+                "/api/system/storage",
+                "/api/setup/plan",
+                "/api/guest/permissions",
+                "/api/vms", "/api/vm/status",
+                "/api/vm/log",
+                "/api/vm/cmdline",
+                "/api/apps/install/status",
+                "/api/update/status",
+                "/api/usb/devices",
+                "/api/smbios/models",
+                "/api/smbios/generate",
+                "/api/smbios/show",
+                "/api/smbios/esp-show",
+                "/api/disk/inspect",
+                "/api/stream/status",
+                "/api/settings/resources",
+                "/api/settings/display-mode",
+                "/api/settings/display-backend",
+                "/api/settings/display-scale",
+                "/api/settings/ui-scale",
+                "/api/settings/idle-shutdown",
+                "/api/settings/auto-start",
+                "/api/share"):
+            self.assertNotIn(
+                'method == "GET" && '
+                'path == "' + route + '"',
+                win)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "daemon_route_methods.hpp")
+        self.assertIn(
+            "Parity item 131", header)
+        tests = read(
+            "tests/"
+            "lsm_daemon_route_methods_"
+            "tests.cpp")
+        self.assertIn("item 131", tests)
+        self.assertIn(
+            "131. \u2705 Windows daemon route\n"
+            "    methods follow the Linux",
+            self.parity)
+        self.assertIn(
+            "parity item 131", self.docs)
+
 
 
 if __name__ == "__main__":

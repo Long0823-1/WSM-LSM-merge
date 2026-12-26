@@ -77,6 +77,7 @@
 #include "lsm/setup_progress_answers.hpp"
 #include "lsm/provision_status_answers.hpp"
 #include "lsm/desktop_open_answers.hpp"
+#include "lsm/daemon_route_methods.hpp"
 #include "lsm/daemon_unknown_route_answers.hpp"
 #include "lsm/daemon_toggle_answers.hpp"
 #include "lsm/ui_scale_answers.hpp"
@@ -4000,7 +4001,8 @@ int main(int argc, char** argv) {
             resp = http_response(409,
                 "{\"ok\":false,\"error\":\"USB permission granting is a Linux udev step. "
                 "On Windows, attach needs a compatible WinUSB/UsbDk driver for the device.\"}");
-        } else if ((method == "GET" && path == "/api/usb/devices") ||
+        } else if ((path == "/api/usb/devices" &&
+                   lsm::runtime::daemon_route_reads_with_method(path, method)) ||
                    (method == "POST" && (path == "/api/usb/attach" || path == "/api/usb/detach"))) {
             std::lock_guard<std::mutex> usb_lock(usb_mu);
             const std::string pid = usb_sync_vm_pid();
@@ -4227,9 +4229,11 @@ int main(int argc, char** argv) {
                     }
                 }
             }
-        } else if (method == "GET" && path == "/api/smbios/models") {
+        } else if (path == "/api/smbios/models" &&
+                   lsm::runtime::daemon_route_reads_with_method(path, method)) {
             resp = http_response(200, lsm::runtime::smbios_models_json());
-        } else if (method == "GET" && path == "/api/smbios/generate") {
+        } else if (path == "/api/smbios/generate" &&
+                   lsm::runtime::daemon_route_reads_with_method(path, method)) {
             std::string model = query_get(query, "model");
             if (model.empty()) model = "iMac20,1";
             const std::string seed_s = query_get(query, "seed");
@@ -4241,7 +4245,8 @@ int main(int argc, char** argv) {
             } else {
                 resp = http_response(200, lsm::runtime::smbios_to_json(id));
             }
-        } else if (method == "GET" && path == "/api/smbios/show") {
+        } else if (path == "/api/smbios/show" &&
+                   lsm::runtime::daemon_route_reads_with_method(path, method)) {
             std::string cfg = query_get(query, "path");
             if (cfg.empty()) cfg = vm_dir_for(current_vm) + "\\EFI\\OC\\config.plist";
             lsm::runtime::SmbiosIdentity id; std::string err;
@@ -4302,7 +4307,8 @@ int main(int argc, char** argv) {
                     }
                 }
             }
-        } else if (method == "GET" && path == "/api/smbios/esp-show") {
+        } else if (path == "/api/smbios/esp-show" &&
+                   lsm::runtime::daemon_route_reads_with_method(path, method)) {
             std::string img = query_get(query, "path");
             const std::string vm_name = query_get(query, "vm");
             if (!vm_name.empty() && !valid_vm_name(vm_name)) {
@@ -4424,7 +4430,8 @@ int main(int argc, char** argv) {
                     }
                 }
             }
-        } else if (method == "GET" && path == "/api/guest/permissions") {
+        } else if (path == "/api/guest/permissions" &&
+                   lsm::runtime::daemon_route_reads_with_method(path, method)) {
             // Windows WindowMode pixels/input go over QMP, not the guest
             // agent's TCC grants, so these permissions are not required
             // for rootless windows here and the streamer cannot read
@@ -4826,7 +4833,8 @@ int main(int argc, char** argv) {
                             "WSM_GUEST_SSH_TARGET"));
                 }
             }
-        } else if (method == "GET" && path == "/api/disk/inspect") {
+        } else if (path == "/api/disk/inspect" &&
+                   lsm::runtime::daemon_route_reads_with_method(path, method)) {
             lsm::runtime::DiskImageInfo info; std::string err;
             if (!lsm::runtime::disk_inspect(query_get(query, "path"), info, err)) {
                 resp = http_response(404, err_json(err));
@@ -5028,7 +5036,8 @@ int main(int argc, char** argv) {
                           (restored ? "true" : "false") + "}")
                     : http_response(409, err_json(err));
             }
-        } else if (method == "GET" && path == "/api/setup/plan") {
+        } else if (path == "/api/setup/plan" &&
+                   lsm::runtime::daemon_route_reads_with_method(path, method)) {
             auto p = provisioner.plan();
             const auto storage_utf8 = lsm::runtime::runtime_storage_path(lsm_root).u8string();
             lsm::runtime::StorageInfo sinfo; std::string serr;
@@ -5328,7 +5337,8 @@ int main(int argc, char** argv) {
             // the Windows ok false is kept.
             resp = http_response(200,
                 lsm::runtime::diagnostics_export_json(ok, out));
-        } else if (method == "GET" && path == "/api/health") {
+        } else if (path == "/api/health" &&
+                   lsm::runtime::daemon_route_reads_with_method(path, method)) {
             // Linux contract (parity item 88): real build
             // version and platform, not hardcoded 0.1.0.
             resp = http_response(200,
@@ -5382,7 +5392,8 @@ int main(int argc, char** argv) {
             } else {
                 resp = http_response(409, err_json(err));
             }
-        } else if (method == "GET" && path == "/api/share") {
+        } else if (path == "/api/share" &&
+                   lsm::runtime::daemon_route_reads_with_method(path, method)) {
             // Linux contract (parity item 129):
             // enabled/mac_path/guest_url with
             // the Linux escaping; the
@@ -5450,7 +5461,8 @@ int main(int argc, char** argv) {
             resp = http_response(
                 code,
                 body);
-        } else if (method == "GET" && path == "/api/system/storage") {
+        } else if (path == "/api/system/storage" &&
+                   lsm::runtime::daemon_route_reads_with_method(path, method)) {
             // Follow links: the runtime's disk may live on another drive than LSM itself.
             std::string where = lsm_root;
             const auto served_disk = lsm::runtime::diagnostic_vm_paths(
@@ -5470,10 +5482,12 @@ int main(int argc, char** argv) {
             // real bus/spinning values.
             resp = http_response(200, lsm::runtime::system_storage_json(
                 where.substr(0, 2), st.bus, st.spinning, slow));
-        } else if (method == "GET" && path == "/api/system") {
+        } else if (path == "/api/system" &&
+                   lsm::runtime::daemon_route_reads_with_method(path, method)) {
             auto rep = lsm::core::probe_host_system(lsm_root);
             resp = http_response(200, lsm::core::host_report_to_json(rep));
-        } else if (method == "GET" && path == "/api/vm/status") {
+        } else if (path == "/api/vm/status" &&
+                   lsm::runtime::daemon_route_reads_with_method(path, method)) {
             // Linux contract (parity item 94): ?name=/?vm=
             // names the VM whose own status is answered
             // (the Manager asks for the selected VM);
@@ -5547,7 +5561,8 @@ int main(int argc, char** argv) {
                     200,
                     lsm::runtime::vm_status_json(vs, extra));
             }
-        } else if (method == "GET" && path == "/api/vm/log") {
+        } else if (path == "/api/vm/log" &&
+                   lsm::runtime::daemon_route_reads_with_method(path, method)) {
             // Linux contract (parity item 88): plain text,
             // last 200 lines, not a JSON wrapper.
             resp = http_response(200,
@@ -5609,7 +5624,8 @@ int main(int argc, char** argv) {
                             lsm::runtime::vm_power_error_json(
                                 e,
                                 lsm::runtime::kVmStopFailureError));
-        } else if (method == "GET" && path == "/api/settings/auto-start") {
+        } else if (path == "/api/settings/auto-start" &&
+                   lsm::runtime::daemon_route_reads_with_method(path, method)) {
             resp = http_response(200,
                 lsm::runtime::daemon_toggle_enabled_json(
                     std::filesystem::exists(auto_start_file)));
@@ -5636,7 +5652,8 @@ int main(int argc, char** argv) {
                 : http_response(500,
                       lsm::runtime::daemon_toggle_error_json(
                           "Could not change startup settings."));
-        } else if (method == "GET" && path == "/api/settings/ui-scale") {
+        } else if (path == "/api/settings/ui-scale" &&
+                   lsm::runtime::daemon_route_reads_with_method(path, method)) {
             // Linux contract (parity item 101):
             // {"setting":...,"scale":N} with the
             // setting escaped; the real scale
@@ -5670,7 +5687,8 @@ int main(int argc, char** argv) {
                     lsm::runtime::ui_scale_error_json(
                         lsm::runtime::kUiScaleInvalidError));
             }
-        } else if (method == "GET" && path == "/api/settings/display-scale") {
+        } else if (path == "/api/settings/display-scale" &&
+                   lsm::runtime::daemon_route_reads_with_method(path, method)) {
             resp = http_response(200,
                 "{\"rootless_scale\":\"" + display_scale_setting() +
                 "\",\"host_scale\":" + format_scale(host_dpi_scale()) +
@@ -5696,7 +5714,8 @@ int main(int argc, char** argv) {
                     ",\"guest_density\":" + format_scale(compositor.guest_density()) +
                     ",\"applies\":\"immediately\"}");
             }
-        } else if (method == "GET" && path == "/api/settings/display-mode") {
+        } else if (path == "/api/settings/display-mode" &&
+                   lsm::runtime::daemon_route_reads_with_method(path, method)) {
             resp = http_response(200, "{\"display_mode\":\"" + display_mode_setting() +
                                  "\",\"modes\":[\"window\",\"desktop\"]}");
         } else if (method == "POST" && path == "/api/settings/display-mode") {
@@ -5723,7 +5742,8 @@ int main(int argc, char** argv) {
                                      "\",\"rootless_visible\":" + (mode == "window" ? "true" : "false") +
                                      ",\"applies\":\"" + applies + "\"}");
             }
-        } else if (method == "GET" && path == "/api/settings/display-backend") {
+        } else if (path == "/api/settings/display-backend" &&
+                   lsm::runtime::daemon_route_reads_with_method(path, method)) {
             // Same shape as Linux (parity item 77): the selectable
             // value is "auto", which is DirectComposition here.
             resp = http_response(200,
@@ -5784,7 +5804,8 @@ int main(int argc, char** argv) {
                         lsm::runtime::desktop_open_start_error(current_vm, start_err)));
                 }
             }
-        } else if (method == "GET" && path == "/api/vms") {
+        } else if (path == "/api/vms" &&
+                   lsm::runtime::daemon_route_reads_with_method(path, method)) {
             resp = http_response(200, vm_list_json());
         } else if (method == "POST" && path == "/api/vm/select") {
             std::string name = query_get(query, "name");
@@ -5814,7 +5835,8 @@ int main(int argc, char** argv) {
             const std::string out = vm_settings_post(name, extract_http_body(req), code);
             resp = http_response(code,
                                  out);
-        } else if (method == "GET" && path == "/api/settings/idle-shutdown") {
+        } else if (path == "/api/settings/idle-shutdown" &&
+                   lsm::runtime::daemon_route_reads_with_method(path, method)) {
             MEMORYSTATUSEX ms{}; ms.dwLength = sizeof(ms);
             GlobalMemoryStatusEx(&ms);
             resp = http_response(200,
@@ -5833,7 +5855,8 @@ int main(int argc, char** argv) {
             else std::filesystem::remove(marker, iec);
             resp = http_response(200,
                                  lsm::runtime::daemon_toggle_success_json());
-        } else if (method == "GET" && path == "/api/settings/resources") {
+        } else if (path == "/api/settings/resources" &&
+                   lsm::runtime::daemon_route_reads_with_method(path, method)) {
             int cpus = 4; uint64_t mib = 5120;
             runtime.resources(cpus, mib);
             MEMORYSTATUSEX ms{}; ms.dwLength = sizeof(ms);
@@ -5866,7 +5889,8 @@ int main(int argc, char** argv) {
             } else {
                 resp = http_response(400, err_json(res_err));
             }
-        } else if (method == "GET" && path == "/api/update/status") {
+        } else if (path == "/api/update/status" &&
+                   lsm::runtime::daemon_route_reads_with_method(path, method)) {
             resp = http_response(200, updater.state_json());
         } else if (method == "POST" && path == "/api/update/check") {
             updater.check_async();
@@ -5898,7 +5922,8 @@ int main(int argc, char** argv) {
                               lsm_root, current_vm))
                 << "asked\n";
             resp = http_response(200, "{\"ok\":true,\"scheduled\":true}");
-        } else if (method == "GET" && path == "/api/vm/cmdline") {
+        } else if (path == "/api/vm/cmdline" &&
+                   lsm::runtime::daemon_route_reads_with_method(path, method)) {
             // Linux contract (parity item 88): the raw
             // command line as plain text, not JSON.
             resp = http_response(200,
@@ -6354,7 +6379,8 @@ int main(int argc, char** argv) {
             resp = http_response(job ? 200 : 409,
                                  job ? lsm::runtime::app_install_start_json(job, current_vm)
                                      : std::string("{\"ok\":false,\"error\":\"LSM is busy adding another app. Try again when it finishes.\"}"));
-        } else if (method == "GET" && path == "/api/apps/install/status") {
+        } else if (path == "/api/apps/install/status" &&
+                   lsm::runtime::daemon_route_reads_with_method(path, method)) {
             resp = http_response(200, installer.status_json());
         } else if (method == "GET" &&
                    lsm::runtime::runtime_command_endpoint(path)) {
@@ -6419,7 +6445,8 @@ int main(int argc, char** argv) {
                     : http_response(409, err_json(
                           "input-test failed: unknown window or action '" + action + "'"));
             }
-        } else if (method == "GET" && path == "/api/stream/status") {
+        } else if (path == "/api/stream/status" &&
+                   lsm::runtime::daemon_route_reads_with_method(path, method)) {
             // Linux contract (parity item 93): the
             // same stream-status fields as Linux
             // (guest_connected, display_mode,

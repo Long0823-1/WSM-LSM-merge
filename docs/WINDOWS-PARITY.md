@@ -3899,6 +3899,59 @@ Linux packaging scripts only.
     Real-hardware app launch
     refusal 🔬.
 
+131. ✅ Windows daemon route
+    methods follow the Linux
+    contract (endpoint/CLI
+    audit, continuing items
+    42-130). On Linux a group
+    of read routes is matched
+    on the path alone -- any
+    method (OPTIONS is answered
+    204 before routing on both
+    daemons) reads health,
+    system, system storage,
+    setup plan, guest
+    permissions, the VM
+    list/status/log/cmdline,
+    the app install status, the
+    update status, USB devices,
+    the SMBIOS
+    models/generate/show/
+    esp-show answers, disk
+    inspect and stream status
+    -- and the settings routes
+    and share write on POST
+    and answer their read
+    answer for every other
+    method. The Windows daemon
+    required GET for all of
+    them, so the same request
+    with another method (a
+    script probing health with
+    POST, a PUT reading a
+    setting back) was a 404
+    unknown route on Windows
+    and the read answer on
+    Linux. Both daemons now
+    classify the routes through
+    the shared header-only
+    `lsm/daemon_route_methods.hpp`
+    (the Linux path list
+    verbatim); each keeps its
+    own handlers, answers and
+    status codes, and the
+    method-specific routes
+    (including the runtime
+    command GET requirement,
+    item 114) are unchanged.
+    Pinned by both-OS
+    `lsm_daemon_route_methods_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware daemon route
+    methods 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
