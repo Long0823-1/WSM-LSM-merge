@@ -3785,5 +3785,86 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 123", self.docs)
 
 
+    def test_setup_storage_answers_follow_linux(self):
+        # Parity item 124: Linux
+        # POST /api/setup/storage/validate
+        # answers ok/storage (error
+        # first on failure), POST
+        # /api/setup/storage answers
+        # ok/storage_path/storage,
+        # and POST
+        # /api/setup/import/inspect
+        # answers ok/kind/candidates
+        # or ok/kind/info/
+        # required_bytes followed by
+        # storage/storage_path, with
+        # the empty-path and
+        # inspect/change refusals
+        # answering ok/error, all
+        # with the Linux escaping;
+        # the Windows daemon escaped
+        # its strings its own way
+        # (carriage return/control
+        # dropped, tab escaped),
+        # keeping its own storage
+        # inspection, picker, busy
+        # guard and switch
+        # mechanics.
+        fns = ("setup_storage_"
+               "validate_empty_json(",
+               "setup_storage_"
+               "validate_failed_json(",
+               "setup_storage_"
+               "validate_ok_json(",
+               "setup_storage_"
+               "changed_json(",
+               "setup_storage_"
+               "error_json(",
+               "setup_import_"
+               "inspect_empty_json(",
+               "setup_import_inspect_"
+               "vm_folder_json(",
+               "setup_import_inspect_"
+               "disk_image_json(")
+        win = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        for fn in fns:
+            self.assertIn(
+                "lsm::runtime::" + fn, win)
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        for fn in fns:
+            self.assertIn(
+                "lsm::runtime::" + fn,
+                linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "setup_storage_"
+            "answers.hpp")
+        self.assertIn(
+            "Parity item 124", header)
+        self.assertIn(
+            "/api/setup/storage/validate",
+            header)
+        self.assertIn(
+            "/api/setup/storage", header)
+        self.assertIn(
+            "/api/setup/import/inspect",
+            header)
+        tests = read(
+            "tests/"
+            "lsm_setup_storage_"
+            "answers_tests.cpp")
+        self.assertIn("item 124", tests)
+        self.assertIn(
+            "124. \u2705 Windows setup storage\n"
+            "    answers follow the Linux\n"
+            "    contract",
+            self.parity)
+        self.assertIn(
+            "parity item 124", self.docs)
+
+
 if __name__ == "__main__":
     unittest.main()

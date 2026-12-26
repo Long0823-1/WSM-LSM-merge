@@ -39,6 +39,7 @@
 #include "lsm/disk_answers.hpp"
 #include "lsm/vm_select_answers.hpp"
 #include "lsm/apps_shortcut_remove_answers.hpp"
+#include "lsm/setup_storage_answers.hpp"
 #include "lsm/vm_status_answers.hpp"
 #include "lsm/diagnostic_output.hpp"
 #include "lsm/setup_repair_contract.hpp"
@@ -5075,17 +5076,17 @@ int main(int argc, char** argv) {
             const std::string selected = lsm::runtime::daemon_json_string(extract_http_body(req), "path");
             if (selected.empty()) {
                 resp = http_response(400,
-                    "{\"ok\":false,\"error\":\"Enter a folder path or choose one.\"}");
+                    lsm::runtime::setup_storage_validate_empty_json());
             } else {
                 lsm::runtime::StorageInfo info; std::string err;
                 if (!lsm::runtime::inspect_storage_path(selected, info, err)) {
                     resp = http_response(400,
-                        "{\"ok\":false,\"error\":\"" + json_escape_str(err) +
-                        "\",\"storage\":" + lsm::runtime::storage_info_json(info) + "}");
+                        lsm::runtime::setup_storage_validate_failed_json(
+                            err, lsm::runtime::storage_info_json(info)));
                 } else {
                     resp = http_response(200,
-                        "{\"ok\":true,\"storage\":" +
-                        lsm::runtime::storage_info_json(info) + "}");
+                        lsm::runtime::setup_storage_validate_ok_json(
+                            lsm::runtime::storage_info_json(info)));
                 }
             }
         } else if (method == "POST" &&
@@ -5093,36 +5094,36 @@ int main(int argc, char** argv) {
             const std::string img = lsm::runtime::daemon_json_string(extract_http_body(req), "path");
             if (img.empty()) {
                 resp = http_response(400,
-                    "{\"ok\":false,\"error\":\"Choose a disk image or an LSM VM folder first.\"}");
+                    lsm::runtime::setup_import_inspect_empty_json());
             } else {
                 lsm::runtime::StorageInfo sinfo; std::string serr;
                 lsm::runtime::inspect_storage_path(lsm_root, sinfo, serr);
-                const std::string storage_tail =
-                    ",\"storage\":" + lsm::runtime::storage_info_json(sinfo) +
-                    ",\"storage_path\":\"" + json_escape_str(lsm_root) + "\"}";
                 std::error_code iec;
                 if (std::filesystem::is_directory(std::filesystem::u8path(img), iec)) {
                     std::vector<lsm::runtime::VmImportCandidate> candidates;
                     std::string err;
                     if (!lsm::runtime::vm_import_inspect(img, candidates, err)) {
-                        resp = http_response(400, err_json(err));
+                        resp = http_response(400,
+                            lsm::runtime::setup_storage_error_json(err));
                     } else {
                         resp = http_response(200,
-                            "{\"ok\":true,\"kind\":\"vm-folder\",\"candidates\":" +
-                            lsm::runtime::vm_import_candidates_json(candidates) + storage_tail);
+                            lsm::runtime::setup_import_inspect_vm_folder_json(
+                                lsm::runtime::vm_import_candidates_json(candidates),
+                                lsm::runtime::storage_info_json(sinfo), lsm_root));
                     }
                 } else {
                     lsm::runtime::DiskImageInfo info; std::string err;
                     if (!lsm::runtime::disk_inspect(img, info, err)) {
-                        resp = http_response(400, err_json(err));
+                        resp = http_response(400,
+                            lsm::runtime::setup_storage_error_json(err));
                     } else {
                         uint64_t required = std::max(info.virtual_bytes, info.file_bytes);
                         if (info.gzip_compressed)
                             required = std::max(required, info.uncompressed_bytes);
                         resp = http_response(200,
-                            "{\"ok\":true,\"kind\":\"disk-image\",\"info\":" +
-                            lsm::runtime::disk_info_json(info) +
-                            ",\"required_bytes\":" + std::to_string(required) + storage_tail);
+                            lsm::runtime::setup_import_inspect_disk_image_json(
+                                lsm::runtime::disk_info_json(info), required,
+                                lsm::runtime::storage_info_json(sinfo), lsm_root));
                     }
                 }
             }
@@ -5158,16 +5159,16 @@ int main(int argc, char** argv) {
                         lsm::runtime::inspect_storage_path(lsm_root, info, serr);
                         const auto dest_utf8 = dest.u8string();
                         resp = http_response(200,
-                            "{\"ok\":true,\"storage_path\":\"" +
-                            json_escape_str(std::string(
-                                reinterpret_cast<const char*>(dest_utf8.data()),
-                                dest_utf8.size())) +
-                            "\",\"storage\":" +
-                            lsm::runtime::storage_info_json(info) + "}");
+                            lsm::runtime::setup_storage_changed_json(
+                                std::string(
+                                    reinterpret_cast<const char*>(dest_utf8.data()),
+                                    dest_utf8.size()),
+                                lsm::runtime::storage_info_json(info)));
                     }
                 }
             }
-            if (!error.empty()) resp = http_response(409, "{\"ok\":false,\"error\":\"" + json_escape_str(error) + "\"}");
+            if (!error.empty()) resp = http_response(409,
+                lsm::runtime::setup_storage_error_json(error));
         } else if (method == "GET" &&
                    lsm::runtime::setup_progress_endpoint(path)) {
             // Parity item 97: /api/provision/status is
