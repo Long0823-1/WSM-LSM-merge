@@ -2853,6 +2853,62 @@ Linux packaging scripts only.
     Real-hardware daemon JSON field
     answers 🔬.
 
+109. ✅ Windows daemon HTTP request
+    parsing follows the Linux
+    contract (endpoint/CLI audit,
+    continuing items 42-108). On
+    Linux a request is read until
+    the header terminator within a
+    128 KiB header budget (past
+    that, 431 "headers too large";
+    a connection that dies or
+    stalls mid-headers for 15 s is
+    closed without running a
+    handler), then exactly
+    Content-Length body bytes are
+    read, with the length taken
+    from the header of that exact
+    name (case-insensitive, the
+    last valid value wins, an
+    invalid or overflowing value
+    keeps the previous one). The
+    Windows daemon had its own
+    reader: it searched the whole
+    header block for the substring
+    "content-length:" (an
+    X-Content-Length header, a
+    header value or the request
+    target mentioning it won over
+    the real header, and the first
+    match won), saturated an
+    overflowing length instead of
+    ignoring it, capped headers
+    and body together at 256 KiB
+    (a larger body was silently
+    truncated, oversized headers
+    ran the handler with an empty
+    body instead of answering
+    431), gave up after 2 s, and
+    ran the handler on a partial
+    request when the connection
+    died mid-headers, so the same
+    request could run a different
+    action, or run at all, on
+    Windows. Both daemons now
+    parse the request head through
+    the shared header-only
+    `lsm/daemon_http_request.hpp`
+    (the Linux parser verbatim)
+    and share the header budget,
+    the 431 answer and the receive
+    timeout. Pinned by both-OS
+    `lsm_daemon_http_request_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware daemon HTTP
+    request answers 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
