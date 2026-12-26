@@ -3072,6 +3072,59 @@ Linux packaging scripts only.
     Real-hardware setup plan
     answer 🔬.
 
+114. ✅ Windows daemon runtime
+    command answers follow the
+    Linux contract (endpoint/CLI
+    audit, continuing items
+    42-113). On Linux
+    `/api/runtime/doctor|list|
+    show|command` (and the
+    `/api/reims/*` compat
+    aliases) answer
+    `{"ok":...,"exit_code":N,
+    "output":"..."}` with the
+    Linux escaping (quote,
+    backslash, newline and
+    carriage return; a tab or
+    another control character
+    stays raw), so the runtime
+    tool's own output -- CRLF
+    line ends and tabbed tables
+    included -- reaches the
+    caller as printed, and a
+    missing runtime is a 409
+    naming the Linux installer
+    script. The Windows daemon
+    built the same fields but
+    escaped the output its own
+    way (a carriage return or a
+    control character dropped, a
+    tab escaped), so the same
+    command's output did not
+    read back the same on
+    Windows. Both daemons now
+    classify the endpoint, build
+    the runtime arguments
+    (doctor/list take no VM,
+    show/command name it) and
+    build the answer through the
+    shared header-only
+    `lsm/runtime_command_answers.hpp`
+    (the Linux bytes verbatim);
+    Linux still rebrands the
+    output to LSM first, and
+    Windows keeps its GET
+    requirement, its VM-name
+    validation and its WSM Setup
+    not-installed remedy. Pinned
+    by both-OS
+    `lsm_runtime_command_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware runtime
+    command answers 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

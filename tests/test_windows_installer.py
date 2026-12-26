@@ -547,9 +547,21 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertGreaterEqual(cmake.count("fresh_install_linux.cpp"), 2)
 
     def test_cli_daemon_leftovers(self):
-        for needle in ('"/api/runtime/doctor"', '"/api/reims/doctor"',
-                       '"/api/stream/input-test"'):
-            self.assertIn(needle, self.daemon)
+        # The runtime endpoint
+        # spellings live in the
+        # shared header (parity
+        # item 114); the daemon
+        # classifies through it.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "runtime_command_answers.hpp")
+        for needle in ('"/api/runtime/doctor"', '"/api/reims/doctor"'):
+            self.assertIn(needle, header)
+        self.assertIn(
+            "runtime_command_endpoint(",
+            self.daemon)
+        self.assertIn('"/api/stream/input-test"',
+                      self.daemon)
         for needle in ('"manager"', '"daemon"', '"runtime"'):
             self.assertIn(needle, self.cli)
         self.assertIn("/api/runtime/list", self.ci)
@@ -3154,6 +3166,70 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn(
             "parity item 113", self.docs)
+
+
+    def test_runtime_command_answers_follow_linux(self):
+        # Parity item 114: Linux
+        # /api/runtime/doctor|list|
+        # show|command (and the
+        # /api/reims/* aliases)
+        # answer ok/exit_code/output
+        # with the Linux escaping,
+        # so CRLF/tabbed runtime
+        # output reads back as
+        # printed; the Windows
+        # daemon escaped the output
+        # its own way (CR and
+        # control characters
+        # dropped, tab escaped).
+        win = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        self.assertIn(
+            "lsm::runtime::"
+            "runtime_command_json(", win)
+        self.assertIn(
+            "lsm::runtime::"
+            "runtime_command_endpoint(",
+            win)
+        self.assertIn(
+            "runtime_command_answers.hpp",
+            win)
+        # The hand-built answer
+        # (Windows escaping of the
+        # output) is gone.
+        self.assertNotIn(
+            '\\"exit_code\\":', win)
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertIn(
+            "lsm::runtime::"
+            "runtime_command_json(",
+            linux)
+        self.assertIn(
+            "runtime_command_answers.hpp",
+            linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "runtime_command_answers.hpp")
+        self.assertIn(
+            "Parity item 114", header)
+        self.assertIn(
+            "/api/reims/command", header)
+        tests = read(
+            "tests/"
+            "lsm_runtime_command_"
+            "answers_tests.cpp")
+        self.assertIn("item 114", tests)
+        self.assertIn(
+            "114. \u2705 Windows daemon "
+            "runtime\n"
+            "    command answers follow "
+            "the\n"
+            "    Linux contract",
+            self.parity)
+        self.assertIn(
+            "parity item 114", self.docs)
 
 
 if __name__ == "__main__":
