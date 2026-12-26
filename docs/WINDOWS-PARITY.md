@@ -1919,6 +1919,39 @@ Linux packaging scripts only.
     behaviour/strings unchanged, no host `sh`/WSL2 added.
     Real-hardware display-backend CLI 🔬.
 
+
+78. ✅ Windows `vm delete` CLI follows the Linux contract
+    (endpoint/CLI audit, continuing items 42-77). The Windows
+    CLI parsed only `--confirm` (scanning argv), so `--stop`
+    and every other unknown argument were silently ignored
+    and a running VM was refused with "stop it first" where
+    Linux stops and deletes; it never delegated to a running
+    daemon, so deleting the served/selected VM bypassed the
+    daemon's stop mechanics, full per-VM cleanup (items
+    58-69) and selected-vm fixup while the daemon kept
+    serving it; offline it removed only the shared-folder
+    and identity state (items 65/66); and a missing
+    `--confirm` was refused instead of Linux's
+    type-the-name terminal prompt. The CLI now parses
+    strictly with the Linux strings/exit codes, prompts on a
+    terminal, delegates to `POST /api/vm/delete` with
+    `stop_if_running` when the daemon answers (with a
+    timeout that covers the stop + delete), and offline
+    stops a running VM through reims-ctl (`--force` after
+    the graceful wait, as on Linux) before deleting. The
+    daemon's full state cleanup is extracted to the shared
+    header-only `lsm/vm_delete_state_cleanup.hpp` so both
+    delete paths run exactly it, and a persisted selection
+    naming the deleted VM moves to the first remaining VM
+    or is removed on both paths (previously the daemon only
+    fixed the selection when the served VM was deleted).
+    Argument/confirmation/body/fixup arithmetic is shared
+    header-only `lsm/vm_delete_cleanup.hpp`. Pinned by
+    both-OS `lsm_shared_folders_tests` (incl. the cleanup
+    itself on Windows) and a contract test. Linux
+    behaviour/strings unchanged, no host `sh`/WSL2 added.
+    Real-hardware `vm delete --stop` 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

@@ -1,9 +1,11 @@
 // Shared-folder configuration layer (shared Linux/Windows code).
 #include "lsm/shared_folder_cleanup.hpp"
 #include "lsm/vm_delete_cleanup.hpp"
+#include "lsm/vm_delete_state_cleanup.hpp"
 #include "lsm/picker_autoboot.hpp"
 #include "lsm/shared_folders_linux.hpp"
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 namespace fs = std::filesystem;
 static int failures = 0;
@@ -306,6 +308,107 @@ int main() {
                                                     "..\\evil"));
     CHECK(!runtime_ready_marker_removable_on_delete("", ""));
   }
+
+  // ---- VM delete CLI contract (parity item 78) ----
+  // The Windows CLI parses like Linux: --confirm/--stop only,
+  // unknown arguments refused (never silently ignored, which
+  // is how --stop used to vanish), the type-the-name prompt
+  // only on a terminal, the daemon body Linux sends, the
+  // offline running refusal, and the selected-vm fixup.
+  {
+    auto a = vm_delete_cli_parse_args({"--confirm", "Tahoe", "--stop"});
+    CHECK(a.ok && a.confirm == "Tahoe" && a.stop);
+    a = vm_delete_cli_parse_args({"--stop", "--confirm", "Tahoe"});
+    CHECK(a.ok && a.confirm == "Tahoe" && a.stop);
+    a = vm_delete_cli_parse_args({});
+    CHECK(a.ok && a.confirm.empty() && !a.stop);
+    a = vm_delete_cli_parse_args({"--confirm", "Tahoe", "--force"});
+    CHECK(!a.ok && a.error ==
+              "Error: unknown vm delete argument: --force\n");
+    a = vm_delete_cli_parse_args({"--confirm"});
+    CHECK(!a.ok && a.error ==
+              "Error: unknown vm delete argument: --confirm\n");
+    a = vm_delete_cli_parse_args({"Tahoe"});
+    CHECK(!a.ok);
+
+    auto d = vm_delete_cli_confirm_decision("Tahoe", "", true);
+    CHECK(d.prompt && !d.proceed);
+    d = vm_delete_cli_confirm_decision("Tahoe", "", false);
+    CHECK(!d.proceed && d.exit_code == 2 && d.error ==
+              "Error: deletion requires --confirm Tahoe\n");
+    d = vm_delete_cli_confirm_decision("Tahoe", "GoldenGate", true);
+    CHECK(!d.proceed && d.exit_code == 2 && d.error ==
+              "Error: deletion was not confirmed; nothing was "
+              "deleted.\n");
+    d = vm_delete_cli_confirm_decision("Tahoe", "", false, true);
+    CHECK(!d.proceed && d.exit_code == 2 && d.error ==
+              "Error: deletion was not confirmed; nothing was "
+              "deleted.\n");
+    d = vm_delete_cli_confirm_decision("Tahoe", "Tahoe", false);
+    CHECK(d.proceed);
+
+    CHECK(vm_delete_cli_daemon_body("Tahoe", true) ==
+          "confirm_name=Tahoe\nstop_if_running=true\n");
+    CHECK(vm_delete_cli_daemon_body("Tahoe", false) ==
+          "confirm_name=Tahoe\nstop_if_running=false\n");
+
+    d = vm_delete_cli_offline_decision("Tahoe", true, false);
+    CHECK(!d.proceed && d.exit_code == 1 && d.error ==
+              "Error: VM 'Tahoe' is running; stop it first or pass "
+              "--stop.\n");
+    CHECK(vm_delete_cli_offline_decision("Tahoe", true, true).proceed);
+    CHECK(vm_delete_cli_offline_decision("Tahoe", false, false)
+              .proceed);
+
+    auto fix = vm_delete_selected_fixup(
+        "Tahoe", "Tahoe", {"GoldenGate", "lsm-default"});
+    CHECK(fix && *fix == "GoldenGate");
+    fix = vm_delete_selected_fixup("Tahoe", "Tahoe", {});
+    CHECK(fix && fix->empty());
+    CHECK(!vm_delete_selected_fixup("GoldenGate", "Tahoe", {"Tahoe"}));
+    CHECK(!vm_delete_selected_fixup("", "Tahoe", {}));
+  }
+#ifdef _WIN32
+  // The shared state cleanup removes exactly the deleted VM's
+  // per-VM files and leaves another VM's alone.
+  {
+    namespace fs = std::filesystem;
+    const fs::path root =
+        fs::temp_directory_path() / "lsm-vm-delete-cleanup-test";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    const fs::path config = root / "runtime" / "config";
+    fs::create_directories(config / "apps", ec);
+    fs::create_directories(config / "guest", ec);
+    fs::create_directories(config / "sip", ec);
+    const char* gone[] = {
+        "hidden-apps-Tahoe.txt", "recent-apps-Tahoe.txt",
+        "setup-cleaned-Tahoe", "compact-pending-Tahoe",
+        "shared-folders-Tahoe.conf", "webdav-token-Tahoe.txt",
+        "guest-ssh-Tahoe.conf", "fresh-install-Tahoe.state",
+    };
+    const char* kept[] = {
+        "hidden-apps-GoldenGate.txt", "recent-apps-GoldenGate.txt",
+        "shared-folders-GoldenGate.conf",
+    };
+    for (const char* f : gone) std::ofstream(config / f) << "x";
+    for (const char* f : kept) std::ofstream(config / f) << "x";
+    std::ofstream(config / "sip" / "Tahoe.conf") << "x";
+    std::ofstream(config / "guest" / "password-Tahoe") << "x";
+    std::ofstream(config / "guest" / "password-Tahoe.pending") << "x";
+    std::ofstream(config / "guest" / "password-GoldenGate") << "x";
+    std::ofstream(config / "apps" / "Tahoe.json") << "{}";
+    vm_delete_state_cleanup(root.string(), "Tahoe", {"GoldenGate"});
+    for (const char* f : gone) CHECK(!fs::exists(config / f));
+    for (const char* f : kept) CHECK(fs::exists(config / f));
+    CHECK(!fs::exists(config / "sip" / "Tahoe.conf"));
+    CHECK(!fs::exists(config / "guest" / "password-Tahoe"));
+    CHECK(!fs::exists(config / "guest" / "password-Tahoe.pending"));
+    CHECK(fs::exists(config / "guest" / "password-GoldenGate"));
+    CHECK(!fs::exists(config / "apps" / "Tahoe.json"));
+    fs::remove_all(root, ec);
+  }
+#endif
 
   // ---- Picker auto-boot guard target (parity item 67) ----
   // A plain start restores a repair-temporary OpenCore picker
