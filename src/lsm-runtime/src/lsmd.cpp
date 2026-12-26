@@ -29,6 +29,7 @@
 #include "lsm/app_install_status.hpp"
 #include "lsm/app_launch_status.hpp"
 #include "lsm/daemon_diagnostic_answers.hpp"
+#include "lsm/vm_power_answers.hpp"
 #include "lsm/diagnostic_output.hpp"
 #include "lsm/setup_repair_contract.hpp"
 #include "lsm/reims_registry.hpp"
@@ -5349,21 +5350,59 @@ int main() {
             std::string start_err;
             uint64_t ms = 0;
             if (runtime.ensure_running(start_err, &ms)) {
-                resp = http_response(200, "OK", "{\"ok\":true,\"state\":\"" + std::string(lsm::runtime::rt_state_name(runtime.status().state)) + "\",\"ms\":" + std::to_string(ms) + "}");
+                // Linux contract (parity item 89): the
+                // success answer is {"ok":true} with the
+                // Windows state/ms diagnostics after it.
+                resp = http_response(200, "OK",
+                    lsm::runtime::vm_power_success_json(
+                        ",\"state\":\"" +
+                        std::string(lsm::runtime::rt_state_name(
+                            runtime.status().state)) +
+                        "\",\"ms\":" + std::to_string(ms)));
             } else {
-                resp = http_response(500, "Internal Server Error",
-                                     "{\"ok\":false,\"error\":\"" + json_escape_str(start_err) + "\"}");
+                // Linux contract (parity item 89): a
+                // failed start is a 409 carrying the
+                // error, not a 500.
+                resp = http_response(
+                    lsm::runtime::kVmPowerFailureHttpCode,
+                    "Conflict",
+                    lsm::runtime::vm_power_error_json(
+                        start_err,
+                        "The macOS runtime didn't start."));
             }
         } else if (method == "POST" && path == "/api/vm/sleep") {
             // Pause: no CPU use, apps open again in seconds.
+            // Linux contract (parity item 89): a failed
+            // sleep is a 409 carrying the error, not a
+            // 200 {"ok":false} with the error discarded.
             std::string e; bool ok = runtime.pause(e);
-            resp = http_response(200, "OK", std::string("{\"ok\":") + (ok ? "true" : "false") + "}");
+            resp = ok ? http_response(
+                            200, "OK",
+                            lsm::runtime::vm_power_success_json())
+                      : http_response(
+                            lsm::runtime::kVmPowerFailureHttpCode,
+                            "Conflict",
+                            lsm::runtime::vm_power_error_json(
+                                e, "The runtime isn't running."));
         } else if (method == "POST" && path == "/api/vm/stop") {
             // A real OS shutdown first: macOS's normal "quit apps" shutdown waits forever on an
             // unsaved-document dialog nobody can see, and then the runtime gets powered off.
             if (streamer.watching()) streamer.quick("sudo shutdown -h now", nullptr, 5000);
             std::string e; bool ok = runtime.shutdown(e);
-            resp = http_response(ok ? 200 : 500, ok ? "OK" : "Internal Server Error", ok ? "{\"ok\":true,\"state\":\"stopped\"}" : "{\"ok\":false,\"error\":\"" + json_escape_str(e) + "\"}");
+            // Linux contract (parity item 89): success is
+            // {"ok":true} (Windows state after it) and a
+            // failed stop is a 409 carrying the error,
+            // not a 500.
+            resp = ok ? http_response(
+                            200, "OK",
+                            lsm::runtime::vm_power_success_json(
+                                ",\"state\":\"stopped\""))
+                      : http_response(
+                            lsm::runtime::kVmPowerFailureHttpCode,
+                            "Conflict",
+                            lsm::runtime::vm_power_error_json(
+                                e,
+                                lsm::runtime::kVmStopFailureError));
         } else if (method == "GET" && path == "/api/settings/auto-start") {
             resp = http_response(200, "OK", std::string("{\"enabled\":") + (std::filesystem::exists(auto_start_file) ? "true" : "false") + "}");
         } else if (method == "POST" && path == "/api/settings/auto-start") {

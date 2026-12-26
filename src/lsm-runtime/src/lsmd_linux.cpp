@@ -3,6 +3,7 @@
 #include "lsm/app_install_status.hpp"
 #include "lsm/app_launch_status.hpp"
 #include "lsm/daemon_diagnostic_answers.hpp"
+#include "lsm/vm_power_answers.hpp"
 #include "lsm/compositor.hpp"
 #include "lsm/guest_bridge.hpp"
 #include "lsm/graphical_session_linux.hpp"
@@ -3457,7 +3458,7 @@ struct Daemon{
       if(qmp.execute("{\"execute\":\"cont\"}",resp,1500)){
         if(settings.display_mode=="window")hide_desktop_window_soon();
         add_hostfwds();
-        return ok_json(true,",\"action\":\"already_running\"");
+        return lsm::runtime::vm_power_success_json(",\"action\":\"already_running\"");
       }}
      // reims-ctl VM present: desktop mode opens the full macOS desktop
      // window; window mode starts headless and apps appear rootless via
@@ -3465,7 +3466,7 @@ struct Daemon{
      if(fs::exists(cfg.system_disk)&&fs::exists(cfg.opencore_disk)){
        {std::string sip_err;
         if(!apply_pending_sip(cfg.name,sip_err)){
-          code=409;return err_json("Queued SIP settings could not be applied before starting "+cfg.name+": "+sip_err);}}
+          code=lsm::runtime::kVmPowerFailureHttpCode;return lsm::runtime::vm_power_error_json("Queued SIP settings could not be applied before starting "+cfg.name+": "+sip_err);}}
        std::string ignored;provisioner.reims("set "+cfg.name+" --ssh-port "+std::to_string(cfg.ssh_forward_port),&ignored);
        std::string out;std::string args="start "+cfg.name;
        int rc=provisioner.reims(args,&out);
@@ -3473,25 +3474,25 @@ struct Daemon{
          compositor.clear_windows();
          if(settings.display_mode=="window")hide_desktop_window_soon();
          bool fwd=ensure_hostfwds(20);
-         return ok_json(true,",\"display_mode\":\""+settings.display_mode
+         return lsm::runtime::vm_power_success_json(",\"display_mode\":\""+settings.display_mode
            +"\",\"agent_forward\":"+(fwd?"true":"false"));
        }
-       code=409;return err_json("Could not start "+cfg.name+": "+failure_detail(out,rc,"LSM runtime start"));
+       code=lsm::runtime::kVmPowerFailureHttpCode;return lsm::runtime::vm_power_error_json("Could not start "+cfg.name+": "+failure_detail(out,rc,"LSM runtime start"));
      }
      std::string err;
      if(vm.start(cfg,err)){compositor.clear_windows();
        if(settings.display_mode=="window")hide_desktop_window_soon();
-       ensure_hostfwds(20);return ok_json(true);}
-     code=409;return err_json(err);
+       ensure_hostfwds(20);return lsm::runtime::vm_power_success_json();}
+     code=lsm::runtime::kVmPowerFailureHttpCode;return lsm::runtime::vm_power_error_json(err);
    }
    if(method=="POST"&&path=="/api/vm/sleep"){
      std::string resp;bool ok=vm.send_qmp_command("{\"execute\":\"stop\"}",resp);
-     if(!ok){code=409;return err_json("QMP stop failed; macOS is not running through LSM.");}return ok_json(true);
+     if(!ok){code=lsm::runtime::kVmPowerFailureHttpCode;return lsm::runtime::vm_power_error_json("",lsm::runtime::kVmSleepFailureError);}return lsm::runtime::vm_power_success_json();
    }
    if(method=="POST"&&path=="/api/vm/stop"){
      // The reims VM's QEMU is not a child of lsmd, so VmManager alone
      // cannot stop it (measured: ok=true while the VM ran on >90s).
-     if(!stop_current_vm(100)){code=409;return err_json("could not stop macOS");}return ok_json(true);
+     if(!stop_current_vm(100)){code=lsm::runtime::kVmPowerFailureHttpCode;return lsm::runtime::vm_power_error_json("",lsm::runtime::kVmStopFailureError);}return lsm::runtime::vm_power_success_json();
    }
    if(method=="POST"&&path=="/api/vm/compact"){
      if(vm.status().pid){code=409;return err_json("Stop macOS before compacting its disk.");}

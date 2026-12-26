@@ -2185,6 +2185,31 @@ Linux packaging scripts only.
     no host `sh`/WSL2 added. Real-hardware diagnostic
     fetch 🔬.
 
+89. ✅ Windows VM power answers follow the Linux
+    contract (endpoint/CLI audit, continuing
+    items 42-88). The Linux daemon answers
+    `POST /api/vm/start`, `/api/vm/sleep` and
+    `/api/vm/stop` with `{"ok":true}` on success
+    (start adds its `action`/`display_mode`/
+    `agent_forward` fields) and 409
+    `{"ok":false,"error":...}` on failure, which is
+    what the Manager's toast path reads. The Windows
+    daemon answered start/stop failures with 500,
+    and a failed sleep with 200 `{"ok":false}` and
+    no error at all -- the pause error was
+    discarded, so a sleep that never happened
+    looked like a success to any caller checking
+    the status code. The answers now follow the
+    Linux contract via the shared header-only
+    `lsm/vm_power_answers.hpp` (Linux bytes
+    unchanged; Windows keeps its `state`/`ms`
+    diagnostics after the Linux fields and its own
+    failure detail text). Pinned by both-OS
+    `lsm_vm_power_answers_tests` and a contract
+    test. Linux behaviour/strings unchanged, no
+    host `sh`/WSL2 added. Real-hardware power
+    answers 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
