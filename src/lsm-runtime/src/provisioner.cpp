@@ -26,6 +26,7 @@
 #include "lsm/recovery_screen_wake.hpp"
 #include "lsm/setup_options.hpp"
 #include "lsm/picker_autoboot.hpp"
+#include "lsm/install_progress.hpp"
 #include "lsm/smbios.hpp"
 
 #include <ctime>
@@ -87,6 +88,37 @@ void wake_recovery_screen(const std::string& vm_dir) {
 }
 
 } // namespace
+
+namespace {
+// Same ProvState -> 10-stage mapping as Linux (provisioner_linux.cpp
+// stage_for). The setup UI renders stage_index/stage_name only, so a
+// Windows job that never advances them sits at "Stage 1/10 Checking
+// this computer" for the whole install (user report 2026-12-26,
+// while the guest was already copying the installer).
+void stage_for(ProvState s, const std::string& title,
+               std::string& stage, int& index) {
+    switch (s) {
+        case ProvState::Idle: case ProvState::Preparing:
+            stage = "preflight"; index = 1; break;
+        case ProvState::Downloading: stage = "download"; index = 2; break;
+        case ProvState::CreatingRuntime: stage = "vm-create"; index = 3; break;
+        case ProvState::BootingRecovery: case ProvState::PreparingDisk:
+        case ProvState::CopyingInstaller:
+            stage = "installer-prep"; index = 4; break;
+        case ProvState::Installing: stage = "macos-install"; index = 5; break;
+        case ProvState::FirstBoot:
+            if (title.find("account") != std::string::npos) {
+                stage = "offline-provisioning"; index = 6;
+            } else if (title.find("Checking") != std::string::npos) {
+                stage = "desktop-check"; index = 8;
+            } else { stage = "first-boot"; index = 7; }
+            break;
+        case ProvState::Finishing: stage = "guest-sync"; index = 9; break;
+        case ProvState::Ready: stage = "done"; index = 10; break;
+        case ProvState::Failed: break;  // keep the stage that failed
+    }
+}
+}  // namespace
 
 const char* prov_state_name(ProvState s) {
     switch (s) {
@@ -160,7 +192,18 @@ void Provisioner::log(const std::string& line) const {
 
 void Provisioner::set(ProvState s, double pct, const std::string& title, const std::string& detail) {
     std::lock_guard<std::mutex> l(mu_);
+    std::string stage = snap_.stage; int index = snap_.stage_index;
+    stage_for(s, title, stage, index);
+    if (stage != snap_.stage) {
+        snap_.stage = stage; snap_.stage_index = index;
+        snap_.stage_started_epoch = static_cast<int64_t>(std::time(nullptr));
+        snap_.bytes_done = 0; snap_.bytes_total = 0;
+    }
     snap_.state = s; snap_.percent = pct; snap_.title = title; snap_.detail = detail;
+    if (s != ProvState::Failed) { snap_.error.clear(); snap_.resumable = false; }
+    const bool qemu_stage = index >= 4 && index < 10;
+    snap_.qemu_visible = qemu_stage && s != ProvState::Failed && s != ProvState::Ready;
+    snap_.input_locked = snap_.qemu_visible;
     log(std::string("[") + prov_state_name(s) + "] " + title + (detail.empty() ? "" : " — " + detail));
 }
 
@@ -252,6 +295,8 @@ void Provisioner::fail(const std::string& why) {
     {
         std::lock_guard<std::mutex> l(mu_);
         snap_.state = ProvState::Failed; snap_.error = why;
+        snap_.input_locked = false; snap_.qemu_visible = false;
+        snap_.resumable = true;
     }
     log("[failed] " + why);
     // The job is over: the account password and any payload copy of it
@@ -265,11 +310,64 @@ void Provisioner::fail(const std::string& why) {
 ProvSnapshot Provisioner::snapshot() const { std::lock_guard<std::mutex> l(mu_); return snap_; }
 
 std::string Provisioner::to_json() const {
+    // Full progress contract, same fields as Linux: the setup UI
+    // renders stage_index/stage_name/current_activity/bytes and
+    // defaults to stage 1 when they are absent.
     auto s = snapshot();
+    if (s.state == ProvState::Ready) {
+        s.stage = "done"; s.stage_index = 10; s.stage_percent = 100;
+        s.percent = 100; s.input_locked = false; s.qemu_visible = false;
+    }
+    uint64_t bytes = s.bytes_done;
+    if (bytes == 0 && s.stage_index >= 4) {
+        std::error_code ec;
+        const auto disk = fs::path(vm_dir_) / "disk.qcow2";
+        if (fs::exists(disk, ec)) bytes = fs::file_size(disk, ec);
+        if (ec) bytes = 0;
+    }
+    if (s.stage_percent < 0)
+        s.stage_percent = measured_stage_percent(
+            s.stage_index, bytes, s.bytes_total);
+    const int64_t now = static_cast<int64_t>(std::time(nullptr));
+    const int64_t elapsed = s.started_epoch
+        ? std::max<int64_t>(0, now - s.started_epoch) : 0;
+    const int64_t stage_elapsed = s.stage_started_epoch
+        ? std::max<int64_t>(0, now - s.stage_started_epoch) : 0;
+    std::error_code ec;
+    const bool job_vm_exists = fs::exists(
+        fs::path(vm_dir_) / "disk.qcow2", ec);
     std::ostringstream o;
-    o << "{\"state\":\"" << prov_state_name(s.state) << "\",\"percent\":" << s.percent
-      << ",\"title\":\"" << esc(s.title) << "\",\"detail\":\"" << esc(s.detail)
-      << "\",\"error\":\"" << esc(s.error) << "\",\"busy\":" << (running_ ? "true" : "false") << "}";
+    o << "{\"state\":\"" << prov_state_name(s.state)
+      << "\",\"percent\":" << s.percent
+      << ",\"stage\":\"" << esc(s.stage)
+      << "\",\"stage_index\":" << s.stage_index
+      << ",\"stage_count\":" << s.stage_count
+      << ",\"stage_total\":" << kInstallStageTotal
+      << ",\"stage_name\":\"" << esc(s.stage)
+      << "\",\"stage_percent\":" << s.stage_percent
+      << ",\"indeterminate\":" << (s.stage_percent < 0 ? "true" : "false")
+      << ",\"bytes_done\":" << bytes
+      << ",\"bytes_total\":" << s.bytes_total
+      << ",\"current_activity\":\"" << esc(s.detail)
+      << "\",\"resume_hint\":\"" << esc(s.resume_hint)
+      << "\",\"input_locked\":" << (s.input_locked ? "true" : "false")
+      << ",\"qemu_visible\":" << (s.qemu_visible ? "true" : "false")
+      << ",\"os_kind\":\"" << esc(s.os_kind)
+      << "\",\"elapsed_sec\":" << elapsed
+      << ",\"stage_elapsed_sec\":" << stage_elapsed
+      << ",\"started_epoch\":" << s.started_epoch
+      << ",\"started_at\":" << s.started_epoch
+      << ",\"stage_started_at\":" << s.stage_started_epoch
+      << ",\"resumable\":" << (s.resumable ? "true" : "false")
+      << ",\"title\":\"" << esc(s.title)
+      << "\",\"detail\":\"" << esc(s.detail)
+      << "\",\"error\":\"" << esc(s.error)
+      << "\",\"busy\":" << (running_ ? "true" : "false")
+      << ",\"running\":" << (running_ ? "true" : "false")
+      << ",\"vm_exists\":" << (job_vm_exists ? "true" : "false")
+      << ",\"job_vm_exists\":" << (job_vm_exists ? "true" : "false")
+      << ",\"platform\":\"windows\",\"mode\":\"fresh\""
+      << ",\"vm_name\":\"" << esc(vm_) << "\"}";
     return o.str();
 }
 
@@ -1686,6 +1784,8 @@ bool Provisioner::finish_goldengate_first_boot(
         {
             std::lock_guard<std::mutex> l(mu_);
             snap_.state = ProvState::Failed; snap_.error = why;
+            snap_.input_locked = false; snap_.qemu_visible = false;
+            snap_.resumable = true;
         }
         log("[failed] " + why);
         restore_context();
