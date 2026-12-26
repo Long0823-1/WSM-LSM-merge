@@ -81,6 +81,7 @@
 #include "lsm/daemon_toggle_answers.hpp"
 #include "lsm/ui_scale_answers.hpp"
 #include "lsm/daemon_error_answers.hpp"
+#include "lsm/daemon_misc_answers.hpp"
 #include "lsm/smbios_apply_answers.hpp"
 #include "lsm/daemon_json_string.hpp"
 #include "lsm/daemon_json_value.hpp"
@@ -513,24 +514,6 @@ bool show_runtime_windows_once() {
         return TRUE;
     }, reinterpret_cast<LPARAM>(&ctx));
     return ctx.raised;
-}
-
-std::string json_escape_str(const std::string& s) {
-    std::string out;
-    out.reserve(s.size() + 16);
-    for (unsigned char c : s) {
-        switch (c) {
-            case '"': out += "\\\""; break;
-            case '\\': out += "\\\\"; break;
-            case '\n': out += "\\n"; break;
-            case '\r': break;
-            case '\t': out += "\\t"; break;
-            default:
-                if (c >= 0x20) out.push_back(static_cast<char>(c));
-                break;
-        }
-    }
-    return out;
 }
 
 struct ProvisionState {
@@ -2198,8 +2181,8 @@ int main(int argc, char** argv) {
                 code = 409; return err_json(disk_err);
             }
             code = 200;
-            return std::string("{\"ok\":true,\"note\":\"") + json_escape_str(note) +
-                   "\",\"applies\":\"stopped-only\"}";
+            // Shared with Linux (parity item 128).
+            return lsm::runtime::vm_settings_hdd_note_json(note);
         }
         return vm_settings_json(name, code);
     };
@@ -2471,14 +2454,12 @@ int main(int argc, char** argv) {
         a.csr_pending_restore = pending;
         a.import_mode = true;
         a.escape_cr = true;
-        a.extra =
-            std::string(",\"ready\":") +
-            (import_job.ready ? "true" : "false") +
-            ",\"failed\":" +
-            (import_job.failed ? "true" : "false") +
-            ",\"source_kind\":\"" +
-            json_escape_str(import_job.source_kind) +
-            "\"";
+        // Windows-only extra fields,
+        // Linux escaping (parity item 128).
+        a.extra = lsm::runtime::setup_progress_import_extra_json(
+                import_job.ready,
+                import_job.failed,
+                import_job.source_kind);
         return lsm::runtime::setup_progress_json(a);
     };
     auto allocate_ssh_port = [&](const std::string& exclude_vm) {
@@ -5476,8 +5457,11 @@ int main(int argc, char** argv) {
             }
             auto st = probe_storage(where);
             bool slow = st.spinning;   // a USB SSD is fine; a spinning disk is what hurts
-            resp = http_response(200, "{\"drive\":\"" + json_escape_str(where.substr(0, 2)) + "\",\"bus\":\"" + st.bus +
-                                 "\",\"spinning\":" + (st.spinning ? "true" : "false") + ",\"slow\":" + (slow ? "true" : "false") + "}");
+            // Shared with Linux (parity item 128);
+            // Windows keeps its drive letter and
+            // real bus/spinning values.
+            resp = http_response(200, lsm::runtime::system_storage_json(
+                where.substr(0, 2), st.bus, st.spinning, slow));
         } else if (method == "GET" && path == "/api/system") {
             auto rep = lsm::core::probe_host_system(lsm_root);
             resp = http_response(200, lsm::core::host_report_to_json(rep));
@@ -5529,16 +5513,14 @@ int main(int argc, char** argv) {
                     vs.working_set_mb = rt.working_set_mb;
                     // Windows diagnostics after the Linux
                     // fields, served VM only.
-                    extra = ",\"legacy_state\":\"" +
-                            std::string(vm_state_to_string(st.state)) +
-                            "\",\"headless\":" +
-                            (vm_cfg.headless ? "true" : "false") +
-                            ",\"reims_vgpu\":" +
-                            (vm_cfg.enable_reims_vgpu ? "true" : "false") +
-                            ",\"compositor_gpu\":\"" +
-                            json_escape_str(compositor.gpu_adapter_name()) +
-                            "\",\"audio_device\":\"" +
-                            json_escape_str(audio.device_name()) + "\"";
+                    // Windows-only fields, Linux
+                    // escaping (parity item 128).
+                    extra = lsm::runtime::vm_status_windows_extra_json(
+                            vm_state_to_string(st.state),
+                            vm_cfg.headless,
+                            vm_cfg.enable_reims_vgpu,
+                            compositor.gpu_adapter_name(),
+                            audio.device_name());
                 } else {
                     // Another VM: its own installed/running
                     // state and size, with the served-VM
@@ -5957,7 +5939,7 @@ int main(int argc, char** argv) {
                 std::string body(reinterpret_cast<const char*>(bmp.data()), bmp.size());
                 resp = http_response(200, body, "image/bmp");
             } else {
-                resp = http_response(503, "{\"error\":\"" + json_escape_str(qerr) + "\"}");
+                resp = http_response(503, lsm::runtime::setup_frame_error_json(qerr));
             }
         } else if (method == "POST" && path == "/api/setup/click") {
             std::string body = extract_http_body(req);
@@ -6405,7 +6387,7 @@ int main(int argc, char** argv) {
                     static_cast<int>(geti("arg")));
                 resp = ok
                     ? http_response(200,
-                          "{\"ok\":true,\"action\":\"" + json_escape_str(action) + "\"}")
+                          lsm::runtime::stream_input_test_json(action))
                     : http_response(409, err_json(
                           "input-test failed: unknown window or action '" + action + "'"));
             }
