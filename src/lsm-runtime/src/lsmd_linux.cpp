@@ -30,6 +30,7 @@
 #include "lsm/daemon_ui_file.hpp"
 #include "lsm/setup_plan_answers.hpp"
 #include "lsm/runtime_command_answers.hpp"
+#include "lsm/vm_install_catalog_answers.hpp"
 #include "lsm/paths.hpp"
 #include "lsm/provisioner.hpp"
 #include "lsm/fresh_install.hpp"
@@ -2172,45 +2173,13 @@ struct Daemon{
    std::vector<std::string> existing=vm_names();
    lsm::runtime::StorageInfo info;std::string serr;
    lsm::runtime::inspect_storage_path(root,info,serr);
-   std::ostringstream o;
-   o<<"{\"ok\":true,\"free_bytes\":"<<info.free_bytes<<",\"storage_path\":\""<<esc(root)
-    <<"\",\"existing_vms\":[";
-   bool first=true;
-   for(auto&n:existing){if(!first)o<<",";first=false;o<<"\""<<esc(n)<<"\"";}
-   o<<"],\"os\":[";
-   first=true;
-   for(auto&os:lsm::runtime::vm_os_catalog()){
-     if(!first)o<<",";first=false;
-     std::string suggested=lsm::runtime::unique_vm_name(
-         lsm::runtime::vm_os_default_name(os.kind),existing);
-     o<<"{\"id\":\""<<os.id<<"\",\"label\":\""<<esc(os.label)
-      <<"\",\"version\":\""<<os.version
-      <<"\",\"support\":\""<<lsm::runtime::vm_os_support_id(os.support)
-      <<"\",\"installable\":"<<(os.support!=lsm::runtime::VmOsSupport::Planned?"true":"false")
-      <<",\"suggested_name\":\""<<esc(suggested)
-      <<"\",\"required_bytes\":"<<(os.kind==lsm::runtime::VmOsKind::GoldenGate
-          ?lsm::runtime::goldengate_required_bytes(root,info.free_bytes)
-          :lsm::runtime::vm_install_required_bytes(os.kind))
-      <<",\"smbios\":\""<<esc(os.smbios)<<"\",\"cpu\":\""<<esc(os.cpu)
-      <<"\",\"gpu\":\""<<esc(os.gpu)<<"\",\"guest_agent\":\""<<esc(os.guest_agent)
-      <<"\",\"route\":\""<<esc(os.route)<<"\",\"note\":\""<<esc(os.note)
-      <<"\",\"macrecovery_command\":\""
-      <<esc(lsm::runtime::macrecovery_command(os.kind))<<"\"";
-     if(auto*profile=lsm::runtime::vm_legacy_profile(os.kind)){
-       auto plan=lsm::runtime::legacy_installer_plan(os.kind,".");
-       o<<",\"legacy_profile\":{\"qemu_cpu\":\""<<esc(profile->qemu_cpu)
-        <<"\",\"nic\":\""<<esc(profile->nic_device)
-        <<"\",\"gpu\":\""<<esc(profile->gpu_device)
-        <<"\",\"opencore\":\""<<esc(profile->opencore)
-        <<"\",\"agent_mode\":\""<<esc(profile->agent_mode)
-        <<"\",\"installer_url\":\""<<esc(plan.ok?plan.url:"")
-        <<"\",\"promotion_blockers\":"
-        <<lsm::runtime::legacy_promotion_blockers(os.kind).size()<<"}";
-     }
-     o<<"}";
-   }
-   o<<"]}";
-   return o.str();
+   // Shared with Windows (parity item 115);
+   // field order and escaping are unchanged,
+   // and Linux keeps its root-aware Golden
+   // Gate required-bytes figure.
+   return lsm::runtime::vm_install_catalog_json(
+       info.free_bytes,root,existing,
+       lsm::runtime::goldengate_required_bytes(root,info.free_bytes));
  }
  int allocate_ssh_port(){
    std::set<int> used;

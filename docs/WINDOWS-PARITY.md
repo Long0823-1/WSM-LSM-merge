@@ -3125,6 +3125,53 @@ Linux packaging scripts only.
     Real-hardware runtime
     command answers 🔬.
 
+115. ✅ Windows VM install
+    catalog answer follows the
+    Linux contract (endpoint/CLI
+    audit, continuing items
+    42-114). On Linux
+    `GET /api/vm/install/catalog`
+    answers `ok`, `free_bytes`,
+    `storage_path`,
+    `existing_vms` and the `os`
+    catalog (id, label, version,
+    support, installable,
+    suggested_name,
+    required_bytes, smbios, cpu,
+    gpu, guest_agent, route,
+    note, macrecovery_command
+    and, for planned releases,
+    the legacy_profile object)
+    with the Linux escaping
+    (quote, backslash, newline
+    and carriage return; a tab
+    or another control character
+    stays raw). The Windows
+    daemon built the same fields
+    but escaped its strings its
+    own way (a carriage return
+    or a control character
+    dropped, a tab escaped), so
+    a storage path or VM name
+    containing those bytes did
+    not read back the same on
+    Windows. Both daemons now
+    build the answer through the
+    shared header-only
+    `lsm/vm_install_catalog_answers.hpp`
+    (the Linux bytes verbatim);
+    each keeps its own Golden
+    Gate required-bytes figure
+    (the Linux root-aware one,
+    the Windows env-aware one).
+    Pinned by both-OS
+    `lsm_vm_install_catalog_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware VM install
+    catalog answer 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
