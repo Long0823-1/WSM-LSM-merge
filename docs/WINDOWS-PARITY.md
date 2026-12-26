@@ -3223,6 +3223,61 @@ Linux packaging scripts only.
     Real-hardware USB devices
     answer 🔬.
 
+117. ✅ Windows VM settings
+    answer follows the Linux
+    contract (endpoint/CLI
+    audit, continuing items
+    42-116). On Linux
+    `GET /api/vm/settings`
+    answers name/current/state/
+    running/headless, display
+    mode, rootless backend/
+    scale, guest performance,
+    cpu pinning, guest
+    resolution/refresh, host/
+    effective scale, guest
+    density, monitors, cpus/
+    memory, disk path/size/
+    format, smbios, sip, agent
+    ISO, guest session, import
+    origin/phase/files, delete
+    inspection and per-setting
+    applies, with the Linux
+    escaping (quote, backslash,
+    newline and carriage
+    return; a tab or another
+    control character stays
+    raw), and the delete block
+    reads running only when
+    the inspection itself
+    succeeded. The Windows
+    daemon escaped its strings
+    its own way (a carriage
+    return or a control
+    character dropped, a tab
+    escaped) and fell back to
+    the VM's running flag when
+    the delete inspection
+    failed, so the same VM did
+    not read back the same on
+    Windows. Both daemons now
+    build the answer through
+    the shared header-only
+    `lsm/vm_settings_answers.hpp`
+    (the Linux bytes verbatim);
+    Windows keeps its own
+    backend/applies/install-
+    route values, its scale
+    formatting and its sorted
+    imported-file order. Pinned
+    by both-OS
+    `lsm_vm_settings_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware VM settings
+    answer 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

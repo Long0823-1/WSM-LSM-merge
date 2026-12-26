@@ -33,6 +33,7 @@
 #include "lsm/window_list_answers.hpp"
 #include "lsm/stream_status_answers.hpp"
 #include "lsm/vm_list_answers.hpp"
+#include "lsm/vm_settings_answers.hpp"
 #include "lsm/vm_status_answers.hpp"
 #include "lsm/diagnostic_output.hpp"
 #include "lsm/setup_repair_contract.hpp"
@@ -1838,12 +1839,6 @@ int main(int argc, char** argv) {
         for (auto& e : std::filesystem::directory_iterator(dir + "\\imported", ec))
             imported_files.push_back(e.path().filename().string());
         std::sort(imported_files.begin(), imported_files.end());
-        std::string imported = "[";
-        for (size_t i = 0; i < imported_files.size(); ++i) {
-            if (i) imported += ",";
-            imported += "\"" + json_escape_str(imported_files[i]) + "\"";
-        }
-        imported += "]";
         // Parity item 79: report the recorded origin like Linux
         // (per-VM state, legacy unscoped state for the current VM
         // only) instead of a hardcoded "unknown".
@@ -1852,14 +1847,6 @@ int main(int argc, char** argv) {
         lsm::runtime::VmDeleteInfo del_info;
         std::string del_err;
         const bool del_ok = lsm::runtime::vm_delete_inspect(lsm_root, name, del_info, del_err);
-        std::string del_warnings = "[";
-        if (del_ok) {
-            for (size_t i = 0; i < del_info.warnings.size(); ++i) {
-                if (i) del_warnings += ",";
-                del_warnings += "\"" + json_escape_str(del_info.warnings[i]) + "\"";
-            }
-        }
-        del_warnings += "]";
         const UINT dpi = GetDpiForSystem();
         const double host_scale = host_dpi_scale();
         const double effective_scale = compositor.effective_scale() > 0
@@ -1874,59 +1861,72 @@ int main(int argc, char** argv) {
                        ",\"dpi\":" + std::to_string(dpi) + "}]";
         }
         const bool guest_connected = current && streamer.watching();
-        std::ostringstream o;
-        o << "{\"ok\":true,\"name\":\"" << json_escape_str(name) << "\""
-          << ",\"current\":" << (current ? "true" : "false")
-          << ",\"state\":\""
-          << lsm::runtime::vm_run_state(running, headless) << "\""
-          << ",\"running\":" << (running ? "true" : "false")
-          << ",\"headless\":" << (headless ? "true" : "false")
-          << ",\"display_mode\":\"" << vm_display_mode(name) << "\""
-          << ",\"rootless_backend\":\"auto\""
-          << ",\"rootless_backend_active\":\"directcomposition\""
-          << ",\"rootless_backend_note\":\"Windows WindowMode uses DirectComposition; x11/wayland backends are Linux-only.\""
-          << ",\"rootless_scale\":\"" << rootless_scale_string() << "\""
-          << ",\"guest_performance\":\"" << vm_guest_performance(name) << "\""
-          << ",\"cpu_pinning\":" << (cpu_pinning_setting() ? "true" : "false")
-          << ",\"guest_resolution\":\"" << json_escape_str(toml_value_from_text(toml, "resolution")) << "\""
-          << ",\"guest_resolution_auto\":" << (toml_value_from_text(toml, "LSM_AUTO_RESOLUTION") == "0" ? "false" : "true")
-          << ",\"guest_refresh_rate\":\"" << json_escape_str(toml_value_from_text(toml, "refresh_rate")) << "\""
-          << ",\"host_scale\":" << format_scale(host_scale)
-          << ",\"effective_scale\":" << format_scale(effective_scale)
-          << ",\"guest_density\":" << format_scale(compositor.guest_density())
-          << ",\"monitors\":" << monitors
-          << ",\"cpus\":" << cpus << ",\"memory_mib\":" << memory
-          << ",\"disk_path\":\"" << json_escape_str(dir + "\\disk.qcow2") << "\""
-          << ",\"disk_virtual_bytes\":" << (disk_ok ? disk.virtual_bytes : 0)
-          << ",\"disk_file_bytes\":" << (disk_ok ? disk.file_bytes : 0)
-          << ",\"disk_format\":\"" << json_escape_str(disk_ok ? disk.format : "") << "\""
-          << ",\"smbios\":" << smbios
-          << ",\"sip\":" << sip_status_json(name, running)
-          << ",\"agent_iso\":{\"path\":\"" << json_escape_str(iso) << "\""
-          << ",\"built\":" << (std::filesystem::exists(iso) ? "true" : "false")
-          << ",\"mounted\":" << (iso_mounted ? "true" : "false")
-          << ",\"applies\":\"next-start\",\"auto_run_in_macos\":false"
-          << ",\"install_routes\":[\"iso: LSM_AGENT volume (install.command double-click unverified on Windows)\",\"ssh: lsm guest-agent install with WSM_GUEST_SSH_TARGET set (parity queue item 30)\"]}"
-          << ",\"guest\":{\"agent_connected\":" << (guest_connected ? "true" : "false")
-          << ",\"screen_recording\":\"unknown\""
-          << ",\"session_status\":\"" << (guest_connected ? "logged-in session connected" : "unknown") << "\"}"
-          << ",\"import\":{\"origin\":\"" << json_escape_str(origin.origin)
-          << "\",\"phase\":\"" << json_escape_str(origin.phase)
-          << "\",\"files\":" << imported << "}"
-          << ",\"delete\":{\"bytes\":" << (del_ok ? del_info.total_bytes : 0)
-          << ",\"running\":" << ((del_ok ? del_info.running : running) ? "true" : "false")
-          << ",\"warnings\":" << del_warnings
-          << ",\"error\":\"" << json_escape_str(del_ok ? "" : del_err) << "\"}"
-          << ",\"applies\":{\"display_mode\":\"immediately-current-or-next-select\""
-          << ",\"rootless_backend\":\"directcomposition-only\""
-          << ",\"rootless_scale\":\"immediately\""
-          << ",\"cpus\":\"next-start\",\"memory_mib\":\"next-start\""
-          << ",\"hdd\":\"stopped-only\",\"smbios\":\"next-start\",\"sip\":\"next-start\""
-          << ",\"agent_iso\":\"next-start\",\"guest_resolution\":\"next-start\""
-          << ",\"guest_refresh_rate\":\"next-start\""
-          << ",\"guest_performance\":\"immediately\""
-          << ",\"cpu_pinning\":\"immediately\"}}";
-        return o.str();
+        // Parity item 117: the settings answer is built by the
+        // shared header (Linux bytes/escaping); Windows keeps
+        // its backend/applies/install-route values, scale
+        // formatting and sorted imported-file order.
+        lsm::runtime::VmSettingsAnswer a;
+        a.name = name;
+        a.current = current;
+        a.state = lsm::runtime::vm_run_state(running, headless);
+        a.running = running;
+        a.headless = headless;
+        a.display_mode = vm_display_mode(name);
+        a.rootless_backend = "auto";
+        a.rootless_backend_active = "directcomposition";
+        a.rootless_backend_note =
+            "Windows WindowMode uses DirectComposition; "
+            "x11/wayland backends are Linux-only.";
+        a.rootless_scale = rootless_scale_string();
+        a.guest_performance = vm_guest_performance(name);
+        a.cpu_pinning = cpu_pinning_setting();
+        a.guest_resolution =
+            toml_value_from_text(toml, "resolution");
+        a.guest_resolution_auto =
+            toml_value_from_text(toml, "LSM_AUTO_RESOLUTION") != "0";
+        a.guest_refresh_rate =
+            toml_value_from_text(toml, "refresh_rate");
+        a.host_scale = format_scale(host_scale);
+        a.effective_scale = format_scale(effective_scale);
+        a.guest_density =
+            format_scale(compositor.guest_density());
+        a.monitors_json = monitors;
+        a.cpus = cpus;
+        a.memory_mib = memory;
+        a.disk_path = dir + "\\disk.qcow2";
+        a.disk_ok = disk_ok;
+        a.disk_virtual_bytes = disk.virtual_bytes;
+        a.disk_file_bytes = disk.file_bytes;
+        a.disk_format = disk.format;
+        a.smbios_json = smbios;
+        a.sip_json = sip_status_json(name, running);
+        a.agent_iso_path = iso;
+        a.agent_iso_built = std::filesystem::exists(iso);
+        a.agent_iso_mounted = iso_mounted;
+        a.install_routes = {
+            "iso: LSM_AGENT volume (install.command "
+            "double-click unverified on Windows)",
+            "ssh: lsm guest-agent install with "
+            "WSM_GUEST_SSH_TARGET set (parity queue item 30)"};
+        a.guest_agent_connected = guest_connected;
+        a.screen_recording = "unknown";
+        a.session_status = guest_connected
+            ? "logged-in session connected" : "unknown";
+        a.import_origin = origin.origin;
+        a.import_phase = origin.phase;
+        a.import_files = imported_files;
+        a.delete_ok = del_ok;
+        a.delete_bytes = del_info.total_bytes;
+        a.delete_running = del_info.running;
+        a.delete_warnings = del_info.warnings;
+        a.delete_error = del_err;
+        a.applies_display_mode =
+            "immediately-current-or-next-select";
+        a.applies_rootless_backend = "directcomposition-only";
+        a.applies_rootless_scale = "immediately";
+        a.applies_guest_performance = "immediately";
+        a.applies_cpu_pinning = "immediately";
+        return lsm::runtime::vm_settings_json(a);
     };
     auto vm_list_json = [&]() {
         std::vector<std::string> names;
