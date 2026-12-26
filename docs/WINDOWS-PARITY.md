@@ -1952,6 +1952,33 @@ Linux packaging scripts only.
     behaviour/strings unchanged, no host `sh`/WSL2 added.
     Real-hardware `vm delete --stop` 🔬.
 
+79. ✅ Windows records and reports the VM origin
+    (endpoint/CLI audit, continuing items 42-78). Every Linux
+    import route records the origin (`mark_imported_install`:
+    `origin=imported`, `phase=manual`) and the per-VM settings
+    JSON reports the recorded state, which drives the Manager's
+    session note (fresh-install note vs imported-disk guidance:
+    agent ISO / guest-session enable, fresh-install automation
+    does not overwrite the existing account). No Windows import
+    route recorded anything and the settings JSON hardcoded
+    `import.origin: "unknown"`, so the Manager always showed
+    "Origin unknown"; `POST /api/disk/import` also lacked
+    Linux's `imported_state_recorded`. All Windows routes now
+    record per-VM (`fresh-install-<vm>.state`, so importing one
+    VM never re-marks another; an in-progress fresh install is
+    refused exactly as on Linux): the daemon import job
+    (VM-folder and disk-image), `POST /api/disk/import` (served
+    VM, with `imported_state_recorded` in the response),
+    `lsm vm import` (destination VM) and `lsm disk import`
+    (resolved VM, Linux note when recording fails). The
+    settings JSON reports the VM's own state, else the legacy
+    unscoped state for the current VM only (the Linux report
+    rule), else `unknown`. Decision arithmetic is shared
+    header-only `lsm/vm_origin.hpp`. Pinned by both-OS
+    `lsm_fresh_install_tests` and a contract test. Linux
+    behaviour/strings unchanged, no host `sh`/WSL2 added.
+    Real-hardware import origin 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

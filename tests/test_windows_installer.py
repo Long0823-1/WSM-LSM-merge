@@ -1768,5 +1768,33 @@ class WindowsNativeParityContract(unittest.TestCase):
             "contract", self.parity)
         self.assertIn("parity item 78", self.docs)
 
+    def test_vm_origin_recorded_and_reported(self):
+        # Parity item 79: no Windows import route recorded the
+        # VM origin and the settings JSON hardcoded
+        # import.origin "unknown", so the Manager always showed
+        # "Origin unknown" instead of the Linux fresh/imported
+        # session note; /api/disk/import also lacked Linux's
+        # imported_state_recorded.
+        self.assertIn("load_vm_origin(", self.daemon)
+        self.assertIn("mark_imported_install(lsm_root, name", self.daemon)
+        self.assertIn("mark_imported_install(\n                    lsm_root, current_vm",
+                      self.daemon)
+        self.assertIn("imported_state_recorded", self.daemon)
+        self.assertNotIn('"origin\\":\\"unknown\\"', self.daemon)
+        self.assertIn("mark_imported_install(root, o.dest_name", self.cli)
+        self.assertIn("mark_imported_install(root, lsm::core::resolve_vm_name()",
+                      self.cli)
+        self.assertIn("imported-disk state not recorded", self.cli)
+        header = read("src/lsm-runtime/include/lsm/vm_origin.hpp")
+        self.assertIn("Parity item 79", header)
+        self.assertIn("vm_origin_report", header)
+        self.assertIn("mark_imported_allowed", header)
+        tests = read("tests/lsm_fresh_install_tests.cpp")
+        self.assertIn("parity item 79", tests)
+        self.assertIn(
+            "79. \u2705 Windows records and reports the VM origin",
+            self.parity)
+        self.assertIn("parity item 79", self.docs)
+
 if __name__ == "__main__":
     unittest.main()

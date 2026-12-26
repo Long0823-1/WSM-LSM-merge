@@ -1715,6 +1715,11 @@ int main() {
             imported += "\"" + json_escape_str(imported_files[i]) + "\"";
         }
         imported += "]";
+        // Parity item 79: report the recorded origin like Linux
+        // (per-VM state, legacy unscoped state for the current VM
+        // only) instead of a hardcoded "unknown".
+        const auto origin = lsm::runtime::load_vm_origin(lsm_root, name,
+                                                         current);
         lsm::runtime::VmDeleteInfo del_info;
         std::string del_err;
         const bool del_ok = lsm::runtime::vm_delete_inspect(lsm_root, name, del_info, del_err);
@@ -1774,7 +1779,9 @@ int main() {
           << ",\"guest\":{\"agent_connected\":" << (guest_connected ? "true" : "false")
           << ",\"screen_recording\":\"unknown\""
           << ",\"session_status\":\"" << (guest_connected ? "logged-in session connected" : "unknown") << "\"}"
-          << ",\"import\":{\"origin\":\"unknown\",\"phase\":\"\",\"files\":" << imported << "}"
+          << ",\"import\":{\"origin\":\"" << json_escape_str(origin.origin)
+          << "\",\"phase\":\"" << json_escape_str(origin.phase)
+          << "\",\"files\":" << imported << "}"
           << ",\"delete\":{\"bytes\":" << (del_ok ? del_info.total_bytes : 0)
           << ",\"running\":" << ((del_ok ? del_info.running : running) ? "true" : "false")
           << ",\"warnings\":" << del_warnings
@@ -2831,6 +2838,10 @@ int main() {
         const std::string iso_note = agent_iso ? mount_agent_iso(name) : "";
         import_set(8, "desktop-check", "Checking the VM",
                    "Imported VM registered as '" + name + "'");
+        // Parity item 79: record the imported origin for this VM,
+        // as every Linux import route does.
+        { std::string mark_err;
+          lsm::runtime::mark_imported_install(lsm_root, name, mark_err); }
         {
             std::lock_guard<std::mutex> lk(import_job.mu);
             import_job.running = false;
@@ -4704,6 +4715,12 @@ int main() {
             if (!lsm::runtime::disk_import(get("path"), dest, name, mode, res, err)) {
                 resp = http_response(409, "Conflict", err_json(err));
             } else {
+                // Parity item 79: record the imported origin for
+                // the served VM (the import target, as the agent
+                // ISO mount below) and report it like Linux.
+                std::string mark_err;
+                const bool marked = lsm::runtime::mark_imported_install(
+                    lsm_root, current_vm, mark_err);
                 bool iso_attempted = false, iso_ok = false;
                 std::string iso_out;
                 if (res.mode_used != "data" && get("no_agent_iso") != "1") {
@@ -4715,7 +4732,8 @@ int main() {
                     "\",\"output\":\"" + json_escape_str(res.output_path) +
                     "\",\"wrapped\":\"" + json_escape_str(res.wrapped_path) +
                     "\",\"note\":\"" + json_escape_str(res.note) +
-                    "\",\"agent_iso\":{\"attempted\":" + (iso_attempted ? "true" : "false") +
+                    "\",\"imported_state_recorded\":" + (marked ? "true" : "false") +
+                    ",\"agent_iso\":{\"attempted\":" + (iso_attempted ? "true" : "false") +
                     ",\"ok\":" + (iso_ok ? "true" : "false") +
                     ",\"output\":\"" + json_escape_str(iso_out) +
                     "\",\"applies\":\"next-start\",\"auto_run_in_macos\":false}"

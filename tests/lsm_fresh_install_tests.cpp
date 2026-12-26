@@ -132,6 +132,62 @@ int main() {
     CHECK(!valid_guest_username("bad;rm"));
     CHECK(valid_guest_username("taro-2_x.y"));
 
+    // --- parity item 79: imported origin recorded per-VM ---
+    {
+        fs::path oroot = root / "origin";
+        fs::create_directories(oroot, ec);
+        const std::string o = oroot.string();
+        // Nothing recorded: unknown for current and other alike.
+        CHECK(load_vm_origin(o, "Tahoe", true).origin == "unknown");
+        CHECK(load_vm_origin(o, "Tahoe", false).origin == "unknown");
+        CHECK(load_vm_origin(o, "Tahoe", true).phase.empty());
+        // Import marks only the destination VM.
+        CHECK(mark_imported_install(o, "Imported", e));
+        CHECK(load_vm_origin(o, "Imported", false).origin == "imported");
+        CHECK(load_vm_origin(o, "Imported", false).phase == "manual");
+        CHECK(load_vm_origin(o, "Tahoe", true).origin == "unknown");
+        // A fresh install in progress is never re-marked imported,
+        // and its state survives the refused mark.
+        FreshInstallState busy;
+        busy.origin = "fresh";
+        busy.phase = "installing";
+        CHECK(save_fresh_install_state(o, "Busy", busy, e));
+        CHECK(!mark_imported_install(o, "Busy", e));
+        CHECK(load_vm_origin(o, "Busy", false).origin == "fresh");
+        CHECK(load_vm_origin(o, "Busy", false).phase == "installing");
+        // A finished fresh install reports fresh/ready.
+        FreshInstallState done;
+        done.origin = "fresh";
+        done.phase = "ready";
+        CHECK(save_fresh_install_state(o, "Done", done, e));
+        CHECK(load_vm_origin(o, "Done", false).origin == "fresh");
+        CHECK(load_vm_origin(o, "Done", false).phase == "ready");
+        // Legacy unscoped state is attributed to the current VM
+        // only (the Linux report rule), never to another VM.
+        FreshInstallState legacy;
+        legacy.origin = "imported";
+        legacy.phase = "manual";
+        CHECK(save_fresh_install_state(o, legacy, e));
+        CHECK(load_vm_origin(o, "Tahoe", true).origin == "imported");
+        CHECK(load_vm_origin(o, "Tahoe", false).origin == "unknown");
+        // The per-VM record wins over the legacy file.
+        CHECK(load_vm_origin(o, "Done", true).origin == "fresh");
+        // Marking one VM does not rewrite the legacy file.
+        CHECK(mark_imported_install(o, "Second", e));
+        FreshInstallState back;
+        CHECK(load_fresh_install_state(o, back));
+        CHECK(back.origin == "imported" && back.phase == "manual");
+        // Decision arithmetic.
+        CHECK(mark_imported_allowed("", ""));
+        CHECK(mark_imported_allowed("fresh", "ready"));
+        CHECK(mark_imported_allowed("imported", "manual"));
+        CHECK(!mark_imported_allowed("fresh", "prepared"));
+        CHECK(vm_origin_report("", "", "fresh", "ready", true).origin ==
+              "fresh");
+        CHECK(vm_origin_report("", "", "fresh", "ready", false).origin ==
+              "unknown");
+    }
+
     // --- desktop probe names the console account ---
     CHECK(desktop_probe_command().find("= lsm ]") != std::string::npos);
     CHECK(desktop_probe_command("taro").find("= taro ]") != std::string::npos);
