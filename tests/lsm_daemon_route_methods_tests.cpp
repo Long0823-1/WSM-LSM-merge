@@ -1,3 +1,8 @@
+// Parity item 133: the setup
+// progress and window list
+// routes (with their aliases)
+// are path-only on Linux too.
+//
 // Parity item 131: the daemon
 // route methods. The Linux
 // daemon matches its read
@@ -42,6 +47,10 @@ int main() {
         "/api/smbios/esp-show",
         "/api/disk/inspect",
         "/api/stream/status",
+        "/api/setup/progress",
+        "/api/provision/status",
+        "/api/windows",
+        "/api/stream/windows",
     };
     for (const char* path : any_method) {
         assert(daemon_route_any_method(path));

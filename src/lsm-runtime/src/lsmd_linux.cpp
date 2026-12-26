@@ -2784,7 +2784,7 @@ struct Daemon{
      if(!lsm::runtime::restore_temporary_csr(root,err,restored)){code=409;return err_json(err);}
      return ok_json(true,std::string(",\"restored\":")+(restored?"true":"false"));
    }
-   if(lsm::runtime::setup_progress_endpoint(path)){  // /api/provision/status alias (parity item 97)
+   if(lsm::runtime::setup_progress_endpoint(path)&&lsm::runtime::daemon_route_any_method(path)){  // /api/provision/status alias (parity items 97, 133)
      if(provisioner.busy())return provisioner.to_json();
      bool import_active=false;int64_t import_started=0;
      {std::lock_guard<std::mutex> lk(import_job.mu);
@@ -3464,7 +3464,7 @@ struct Daemon{
      if(verify_guest_session(err))return ok_json(true,",\"session_ready\":true");
      code=409;return err_json(err);
    }
-   if(lsm::runtime::window_list_endpoint(path)){
+   if(lsm::runtime::window_list_endpoint(path)&&lsm::runtime::daemon_route_any_method(path)){  // parity item 133
      // Shared with Windows (parity item 92); the JSON
      // bytes and gating are unchanged.
      build_cfg();

@@ -5172,8 +5172,13 @@ int main(int argc, char** argv) {
             }
             if (!error.empty()) resp = http_response(409,
                 lsm::runtime::setup_storage_error_json(error));
-        } else if (method == "GET" &&
-                   lsm::runtime::setup_progress_endpoint(path)) {
+        } else if (lsm::runtime::setup_progress_endpoint(path) &&
+                   lsm::runtime::daemon_route_reads_with_method(path, method)) {
+            // Linux contract (parity item 133):
+            // setup progress (and its
+            // /api/provision/status alias)
+            // matches on the path alone;
+            // any method reads it.
             // Parity item 97: /api/provision/status is
             // the Linux alias of /api/setup/progress
             // (the Manager status pill reads the
@@ -6668,8 +6673,13 @@ int main(int argc, char** argv) {
             // Diagnostics: body = QEMU qcode ("a", "ret"); pressed through the same path as a real key.
             streamer.debug_key(extract_http_body(req));
             resp = http_response(200, "{\"ok\":true}");
-        } else if (method == "GET" &&
-                   lsm::runtime::window_list_endpoint(path)) {
+        } else if (lsm::runtime::window_list_endpoint(path) &&
+                   lsm::runtime::daemon_route_reads_with_method(path, method)) {
+            // Linux contract (parity item 133):
+            // the window list (and its
+            // /api/stream/windows alias)
+            // matches on the path alone;
+            // any method reads it.
             // Linux contract (parity item 92):
             // /api/windows and its /api/stream/windows
             // alias answer the same window-summary

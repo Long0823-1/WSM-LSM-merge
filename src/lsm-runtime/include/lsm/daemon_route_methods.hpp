@@ -1,4 +1,21 @@
 #pragma once
+// Parity item 133: the setup
+// progress routes
+// (/api/setup/progress and its
+// /api/provision/status alias)
+// and the window list routes
+// (/api/windows and its
+// /api/stream/windows alias)
+// are matched on the path
+// alone on Linux too; the
+// Windows daemon required GET
+// for them, so the same
+// request with another method
+// was a 404 unknown route
+// there. They join the
+// path-only list below
+// (item 131).
+//
 // Parity item 131: the daemon
 // route methods. On Linux a
 // group of read routes is
@@ -62,7 +79,11 @@ inline bool daemon_route_any_method(
            path == "/api/smbios/show" ||
            path == "/api/smbios/esp-show" ||
            path == "/api/disk/inspect" ||
-           path == "/api/stream/status";
+           path == "/api/stream/status" ||
+           path == "/api/setup/progress" ||
+           path == "/api/provision/status" ||
+           path == "/api/windows" ||
+           path == "/api/stream/windows";
 }
 
 // The Linux routes that write
