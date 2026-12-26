@@ -116,7 +116,7 @@ the LSM standard:
 | `guest-agent install`, `guest-agent offline-repair` | ✅ | ✅ 🔬 | install copies + registers over SSH when `WSM_GUEST_SSH_TARGET` is set (item 30), else stages the agent ISO; offline-repair runs first-boot repair via daemon — item 7 |
 | `app-shortcut`, `desktop-shortcut` | ✅ | ✅ 🔬 | CLI ported (item 23): VM-scoped `App (VM).lnk` from the resolved VM's library; Manager `WSM.lnk` (installer name), foreign file never overwritten |
 | `manager`, `daemon` | ✅ | ✅ 🔬 | CLI launchers ported — item 14 |
-| `qmp`, `qmp-status`, `qmp-type` | ✅ | ✅ 🔬 | raw QMP CLI (already existed; confirmed item 14) |
+| `qmp`, `qmp-status`, `qmp-type` | ✅ | ✅ 🔬 | raw QMP CLI (already existed; confirmed item 14); `qmp-type` joins all arguments and types them exactly as given, exit code = typing result — item 85 |
 | `runtime <args…>` | ✅ | ✅ 🔬 | `lsm runtime` passthrough (reims alias) — item 14 |
 | `usb grant-permission` | ✅ | 🐧 | udev rule; Windows needs WinUSB/UsbDk driver, CLI errors explicitly |
 
@@ -2092,6 +2092,27 @@ Linux packaging scripts only.
     Linux behaviour/strings unchanged, no host `sh`/WSL2
     added. Real-hardware CLI start of a picker-temporary VM
     🔬.
+
+85. ✅ Windows `qmp-type` CLI follows the Linux contract
+    (endpoint/CLI audit, continuing items 42-84). Linux
+    `lsm qmp-type <text>` joins every argument with single
+    spaces and types it exactly as given -- no leading
+    Ctrl+C, no trailing newline -- and its exit code is the
+    `type_ascii_text` result. The Windows CLI was a leftover
+    dev aid: it sent Ctrl+C first (clearing whatever partial
+    line the guest had), typed only `argv[2]` plus a newline
+    so `lsm qmp-type hello world` typed `hello` and pressed
+    Enter, printed "Cleared prompt and typed command into
+    guest via AF_UNIX QMP." and exited 0 even when QMP was
+    unreachable and nothing was typed; the Windows usage also
+    omitted the `qmp`/`qmp-status`/`qmp-type` lines entirely.
+    Windows now joins and types exactly like Linux, reports
+    usage with exit 2 when no text is given, and exits 1
+    with a failure line when typing fails. The text join is
+    the shared header-only `lsm/qmp_type_cli.hpp`, used by
+    both CLIs. Pinned by both-OS `lsm_qmp_type_cli_tests`
+    and a contract test. Linux behaviour/strings unchanged,
+    no host `sh`/WSL2 added. Real-hardware `qmp-type` 🔬.
 
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
