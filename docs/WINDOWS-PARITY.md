@@ -3385,6 +3385,56 @@ Linux packaging scripts only.
     Real-hardware VM SIP
     answers 🔬.
 
+120. ✅ Windows VM delete
+    answers follow the Linux
+    contract (endpoint/CLI
+    audit, continuing items
+    42-119). On Linux
+    `POST /api/vm/delete`
+    answers the deleted VM
+    (deleted, bytes,
+    was_current, current,
+    remaining, warnings) and a
+    running VM without
+    stop_if_running is the 409
+    needs_stop refusal, both
+    with the Linux escaping
+    (quote, backslash, newline
+    and carriage return; a tab
+    or another control
+    character stays raw). The
+    Windows daemon answered the
+    same fields in the same
+    order (plus its
+    restart_required field
+    after current, as the
+    served VM only changes at
+    the next daemon start) but
+    escaped its strings its own
+    way (a carriage return or
+    a control character
+    dropped, a tab escaped), so
+    a name or warning carrying
+    one did not read back the
+    same on Windows. Both
+    daemons now build the
+    answers through the shared
+    header-only
+    `lsm/vm_export_delete_answers.hpp`
+    (the Linux bytes verbatim;
+    restart_required is passed
+    in only on Windows); each
+    keeps its own stop and
+    cleanup mechanics. Pinned
+    by both-OS
+    `lsm_vm_export_delete_answers_tests`
+    and a contract test. Linux
+    behaviour/strings
+    unchanged, no host
+    `sh`/WSL2 added.
+    Real-hardware VM delete
+    answers 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

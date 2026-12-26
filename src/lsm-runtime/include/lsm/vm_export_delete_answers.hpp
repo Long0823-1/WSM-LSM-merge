@@ -1,10 +1,13 @@
 #pragma once
-// Parity item 118: the daemon
-// VM export/delete answers
-// (GET /api/vm/export-info,
-// POST /api/vm/export,
-// GET /api/vm/export/progress
-// and GET /api/vm/delete-info).
+// Parity items 118/120: the
+// daemon VM export/delete
+// answers (GET
+// /api/vm/export-info, POST
+// /api/vm/export, GET
+// /api/vm/export/progress,
+// GET /api/vm/delete-info and
+// POST /api/vm/delete with its
+// needs_stop refusal).
 // On Linux they answer the
 // export inspection (name,
 // source/dest dirs, required/
@@ -32,7 +35,17 @@
 // dropped, a tab escaped), so
 // a path or warning carrying
 // one did not read back the
-// same on Windows. Both
+// same on Windows; the delete
+// answer itself (deleted,
+// bytes, was_current, current,
+// remaining, warnings --
+// Windows keeps its
+// restart_required field
+// after current, as the
+// served VM only changes at
+// the next daemon start) and
+// the needs_stop refusal had
+// the same split. Both
 // daemons now build the
 // answers here (the Linux
 // bytes verbatim); each keeps
@@ -177,6 +190,62 @@ inline std::string vm_delete_info_json(
     vm_export_delete_warnings_json(o, warnings);
     o << "}";
     return o.str();
+}
+
+// POST /api/vm/delete success,
+// in the Linux field order.
+// restart_required is the
+// Windows-only field (nullptr
+// on Linux, which switches
+// the served VM live); when
+// given it keeps its Windows
+// place after current.
+inline std::string vm_delete_deleted_json(
+    const std::string& name,
+    uint64_t bytes,
+    bool was_current,
+    const std::string& current,
+    const bool* restart_required,
+    const std::vector<std::string>& remaining,
+    const std::vector<std::string>& warnings) {
+    std::ostringstream o;
+    o << "{\"ok\":true,\"deleted\":\""
+      << vm_export_delete_json_escape(name)
+      << "\",\"bytes\":" << bytes
+      << ",\"was_current\":"
+      << (was_current ? "true" : "false")
+      << ",\"current\":\""
+      << vm_export_delete_json_escape(current)
+      << "\"";
+    if (restart_required)
+        o << ",\"restart_required\":"
+          << (*restart_required ? "true" : "false");
+    o << ",\"remaining\":[";
+    for (size_t i = 0; i < remaining.size(); ++i) {
+        if (i) o << ",";
+        o << "\""
+          << vm_export_delete_json_escape(remaining[i])
+          << "\"";
+    }
+    o << "]";
+    vm_export_delete_warnings_json(o, warnings);
+    o << "}";
+    return o.str();
+}
+
+// POST /api/vm/delete on a
+// running VM without
+// stop_if_running: the 409
+// needs_stop refusal, in the
+// Linux bytes.
+inline std::string vm_delete_needs_stop_json(
+    const std::string& name) {
+    return "{\"ok\":false,\"needs_stop\":true,"
+           "\"error\":\"VM '"
+           + vm_export_delete_json_escape(name) +
+           "' is running. Stop it before deleting, "
+           "or confirm stopping it as part of "
+           "deletion.\"}";
 }
 
 }  // namespace lsm::runtime
