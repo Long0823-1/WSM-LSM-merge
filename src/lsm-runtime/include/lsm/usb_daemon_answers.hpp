@@ -1,0 +1,105 @@
+#pragma once
+// Parity item 90: the USB attach/detach answers
+// follow the Linux contract. POST /api/usb/attach
+// and /api/usb/detach resolve the selector (the
+// persistent key, "vvvv:pppp", "bus:address", or
+// the legacy "<bus> <address> <product> [vendor]"
+// form) and answer the Linux shapes: pending /
+// attached / detached success JSON, 404 with the
+// not-found or ambiguous text when the selector
+// names no device (or more than one), and 409
+// "That USB device is not plugged in right now."
+// when attaching a remembered selection whose
+// device is absent. The Windows daemon answered
+// every resolution failure with one 400 "Device
+// unavailable. Refresh the list and start
+// macOS." -- misleading twice over: starting macOS
+// is never required (attach is remembered and
+// pending while the VM is stopped, on both OSes),
+// and an ambiguous selector needs the full key,
+// not a refresh. It also never accepted the
+// "bus:address" form its own CLI usage names.
+// The shapes live here so both OSes pin them;
+// Linux bytes are unchanged. Windows keeps its
+// own attach-failure detail text (item 82).
+#include <string>
+
+namespace lsm::runtime {
+
+// The Linux daemon's esc(), verbatim.
+inline std::string usb_daemon_json_escape(
+    const std::string& s) {
+    std::string o;
+    for (char c : s) {
+        if (c == '"' || c == '\\') o += '\\';
+        if (c == '\n') o += "\\n";
+        else if (c == '\r') o += "\\r";
+        else o += c;
+    }
+    return o;
+}
+
+// A selector naming no device, or more than one,
+// is a 404 on Linux, never a 400.
+inline constexpr int kUsbResolveFailureHttpCode = 404;
+
+// Attaching a remembered selection whose device
+// is not plugged in is a 409 on Linux.
+inline constexpr int kUsbNotPluggedInHttpCode = 409;
+
+// The Linux resolution failure texts, verbatim.
+inline std::string usb_not_found_error(
+    const std::string& want) {
+    return "USB device not found: " + want +
+           " (see 'lsm usb list')";
+}
+inline std::string usb_ambiguous_error(
+    const std::string& want) {
+    return "More than one USB device matches '" +
+           want +
+           "'; use the full key from 'lsm usb list'.";
+}
+inline constexpr const char* kUsbNotPluggedInError =
+    "That USB device is not plugged in right now.";
+
+// The Linux err_json(), verbatim.
+inline std::string usb_error_json(
+    const std::string& error) {
+    return "{\"ok\":false,\"error\":\"" +
+           usb_daemon_json_escape(error) + "\"}";
+}
+
+// The Linux success answers, verbatim: selected
+// and pending while macOS is stopped (the Manager
+// toasts the message), attached, and detached.
+inline std::string usb_attach_pending_json() {
+    return "{\"ok\":true,\"selected\":true,"
+           "\"attached\":false,\"pending\":true,"
+           "\"message\":\"Selected. It will be "
+           "connected to macOS when the VM starts.\"}";
+}
+inline std::string usb_attach_attached_json() {
+    return "{\"ok\":true,\"selected\":true,"
+           "\"attached\":true}";
+}
+inline std::string usb_detach_success_json() {
+    return "{\"ok\":true,\"selected\":false,"
+           "\"attached\":false}";
+}
+
+// The Linux attach/detach failure prefixes,
+// verbatim. `detail` is per-OS: Linux appends its
+// retry note to the QMP error, Windows passes its
+// item 82 driver text (which carries the WSM retry
+// note itself).
+inline std::string usb_attach_failure_error(
+    const std::string& detail) {
+    return "Selected, but connecting now failed: " +
+           detail;
+}
+inline std::string usb_detach_failure_error(
+    const std::string& detail) {
+    return "USB disconnect failed: " + detail;
+}
+
+}  // namespace lsm::runtime

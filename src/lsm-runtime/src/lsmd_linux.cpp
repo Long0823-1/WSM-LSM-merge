@@ -25,6 +25,7 @@
 #include "lsm/shared_folders_linux.hpp"
 #include "lsm/smbios.hpp"
 #include "lsm/updater.hpp"
+#include "lsm/usb_daemon_answers.hpp"
 #include "lsm/usb_devices_linux.hpp"
 #include "lsm/version.hpp"
 #include "lsm/vm_manager.hpp"
@@ -601,45 +602,44 @@ struct Daemon{
      if(want==vp||want==ba)matches.push_back(&d);
    }
    if(matches.size()==1){out=*matches[0];return true;}
-   if(matches.size()>1){err="More than one USB device matches '"+want+"'; use the full key from 'lsm usb list'.";return false;}
+   if(matches.size()>1){err=lsm::runtime::usb_ambiguous_error(want);return false;}
    unsigned bus=0,addr=0,product=0,vendor=0;std::istringstream in(want);
    if(in>>bus>>addr>>product){
      if(!(in>>vendor))vendor=0x05ac;
      for(auto&d:devices)
        if(d.bus==bus&&d.address==addr&&d.product==product&&d.vendor==vendor){out=d;return true;}
    }
-   err="USB device not found: "+want+" (see 'lsm usb list')";
+   err=lsm::runtime::usb_not_found_error(want);
    return false;
  }
  std::string usb_attach(const std::string& body,int& code){
    std::lock_guard<std::mutex> lk(usb_mu);
    lsm::runtime::UsbHostDevice d;std::string err;
-   if(!usb_resolve(body,d,err)){code=404;return err_json(err);}
-   if(d.bus==0){code=409;return err_json("That USB device is not plugged in right now.");}
+   if(!usb_resolve(body,d,err)){code=lsm::runtime::kUsbResolveFailureHttpCode;return lsm::runtime::usb_error_json(err);}
+   if(d.bus==0){code=lsm::runtime::kUsbNotPluggedInHttpCode;return lsm::runtime::usb_error_json(lsm::runtime::kUsbNotPluggedInError);}
    std::string name=d.manufacturer.empty()?d.name:(d.name.empty()?d.manufacturer:d.manufacturer+" "+d.name);
    std::string sel_key=usb_selection_key_for(d);
    usb_selected[sel_key]=name;save_usb_selection_locked();
    usb_retry_after.erase(sel_key);
    if(!usb_vm_running())
-     return ok_json(true,",\"selected\":true,\"attached\":false,\"pending\":true,"
-       "\"message\":\"Selected. It will be connected to macOS when the VM starts.\"");
+     return lsm::runtime::usb_attach_pending_json();
    usb_reconcile_locked();
    if(usb_attach_device_locked(d,err))
-     return ok_json(true,",\"selected\":true,\"attached\":true");
+     return lsm::runtime::usb_attach_attached_json();
    code=409;
-   return err_json("Selected, but connecting now failed: "+err+
-     " LSM will keep retrying while macOS is running.");
+   return lsm::runtime::usb_error_json(lsm::runtime::usb_attach_failure_error(
+     err+" LSM will keep retrying while macOS is running."));
  }
  std::string usb_detach(const std::string& body,int& code){
    std::lock_guard<std::mutex> lk(usb_mu);
    lsm::runtime::UsbHostDevice d;std::string err;
-   if(!usb_resolve(body,d,err)){code=404;return err_json(err);}
+   if(!usb_resolve(body,d,err)){code=lsm::runtime::kUsbResolveFailureHttpCode;return lsm::runtime::usb_error_json(err);}
    std::string sel_key=usb_selection_key_for(d);
    usb_selected.erase(sel_key);save_usb_selection_locked();
    usb_retry_after.erase(sel_key);usb_errors.erase(sel_key);
    if(usb_vm_running())usb_reconcile_locked();
-   if(!usb_detach_key_locked(sel_key,err)){code=409;return err_json("USB disconnect failed: "+err);}
-   return ok_json(true,",\"selected\":false,\"attached\":false");
+   if(!usb_detach_key_locked(sel_key,err)){code=409;return lsm::runtime::usb_error_json(lsm::runtime::usb_detach_failure_error(err));}
+   return lsm::runtime::usb_detach_success_json();
  }
  // Install udev rules for the selected devices via pkexec (one GUI
  // password prompt; never silent). The rule grants the seat user an

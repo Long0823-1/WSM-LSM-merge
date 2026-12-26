@@ -2072,5 +2072,44 @@ class WindowsNativeParityContract(unittest.TestCase):
             "the", self.parity)
         self.assertIn("parity item 89", self.docs)
 
+    def test_usb_attach_answers_follow_linux(self):
+        # Parity item 90: Linux POST /api/usb/attach
+        # and /api/usb/detach answer the pending/
+        # attached/detached success JSON, 404 with
+        # the not-found or ambiguous text, and 409
+        # not-plugged-in for an absent remembered
+        # selection. Windows answered every
+        # resolution failure with one 400 "Device
+        # unavailable. Refresh the list and start
+        # macOS." and never accepted "bus:address".
+        self.assertIn("usb_attach_pending_json(",
+                      self.daemon)
+        self.assertIn("usb_not_found_error(",
+                      self.daemon)
+        self.assertIn("usb_ambiguous_error(",
+                      self.daemon)
+        self.assertIn("kUsbNotPluggedInError",
+                      self.daemon)
+        self.assertNotIn("Device unavailable",
+                         self.daemon)
+        linux = read("src/lsm-runtime/src/lsmd_linux.cpp")
+        self.assertIn("usb_attach_pending_json(",
+                      linux)
+        self.assertIn("usb_not_found_error(", linux)
+        self.assertIn("kUsbResolveFailureHttpCode",
+                      linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "usb_daemon_answers.hpp")
+        self.assertIn("Parity item 90", header)
+        self.assertIn("usb_error_json", header)
+        tests = read(
+            "tests/lsm_usb_daemon_answers_tests.cpp")
+        self.assertIn("item 90", tests)
+        self.assertIn(
+            "90. \u2705 Windows USB attach/detach "
+            "answers follow the", self.parity)
+        self.assertIn("parity item 90", self.docs)
+
 if __name__ == "__main__":
     unittest.main()

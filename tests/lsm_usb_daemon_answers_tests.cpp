@@ -1,0 +1,71 @@
+// Parity item 90: the USB attach/detach answers
+// (POST /api/usb/attach|detach) follow the Linux
+// contract on both OSes: pending/attached/detached
+// success JSON, 404 not-found/ambiguous, 409
+// not-plugged-in. Linux bytes are pinned verbatim.
+#include "lsm/usb_daemon_answers.hpp"
+
+#include <cassert>
+#include <iostream>
+#include <string>
+
+int main() {
+    using namespace lsm::runtime;
+
+    // Success answers, byte-identical to Linux.
+    assert(usb_attach_pending_json() ==
+           "{\"ok\":true,\"selected\":true,"
+           "\"attached\":false,\"pending\":true,"
+           "\"message\":\"Selected. It will be "
+           "connected to macOS when the VM starts.\"}");
+    assert(usb_attach_attached_json() ==
+           "{\"ok\":true,\"selected\":true,"
+           "\"attached\":true}");
+    assert(usb_detach_success_json() ==
+           "{\"ok\":true,\"selected\":false,"
+           "\"attached\":false}");
+
+    // Resolution failures are 404 with the Linux
+    // texts, never the old generic Windows 400.
+    assert(kUsbResolveFailureHttpCode == 404);
+    assert(usb_not_found_error("05ac:1234") ==
+           "USB device not found: 05ac:1234 "
+           "(see 'lsm usb list')");
+    assert(usb_ambiguous_error("05ac:1234") ==
+           "More than one USB device matches "
+           "'05ac:1234'; use the full key from "
+           "'lsm usb list'.");
+    assert(usb_error_json(usb_not_found_error("1:2")) ==
+           "{\"ok\":false,\"error\":\"USB device "
+           "not found: 1:2 (see 'lsm usb list')\"}");
+
+    // Attaching an absent remembered selection is
+    // the Linux 409, verbatim.
+    assert(kUsbNotPluggedInHttpCode == 409);
+    assert(std::string(kUsbNotPluggedInError) ==
+           "That USB device is not plugged in "
+           "right now.");
+
+    // Failure prefixes verbatim; the detail is
+    // per-OS (Linux QMP error + LSM retry note,
+    // Windows item 82 driver text).
+    assert(usb_attach_failure_error(
+               "qmp failed LSM will keep retrying "
+               "while macOS is running.") ==
+           "Selected, but connecting now failed: "
+           "qmp failed LSM will keep retrying "
+           "while macOS is running.");
+    assert(usb_detach_failure_error(
+               "the device is still connected "
+               "to macOS.") ==
+           "USB disconnect failed: the device is "
+           "still connected to macOS.");
+
+    // Error JSON escaping matches the Linux esc().
+    assert(usb_error_json("say \"hi\"\\\n") ==
+           "{\"ok\":false,\"error\":"
+           "\"say \\\"hi\\\"\\\\\\n\"}");
+
+    std::cout << "lsm_usb_daemon_answers_tests: ok\n";
+    return 0;
+}
