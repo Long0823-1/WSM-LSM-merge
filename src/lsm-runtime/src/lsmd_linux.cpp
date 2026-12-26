@@ -19,6 +19,7 @@
 #include "lsm/daemon_unknown_route_answers.hpp"
 #include "lsm/daemon_toggle_answers.hpp"
 #include "lsm/ui_scale_answers.hpp"
+#include "lsm/daemon_error_answers.hpp"
 #include "lsm/paths.hpp"
 #include "lsm/provisioner.hpp"
 #include "lsm/fresh_install.hpp"
@@ -2760,7 +2761,7 @@ struct Daemon{
        // uses its native dialog and posts the chosen path instead.
        selected=pick_path(true);
        if(selected.empty())
-         return "{\"ok\":false,\"cancelled\":true,\"error\":\"Selection cancelled, or no folder picker (zenity/kdialog) is available. Type the path instead.\"}";
+         return lsm::runtime::picker_cancelled_json(lsm::runtime::kStoragePickerCancelledErrorLinux);
      }
      std::string new_root,err;lsm::runtime::StorageInfo info;
      if(!switch_storage(selected,new_root,info,err)){code=409;return err_json(err);}
@@ -3573,8 +3574,10 @@ struct Daemon{
      return apps_status_json(name);
    }
    if(method=="GET"&&path=="/api/apps/icon"){
+     // Shared with Windows (parity item 102); the
+     // 400 bytes are unchanged.
      std::string name=apps_vm();
-     if(!valid_vm_name(name)){code=400;return err_json("invalid VM name");}
+     if(!valid_vm_name(name)){code=400;return lsm::runtime::invalid_vm_name_json();}
      std::string png=icon_png(name,query_get(query,"id"));type="image/png";
      if(png.empty()){code=404;type="text/plain";return {};}return png;
    }
@@ -3646,7 +3649,7 @@ struct Daemon{
    }
    if(method=="POST"&&path=="/api/dialog/pick-app"){
      std::string p=pick_path(false);
-     if(p.empty())return "{\"ok\":false,\"cancelled\":true,\"error\":\"No file picker (zenity/kdialog) available or selection cancelled.\"}";
+     if(p.empty())return lsm::runtime::picker_cancelled_json(lsm::runtime::kAppPickerCancelledErrorLinux);
      return ok_json(true,",\"path\":\""+esc(p)+"\"");
    }
    if(path=="/api/settings/resources"){
