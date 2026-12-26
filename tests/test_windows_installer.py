@@ -1597,5 +1597,25 @@ class WindowsNativeParityContract(unittest.TestCase):
             "served VM", self.parity)
         self.assertIn("parity item 73", self.docs)
 
+    def test_apps_sync_cli_target_follows_served_vm(self):
+        # Parity item 74: `lsm apps-sync` took its SSH route
+        # and per-VM library from a fresh selected-vm
+        # resolution, so after selecting another VM it could
+        # file the still-served guest's apps under the selected
+        # VM. The target now comes from GET /api/vms (quietly),
+        # an explicit WSM_VM_NAME / LSM_VM_NAME still wins, and
+        # no daemon answer falls back to the resolution.
+        self.assertIn("lsm::runtime::apps_sync_target_vm(", self.cli)
+        self.assertIn("cli_apps_registry_for(vm)", self.cli)
+        header = read("src/lsm-runtime/include/lsm/served_vm.hpp")
+        self.assertIn("Parity item 74", header)
+        self.assertIn("apps_sync_target_vm", header)
+        tests = read("tests/lsm_served_vm_tests.cpp")
+        self.assertIn("Parity item 74", tests)
+        self.assertIn(
+            "74. \u2705 Windows apps-sync CLI target follows the "
+            "served VM", self.parity)
+        self.assertIn("parity item 74", self.docs)
+
 if __name__ == "__main__":
     unittest.main()
