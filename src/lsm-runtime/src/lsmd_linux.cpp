@@ -1,6 +1,7 @@
 // LSM Linux daemon: Manager HTTP API + VM/QMP/guest-bridge/WebDAV ownership.
 #include "lsm/app_registry.hpp"
 #include "lsm/app_install_status.hpp"
+#include "lsm/app_launch_status.hpp"
 #include "lsm/compositor.hpp"
 #include "lsm/guest_bridge.hpp"
 #include "lsm/graphical_session_linux.hpp"
@@ -994,7 +995,7 @@ struct Daemon{
    }
    lsm::runtime::AppBundleInfo info;bool found=false;
    {std::lock_guard<std::recursive_mutex> lk(mu);auto reg=apps_for(name);reg.load();found=reg.find(id,info);}
-   if(!found){err="App is not registered in "+name+": "+id+". Use Refresh apps in Mac Apps to fetch that VM's installed list.";return false;}
+   if(!found){err=lsm::runtime::app_launch_not_registered_error(name,id);return false;}
    if(bridge.is_connected()&&bridge_vm_name!=name){
      err="The guest agent is connected to "+bridge_vm_name+
          ". Stop that VM before opening apps from "+name+".";
@@ -1042,7 +1043,7 @@ struct Daemon{
    }
    // Wait in the background for the logged-in guest agent, then launch.
    // The shortcut/Manager click must not need a second click after boot.
-   hint="macOS is starting; "+info.name+" will open when the guest agent connects.";
+   hint=lsm::runtime::app_launch_starting_hint(info.name);
    std::thread([this,info,name]{
      auto deadline=std::chrono::steady_clock::now()+std::chrono::minutes(4);
      while(std::chrono::steady_clock::now()<deadline){
@@ -3574,7 +3575,7 @@ struct Daemon{
      if(!valid_vm_name(name)){code=400;return err_json("invalid VM name");}
      std::string err,hint;
      if(launch_app(name,body,err,hint))
-       return ok_json(true,",\"vm_name\":\""+esc(name)+"\""+(hint.empty()?"":",\"hint\":\""+esc(hint)+"\""));
+       return lsm::runtime::app_launch_success_json(name,hint);
      code=409;return err_json(err);
    }
    if(method=="POST"&&path=="/api/apps/sync-guest"){

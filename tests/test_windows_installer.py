@@ -1977,5 +1977,34 @@ class WindowsNativeParityContract(unittest.TestCase):
             "their VM", self.parity)
         self.assertIn("parity item 86", self.docs)
 
+    def test_app_launch_answer_names_vm(self):
+        # Parity item 87: the Linux launch answer carries
+        # vm_name plus the queued-launch starting hint the
+        # Manager toasts, and an unregistered app is a 409
+        # naming the VM. Windows omitted vm_name, never
+        # sent the starting hint, and answered 404
+        # "App not found".
+        self.assertIn("app_launch_success_json(", self.daemon)
+        self.assertIn("app_launch_hint(", self.daemon)
+        self.assertIn("app_launch_not_registered_error(",
+                      self.daemon)
+        self.assertNotIn('"App not found"', self.daemon)
+        linux = read("src/lsm-runtime/src/lsmd_linux.cpp")
+        self.assertIn("app_launch_success_json(name,hint)",
+                      linux)
+        self.assertIn("app_launch_starting_hint(info.name)",
+                      linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_launch_status.hpp")
+        self.assertIn("Parity item 87", header)
+        self.assertIn("app_launch_success_json", header)
+        tests = read("tests/lsm_app_launch_status_tests.cpp")
+        self.assertIn("item 87", tests)
+        self.assertIn(
+            "87. \u2705 Windows app-launch answer names its "
+            "VM", self.parity)
+        self.assertIn("parity item 87", self.docs)
+
 if __name__ == "__main__":
     unittest.main()
