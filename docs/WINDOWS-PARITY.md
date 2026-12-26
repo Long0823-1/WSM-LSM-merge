@@ -3638,6 +3638,47 @@ Linux packaging scripts only.
     Real-hardware setup storage
     answers 🔬.
 
+125. ✅ Windows path answers
+    follow the Linux contract
+    (endpoint/CLI audit,
+    continuing items 42-124).
+    On Linux
+    `POST /api/diagnostics/export`
+    and the success answer of
+    `POST /api/dialog/pick-app`
+    both answer ok and path,
+    with the Linux escaping
+    (quote, backslash, newline
+    and carriage return; a tab
+    or another control character
+    stays raw). The Windows
+    daemon answered the same
+    fields in the same order but
+    escaped its path its own
+    way (a carriage return or a
+    control character dropped,
+    a tab escaped), so a path
+    carrying one did not read
+    back the same on Windows.
+    Both daemons now build the
+    answers through the shared
+    header-only
+    `lsm/path_answers.hpp`
+    (the Linux bytes verbatim);
+    each keeps its own export
+    and picker mechanics, the
+    Windows diagnostics failure
+    still answers ok false, and
+    the picker cancelled answer
+    stays with item 102. Pinned
+    by both-OS
+    `lsm_path_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware path answers
+    🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
