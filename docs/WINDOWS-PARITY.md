@@ -2945,6 +2945,49 @@ Linux packaging scripts only.
     Real-hardware daemon argument
     handling 🔬.
 
+111. ✅ Windows daemon HTTP response
+    head follows the Linux contract
+    (endpoint/CLI audit, continuing
+    items 42-110). On Linux every
+    daemon answer is "HTTP/1.1
+    <code> X" with Content-Length
+    first, a default Content-Type of
+    "application/json;
+    charset=utf-8", and CORS limited
+    to the Manager origin
+    (http://127.0.0.1:<manager port>,
+    methods GET, POST, OPTIONS).
+    The Windows daemon built its own
+    head: a spelled-out reason
+    phrase, Content-Type first with
+    a charset-less
+    "application/json" default (so a
+    client decoding the body as text
+    could mangle the UTF-8 in VM/app
+    names), Access-Control-Allow-
+    Origin "*" (any web page the
+    user had open could read the
+    daemon's answers cross-origin),
+    and DELETE among the allowed
+    methods even though no route
+    answers it. Both daemons now
+    build the response through the
+    shared header-only
+    `lsm/daemon_http_response.hpp`
+    (the Linux head verbatim); the
+    Manager is served from the
+    daemon's own origin, so the
+    narrower CORS changes nothing
+    for it, and the origin port
+    follows an explicit --port
+    (item 110). Pinned by both-OS
+    `lsm_daemon_http_response_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added.
+    Real-hardware daemon HTTP
+    response head 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

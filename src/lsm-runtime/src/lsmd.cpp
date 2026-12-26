@@ -76,6 +76,7 @@
 #include "lsm/daemon_json_value.hpp"
 #include "lsm/daemon_query.hpp"
 #include "lsm/daemon_http_request.hpp"
+#include "lsm/daemon_http_response.hpp"
 #include "lsm/daemon_args.hpp"
 #include <shobjidl.h>
 
@@ -229,18 +230,20 @@ BOOL WINAPI console_ctrl_handler(DWORD) {
     return TRUE;
 }
 
-std::string http_response(int code, const std::string& status, const std::string& body,
-                          const std::string& content_type = "application/json") {
-    std::ostringstream oss;
-    oss << "HTTP/1.1 " << code << " " << status << "\r\n"
-        << "Content-Type: " << content_type << "\r\n"
-        << "Access-Control-Allow-Origin: *\r\n"
-        << "Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\n"
-        << "Access-Control-Allow-Headers: Content-Type\r\n"
-        << "Content-Length: " << body.size() << "\r\n"
-        << "Connection: close\r\n\r\n"
-        << body;
-    return oss.str();
+// The Linux response head (parity item 111): reason phrase
+// always "X", Content-Length first, charset-carrying JSON
+// default, and CORS limited to the Manager origin instead of
+// "*". The Manager is served from this daemon's own origin,
+// so the narrower CORS changes nothing for it; the resolved
+// manager port follows an explicit --port because main
+// records it in the environment (parity item 110).
+std::string http_response(
+    int code, const std::string& body,
+    const std::string& content_type =
+        "application/json; charset=utf-8") {
+    return lsm::runtime::daemon_http_response(
+        code, body, lsm::core::resolve_manager_port(),
+        content_type);
 }
 
 // Visible error page for a missing Manager UI. Plain-text 404s render
@@ -3959,7 +3962,6 @@ int main(int argc, char** argv) {
         if (headers_too_large) {
             const std::string resp = http_response(
                 lsm::runtime::kDaemonHttpHeadersTooLargeCode,
-                "Request Header Fields Too Large",
                 lsm::runtime::daemon_http_headers_too_large_json());
             send(client, resp.c_str(), static_cast<int>(resp.size()), 0);
             closesocket(client);
@@ -3980,20 +3982,20 @@ int main(int argc, char** argv) {
         std::lock_guard<std::mutex> lock(api_mutex);
 
         if (method == "OPTIONS") {
-            resp = http_response(204, "No Content", "");
+            resp = http_response(204, "");
         } else if (method == "GET" && (path == "/" || path == "/index.html")) {
             std::string html = read_file_text(ui_dir + "\\index.html");
-            resp = html.empty() ? http_response(404, "Not Found", ui_not_found_page("Manager", ui_dir), "text/html; charset=utf-8")
-                                : http_response(200, "OK", wsm_branding(html), "text/html; charset=utf-8");
+            resp = html.empty() ? http_response(404, ui_not_found_page("Manager", ui_dir), "text/html; charset=utf-8")
+                                : http_response(200, wsm_branding(html), "text/html; charset=utf-8");
         } else if (method == "GET" && (path == "/setup" || path == "/setup.html")) {
             std::string html = read_file_text(ui_dir + "\\setup.html");
-            resp = html.empty() ? http_response(404, "Not Found", ui_not_found_page("setup", ui_dir), "text/html; charset=utf-8")
-                                : http_response(200, "OK", wsm_branding(html), "text/html; charset=utf-8");
+            resp = html.empty() ? http_response(404, ui_not_found_page("setup", ui_dir), "text/html; charset=utf-8")
+                                : http_response(200, wsm_branding(html), "text/html; charset=utf-8");
         } else if (method == "POST" && path == "/api/usb/grant-permission") {
             // Linux udev step; Windows has no permission the daemon can
             // grant. The Manager button stays hidden because
             // /api/usb/devices reports permission_needed:false here.
-            resp = http_response(409, "Conflict",
+            resp = http_response(409,
                 "{\"ok\":false,\"error\":\"USB permission granting is a Linux udev step. "
                 "On Windows, attach needs a compatible WinUSB/UsbDk driver for the device.\"}");
         } else if ((method == "GET" && path == "/api/usb/devices") ||
@@ -4035,10 +4037,10 @@ int main(int argc, char** argv) {
                     usb_retry_after.erase(body);
                     usb_errors.erase(body);
                     usb_attached.erase(body);
-                    resp = http_response(200, "OK",
+                    resp = http_response(200,
                         lsm::runtime::usb_detach_success_json());
                 } else {
-                    resp = http_response(503, "Service Unavailable", "{\"ok\":false,\"error\":\"USB support is unavailable in this runtime.\"}");
+                    resp = http_response(503, "{\"ok\":false,\"error\":\"USB support is unavailable in this runtime.\"}");
                 }
             } else if (method == "GET") {
                 // Same fields the shared Manager UI / CLI read from the
@@ -4102,7 +4104,7 @@ int main(int argc, char** argv) {
                         << ",\"attached\":false,\"present\":false}";
                 }
                 out << "],\"permission_needed\":false}";
-                resp = http_response(200, "OK", out.str());
+                resp = http_response(200, out.str());
             } else {
                 // Body: the selection key (Manager / CLI: serial, ECID
                 // or legacy vp form) or the legacy
@@ -4152,20 +4154,17 @@ int main(int argc, char** argv) {
                         // generic 400.
                         resp = http_response(
                             lsm::runtime::kUsbResolveFailureHttpCode,
-                            "Not Found",
                             lsm::runtime::usb_error_json(
                                 lsm::runtime::usb_ambiguous_error(body)));
                     } else if (matches.empty() &&
                                usb_selected.count(body)) {
                         resp = http_response(
                             lsm::runtime::kUsbNotPluggedInHttpCode,
-                            "Conflict",
                             lsm::runtime::usb_error_json(
                                 lsm::runtime::kUsbNotPluggedInError));
                     } else if (!valid || matches.size() != 1) {
                         resp = http_response(
                             lsm::runtime::kUsbResolveFailureHttpCode,
-                            "Not Found",
                             lsm::runtime::usb_error_json(
                                 lsm::runtime::usb_not_found_error(body)));
                     } else {
@@ -4177,15 +4176,15 @@ int main(int argc, char** argv) {
                         usb_retry_after.erase(key);
                         if (pid.empty() ||
                             lsm::runtime::setup_lock_active(lsm_root)) {
-                            resp = http_response(200, "OK",
+                            resp = http_response(200,
                                 lsm::runtime::usb_attach_pending_json());
                         } else if (usb_attached.count(key) || usb_attach_one(d, devices, key)) {
-                            resp = http_response(200, "OK",
+                            resp = http_response(200,
                                 lsm::runtime::usb_attach_attached_json());
                         } else {
                             usb_retry_after[key] =
                                 std::chrono::steady_clock::now() + std::chrono::seconds(30);
-                            resp = http_response(409, "Conflict",
+                            resp = http_response(409,
                                 lsm::runtime::usb_error_json(
                                     lsm::runtime::usb_attach_failure_error(
                                         lsm::runtime::usb_cli_windows_attach_error())));
@@ -4195,14 +4194,12 @@ int main(int argc, char** argv) {
                            !usb_selected.count(body)) {
                     resp = http_response(
                         lsm::runtime::kUsbResolveFailureHttpCode,
-                        "Not Found",
                         lsm::runtime::usb_error_json(
                             lsm::runtime::usb_ambiguous_error(body)));
                 } else if (!valid ||
                            (!usb_selected.count(body) && matches.size() != 1)) {
                     resp = http_response(
                         lsm::runtime::kUsbResolveFailureHttpCode,
-                        "Not Found",
                         lsm::runtime::usb_error_json(
                             lsm::runtime::usb_not_found_error(body)));
                 } else {
@@ -4214,10 +4211,10 @@ int main(int argc, char** argv) {
                     usb_errors.erase(key);
                     if (!usb_attached.count(key) || pid.empty() || usb_detach_key(key)) {
                         usb_attached.erase(key);
-                        resp = http_response(200, "OK",
+                        resp = http_response(200,
                             lsm::runtime::usb_detach_success_json());
                     } else {
-                        resp = http_response(409, "Conflict",
+                        resp = http_response(409,
                             lsm::runtime::usb_error_json(
                                 lsm::runtime::usb_detach_failure_error(
                                     "the device is still connected "
@@ -4226,7 +4223,7 @@ int main(int argc, char** argv) {
                 }
             }
         } else if (method == "GET" && path == "/api/smbios/models") {
-            resp = http_response(200, "OK", lsm::runtime::smbios_models_json());
+            resp = http_response(200, lsm::runtime::smbios_models_json());
         } else if (method == "GET" && path == "/api/smbios/generate") {
             std::string model = query_get(query, "model");
             if (model.empty()) model = "iMac20,1";
@@ -4235,18 +4232,18 @@ int main(int argc, char** argv) {
             try { seed = seed_s.empty() ? 0 : std::stoull(seed_s); } catch (...) {}
             lsm::runtime::SmbiosIdentity id; std::string err;
             if (!lsm::runtime::smbios_generate(model, seed, id, err)) {
-                resp = http_response(400, "Bad Request", err_json(err));
+                resp = http_response(400, err_json(err));
             } else {
-                resp = http_response(200, "OK", lsm::runtime::smbios_to_json(id));
+                resp = http_response(200, lsm::runtime::smbios_to_json(id));
             }
         } else if (method == "GET" && path == "/api/smbios/show") {
             std::string cfg = query_get(query, "path");
             if (cfg.empty()) cfg = vm_dir_for(current_vm) + "\\EFI\\OC\\config.plist";
             lsm::runtime::SmbiosIdentity id; std::string err;
             if (!lsm::runtime::smbios_read_config(cfg, id, err)) {
-                resp = http_response(404, "Not Found", err_json(err));
+                resp = http_response(404, err_json(err));
             } else {
-                resp = http_response(200, "OK", lsm::runtime::smbios_to_json(id));
+                resp = http_response(200, lsm::runtime::smbios_to_json(id));
             }
         } else if (method == "POST" &&
                    (path == "/api/smbios/apply" || path == "/api/smbios/esp-apply")) {
@@ -4257,10 +4254,10 @@ int main(int argc, char** argv) {
                 return it == kv.end() ? std::string() : it->second;
             };
             if (esp && get("confirm") != "apply") {
-                resp = http_response(400, "Bad Request", err_json(
+                resp = http_response(400, err_json(
                     "confirm=apply is required; this changes the SMBIOS identity at next boot"));
             } else if (!get("vm").empty() && !valid_vm_name(get("vm"))) {
-                resp = http_response(400, "Bad Request", err_json("invalid VM name"));
+                resp = http_response(400, err_json("invalid VM name"));
             } else {
                 std::string target = get("path");
                 if (target.empty()) {
@@ -4278,22 +4275,22 @@ int main(int argc, char** argv) {
                 lsm::runtime::SmbiosIdentity id; std::string err;
                 std::string backup;
                 if (!lsm::runtime::smbios_apply_identity(kv, id, err)) {
-                    resp = http_response(400, "Bad Request", err_json(err));
+                    resp = http_response(400, err_json(err));
                 } else if (!(esp
                         ? lsm::runtime::smbios_apply_opencore_qcow2(
                               target, id, backup, err,
                               get("allow_running_replace") == "true")
                         : lsm::runtime::smbios_apply_config(target, id, backup, err))) {
-                    resp = http_response(409, "Conflict", err_json(err));
+                    resp = http_response(409, err_json(err));
                 } else {
                     lsm::runtime::SmbiosIdentity back;
                     const bool read_back = esp
                         ? lsm::runtime::smbios_read_opencore_qcow2(target, back, err)
                         : lsm::runtime::smbios_read_config(target, back, err);
                     if (!read_back) {
-                        resp = http_response(500, "Internal Server Error", err_json(err));
+                        resp = http_response(500, err_json(err));
                     } else {
-                        resp = http_response(200, "OK",
+                        resp = http_response(200,
                             lsm::runtime::smbios_apply_success_json(
                                 backup,
                                 lsm::runtime::smbios_to_json(back)));
@@ -4304,15 +4301,15 @@ int main(int argc, char** argv) {
             std::string img = query_get(query, "path");
             const std::string vm_name = query_get(query, "vm");
             if (!vm_name.empty() && !valid_vm_name(vm_name)) {
-                resp = http_response(400, "Bad Request", err_json("invalid VM name"));
+                resp = http_response(400, err_json("invalid VM name"));
             } else {
                 if (!vm_name.empty()) img = vm_dir_for(vm_name) + "\\opencore.qcow2";
                 if (img.empty()) img = vm_dir_for(current_vm) + "\\opencore.qcow2";
                 lsm::runtime::SmbiosIdentity id; std::string err;
                 if (!lsm::runtime::smbios_read_opencore_qcow2(img, id, err)) {
-                    resp = http_response(409, "Conflict", err_json(err));
+                    resp = http_response(409, err_json(err));
                 } else {
-                    resp = http_response(200, "OK", lsm::runtime::smbios_to_json(id));
+                    resp = http_response(200, lsm::runtime::smbios_to_json(id));
                 }
             }
         } else if (method == "GET" && path == "/api/vm/install/catalog") {
@@ -4376,7 +4373,7 @@ int main(int argc, char** argv) {
                 o << "}";
             }
             o << "]}";
-            resp = http_response(200, "OK", o.str());
+            resp = http_response(200, o.str());
         } else if (method == "POST" && path == "/api/vm/install") {
             std::string body = extract_http_body(req);
             const std::string os_text = lsm::runtime::daemon_json_string(body, "os");
@@ -4404,25 +4401,25 @@ int main(int argc, char** argv) {
             } body_wipe{body};
             lsm::runtime::VmOsKind kind;
             if (!lsm::runtime::parse_vm_os_kind(os_text, kind)) {
-                resp = http_response(400, "Bad Request", err_json(
+                resp = http_response(400, err_json(
                     "Choose an OS: tahoe, goldengate, or a catalog id from /api/vm/install/catalog."));
             } else if (kind == lsm::runtime::VmOsKind::GoldenGate) {
                 std::string gg_error, gg_vm;
                 if (!start_goldengate_install(body, accepted, gg_error, gg_vm)) {
-                    resp = http_response(400, "Bad Request", err_json(gg_error));
+                    resp = http_response(400, err_json(gg_error));
                 } else {
                     save_selected_vm(gg_vm);
-                    resp = http_response(200, "OK",
+                    resp = http_response(200,
                         "{\"ok\":true,\"vm_name\":\"" + json_escape_str(gg_vm) +
                         "\",\"progress\":\"/api/setup/progress\"}");
                 }
             } else if (kind != lsm::runtime::VmOsKind::Tahoe) {
                 const auto& os = lsm::runtime::vm_os_info(kind);
-                resp = http_response(400, "Bad Request", err_json(
+                resp = http_response(400, err_json(
                     std::string(os.label) + " cannot be installed by WSM yet. " + os.note +
                     " Official route: " + os.route));
             } else if (provisioner.busy() || import_running()) {
-                resp = http_response(400, "Bad Request", err_json(
+                resp = http_response(400, err_json(
                     "macOS setup or an import is already running."));
             } else {
                 std::vector<std::string> existing;
@@ -4438,23 +4435,23 @@ int main(int argc, char** argv) {
                 const auto check = lsm::runtime::check_vm_install(
                     kind, requested, existing, info.free_bytes);
                 if (!check.ok) {
-                    resp = http_response(400, "Bad Request", err_json(check.error));
+                    resp = http_response(400, err_json(check.error));
                 } else {
                     lsm::runtime::FreshInstallSettings settings;
                     lsm::runtime::CsrOptions csr;
                     std::string err;
                     if (has_account &&
                         !lsm::runtime::parse_fresh_install_settings_json(body, settings, err)) {
-                        resp = http_response(400, "Bad Request", err_json(err));
+                        resp = http_response(400, err_json(err));
                     } else if (!lsm::runtime::parse_csr_options_json(body, csr, err)) {
                         settings.wipe_password();
-                        resp = http_response(400, "Bad Request", err_json(err));
+                        resp = http_response(400, err_json(err));
                     } else if (!provisioner.begin_additional(check.vm_name, accepted, std::move(settings),
                                                       csr, allocate_ssh_port(check.vm_name), err)) {
-                        resp = http_response(400, "Bad Request", err_json(err));
+                        resp = http_response(400, err_json(err));
                     } else {
                         save_selected_vm(check.vm_name);
-                        resp = http_response(200, "OK",
+                        resp = http_response(200,
                             "{\"ok\":true,\"vm_name\":\"" + json_escape_str(check.vm_name) +
                             "\",\"progress\":\"/api/setup/progress\"}");
                     }
@@ -4467,7 +4464,7 @@ int main(int argc, char** argv) {
             // them. Report unknown + required:false instead of faking
             // granted/denied; the Manager banner stays hidden.
             const bool connected = streamer.watching();
-            resp = http_response(200, "OK",
+            resp = http_response(200,
                 std::string("{\"agent_connected\":") + (connected ? "true" : "false") +
                 ",\"screen_recording\":\"unknown\""
                 ",\"accessibility\":\"unknown\""
@@ -4482,7 +4479,7 @@ int main(int argc, char** argv) {
                 "then install.command on the LSM_AGENT volume).\"}");
         } else if (method == "POST" && path == "/api/guest/offline-repair") {
             if (provisioner.busy() || import_running()) {
-                resp = http_response(400, "Bad Request",
+                resp = http_response(400,
                     err_json("macOS setup or an import is already running."));
             } else {
                 long long ssh_port = 2222;
@@ -4490,9 +4487,9 @@ int main(int argc, char** argv) {
                 std::string err;
                 if (!provisioner.repair_first_boot(current_vm,
                                                    static_cast<int>(ssh_port), err)) {
-                    resp = http_response(400, "Bad Request", err_json(err));
+                    resp = http_response(400, err_json(err));
                 } else {
-                    resp = http_response(200, "OK",
+                    resp = http_response(200,
                         "{\"ok\":true,\"repair\":\"started\","
                         "\"progress\":\"/api/setup/progress\"}");
                 }
@@ -4503,30 +4500,30 @@ int main(int argc, char** argv) {
             const auto kv = parse_kv(extract_http_body(req));
             const std::string action = kv.count("action") ? kv.at("action") : "";
             if (!valid_vm_name(name)) {
-                resp = http_response(400, "Bad Request", err_json("invalid VM name"));
+                resp = http_response(400, err_json("invalid VM name"));
             } else if (!std::filesystem::is_directory(vm_dir_for(name))) {
-                resp = http_response(404, "Not Found", err_json("VM not found: " + name));
+                resp = http_response(404, err_json("VM not found: " + name));
             } else if (action != "start" && action != "stop" &&
                        action != "restart" && action != "desktop") {
-                resp = http_response(400, "Bad Request",
+                resp = http_response(400,
                     err_json("action must be start, stop, restart, or desktop"));
             } else if (name == current_vm) {
                 const bool running = runtime.status().pid != 0;
                 if (action == "start") {
                     if (running) {
-                        resp = http_response(200, "OK",
+                        resp = http_response(200,
                             "{\"ok\":true,\"action\":\"already_running\"}");
                     } else {
                         ++foreground_requests;
                         std::string err; uint64_t ms = 0;
                         resp = runtime.ensure_running(err, &ms)
-                            ? http_response(200, "OK", "{\"ok\":true,\"action\":\"start\"}")
-                            : http_response(409, "Conflict",
+                            ? http_response(200, "{\"ok\":true,\"action\":\"start\"}")
+                            : http_response(409,
                                   err_json("VM start failed for " + name + ": " + err));
                     }
                 } else if (action == "stop" || action == "restart") {
                     if (!running && action == "stop") {
-                        resp = http_response(200, "OK",
+                        resp = http_response(200,
                             "{\"ok\":true,\"action\":\"already_stopped\"}");
                     } else {
                         if (running && streamer.watching())
@@ -4534,24 +4531,24 @@ int main(int argc, char** argv) {
                         std::string e;
                         const bool stopped = !running || runtime.shutdown(e);
                         if (!stopped) {
-                            resp = http_response(409, "Conflict",
+                            resp = http_response(409,
                                 err_json("could not stop macOS: " + e));
                         } else if (action == "stop") {
-                            resp = http_response(200, "OK",
+                            resp = http_response(200,
                                 "{\"ok\":true,\"action\":\"stop\"}");
                         } else {
                             ++foreground_requests;
                             std::string err; uint64_t ms = 0;
                             resp = runtime.ensure_running(err, &ms)
-                                ? http_response(200, "OK", "{\"ok\":true,\"action\":\"restart\"}")
-                                : http_response(409, "Conflict",
+                                ? http_response(200, "{\"ok\":true,\"action\":\"restart\"}")
+                                : http_response(409,
                                       err_json("VM restart failed for " + name + ": " + err));
                         }
                     }
                 } else {  // desktop, current VM
                     auto rt = runtime.status();
                     if (rt.state == lsm::runtime::RtState::NotInstalled) {
-                        resp = http_response(409, "Conflict", err_json(
+                        resp = http_response(409, err_json(
                             lsm::runtime::kDesktopOpenNotInstalledError));
                     } else if (rt.pid) {
                         const bool raised = apply_display_mode("desktop", true);
@@ -4561,10 +4558,10 @@ int main(int argc, char** argv) {
                             // (REIMS_VGPU_WINDOW=0): honest
                             // needs_restart instead of ok with
                             // nothing on screen.
-                            resp = http_response(409, "Conflict",
+                            resp = http_response(409,
                                 lsm::runtime::desktop_open_needs_restart_json());
                         } else {
-                            resp = http_response(200, "OK",
+                            resp = http_response(200,
                                 lsm::runtime::desktop_open_already_open_json(true));
                         }
                     } else {
@@ -4574,10 +4571,10 @@ int main(int argc, char** argv) {
                         std::string err; uint64_t ms = 0;
                         if (runtime.ensure_running(err, &ms)) {
                             show_runtime_windows_once();
-                            resp = http_response(200, "OK",
+                            resp = http_response(200,
                                 lsm::runtime::desktop_open_success_json("started"));
                         } else {
-                            resp = http_response(409, "Conflict",
+                            resp = http_response(409,
                                 err_json(lsm::runtime::desktop_open_start_error(name, err)));
                         }
                     }
@@ -4587,15 +4584,15 @@ int main(int argc, char** argv) {
                 // is current-VM only on Windows (one VM served at a time).
                 const bool running = vm_running(name);
                 if (action == "desktop" && running) {
-                    resp = http_response(409, "Conflict",
+                    resp = http_response(409,
                         "{\"ok\":false,\"restart_required\":true,\"error\":\"Select "
                         "this VM and restart WSM to open its desktop; the Windows "
                         "daemon serves one VM at a time.\"}");
                 } else if (action == "start" && running) {
-                    resp = http_response(200, "OK",
+                    resp = http_response(200,
                         "{\"ok\":true,\"action\":\"already_running\"}");
                 } else if (action == "stop" && !running) {
-                    resp = http_response(200, "OK",
+                    resp = http_response(200,
                         "{\"ok\":true,\"action\":\"already_stopped\"}");
                 } else {
                     std::string out; int rc = 0;
@@ -4606,9 +4603,9 @@ int main(int argc, char** argv) {
                         rc = provisioner.reims("start " + name, &out);
                     }
                     resp = rc == 0
-                        ? http_response(200, "OK",
+                        ? http_response(200,
                               "{\"ok\":true,\"action\":\"" + action + "\"}")
-                        : http_response(409, "Conflict",
+                        : http_response(409,
                               err_json("VM " + action + " failed for " + name + ": " + out));
                 }
             }
@@ -4620,7 +4617,7 @@ int main(int argc, char** argv) {
             lsm::runtime::VmExportInfo info; std::string err;
             if (!lsm::runtime::vm_export_inspect(lsm_root, name, dest,
                                                  include_runtime, info, err)) {
-                resp = http_response(409, "Conflict", err_json(err));
+                resp = http_response(409, err_json(err));
             } else {
                 std::ostringstream o;
                 o << "{\"ok\":true,\"name\":\"" << json_escape_str(info.name)
@@ -4634,7 +4631,7 @@ int main(int argc, char** argv) {
                 for (size_t i = 0; i < info.warnings.size(); ++i)
                     o << (i ? "," : "") << "\"" << json_escape_str(info.warnings[i]) << "\"";
                 o << "]}";
-                resp = http_response(200, "OK", o.str());
+                resp = http_response(200, o.str());
             }
         } else if (method == "POST" && path == "/api/vm/export") {
             std::string name = query_get(query, "name");
@@ -4647,13 +4644,13 @@ int main(int argc, char** argv) {
               export_busy = export_job.running; }
             lsm::runtime::VmExportInfo info; std::string err;
             if (export_busy) {
-                resp = http_response(409, "Conflict",
+                resp = http_response(409,
                     err_json("An export is already running."));
             } else if (!lsm::runtime::vm_export_inspect(lsm_root, name, dest,
                                                         include_runtime, info, err)) {
-                resp = http_response(409, "Conflict", err_json(err));
+                resp = http_response(409, err_json(err));
             } else if (info.running || vm_running(name)) {
-                resp = http_response(409, "Conflict", err_json(
+                resp = http_response(409, err_json(
                     "VM '" + name + "' is running; stop it before exporting so the disk copy is consistent."));
             } else {
                 if (export_thread.joinable()) export_thread.join();
@@ -4687,7 +4684,7 @@ int main(int argc, char** argv) {
                     export_job.error = ok ? "" : e;
                     if (ok) export_job.dest_dir = res.dest_dir;
                 });
-                resp = http_response(200, "OK",
+                resp = http_response(200,
                     "{\"ok\":true,\"dest_dir\":\"" + json_escape_str(info.dest_dir) +
                     "\",\"required_bytes\":" + std::to_string(info.required_bytes) +
                     ",\"free_bytes\":" + std::to_string(info.free_bytes) + "}");
@@ -4708,14 +4705,13 @@ int main(int argc, char** argv) {
               << "\",\"elapsed_sec\":"
               << (export_job.started ? std::max<long long>(0, now - export_job.started) : 0)
               << "}";
-            resp = http_response(200, "OK", o.str());
+            resp = http_response(200, o.str());
         } else if (method == "GET" && path == "/api/vm/delete-info") {
             std::string name = query_get(query, "name");
             if (name.empty()) name = current_vm;
             lsm::runtime::VmDeleteInfo info; std::string err;
             if (!lsm::runtime::vm_delete_inspect(lsm_root, name, info, err)) {
                 resp = http_response(err.rfind("VM not found", 0) == 0 ? 404 : 409,
-                                     err.rfind("VM not found", 0) == 0 ? "Not Found" : "Conflict",
                                      err_json(err));
             } else {
                 std::ostringstream o;
@@ -4728,7 +4724,7 @@ int main(int argc, char** argv) {
                 for (size_t i = 0; i < info.warnings.size(); ++i)
                     o << (i ? "," : "") << "\"" << json_escape_str(info.warnings[i]) << "\"";
                 o << "]}";
-                resp = http_response(200, "OK", o.str());
+                resp = http_response(200, o.str());
             }
         } else if (method == "POST" && path == "/api/vm/delete") {
             // Linux delete_vm contract (parity item 32): same
@@ -4759,9 +4755,7 @@ int main(int argc, char** argv) {
                 importing_this_vm, setup_busy, inspect_ok, gate_err,
                 running, stop_if_running);
             if (!gate.proceed) {
-                const char* reason = gate.code == 400 ? "Bad Request"
-                    : gate.code == 404 ? "Not Found" : "Conflict";
-                resp = http_response(gate.code, reason,
+                resp = http_response(gate.code,
                     gate.needs_stop
                         ? "{\"ok\":false,\"needs_stop\":true,\"error\":\"" +
                               json_escape_str(gate.error) + "\"}"
@@ -4781,13 +4775,13 @@ int main(int argc, char** argv) {
                         stopped = !vm_running(name);
                     }
                     if (!stopped)
-                        resp = http_response(409, "Conflict", err_json(
+                        resp = http_response(409, err_json(
                             "VM '" + name + "' did not stop in time; it was not deleted."));
                 }
                 if (stopped) {
                     lsm::runtime::VmDeleteInfo info; std::string err;
                     if (!lsm::runtime::vm_delete(lsm_root, name, confirm, info, err)) {
-                        resp = http_response(409, "Conflict", err_json(err));
+                        resp = http_response(409, err_json(err));
                     } else {
                         std::vector<std::string> remaining;
                         std::error_code ec;
@@ -4871,7 +4865,7 @@ int main(int argc, char** argv) {
                         for (size_t i = 0; i < info.warnings.size(); ++i)
                             o << (i ? "," : "") << "\"" << json_escape_str(info.warnings[i]) << "\"";
                         o << "]}";
-                        resp = http_response(200, "OK", o.str());
+                        resp = http_response(200, o.str());
                     }
                 }
             }
@@ -4881,18 +4875,18 @@ int main(int argc, char** argv) {
             const auto kv = parse_kv(extract_http_body(req));
             const std::string action = kv.count("action") ? kv.at("action") : "";
             if (!valid_vm_name(name)) {
-                resp = http_response(400, "Bad Request", err_json("invalid VM name"));
+                resp = http_response(400, err_json("invalid VM name"));
             } else if (action != "build" && action != "mount" &&
                        action != "unmount" && action != "status") {
-                resp = http_response(400, "Bad Request",
+                resp = http_response(400,
                     err_json("action must be build, mount, unmount, or status"));
             } else {
                 std::string output;
                 if (!run_agent_iso(name, action, output)) {
-                    resp = http_response(409, "Conflict", err_json(
+                    resp = http_response(409, err_json(
                         "Agent ISO " + action + " failed for " + name + ": " + output));
                 } else {
-                    resp = http_response(200, "OK",
+                    resp = http_response(200,
                         "{\"ok\":true,\"action\":\"" + action +
                         "\",\"output\":\"" + json_escape_str(output) +
                         "\",\"applies\":\"next-start\",\"auto_run_in_macos\":false"
@@ -4904,9 +4898,9 @@ int main(int argc, char** argv) {
         } else if (method == "GET" && path == "/api/disk/inspect") {
             lsm::runtime::DiskImageInfo info; std::string err;
             if (!lsm::runtime::disk_inspect(query_get(query, "path"), info, err)) {
-                resp = http_response(404, "Not Found", err_json(err));
+                resp = http_response(404, err_json(err));
             } else {
-                resp = http_response(200, "OK", lsm::runtime::disk_info_json(info));
+                resp = http_response(200, lsm::runtime::disk_info_json(info));
             }
         } else if (method == "POST" && path == "/api/disk/import") {
             const auto kv = parse_kv(extract_http_body(req));
@@ -4923,7 +4917,7 @@ int main(int argc, char** argv) {
             else if (get("mode") == "wrap-gpt") mode = lsm::runtime::DiskImportMode::WrapGpt;
             lsm::runtime::DiskImportResult res; std::string err;
             if (!lsm::runtime::disk_import(get("path"), dest, name, mode, res, err)) {
-                resp = http_response(409, "Conflict", err_json(err));
+                resp = http_response(409, err_json(err));
             } else {
                 // Parity item 79: record the imported origin for
                 // the served VM (the import target, as the agent
@@ -4937,7 +4931,7 @@ int main(int argc, char** argv) {
                     iso_attempted = true;
                     iso_ok = run_agent_iso(current_vm, "mount", iso_out);
                 }
-                resp = http_response(200, "OK",
+                resp = http_response(200,
                     "{\"ok\":true,\"mode\":\"" + res.mode_used +
                     "\",\"output\":\"" + json_escape_str(res.output_path) +
                     "\",\"wrapped\":\"" + json_escape_str(res.wrapped_path) +
@@ -4961,20 +4955,20 @@ int main(int argc, char** argv) {
             std::string note, err;
             if (!lsm::runtime::disk_resize(get("path"), gib * (1ull << 30),
                                            get("allow_shrink") == "1", note, err)) {
-                resp = http_response(409, "Conflict", err_json(err));
+                resp = http_response(409, err_json(err));
             } else {
-                resp = http_response(200, "OK",
+                resp = http_response(200,
                     "{\"ok\":true,\"note\":\"" + json_escape_str(note) + "\"}");
             }
         } else if (method == "GET" && path == "/api/vm/sip") {
             std::string name = query_get(query, "name");
             if (name.empty()) name = current_vm;
             if (!valid_vm_name(name)) {
-                resp = http_response(400, "Bad Request", err_json("invalid VM name"));
+                resp = http_response(400, err_json("invalid VM name"));
             } else if (!std::filesystem::is_directory(vm_dir_for(name))) {
-                resp = http_response(404, "Not Found", err_json("VM not found: " + name));
+                resp = http_response(404, err_json("VM not found: " + name));
             } else {
-                resp = http_response(200, "OK",
+                resp = http_response(200,
                     "{\"ok\":true,\"name\":\"" + json_escape_str(name) +
                     "\",\"sip\":" + sip_status_json(name, vm_running(name)) + "}");
             }
@@ -4987,40 +4981,40 @@ int main(int argc, char** argv) {
             std::string apply_when = lsm::runtime::daemon_json_string(body, "apply_when");
             if (apply_when.empty()) apply_when = "next_start";
             if (!valid_vm_name(name)) {
-                resp = http_response(400, "Bad Request", err_json("invalid VM name"));
+                resp = http_response(400, err_json("invalid VM name"));
             } else if (!std::filesystem::is_directory(vm_dir_for(name))) {
-                resp = http_response(404, "Not Found", err_json("VM not found: " + name));
+                resp = http_response(404, err_json("VM not found: " + name));
             } else if (!std::filesystem::exists(oc)) {
-                resp = http_response(409, "Conflict", err_json(
+                resp = http_response(409, err_json(
                     "VM '" + name + "' has no opencore.qcow2; SIP settings cannot be changed."));
             } else if (!lsm::runtime::parse_csr_options_json(body, csr, err)) {
-                resp = http_response(400, "Bad Request", err_json(err));
+                resp = http_response(400, err_json(err));
             } else if (apply_when != "now" && apply_when != "next_start") {
-                resp = http_response(400, "Bad Request",
+                resp = http_response(400,
                     err_json("apply_when must be now or next_start"));
             } else if (vm_running(name)) {
                 if (apply_when == "now") {
-                    resp = http_response(409, "Conflict",
+                    resp = http_response(409,
                         "{\"ok\":false,\"needs_stop\":true,\"error\":\"VM '" +
                         json_escape_str(name) + "' is running. Stop it to apply SIP "
                         "settings now, or queue them for the next start.\"}");
                 } else {
                     lsm::runtime::TemporaryCsrState st;
                     resp = lsm::runtime::queue_temporary_csr(lsm_root, name, oc, csr, st, err)
-                        ? http_response(200, "OK",
+                        ? http_response(200,
                               "{\"ok\":true,\"queued\":true,\"applies\":\"next-start\",\"sip\":" +
                               sip_status_json(name, true) + "}")
-                        : http_response(409, "Conflict", err_json(
+                        : http_response(409, err_json(
                               "Could not queue SIP settings for " + name + ": " + err));
                 }
             } else {
                 lsm::runtime::TemporaryCsrState st;
                 resp = lsm::runtime::apply_temporary_csr(lsm_root, name, oc, csr, st, err)
-                    ? http_response(200, "OK",
+                    ? http_response(200,
                           "{\"ok\":true,\"queued\":false,\"applies\":\"next-start\",\"backup_path\":\"" +
                           json_escape_str(st.backup_path) + "\",\"sip\":" +
                           sip_status_json(name, false) + "}")
-                    : http_response(409, "Conflict", err_json(
+                    : http_response(409, err_json(
                           "Could not apply SIP settings to " + name + ": " + err));
             }
         } else if (method == "POST" && path == "/api/vm/sip/restore") {
@@ -5032,22 +5026,22 @@ int main(int argc, char** argv) {
             const std::string oc = vm_dir_for(name) + "\\opencore.qcow2";
             std::string err;
             if (!valid_vm_name(name)) {
-                resp = http_response(400, "Bad Request", err_json("invalid VM name"));
+                resp = http_response(400, err_json("invalid VM name"));
             } else if (!std::filesystem::is_directory(vm_dir_for(name))) {
-                resp = http_response(404, "Not Found", err_json("VM not found: " + name));
+                resp = http_response(404, err_json("VM not found: " + name));
             } else if (vm_running(name)) {
                 if (apply_when == "now") {
-                    resp = http_response(409, "Conflict",
+                    resp = http_response(409,
                         "{\"ok\":false,\"needs_stop\":true,\"error\":\"VM '" +
                         json_escape_str(name) + "' is running. Stop it to restore SIP "
                         "settings now, or queue the restore for the next start.\"}");
                 } else {
                     lsm::runtime::TemporaryCsrState st;
                     resp = lsm::runtime::queue_csr_restore(lsm_root, name, oc, st, err)
-                        ? http_response(200, "OK",
+                        ? http_response(200,
                               "{\"ok\":true,\"queued\":true,\"applies\":\"next-start\",\"sip\":" +
                               sip_status_json(name, true) + "}")
-                        : http_response(409, "Conflict", err_json(
+                        : http_response(409, err_json(
                               "Could not queue SIP restore for " + name + ": " + err));
                 }
             } else {
@@ -5087,31 +5081,31 @@ int main(int argc, char** argv) {
                     }
                 }
                 resp = ok
-                    ? http_response(200, "OK",
+                    ? http_response(200,
                           std::string("{\"ok\":true,\"queued\":false,\"restored\":") +
                           (restored ? "true" : "false") +
                           ",\"applies\":\"next-start\",\"sip\":" +
                           sip_status_json(name, false) + "}")
-                    : http_response(409, "Conflict", err_json(
+                    : http_response(409, err_json(
                           "Could not restore SIP settings for " + name + ": " + err));
             }
         } else if (method == "POST" && path == "/api/setup/csr/restore") {
             lsm::runtime::TemporaryCsrState st;
             if (!lsm::runtime::load_temporary_csr_state(lsm_root, st)) {
-                resp = http_response(200, "OK",
+                resp = http_response(200,
                     "{\"ok\":true,\"restored\":false,\"detail\":\"No temporary csr "
                     "options are pending.\"}");
             } else if (vm_running(st.vm_name)) {
-                resp = http_response(409, "Conflict", err_json(
+                resp = http_response(409, err_json(
                     "Stop the VM before restoring csr-active-config; temporary "
                     "options are also restored automatically after the first boot ends."));
             } else {
                 std::string err; bool restored = false;
                 resp = lsm::runtime::restore_temporary_csr(lsm_root, err, restored)
-                    ? http_response(200, "OK",
+                    ? http_response(200,
                           std::string("{\"ok\":true,\"restored\":") +
                           (restored ? "true" : "false") + "}")
-                    : http_response(409, "Conflict", err_json(err));
+                    : http_response(409, err_json(err));
             }
         } else if (method == "GET" && path == "/api/setup/plan") {
             auto p = provisioner.plan();
@@ -5140,20 +5134,20 @@ int main(int argc, char** argv) {
               << ",\"memory_mib\":" << plan_memory
               << ",\"display_mode\":\"" << display_mode_setting() << "\""
               << ",\"storage\":" << lsm::runtime::storage_info_json(sinfo) << "}";
-            resp = http_response(200, "OK", o.str());
+            resp = http_response(200, o.str());
         } else if (method == "POST" && path == "/api/setup/storage/validate") {
             const std::string selected = lsm::runtime::daemon_json_string(extract_http_body(req), "path");
             if (selected.empty()) {
-                resp = http_response(400, "Bad Request",
+                resp = http_response(400,
                     "{\"ok\":false,\"error\":\"Enter a folder path or choose one.\"}");
             } else {
                 lsm::runtime::StorageInfo info; std::string err;
                 if (!lsm::runtime::inspect_storage_path(selected, info, err)) {
-                    resp = http_response(400, "Bad Request",
+                    resp = http_response(400,
                         "{\"ok\":false,\"error\":\"" + json_escape_str(err) +
                         "\",\"storage\":" + lsm::runtime::storage_info_json(info) + "}");
                 } else {
-                    resp = http_response(200, "OK",
+                    resp = http_response(200,
                         "{\"ok\":true,\"storage\":" +
                         lsm::runtime::storage_info_json(info) + "}");
                 }
@@ -5162,7 +5156,7 @@ int main(int argc, char** argv) {
                    (path == "/api/setup/import/inspect" || path == "/api/vm/import/inspect")) {
             const std::string img = lsm::runtime::daemon_json_string(extract_http_body(req), "path");
             if (img.empty()) {
-                resp = http_response(400, "Bad Request",
+                resp = http_response(400,
                     "{\"ok\":false,\"error\":\"Choose a disk image or an LSM VM folder first.\"}");
             } else {
                 lsm::runtime::StorageInfo sinfo; std::string serr;
@@ -5175,21 +5169,21 @@ int main(int argc, char** argv) {
                     std::vector<lsm::runtime::VmImportCandidate> candidates;
                     std::string err;
                     if (!lsm::runtime::vm_import_inspect(img, candidates, err)) {
-                        resp = http_response(400, "Bad Request", err_json(err));
+                        resp = http_response(400, err_json(err));
                     } else {
-                        resp = http_response(200, "OK",
+                        resp = http_response(200,
                             "{\"ok\":true,\"kind\":\"vm-folder\",\"candidates\":" +
                             lsm::runtime::vm_import_candidates_json(candidates) + storage_tail);
                     }
                 } else {
                     lsm::runtime::DiskImageInfo info; std::string err;
                     if (!lsm::runtime::disk_inspect(img, info, err)) {
-                        resp = http_response(400, "Bad Request", err_json(err));
+                        resp = http_response(400, err_json(err));
                     } else {
                         uint64_t required = std::max(info.virtual_bytes, info.file_bytes);
                         if (info.gzip_compressed)
                             required = std::max(required, info.uncompressed_bytes);
-                        resp = http_response(200, "OK",
+                        resp = http_response(200,
                             "{\"ok\":true,\"kind\":\"disk-image\",\"info\":" +
                             lsm::runtime::disk_info_json(info) +
                             ",\"required_bytes\":" + std::to_string(required) + storage_tail);
@@ -5200,9 +5194,9 @@ int main(int argc, char** argv) {
                    (path == "/api/setup/import" || path == "/api/vm/import")) {
             std::string err;
             if (!start_import(extract_http_body(req), err)) {
-                resp = http_response(400, "Bad Request", err_json(err));
+                resp = http_response(400, err_json(err));
             } else {
-                resp = http_response(200, "OK", "{\"ok\":true,\"mode\":\"import\"}");
+                resp = http_response(200, "{\"ok\":true,\"mode\":\"import\"}");
             }
         } else if (method == "POST" && path == "/api/setup/storage") {
             std::string error;
@@ -5215,7 +5209,7 @@ int main(int argc, char** argv) {
                     // Linux contract (parity item 102):
                     // the cancelled answer carries its
                     // error, with Windows picker wording.
-                    resp = http_response(200, "OK",
+                    resp = http_response(200,
                         lsm::runtime::picker_cancelled_json(
                             lsm::runtime::kStoragePickerCancelledErrorWindows));
                 } else {
@@ -5227,7 +5221,7 @@ int main(int argc, char** argv) {
                         lsm::runtime::StorageInfo info; std::string serr;
                         lsm::runtime::inspect_storage_path(lsm_root, info, serr);
                         const auto dest_utf8 = dest.u8string();
-                        resp = http_response(200, "OK",
+                        resp = http_response(200,
                             "{\"ok\":true,\"storage_path\":\"" +
                             json_escape_str(std::string(
                                 reinterpret_cast<const char*>(dest_utf8.data()),
@@ -5237,7 +5231,7 @@ int main(int argc, char** argv) {
                     }
                 }
             }
-            if (!error.empty()) resp = http_response(409, "Conflict", "{\"ok\":false,\"error\":\"" + json_escape_str(error) + "\"}");
+            if (!error.empty()) resp = http_response(409, "{\"ok\":false,\"error\":\"" + json_escape_str(error) + "\"}");
         } else if (method == "GET" &&
                    lsm::runtime::setup_progress_endpoint(path)) {
             // Parity item 97: /api/provision/status is
@@ -5266,7 +5260,7 @@ int main(int argc, char** argv) {
             // job: finish_goldengate_first_boot runs inside it, so
             // its provisioner snapshot (started later) must not
             // mask the job's stage/error/resume_hint.
-            resp = http_response(200, "OK",
+            resp = http_response(200,
                 lsm::runtime::provision_status_with_legacy(
                     !provisioner.busy() && import_active &&
                             (goldengate_job || !prov_job ||
@@ -5303,11 +5297,11 @@ int main(int argc, char** argv) {
                 const bool ok = has_account
                     ? provisioner.begin(accepted, std::move(settings), csr, err)
                     : provisioner.begin(accepted, csr, err);
-                resp = ok ? http_response(200, "OK", "{\"ok\":true}")
-                          : http_response(400, "Bad Request", err_json(err));
+                resp = ok ? http_response(200, "{\"ok\":true}")
+                          : http_response(400, err_json(err));
             }
             if (resp.empty())
-                resp = http_response(400, "Bad Request", err_json(err));
+                resp = http_response(400, err_json(err));
             std::fill(body.begin(), body.end(), '\0');
             body.clear(); body.shrink_to_fit();
         } else if (method == "POST" && path == "/api/setup/repair") {
@@ -5330,8 +5324,8 @@ int main(int argc, char** argv) {
                     : std::string());
             const bool safe = repair_req.valid;
             std::string err = safe ? "" : "Bad runtime name.";
-            if (safe && provisioner.repair_first_boot(vm_name, port, err)) resp = http_response(200, "OK", "{\"ok\":true}");
-            else resp = http_response(400, "Bad Request", "{\"ok\":false,\"error\":\"" + json_escape_str(err) + "\"}");
+            if (safe && provisioner.repair_first_boot(vm_name, port, err)) resp = http_response(200, "{\"ok\":true}");
+            else resp = http_response(400, "{\"ok\":false,\"error\":\"" + json_escape_str(err) + "\"}");
         } else if (method == "GET" && path.rfind("/ui/", 0) == 0 &&
                    path.find("..") == std::string::npos && path.find('\\') == std::string::npos &&
                    std::filesystem::is_regular_file(ui_dir + "\\" + path.substr(4))) {
@@ -5346,9 +5340,9 @@ int main(int argc, char** argv) {
                            : ext == ".svg" ? "image/svg+xml"
                            : ext == ".webp" ? "image/webp" : "application/octet-stream";
             if (ext == ".js" || ext == ".html") data = wsm_branding(data);
-            resp = http_response(200, "OK", data, ct);
+            resp = http_response(200, data, ct);
         } else if (method == "GET" && path == "/ui/setup.js") {
-            resp = http_response(200, "OK", wsm_branding(read_file_text(ui_dir + "\\setup.js")), "application/javascript; charset=utf-8");
+            resp = http_response(200, wsm_branding(read_file_text(ui_dir + "\\setup.js")), "application/javascript; charset=utf-8");
         } else if (method == "GET" && path == "/api/apps/icon") {
             const std::string id = query_get(query, "id");
             std::string vm_name = query_get(query, "vm");
@@ -5359,7 +5353,7 @@ int main(int argc, char** argv) {
             // other per-VM apps route gives, not an
             // empty 404 like a missing icon.
             if (!valid_vm_name(vm_name)) {
-                resp = http_response(400, "Bad Request",
+                resp = http_response(400,
                     lsm::runtime::invalid_vm_name_json());
             } else {
                 lsm::runtime::AppBundleInfo info;
@@ -5370,22 +5364,22 @@ int main(int argc, char** argv) {
                     reg.load();
                     if (reg.find(id, info)) png = icon_png_cached(lsm_root, info);
                 }
-                resp = png.empty() ? http_response(404, "Not Found", "", "text/plain")
-                                   : http_response(200, "OK", png, "image/png");
+                resp = png.empty() ? http_response(404, "", "text/plain")
+                                   : http_response(200, png, "image/png");
             }
         } else if (method == "POST" && path == "/api/diagnostics/export") {
             std::string out;
             bool ok = export_diagnostics(lsm_root, current_vm, out);
-            resp = http_response(200, "OK", std::string("{\"ok\":") + (ok ? "true" : "false") +
+            resp = http_response(200, std::string("{\"ok\":") + (ok ? "true" : "false") +
                                  ",\"path\":\"" + json_escape_str(out) + "\"}");
         } else if (method == "GET" && path == "/ui/styles.css") {
-            resp = http_response(200, "OK", read_file_text(ui_dir + "\\styles.css"), "text/css; charset=utf-8");
+            resp = http_response(200, read_file_text(ui_dir + "\\styles.css"), "text/css; charset=utf-8");
         } else if (method == "GET" && path == "/ui/app.js") {
-            resp = http_response(200, "OK", wsm_branding(read_file_text(ui_dir + "\\app.js")), "application/javascript; charset=utf-8");
+            resp = http_response(200, wsm_branding(read_file_text(ui_dir + "\\app.js")), "application/javascript; charset=utf-8");
         } else if (method == "GET" && path == "/api/health") {
             // Linux contract (parity item 88): real build
             // version and platform, not hardcoded 0.1.0.
-            resp = http_response(200, "OK",
+            resp = http_response(200,
                 lsm::runtime::daemon_health_json(
                     lsm::kLsmVersion, "windows"));
         } else if (method == "GET" && path == "/api/guest-session/status") {
@@ -5401,7 +5395,7 @@ int main(int argc, char** argv) {
                     std::getenv("WSM_SSH_PORT"),
                     std::getenv("LSM_SSH_PORT"),
                     read_file_text(vm_dir_for(current_vm) + "\\vm.toml")));
-            resp = http_response(200, "OK",
+            resp = http_response(200,
                 lsm::runtime::guest_session_status_json(
                     hs, guest_bridge.is_connected(), rt.pid,
                     lsm::runtime::rt_state_name(rt.state)));
@@ -5411,7 +5405,7 @@ int main(int argc, char** argv) {
             // Deliberately no password/body handling here, as on Linux:
             // enable/disable must run interactively so sudo/account
             // prompts stay inside macOS.
-            resp = http_response(409, "Conflict",
+            resp = http_response(409,
                 "{\"ok\":false,\"error\":\"" +
                 json_escape_str(lsm::runtime::guest_session_api_refusal(
                     path.find("enable") != std::string::npos)) +
@@ -5433,15 +5427,15 @@ int main(int argc, char** argv) {
                     guest_bridge.is_connected(), hs,
                     lsm::runtime::guest_session_user_from_env(),
                     lsm::runtime::guest_session_run_capture, err)) {
-                resp = http_response(200, "OK",
+                resp = http_response(200,
                                      "{\"ok\":true,\"session_ready\":true}");
             } else {
-                resp = http_response(409, "Conflict",
+                resp = http_response(409,
                     "{\"ok\":false,\"error\":\"" + json_escape_str(err) +
                     "\"}");
             }
         } else if (method == "GET" && path == "/api/share") {
-            resp = http_response(200, "OK", std::string("{\"enabled\":") + (share.enabled() ? "true" : "false") +
+            resp = http_response(200, std::string("{\"enabled\":") + (share.enabled() ? "true" : "false") +
                                  ",\"mac_path\":\"~/Windows\"}");
         } else if (method == "POST" && path == "/api/share") {
             // Body "on" / "off": the Windows drives in Mac apps.
@@ -5451,7 +5445,7 @@ int main(int argc, char** argv) {
             else std::ofstream(share_off_file) << "off\n";
             share.set_enabled(on);
             streamer.set_share(share.guest_url(), on);
-            resp = http_response(200, "OK", std::string("{\"ok\":true,\"enabled\":") + (on ? "true" : "false") + "}");
+            resp = http_response(200, std::string("{\"ok\":true,\"enabled\":") + (on ? "true" : "false") + "}");
         } else if (path == "/api/vm/shared-folders" ||
                    path == "/api/vm/shared-folders/add" ||
                    path == "/api/vm/shared-folders/remove" ||
@@ -5500,12 +5494,6 @@ int main(int argc, char** argv) {
                 ctx, method, path, query, extract_http_body(req), code);
             resp = http_response(
                 code,
-                code == 200 ? "OK"
-                : code == 400 ? "Bad Request"
-                : code == 404 ? "Not Found"
-                : code == 405 ? "Method Not Allowed"
-                : code == 409 ? "Conflict"
-                              : "Internal Server Error",
                 body);
         } else if (method == "GET" && path == "/api/system/storage") {
             // Follow links: the runtime's disk may live on another drive than LSM itself.
@@ -5522,11 +5510,11 @@ int main(int argc, char** argv) {
             }
             auto st = probe_storage(where);
             bool slow = st.spinning;   // a USB SSD is fine; a spinning disk is what hurts
-            resp = http_response(200, "OK", "{\"drive\":\"" + json_escape_str(where.substr(0, 2)) + "\",\"bus\":\"" + st.bus +
+            resp = http_response(200, "{\"drive\":\"" + json_escape_str(where.substr(0, 2)) + "\",\"bus\":\"" + st.bus +
                                  "\",\"spinning\":" + (st.spinning ? "true" : "false") + ",\"slow\":" + (slow ? "true" : "false") + "}");
         } else if (method == "GET" && path == "/api/system") {
             auto rep = lsm::core::probe_host_system(lsm_root);
-            resp = http_response(200, "OK", lsm::core::host_report_to_json(rep));
+            resp = http_response(200, lsm::core::host_report_to_json(rep));
         } else if (method == "GET" && path == "/api/vm/status") {
             // Linux contract (parity item 94): ?name=/?vm=
             // names the VM whose own status is answered
@@ -5537,7 +5525,7 @@ int main(int argc, char** argv) {
             if (name.empty()) name = query_get(query, "vm");
             if (name.empty()) name = current_vm;
             if (!valid_vm_name(name)) {
-                resp = http_response(400, "Bad Request",
+                resp = http_response(400,
                                      err_json("invalid VM name"));
             } else {
                 const bool current = name == current_vm;
@@ -5600,13 +5588,13 @@ int main(int argc, char** argv) {
                     }
                 }
                 resp = http_response(
-                    200, "OK",
+                    200,
                     lsm::runtime::vm_status_json(vs, extra));
             }
         } else if (method == "GET" && path == "/api/vm/log") {
             // Linux contract (parity item 88): plain text,
             // last 200 lines, not a JSON wrapper.
-            resp = http_response(200, "OK",
+            resp = http_response(200,
                 vm.read_qemu_log_tail(
                     lsm::runtime::kDaemonVmLogTailLines),
                 lsm::runtime::kDaemonPlainTextContentType);
@@ -5618,7 +5606,7 @@ int main(int argc, char** argv) {
                 // Linux contract (parity item 89): the
                 // success answer is {"ok":true} with the
                 // Windows state/ms diagnostics after it.
-                resp = http_response(200, "OK",
+                resp = http_response(200,
                     lsm::runtime::vm_power_success_json(
                         ",\"state\":\"" +
                         std::string(lsm::runtime::rt_state_name(
@@ -5630,7 +5618,6 @@ int main(int argc, char** argv) {
                 // error, not a 500.
                 resp = http_response(
                     lsm::runtime::kVmPowerFailureHttpCode,
-                    "Conflict",
                     lsm::runtime::vm_power_error_json(
                         start_err,
                         "The macOS runtime didn't start."));
@@ -5642,11 +5629,10 @@ int main(int argc, char** argv) {
             // 200 {"ok":false} with the error discarded.
             std::string e; bool ok = runtime.pause(e);
             resp = ok ? http_response(
-                            200, "OK",
+                            200,
                             lsm::runtime::vm_power_success_json())
                       : http_response(
                             lsm::runtime::kVmPowerFailureHttpCode,
-                            "Conflict",
                             lsm::runtime::vm_power_error_json(
                                 e, "The runtime isn't running."));
         } else if (method == "POST" && path == "/api/vm/stop") {
@@ -5659,17 +5645,16 @@ int main(int argc, char** argv) {
             // failed stop is a 409 carrying the error,
             // not a 500.
             resp = ok ? http_response(
-                            200, "OK",
+                            200,
                             lsm::runtime::vm_power_success_json(
                                 ",\"state\":\"stopped\""))
                       : http_response(
                             lsm::runtime::kVmPowerFailureHttpCode,
-                            "Conflict",
                             lsm::runtime::vm_power_error_json(
                                 e,
                                 lsm::runtime::kVmStopFailureError));
         } else if (method == "GET" && path == "/api/settings/auto-start") {
-            resp = http_response(200, "OK",
+            resp = http_response(200,
                 lsm::runtime::daemon_toggle_enabled_json(
                     std::filesystem::exists(auto_start_file)));
         } else if (method == "POST" && path == "/api/settings/auto-start") {
@@ -5690,9 +5675,9 @@ int main(int argc, char** argv) {
             else if (ok) { std::filesystem::remove(auto_start_file, ec); ok = !ec; }
             if (!ok && enabled) configure_startup(false);
             resp = ok
-                ? http_response(200, "OK",
+                ? http_response(200,
                       lsm::runtime::daemon_toggle_success_json())
-                : http_response(500, "Internal Server Error",
+                : http_response(500,
                       lsm::runtime::daemon_toggle_error_json(
                           "Could not change startup settings."));
         } else if (method == "GET" && path == "/api/settings/ui-scale") {
@@ -5701,7 +5686,7 @@ int main(int argc, char** argv) {
             // setting escaped; the real scale
             // and the Windows DPI field stay
             // after the Linux fields.
-            resp = http_response(200, "OK",
+            resp = http_response(200,
                 lsm::runtime::ui_scale_setting_json(
                     ui_scale_setting(),
                     static_cast<int>(std::lround(compositor.ui_scale() * 100)),
@@ -5722,15 +5707,15 @@ int main(int argc, char** argv) {
                     ? "auto"
                     : lsm::runtime::ui_scale_ratio_string(post.percent));
                 apply_ui_scale();
-                resp = http_response(200, "OK",
+                resp = http_response(200,
                     lsm::runtime::ui_scale_success_json());
             } else {
-                resp = http_response(400, "Bad Request",
+                resp = http_response(400,
                     lsm::runtime::ui_scale_error_json(
                         lsm::runtime::kUiScaleInvalidError));
             }
         } else if (method == "GET" && path == "/api/settings/display-scale") {
-            resp = http_response(200, "OK",
+            resp = http_response(200,
                 "{\"rootless_scale\":\"" + display_scale_setting() +
                 "\",\"host_scale\":" + format_scale(host_dpi_scale()) +
                 ",\"effective_scale\":" + format_scale(compositor.effective_scale()) +
@@ -5743,12 +5728,12 @@ int main(int argc, char** argv) {
                 scale.pop_back();
             const double v = std::atof(scale.c_str());
             if (scale != "auto" && (v < 0.5 || v > 3)) {
-                resp = http_response(400, "Bad Request",
+                resp = http_response(400,
                     err_json("rootless scale must be auto or 0.5-3"));
             } else {
                 save_display_scale(scale);
                 apply_ui_scale();
-                resp = http_response(200, "OK",
+                resp = http_response(200,
                     "{\"ok\":true,\"rootless_scale\":\"" + scale +
                     "\",\"host_scale\":" + format_scale(host_dpi_scale()) +
                     ",\"effective_scale\":" + format_scale(compositor.effective_scale()) +
@@ -5756,7 +5741,7 @@ int main(int argc, char** argv) {
                     ",\"applies\":\"immediately\"}");
             }
         } else if (method == "GET" && path == "/api/settings/display-mode") {
-            resp = http_response(200, "OK", "{\"display_mode\":\"" + display_mode_setting() +
+            resp = http_response(200, "{\"display_mode\":\"" + display_mode_setting() +
                                  "\",\"modes\":[\"window\",\"desktop\"]}");
         } else if (method == "POST" && path == "/api/settings/display-mode") {
             std::string mode = extract_http_body(req);
@@ -5766,7 +5751,7 @@ int main(int argc, char** argv) {
             if (mode.rfind(prefix, 0) == 0) mode = mode.substr(prefix.size());
             while (!mode.empty() && (mode.back() == '\n' || mode.back() == '\r' || mode.back() == ' ')) mode.pop_back();
             if (mode != "window" && mode != "desktop") {
-                resp = http_response(400, "Bad Request",
+                resp = http_response(400,
                     "{\"ok\":false,\"error\":\"display mode must be window or desktop\"}");
             } else {
                 const bool raised = apply_display_mode(mode, true);
@@ -5778,14 +5763,14 @@ int main(int argc, char** argv) {
                 const char* applies = !running ? "immediately"
                     : (mode == "desktop" && !raised) ? "next-start"
                     : "immediately-seamless";
-                resp = http_response(200, "OK", "{\"ok\":true,\"display_mode\":\"" + mode +
+                resp = http_response(200, "{\"ok\":true,\"display_mode\":\"" + mode +
                                      "\",\"rootless_visible\":" + (mode == "window" ? "true" : "false") +
                                      ",\"applies\":\"" + applies + "\"}");
             }
         } else if (method == "GET" && path == "/api/settings/display-backend") {
             // Same shape as Linux (parity item 77): the selectable
             // value is "auto", which is DirectComposition here.
-            resp = http_response(200, "OK",
+            resp = http_response(200,
                 std::string("{\"rootless_backend\":\"auto\""
                             ",\"active\":\"directcomposition\""
                             ",\"note\":\"") +
@@ -5798,10 +5783,9 @@ int main(int argc, char** argv) {
             if (decision.code != 200) {
                 resp = http_response(
                     decision.code,
-                    decision.code == 409 ? "Conflict" : "Bad Request",
                     err_json(decision.error));
             } else {
-                resp = http_response(200, "OK",
+                resp = http_response(200,
                     std::string("{\"ok\":true"
                                 ",\"rootless_backend\":\"auto\""
                                 ",\"active\":\"directcomposition\""
@@ -5815,17 +5799,17 @@ int main(int argc, char** argv) {
             // Same response shape as Linux.
             auto rt = runtime.status();
             if (rt.state == lsm::runtime::RtState::NotInstalled) {
-                resp = http_response(409, "Conflict",
+                resp = http_response(409,
                     err_json(lsm::runtime::kDesktopOpenNotInstalledError));
             } else if (rt.pid) {
                 const bool raised = apply_display_mode("desktop", true);
                 if (std::filesystem::is_directory(vm_dir_for(current_vm)))
                     save_vm_setting(current_vm, "display_mode", "desktop");
                 if (!raised) {
-                    resp = http_response(409, "Conflict",
+                    resp = http_response(409,
                         lsm::runtime::desktop_open_needs_restart_json());
                 } else {
-                    resp = http_response(200, "OK",
+                    resp = http_response(200,
                         lsm::runtime::desktop_open_already_open_json(true));
                 }
             } else {
@@ -5837,15 +5821,15 @@ int main(int argc, char** argv) {
                 uint64_t ms = 0;
                 if (runtime.ensure_running(start_err, &ms)) {
                     show_runtime_windows_once();
-                    resp = http_response(200, "OK",
+                    resp = http_response(200,
                         lsm::runtime::desktop_open_success_json("started"));
                 } else {
-                    resp = http_response(409, "Conflict", err_json(
+                    resp = http_response(409, err_json(
                         lsm::runtime::desktop_open_start_error(current_vm, start_err)));
                 }
             }
         } else if (method == "GET" && path == "/api/vms") {
-            resp = http_response(200, "OK", vm_list_json());
+            resp = http_response(200, vm_list_json());
         } else if (method == "POST" && path == "/api/vm/select") {
             std::string name = query_get(query, "name");
             const std::string body = extract_http_body(req);
@@ -5858,9 +5842,6 @@ int main(int argc, char** argv) {
             int code = 200;
             const std::string out = vm_select_json(name, code);
             resp = http_response(code,
-                                 code == 200 ? "OK" : code == 400 ? "Bad Request" :
-                                 code == 404 ? "Not Found" : code == 409 ? "Conflict" :
-                                               "Internal Server Error",
                                  out);
         } else if (method == "GET" && path == "/api/vm/settings") {
             std::string name = query_get(query, "name");
@@ -5868,7 +5849,7 @@ int main(int argc, char** argv) {
             if (name.empty()) name = current_vm;
             int code = 200;
             const std::string out = vm_settings_json(name, code);
-            resp = http_response(code, code == 200 ? "OK" : code == 400 ? "Bad Request" : "Not Found", out);
+            resp = http_response(code, out);
         } else if (method == "POST" && path == "/api/vm/settings") {
             std::string name = query_get(query, "name");
             if (name.empty()) name = query_get(query, "vm");
@@ -5876,14 +5857,11 @@ int main(int argc, char** argv) {
             int code = 200;
             const std::string out = vm_settings_post(name, extract_http_body(req), code);
             resp = http_response(code,
-                                 code == 200 ? "OK" : code == 400 ? "Bad Request" :
-                                 code == 404 ? "Not Found" : code == 409 ? "Conflict" :
-                                               "Internal Server Error",
                                  out);
         } else if (method == "GET" && path == "/api/settings/idle-shutdown") {
             MEMORYSTATUSEX ms{}; ms.dwLength = sizeof(ms);
             GlobalMemoryStatusEx(&ms);
-            resp = http_response(200, "OK",
+            resp = http_response(200,
                                  lsm::runtime::daemon_toggle_enabled_json(
                                      std::filesystem::exists(lsm_root + "\\runtime\\config\\idle-shutdown"),
                                      ",\"host_mib\":" + std::to_string(ms.ullTotalPhys >> 20)));
@@ -5897,7 +5875,7 @@ int main(int argc, char** argv) {
             const std::string marker = lsm_root + "\\runtime\\config\\idle-shutdown";
             if (enabled) { std::filesystem::create_directories(lsm_root + "\\runtime\\config", iec); std::ofstream(marker) << "on\n"; }
             else std::filesystem::remove(marker, iec);
-            resp = http_response(200, "OK",
+            resp = http_response(200,
                                  lsm::runtime::daemon_toggle_success_json());
         } else if (method == "GET" && path == "/api/settings/resources") {
             int cpus = 4; uint64_t mib = 5120;
@@ -5909,7 +5887,7 @@ int main(int argc, char** argv) {
             // Leave Windows at least 4 GB (or a third of a small PC's memory); macOS needs 4 GB.
             const uint64_t max_mib = std::max<uint64_t>(4096, std::min<uint64_t>(host_mib - std::max<uint64_t>(4096, host_mib / 3), 65536)) / 1024 * 1024;
             const int max_cpus = std::max(2, std::min(host_cpus, 16));
-            resp = http_response(200, "OK", "{\"cpus\":" + std::to_string(cpus) + ",\"memory_mib\":" + std::to_string(mib) +
+            resp = http_response(200, "{\"cpus\":" + std::to_string(cpus) + ",\"memory_mib\":" + std::to_string(mib) +
                                  ",\"host_cpus\":" + std::to_string(host_cpus) + ",\"host_mib\":" + std::to_string(host_mib) +
                                  ",\"max_cpus\":" + std::to_string(max_cpus) + ",\"max_mib\":" + std::to_string(max_mib) +
                                  ",\"running\":" + (runtime.status().pid ? "true" : "false") + "}");
@@ -5928,22 +5906,22 @@ int main(int argc, char** argv) {
             else if (mib < 4096 || mib > max_mib) res_err = "Choose between 4 GB and " + std::to_string(max_mib / 1024) + " GB of memory.";
             if (res_err.empty() && runtime.set_resources(static_cast<int>(cpus), static_cast<uint64_t>(mib / 256 * 256), res_err)) {
                 const bool running = runtime.status().pid != 0;
-                resp = http_response(200, "OK", std::string("{\"ok\":true,\"restart_needed\":") + (running ? "true" : "false") + "}");
+                resp = http_response(200, std::string("{\"ok\":true,\"restart_needed\":") + (running ? "true" : "false") + "}");
             } else {
-                resp = http_response(400, "Bad Request", "{\"ok\":false,\"error\":\"" + json_escape_str(res_err) + "\"}");
+                resp = http_response(400, "{\"ok\":false,\"error\":\"" + json_escape_str(res_err) + "\"}");
             }
         } else if (method == "GET" && path == "/api/update/status") {
-            resp = http_response(200, "OK", updater.state_json());
+            resp = http_response(200, updater.state_json());
         } else if (method == "POST" && path == "/api/update/check") {
             updater.check_async();
-            resp = http_response(200, "OK", "{\"ok\":true}");
+            resp = http_response(200, "{\"ok\":true}");
         } else if (method == "POST" && path == "/api/update/auto") {
             // Linux contract (parity item 100):
             // body containing "on" is on,
             // anything else off, {"ok":true}.
             updater.set_automatic(lsm::runtime::daemon_toggle_on(
                 extract_http_body(req)));
-            resp = http_response(200, "OK",
+            resp = http_response(200,
                                  lsm::runtime::daemon_toggle_success_json());
         } else if (method == "POST" && path == "/api/update/install") {
             // The installer replaces LSM's programs only while macOS is stopped: shut it down
@@ -5954,8 +5932,8 @@ int main(int argc, char** argv) {
                 if (streamer.watching()) streamer.quick("sudo shutdown -h now", nullptr, 5000);
                 if (!runtime.shutdown(upd_err) && upd_err.empty()) upd_err = "macOS didn't shut down.";
             }
-            if (upd_err.empty() && updater.install(upd_err)) resp = http_response(200, "OK", "{\"ok\":true}");
-            else resp = http_response(409, "Conflict", "{\"ok\":false,\"error\":\"" + json_escape_str(upd_err) + "\"}");
+            if (upd_err.empty() && updater.install(upd_err)) resp = http_response(200, "{\"ok\":true}");
+            else resp = http_response(409, "{\"ok\":false,\"error\":\"" + json_escape_str(upd_err) + "\"}");
         } else if (method == "POST" && path == "/api/vm/compact") {
             // Settings > Free up space: done the next time no Mac app is open for a few minutes.
             // The request is the served VM's own (parity item 60),
@@ -5963,11 +5941,11 @@ int main(int argc, char** argv) {
             std::ofstream(lsm::runtime::compact_pending_path(
                               lsm_root, current_vm))
                 << "asked\n";
-            resp = http_response(200, "OK", "{\"ok\":true,\"scheduled\":true}");
+            resp = http_response(200, "{\"ok\":true,\"scheduled\":true}");
         } else if (method == "GET" && path == "/api/vm/cmdline") {
             // Linux contract (parity item 88): the raw
             // command line as plain text, not JSON.
-            resp = http_response(200, "OK",
+            resp = http_response(200,
                 vm.build_qemu_command(vm_cfg),
                 lsm::runtime::kDaemonPlainTextContentType);
         } else if (method == "POST" && path == "/api/compositor/test-window") {
@@ -5989,10 +5967,10 @@ int main(int argc, char** argv) {
                 }
             }
             bool ok = compositor.present_bgra_frame(9001, 560, 340, 560 * 4, px.data());
-            resp = http_response(200, "OK", std::string("{\"ok\":") + (ok ? "true" : "false") + "}");
+            resp = http_response(200, std::string("{\"ok\":") + (ok ? "true" : "false") + "}");
         } else if (method == "POST" && path == "/api/compositor/close-test") {
             compositor.destroy_window(9001);
-            resp = http_response(200, "OK", "{\"ok\":true}");
+            resp = http_response(200, "{\"ok\":true}");
         // GET /api/provision/status is answered by
         // the setup-progress handler above (parity
         // item 97), and POST /api/provision/start by
@@ -6003,7 +5981,7 @@ int main(int argc, char** argv) {
             // lsm-default, whatever VM was selected. Linux has no
             // such endpoint; VM deletion is POST /api/vm/delete
             // (item 32 contract: named VM, confirmation, gates).
-            resp = http_response(410, "Gone", "{\"ok\":false,\"error\":\"Use /api/vm/delete.\"}");
+            resp = http_response(410, "{\"ok\":false,\"error\":\"Use /api/vm/delete.\"}");
         } else if (method == "GET" && path == "/api/setup/frame") {
             lsm::core::QmpUnixClient qmp(provisioner.vm_dir() + "\\qmp.sock");
             std::string ppm_path = lsm::core::resolve_lsm_root() + "\\cache\\tmp\\lsm_setup_frame.ppm";
@@ -6011,9 +5989,9 @@ int main(int argc, char** argv) {
             std::vector<uint8_t> bmp;
             if (qmp.capture_screendump_ppm(ppm_path, qerr) && lsm::core::ppm_file_to_bmp_bytes(ppm_path, bmp)) {
                 std::string body(reinterpret_cast<const char*>(bmp.data()), bmp.size());
-                resp = http_response(200, "OK", body, "image/bmp");
+                resp = http_response(200, body, "image/bmp");
             } else {
-                resp = http_response(503, "Service Unavailable", "{\"error\":\"" + json_escape_str(qerr) + "\"}");
+                resp = http_response(503, "{\"error\":\"" + json_escape_str(qerr) + "\"}");
             }
         } else if (method == "POST" && path == "/api/setup/click") {
             std::string body = extract_http_body(req);
@@ -6025,12 +6003,12 @@ int main(int argc, char** argv) {
             }
             lsm::core::QmpUnixClient qmp(provisioner.vm_dir() + "\\qmp.sock");
             bool ok = qmp.send_mouse_click(x, y, "left");
-            resp = http_response(200, "OK", std::string("{\"ok\":") + (ok ? "true" : "false") + "}");
+            resp = http_response(200, std::string("{\"ok\":") + (ok ? "true" : "false") + "}");
         } else if (method == "POST" && path == "/api/setup/key") {
             std::string qcode = extract_http_body(req);
             lsm::core::QmpUnixClient qmp(provisioner.vm_dir() + "\\qmp.sock");
             bool ok = !qcode.empty() && qmp.send_key_qcode(qcode);
-            resp = http_response(200, "OK", std::string("{\"ok\":") + (ok ? "true" : "false") + "}");
+            resp = http_response(200, std::string("{\"ok\":") + (ok ? "true" : "false") + "}");
         } else if (method == "GET" && path == "/api/setup/telemetry") {
             uint64_t disk_bytes = 0;
             std::error_code ec;
@@ -6043,7 +6021,7 @@ int main(int argc, char** argv) {
             oss << "{\"disk_mb\":" << (disk_bytes / (1024ULL * 1024ULL))
                 << ",\"host_free_ram_mb\":" << (ms.ullAvailPhys / (1024ULL * 1024ULL))
                 << ",\"has_template\":" << (has_template ? "true" : "false") << "}";
-            resp = http_response(200, "OK", oss.str());
+            resp = http_response(200, oss.str());
         } else if (method == "POST" && path == "/api/template/save") {
             // Template source is the served VM (parity item 44), not
             // a hardcoded lsm-default disk/NVRAM.
@@ -6052,10 +6030,10 @@ int main(int argc, char** argv) {
             std::filesystem::create_directories(lsm::core::resolve_lsm_root() + "\\runtime\\templates");
             std::string cmd = "powershell.exe -NoProfile -Command \"Copy-Item '" + served.disk.string() + "' '" + lsm::core::resolve_lsm_root() + "\\runtime\\templates\\macos-base.qcow2' -Force; Copy-Item '" + served.ovmf_vars.string() + "' '" + lsm::core::resolve_lsm_root() + "\\runtime\\templates\\OVMF_VARS.fd' -Force; Write-Host 'Reusable runtime template saved to " + lsm::core::resolve_lsm_root() + "\\runtime\\templates'\"";
             bool ok = provision.start_command(cmd, "Saving reusable macOS runtime template from " + current_vm + " to " + lsm::core::resolve_lsm_root() + "\\runtime\\templates...");
-            resp = http_response(200, "OK", std::string("{\"ok\":") + (ok ? "true" : "false") + "}");
+            resp = http_response(200, std::string("{\"ok\":") + (ok ? "true" : "false") + "}");
         } else if (method == "POST" && path == "/api/provision/stop") {
             provision.cancel();
-            resp = http_response(200, "OK", "{\"ok\":true}");
+            resp = http_response(200, "{\"ok\":true}");
         } else if (method == "POST" && path == "/api/provision/deploy-agent") {
             // Retired (parity item 45): unused legacy route with no
             // Linux counterpart and no Manager caller. It built a
@@ -6065,22 +6043,22 @@ int main(int argc, char** argv) {
             // checkout. Guest-agent deployment is the item 30
             // `lsm guest-agent install` route (SSH or agent ISO).
             resp = http_response(
-                410, "Gone",
+                410,
                 std::string("{\"ok\":false,\"error\":\"") +
                     lsm::runtime::kDeployAgentRetiredError + "\"}");
         } else if (method == "POST" && path == "/api/fs/open") {
             // Finder at the Windows drives inside macOS (~/Windows/C, ~/Windows/D ...).
             std::string start_err;
             if (!share.enabled()) {
-                resp = http_response(409, "Conflict", "{\"ok\":false,\"error\":\"Turn on Windows drives in macOS first.\"}");
+                resp = http_response(409, "{\"ok\":false,\"error\":\"Turn on Windows drives in macOS first.\"}");
             } else if (!runtime.ensure_running(start_err)) {
-                resp = http_response(409, "Conflict", "{\"ok\":false,\"error\":\"" + json_escape_str(start_err) + "\"}");
+                resp = http_response(409, "{\"ok\":false,\"error\":\"" + json_escape_str(start_err) + "\"}");
             } else {
                 std::thread([&streamer] {
                     for (int i = 0; i < 60 && !streamer.watching(); ++i) Sleep(1000);
                     if (streamer.watching()) streamer.reveal_windows_drives();
                 }).detach();
-                resp = http_response(200, "OK", "{\"ok\":true}");
+                resp = http_response(200, "{\"ok\":true}");
             }
         } else if (method == "POST" && path == "/api/dialog/pick-app") {
             std::string picked = pick_macos_file_dialog();
@@ -6088,11 +6066,11 @@ int main(int argc, char** argv) {
                 // Linux contract (parity item 102):
                 // the cancelled answer carries its
                 // error, with Windows picker wording.
-                resp = http_response(200, "OK",
+                resp = http_response(200,
                     lsm::runtime::picker_cancelled_json(
                         lsm::runtime::kAppPickerCancelledErrorWindows));
             } else {
-                resp = http_response(200, "OK", "{\"ok\":true,\"path\":\"" + json_escape_str(picked) + "\"}");
+                resp = http_response(200, "{\"ok\":true,\"path\":\"" + json_escape_str(picked) + "\"}");
             }
         } else if (method == "GET" && path == "/api/apps") {
             // Per-VM library, like Linux: ?vm= names the library;
@@ -6102,16 +6080,16 @@ int main(int argc, char** argv) {
             if (vm_name.empty()) vm_name = query_get(query, "name");
             if (vm_name.empty()) vm_name = current_vm;
             if (!valid_vm_name(vm_name)) {
-                resp = http_response(400, "Bad Request",
+                resp = http_response(400,
                     "{\"ok\":false,\"error\":\"invalid VM name\"}");
             } else if (vm_name == current_vm) {
                 apps.load();
-                resp = http_response(200, "OK", apps.to_json());
+                resp = http_response(200, apps.to_json());
             } else {
                 lsm::runtime::AppRegistry reg(
                     lsm::runtime::app_registry_path(lsm_root, vm_name));
                 reg.load();
-                resp = http_response(200, "OK", reg.to_json());
+                resp = http_response(200, reg.to_json());
             }
         } else if (method == "GET" && path == "/api/apps/status") {
             // Same status JSON as the Linux daemon; this is what the
@@ -6121,7 +6099,7 @@ int main(int argc, char** argv) {
             std::string body = lsm::runtime::apps_library_status_response(
                 lsm_root, query, current_vm,
                 streamer.watching(), code);
-            resp = http_response(code, code == 200 ? "OK" : code == 400 ? "Bad Request" : "Conflict", body);
+            resp = http_response(code, body);
         } else if (method == "POST" && path == "/api/apps/sync-guest") {
             // Manager Refresh apps: same endpoint and JSON as Linux,
             // driving the sync core the Windows `lsm apps-sync` CLI
@@ -6146,7 +6124,7 @@ int main(int argc, char** argv) {
                 },
                 code);
             apps.load();  // a current-VM sync rewrote its library file
-            resp = http_response(code, code == 200 ? "OK" : code == 400 ? "Bad Request" : "Conflict", body);
+            resp = http_response(code, body);
         } else if (method == "POST" && path == "/api/apps/shortcut") {
             // Explicit per-app request from the Manager context menu:
             // the only route that places a macOS app shortcut on the
@@ -6156,10 +6134,10 @@ int main(int argc, char** argv) {
             if (vm_name.empty()) vm_name = current_vm;
             std::string app_id = trim_copy(extract_http_body(req));
             if (!valid_vm_name(vm_name)) {
-                resp = http_response(400, "Bad Request",
+                resp = http_response(400,
                     "{\"ok\":false,\"error\":\"invalid VM name\"}");
             } else if (vm_name != current_vm) {
-                resp = http_response(409, "Conflict",
+                resp = http_response(409,
                     "{\"ok\":false,\"error\":\"Windows app shortcuts launch through the "
                     "current VM; select this VM, restart WSM, then create the "
                     "shortcut.\"}");
@@ -6172,7 +6150,7 @@ int main(int argc, char** argv) {
                 apps.load();
                 lsm::runtime::AppBundleInfo info;
                 if (!apps.find(app_id, info)) {
-                    resp = http_response(404, "Not Found",
+                    resp = http_response(404,
                         "{\"ok\":false,\"error\":\"app is not registered in " +
                         json_escape_str(vm_name) + " yet; refresh apps first\"}");
                 } else {
@@ -6183,10 +6161,10 @@ int main(int argc, char** argv) {
                     std::string lnk;
                     if (!lsm::runtime::create_app_desktop_shortcut(
                             info.name, info.id, ico, lnk, vm_name)) {
-                        resp = http_response(500, "Internal Server Error",
+                        resp = http_response(500,
                             "{\"ok\":false,\"error\":\"could not create desktop shortcut\"}");
                     } else {
-                        resp = http_response(200, "OK",
+                        resp = http_response(200,
                             "{\"ok\":true,\"path\":\"" + json_escape_str(lnk) +
                             "\",\"vm_name\":\"" + json_escape_str(vm_name) + "\"}");
                     }
@@ -6197,7 +6175,7 @@ int main(int argc, char** argv) {
                 std::string vm_name = query_get(query, "vm");
                 if (vm_name.empty()) vm_name = query_get(query, "name");
                 if (!vm_name.empty() && vm_name != current_vm) {
-                    resp = http_response(409, "Conflict",
+                    resp = http_response(409,
                         "{\"ok\":false,\"restart_required\":true,\"error\":\"Select "
                         "this VM and restart WSM first; the Windows daemon serves "
                         "one VM at a time for launch/install.\"}");
@@ -6213,7 +6191,7 @@ int main(int argc, char** argv) {
                 // Linux contract (parity item 87): an
                 // unregistered app is a 409 naming the VM
                 // and the Refresh-apps remedy.
-                resp = http_response(409, "Conflict",
+                resp = http_response(409,
                     lsm::runtime::app_launch_error_json(
                         lsm::runtime::app_launch_not_registered_error(
                             current_vm, app_id)));
@@ -6249,7 +6227,7 @@ int main(int argc, char** argv) {
                 runtime.resources(cpus, mib);
                 const std::string hint = lsm::runtime::app_launch_hint(
                     sent, info.id, info.name, mib);
-                resp = http_response(200, "OK",
+                resp = http_response(200,
                     lsm::runtime::app_launch_success_json(
                         current_vm, hint,
                         std::string(",\"dispatched\":") +
@@ -6267,7 +6245,7 @@ int main(int argc, char** argv) {
             if (vm_name.empty()) vm_name = current_vm;
             std::string app_id = extract_http_body(req);
             if (!valid_vm_name(vm_name)) {
-                resp = http_response(400, "Bad Request",
+                resp = http_response(400,
                     "{\"ok\":false,\"error\":\"invalid VM name\"}");
             } else {
                 const bool is_current = vm_name == current_vm;
@@ -6317,7 +6295,7 @@ int main(int argc, char** argv) {
                                       lsm_root, vm_name),
                                   std::ios::app)
                         << app_id << "\n";
-                resp = http_response(200, "OK",
+                resp = http_response(200,
                     std::string("{\"ok\":") + (removed ? "true" : "false") +
                     ",\"vm_name\":\"" + json_escape_str(vm_name) + "\"}");
             }
@@ -6333,14 +6311,14 @@ int main(int argc, char** argv) {
                 std::string vm_name = query_get(query, "vm");
                 if (vm_name.empty()) vm_name = query_get(query, "name");
                 if (!vm_name.empty() && !valid_vm_name(vm_name)) {
-                    resp = http_response(400, "Bad Request",
+                    resp = http_response(400,
                         lsm::runtime::app_install_invalid_vm_json());
                     send(client, resp.c_str(), static_cast<int>(resp.size()), 0);
                     closesocket(client);
                     continue;
                 }
                 if (!vm_name.empty() && vm_name != current_vm) {
-                    resp = http_response(409, "Conflict",
+                    resp = http_response(409,
                         "{\"ok\":false,\"restart_required\":true,\"error\":\"Select "
                         "this VM and restart WSM first; the Windows daemon serves "
                         "one VM at a time for launch/install.\"}");
@@ -6353,14 +6331,14 @@ int main(int argc, char** argv) {
             if (file.empty()) {
                 // Linux contract (parity item 86): an empty
                 // body is a 400, not a job that then fails.
-                resp = http_response(400, "Bad Request",
+                resp = http_response(400,
                     lsm::runtime::app_install_path_required_json());
                 send(client, resp.c_str(), static_cast<int>(resp.size()), 0);
                 closesocket(client);
                 continue;
             }
             uint64_t job = installer.start(file, true);
-            resp = http_response(job ? 200 : 409, job ? "OK" : "Conflict",
+            resp = http_response(job ? 200 : 409,
                                  job ? lsm::runtime::app_install_start_json(job, current_vm)
                                      : std::string("{\"ok\":false,\"error\":\"Another app is being installed. Try again when it finishes.\"}"));
         } else if (method == "POST" && path == "/api/apps/add-builtin") {
@@ -6368,14 +6346,14 @@ int main(int argc, char** argv) {
                 std::string vm_name = query_get(query, "vm");
                 if (vm_name.empty()) vm_name = query_get(query, "name");
                 if (!vm_name.empty() && !valid_vm_name(vm_name)) {
-                    resp = http_response(400, "Bad Request",
+                    resp = http_response(400,
                         lsm::runtime::app_install_invalid_vm_json());
                     send(client, resp.c_str(), static_cast<int>(resp.size()), 0);
                     closesocket(client);
                     continue;
                 }
                 if (!vm_name.empty() && vm_name != current_vm) {
-                    resp = http_response(409, "Conflict",
+                    resp = http_response(409,
                         "{\"ok\":false,\"restart_required\":true,\"error\":\"Select "
                         "this VM and restart WSM first; the Windows daemon serves "
                         "one VM at a time for launch/install.\"}");
@@ -6388,18 +6366,18 @@ int main(int argc, char** argv) {
             std::string app = extract_http_body(req);
             while (!app.empty() && (app.back() == '\r' || app.back() == '\n' || app.back() == ' ')) app.pop_back();
             if (app.empty()) {
-                resp = http_response(400, "Bad Request",
+                resp = http_response(400,
                     lsm::runtime::app_install_path_required_json());
                 send(client, resp.c_str(), static_cast<int>(resp.size()), 0);
                 closesocket(client);
                 continue;
             }
             uint64_t job = installer.start_builtin(app, true);
-            resp = http_response(job ? 200 : 409, job ? "OK" : "Conflict",
+            resp = http_response(job ? 200 : 409,
                                  job ? lsm::runtime::app_install_start_json(job, current_vm)
                                      : std::string("{\"ok\":false,\"error\":\"LSM is busy adding another app. Try again when it finishes.\"}"));
         } else if (method == "GET" && path == "/api/apps/install/status") {
-            resp = http_response(200, "OK", installer.status_json());
+            resp = http_response(200, installer.status_json());
         } else if (method == "GET" &&
                    (path == "/api/runtime/doctor" || path == "/api/runtime/list" ||
                     path == "/api/runtime/show" || path == "/api/runtime/command" ||
@@ -6409,18 +6387,18 @@ int main(int argc, char** argv) {
             std::string vm = query_get(query, "vm");
             if (vm.empty()) vm = current_vm;
             if (!valid_vm_name(vm)) {
-                resp = http_response(400, "Bad Request", err_json("invalid VM name"));
+                resp = http_response(400, err_json("invalid VM name"));
             } else {
                 const std::string args =
                     (sub == "doctor" || sub == "list") ? sub : sub + " " + vm;
                 std::string out;
                 const int rc = provisioner.reims(args, &out);
                 if (rc == 127) {
-                    resp = http_response(409, "Conflict", err_json(
+                    resp = http_response(409, err_json(
                         "The WSM runtime is not installed; run WSM Setup "
                         "(environment setup) from the Start menu."));
                 } else {
-                    resp = http_response(200, "OK",
+                    resp = http_response(200,
                         std::string("{\"ok\":") + (rc == 0 ? "true" : "false") +
                         ",\"exit_code\":" + std::to_string(rc) +
                         ",\"output\":\"" + json_escape_str(out) + "\"}");
@@ -6438,14 +6416,14 @@ int main(int argc, char** argv) {
             if (action == "text") {
                 const std::string text = lsm::runtime::daemon_json_string(body, "text");
                 if (text.empty()) {
-                    resp = http_response(400, "Bad Request",
+                    resp = http_response(400,
                         err_json("text action needs a text field"));
                 } else if (!streamer.watching()) {
-                    resp = http_response(409, "Conflict", err_json(
+                    resp = http_response(409, err_json(
                         "input-test failed: guest not connected"));
                 } else {
                     streamer.set_guest_clipboard(text);
-                    resp = http_response(200, "OK",
+                    resp = http_response(200,
                         "{\"ok\":true,\"action\":\"text\",\"via\":\"clipboard\"}");
                 }
             } else {
@@ -6454,9 +6432,9 @@ int main(int argc, char** argv) {
                     static_cast<int>(geti("x")), static_cast<int>(geti("y")),
                     static_cast<int>(geti("arg")));
                 resp = ok
-                    ? http_response(200, "OK",
+                    ? http_response(200,
                           "{\"ok\":true,\"action\":\"" + json_escape_str(action) + "\"}")
-                    : http_response(409, "Conflict", err_json(
+                    : http_response(409, err_json(
                           "input-test failed: unknown window or action '" + action + "'"));
             }
         } else if (method == "GET" && path == "/api/stream/status") {
@@ -6653,14 +6631,14 @@ int main(int argc, char** argv) {
                                       : "screendump") +
                 "\"";
             resp = http_response(
-                200, "OK",
+                200,
                 lsm::runtime::stream_status_json(st));
         } else if (method == "GET" && path == "/api/stream/latency") {
-            resp = http_response(200, "OK", streamer.latency_json());
+            resp = http_response(200, streamer.latency_json());
         } else if (method == "POST" && path == "/api/stream/key") {
             // Diagnostics: body = QEMU qcode ("a", "ret"); pressed through the same path as a real key.
             streamer.debug_key(extract_http_body(req));
-            resp = http_response(200, "OK", "{\"ok\":true}");
+            resp = http_response(200, "{\"ok\":true}");
         } else if (method == "GET" &&
                    lsm::runtime::window_list_endpoint(path)) {
             // Linux contract (parity item 92):
@@ -6705,13 +6683,13 @@ int main(int argc, char** argv) {
                 }
             }
             resp = http_response(
-                200, "OK", lsm::runtime::window_list_json(entries));
+                200, lsm::runtime::window_list_json(entries));
         } else if (method == "POST" && path == "/api/stream/dump") {
             // Body: runtime window id. Saves the frame last presented for it (diagnostics).
             std::string body = extract_http_body(req);
             std::string out = lsm_root + "\\cache\\tmp\\frame-" + std::to_string(std::strtoul(body.c_str(), nullptr, 10)) + ".bmp";
             bool ok = streamer.debug_dump_frame(static_cast<uint32_t>(std::strtoul(body.c_str(), nullptr, 10)), out);
-            resp = http_response(ok ? 200 : 404, ok ? "OK" : "Not Found", std::string("{\"ok\":") + (ok ? "true" : "false") + "}");
+            resp = http_response(ok ? 200 : 404, std::string("{\"ok\":") + (ok ? "true" : "false") + "}");
         } else {
             // Linux contract (parity item 99): an
             // unmatched route (unknown path, or a
@@ -6722,7 +6700,6 @@ int main(int argc, char** argv) {
             // a bare {"error":"not_found"}.
             resp = http_response(
                 lsm::runtime::kDaemonUnknownRouteHttpCode,
-                "Not Found",
                 lsm::runtime::daemon_unknown_route_json(
                     method, path));
         }

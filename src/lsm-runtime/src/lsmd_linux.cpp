@@ -25,6 +25,7 @@
 #include "lsm/daemon_json_value.hpp"
 #include "lsm/daemon_query.hpp"
 #include "lsm/daemon_http_request.hpp"
+#include "lsm/daemon_http_response.hpp"
 #include "lsm/daemon_args.hpp"
 #include "lsm/paths.hpp"
 #include "lsm/provisioner.hpp"
@@ -127,9 +128,10 @@ long long json_ll(const std::string& body,const std::string& key,long long fallb
  return lsm::runtime::daemon_json_ll(body,key,fallback);
 }
 bool send_all(int s,const std::string& d){size_t o=0;while(o<d.size()){ssize_t n=::send(s,d.data()+o,d.size()-o,MSG_NOSIGNAL);if(n<=0)return false;o+=static_cast<size_t>(n);}return true;}
+// Shared with Windows (parity item 111);
+// the head and bytes are unchanged.
 std::string http_resp(int code,const std::string& body,const std::string& type="application/json; charset=utf-8"){
- std::ostringstream o;o<<"HTTP/1.1 "<<code<<" X\r\nContent-Length: "<<body.size()<<"\r\nContent-Type: "<<type
-  <<"\r\nAccess-Control-Allow-Origin: http://127.0.0.1:"<<lsm::core::resolve_manager_port()<<"\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nConnection: close\r\n\r\n"<<body;return o.str();
+ return lsm::runtime::daemon_http_response(code,body,lsm::core::resolve_manager_port(),type);
 }
 bool has_cmd(const char* n){const char*p=std::getenv("PATH");if(!p)return false;std::string s=p;size_t b=0;while(b<=s.size()){auto e=s.find(':',b);std::string d=s.substr(b,e==std::string::npos?std::string::npos:e-b);if(d.empty())d=".";if(::access((d+"/"+n).c_str(),X_OK)==0)return true;if(e==std::string::npos)break;b=e+1;}return false;}
 int run_argv(const std::vector<std::string>& argv,std::string* out=nullptr){
