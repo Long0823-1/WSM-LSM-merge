@@ -7,11 +7,24 @@
 # Kept on purpose, because apps rely on them: accountsd, cloudd (CloudKit), contactsd, quicklook,
 # talagent (window restoration), usernoted, coreaudiod, networking, mobileassetd (fonts),
 # keychain/security, WindowServer/Dock/Finder (the session), wallpaper (LSM's flat backdrop).
-VERSION=10
+VERSION=11
 STAMP=/Library/LSM/trim-version
 U=$(id -u)
-# Keep the Dock out of captured application pixels, including runtimes already trimmed.
-if [[ "$(defaults read com.apple.dock autohide 2>/dev/null)" != 1 ||
+# Dock visibility follows the display mode: hidden in WindowMode
+# (keep it out of captured application pixels), visible in Desktop
+# mode. The daemon records the mode in ~/.lsm-dock-mode when it
+# applies it; without that marker the runtime is treated as
+# WindowMode, as before. Re-hiding a desktop Dock here left the
+# desktop with no Dock at all (2026-12-26).
+DOCK_MODE=$(cat ~/.lsm-dock-mode 2>/dev/null)
+if [[ "$DOCK_MODE" == desktop ]]; then
+    if [[ "$(defaults read com.apple.dock autohide 2>/dev/null)" != 0 ]]; then
+        defaults write com.apple.dock autohide -bool false
+        defaults delete com.apple.dock autohide-delay 2>/dev/null
+        defaults delete com.apple.dock autohide-time-modifier 2>/dev/null
+        killall Dock 2>/dev/null
+    fi
+elif [[ "$(defaults read com.apple.dock autohide 2>/dev/null)" != 1 ||
       "$(defaults read com.apple.dock autohide-delay 2>/dev/null)" != 86400 ]]; then
     defaults write com.apple.dock autohide -bool true
     defaults write com.apple.dock autohide-delay -float 86400
@@ -149,9 +162,17 @@ defaults write NSGlobalDomain NSWindowResizeTime -float 0.001
 # Transparency/motion are owned by the per-VM guest-performance mode
 # (guest agent); trim must not force them on, or full-Metal glass
 # never comes back in balanced/off mode.
-defaults write com.apple.dock autohide -bool true
-defaults write com.apple.dock autohide-delay -float 86400
-defaults write com.apple.dock autohide-time-modifier -float 0
+# Dock autohide is owned by the display mode (see the top of this
+# script); a desktop-mode runtime keeps its Dock visible.
+if [[ "$DOCK_MODE" == desktop ]]; then
+    defaults write com.apple.dock autohide -bool false
+    defaults delete com.apple.dock autohide-delay 2>/dev/null
+    defaults delete com.apple.dock autohide-time-modifier 2>/dev/null
+else
+    defaults write com.apple.dock autohide -bool true
+    defaults write com.apple.dock autohide-delay -float 86400
+    defaults write com.apple.dock autohide-time-modifier -float 0
+fi
 defaults write com.apple.dock launchanim -bool false
 defaults write com.apple.dock mineffect -string scale
 sudo pmset -a displaysleep 0 sleep 0 disksleep 0 powernap 0 >/dev/null 2>&1

@@ -46,6 +46,7 @@
 #include "lsm/vm_delete_state_cleanup.hpp"
 #include "lsm/shared_folders_linux.hpp"
 #include "lsm/guest_performance.hpp"
+#include "lsm/dock_visibility.hpp"
 #include "lsm/cpu_pinning.hpp"
 #include "lsm/guest_script_windows.hpp"
 #include "lsm/import_job_state.hpp"
@@ -1131,6 +1132,63 @@ int main() {
         while (!v.empty() && (v.back() == '\r' || v.back() == ' ')) v.pop_back();
         return v == "desktop" ? std::string("desktop") : std::string("window");
     };
+    // Dock visibility follows the display mode (lsm/dock_visibility.hpp):
+    // hidden in WindowMode so it stays out of rootless window crops,
+    // visible in Desktop mode. The trim hides it on every streamer
+    // connect and nothing undid that, so the desktop came up with
+    // no Dock (2026-12-26). Applied over the streamer's shell
+    // session like guest_performance: on every display-mode apply,
+    // and forced once when the guest (re)appears (the tick below);
+    // the guest script dedups via its marker + the live autohide
+    // value, so an unchanged mode restarts nothing. Failures back
+    // off like guest_performance.
+    std::mutex dock_mu;
+    std::string dock_applied;  // mode last applied to the guest
+    bool dock_applying = false;
+    int dock_failures = 0;
+    std::chrono::steady_clock::time_point dock_retry_after{};
+    std::function<void(bool)> dock_visibility_apply_async = [&](bool force) {
+        const std::string mode = display_mode_setting();
+        const std::string script =
+            lsm::runtime::dock_visibility_guest_script(mode);
+        if (script.empty()) return;
+        {
+            std::lock_guard<std::mutex> lock(dock_mu);
+            if (!force && dock_applied == mode) return;
+            if (dock_applying) return;
+            if (!force &&
+                dock_retry_after > std::chrono::steady_clock::now())
+                return;
+            if (!streamer.watching() ||
+                lsm::runtime::setup_lock_active(lsm_root))
+                return;
+            dock_applying = true;
+        }
+        std::thread([&, mode, script] {
+            std::string out;
+            // Not user activity: showing/hiding the Dock must not
+            // keep macOS awake.
+            const int rc = streamer.quick(script, &out, 25000, false);
+            std::lock_guard<std::mutex> lock(dock_mu);
+            dock_applying = false;
+            if (rc == 0) {
+                dock_applied = mode;
+                dock_failures = 0;
+                std::cerr << "[lsmd] dock visibility " << mode
+                          << " applied in " << current_vm << "\n";
+            } else {
+                const int fails = ++dock_failures;
+                const int delay = std::min(300, 30 << std::min(4, fails - 1));
+                dock_retry_after = std::chrono::steady_clock::now() +
+                                   std::chrono::seconds(delay);
+                if (fails == 1 || fails % 10 == 0)
+                    std::cerr << "[lsmd] dock visibility apply failed for "
+                              << current_vm << " (attempt " << fails
+                              << ", retry in " << delay << "s): " << out
+                              << "\n";
+            }
+        }).detach();
+    };
     // Returns true when a QEMU desktop window was found (raised in
     // Desktop mode). A VM started with REIMS_VGPU_WINDOW=0 has no
     // desktop window to raise; callers must say a restart is needed
@@ -1152,6 +1210,12 @@ int main() {
             std::filesystem::create_directories(lsm_root + "\\runtime\\config", dec);
             std::ofstream(lsm_root + "\\runtime\\config\\display-mode") << mode << "\n";
         }
+        // Dock follows the mode (visible on the desktop, hidden in
+        // WindowMode). Forced: the guest script itself dedups, and
+        // a guest re-hidden by the trim must self-heal even when
+        // the mode did not change. No-op until the guest is up;
+        // the tick below forces it again when the guest appears.
+        dock_visibility_apply_async(true);
         if (desktop) return show_runtime_windows_once();
         hide_runtime_windows_once();
         return true;
@@ -1625,6 +1689,10 @@ int main() {
             // (or a lost marker) gets the saved mode; the guest
             // script no-ops when the mode is already applied.
             guest_performance_apply_async(watching && !was_watching);
+            // Same for Dock visibility: the trim hides the Dock on
+            // streamer connect, so a desktop-mode guest needs it
+            // shown again once it is up.
+            dock_visibility_apply_async(watching && !was_watching);
             was_watching = watching;
             // Pin QEMU threads as they appear (reims spawns new
             // graphics threads while running), like Linux.
