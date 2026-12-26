@@ -1071,3 +1071,58 @@ class WindowsNativeParityContract(unittest.TestCase):
             "59. \u2705 Windows WindowMode recent apps are per-VM",
             self.parity)
         self.assertIn("parity item 59", self.docs)
+
+    def test_post_setup_cleanup_and_compact_are_per_vm(self):
+        # Parity item 60: the post-setup cleanup one-shot and the
+        # Settings compact request were single markers shared by
+        # every VM (runtime\config\setup-cleaned /
+        # compact-pending), so a VM provisioned after another
+        # VM's cleanup never got its own, and a compact asked
+        # for one VM shut down whichever VM was served at the
+        # idle tick. Both markers are per-VM for the pinned
+        # served VM, derived through the shared header; each
+        # legacy shared marker is copied once at daemon start to
+        # the VM served at first start, claimed in its
+        # .<marker>-legacy-owner file so a later-served VM never
+        # inherits it, and removed with its owner on VM deletion.
+        streamer = read("src/lsm-runtime/src/window_streamer.cpp")
+        self.assertIn("lsm/post_setup_cleanup.hpp", streamer)
+        self.assertIn("setup_cleaned_path(root_, vm_)", streamer)
+        self.assertIn("compact_pending_path(root_, vm_)", streamer)
+        self.assertNotIn('cfg + "setup-cleaned"', streamer)
+        self.assertNotIn('cfg + "compact-pending"', streamer)
+        daemon = read("src/lsm-runtime/src/lsmd.cpp")
+        self.assertIn("lsm/post_setup_cleanup.hpp", daemon)
+        self.assertIn("setup_cleaned_path(lsm_root, current_vm)",
+                      daemon)
+        self.assertIn("compact_pending_path(lsm_root, current_vm)",
+                      daemon)
+        self.assertIn("legacy_setup_cleaned_path(", daemon)
+        self.assertIn("legacy_setup_cleaned_owner_path(", daemon)
+        self.assertIn("legacy_compact_pending_path(", daemon)
+        self.assertIn("legacy_compact_pending_owner_path(", daemon)
+        self.assertIn("post_setup_legacy_claimable(", daemon)
+        self.assertIn("post_setup_should_migrate(", daemon)
+        self.assertIn("post_setup_legacy_removable(", daemon)
+        self.assertIn("setup_cleaned_path(\n                                        lsm_root, name)",
+                      daemon)
+        self.assertIn("compact_pending_path(\n                                        lsm_root, name)",
+                      daemon)
+        # No open-coded shared marker path in the daemon either:
+        # the header owns the derivation.
+        self.assertNotIn("config\\\\setup-cleaned\"", daemon)
+        self.assertNotIn("config\\\\compact-pending\"", daemon)
+        # Adopting an existing VM arms only that VM's marker.
+        ready = read("src/lsm-core/include/lsm/runtime_ready.hpp")
+        self.assertIn('"setup-cleaned-" + chosen', ready)
+        header = read(
+            "src/lsm-runtime/include/lsm/post_setup_cleanup.hpp")
+        self.assertIn("setup-cleaned-", header)
+        self.assertIn("compact-pending-", header)
+        self.assertIn("post_setup_should_migrate", header)
+        self.assertIn("post_setup_legacy_removable", header)
+        self.assertIn(
+            "60. \u2705 Windows post-setup cleanup and compact "
+            "request are",
+            self.parity)
+        self.assertIn("parity item 60", self.docs)

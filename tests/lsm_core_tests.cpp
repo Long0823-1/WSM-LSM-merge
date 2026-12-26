@@ -300,7 +300,13 @@ int main() {
                       .find("\"vm\":\"Tahoe\"") != std::string::npos);
         LSM_CHECK(read_file(tahoe / "runtime" / "config" / "selected-vm") ==
                   "Tahoe\n");
-        LSM_CHECK(fs::exists(tahoe / "runtime" / "config" / "setup-cleaned"));
+        // The adopted VM's own cleanup-skip marker (parity
+        // item 60), not the old shared setup-cleaned that would
+        // also skip a later-provisioned VM's cleanup.
+        LSM_CHECK(fs::exists(tahoe / "runtime" / "config" /
+                             "setup-cleaned-Tahoe"));
+        LSM_CHECK(!fs::exists(tahoe / "runtime" / "config" /
+                              "setup-cleaned"));
         // Adopting again is a no-op once the marker exists.
         LSM_CHECK(lsm::core::adopt_existing_runtime(tahoe.string()).empty());
         // A VM still installing does not count as ready.
