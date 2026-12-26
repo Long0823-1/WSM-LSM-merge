@@ -123,22 +123,43 @@ std::string guest_app_icon_archive_remote_command(
   // NSWorkspace resolves the same icon Finder shows, including
   // CFBundleIconName/Assets.car apps with no .icns. sips is the fallback
   // for a plain .icns. Failures are per-app; the archive still returns.
+  // One osascript process for the whole batch: spawning it per app
+  // took minutes for a fresh install's 67 apps in the guest
+  // (measured 2026-12-26) and blocked the daemon meanwhile.
   std::string script =
       "tmp=$(mktemp -d /tmp/lsm-app-icons.XXXXXX) || exit 1; "
       "archive=/tmp/lsm-app-icons.tgz; rm -f \"$archive\"; ";
+  std::string items;
   for (const auto& app : apps) {
     if (!valid_bundle_id(app.id)) continue;
+    if (!items.empty()) items += ",";
+    items += "[" + js_quote(app.bundle_path) + "," + js_quote(app.id) + "]";
+  }
+  std::string osascript_line;
+  if (!items.empty()) {
     std::string js =
         "ObjC.import('AppKit');"
-        "var img=$.NSWorkspace.sharedWorkspace.iconForFile(" +
-        js_quote(app.bundle_path) +
-        ");if(img){img.size=$.NSMakeSize(256,256);"
+        "var ws=$.NSWorkspace.sharedWorkspace;"
+        "var dir=$.NSProcessInfo.processInfo.environment"
+        ".objectForKey('LSM_ICON_DIR').js;"
+        "var items=[" + items + "];"
+        "var fm=$.NSFileManager.defaultManager;"
+        "items.forEach(function(it){try{"
+        "if(fm.fileExistsAtPath(dir+'/'+it[1]+'.png'))return;"
+        "var img=ws.iconForFile(it[0]);"
+        "if(img){img.size=$.NSMakeSize(256,256);"
         "var rep=$.NSBitmapImageRep.imageRepWithData(img.TIFFRepresentation);"
         "var png=rep.representationUsingTypeProperties(4,$());"
-        "if(png)png.writeToFileAtomically(" +
-        js_quote("") + "+$.NSProcessInfo.processInfo.environment.objectForKey('LSM_ICON_OUT').js,true);}";
-    script += "LSM_ICON_OUT=\"$tmp/" + app.id + ".png\" osascript -l JavaScript -e " +
+        "if(png)png.writeToFileAtomically(dir+'/'+it[1]+'.png',true);}"
+        "}catch(e){}});";
+    osascript_line = "LSM_ICON_DIR=\"$tmp\" osascript -l JavaScript -e " +
               shell_quote(js) + " >/dev/null 2>&1 || true; ";
+  }
+  // sips on a plain .icns is far cheaper in the guest than
+  // NSWorkspace icon rendering (~17 s/app measured 2026-12-26);
+  // run it first and let osascript fill only what is missing.
+  for (const auto& app : apps) {
+    if (!valid_bundle_id(app.id)) continue;
     if (!app.icon_path.empty() &&
         app.icon_path.size() > 5 &&
         app.icon_path.substr(app.icon_path.size() - 5) == ".icns") {
@@ -146,6 +167,11 @@ std::string guest_app_icon_archive_remote_command(
                 shell_quote(app.icon_path) + " --out \"$tmp/" + app.id +
                 ".png\" >/dev/null 2>&1 || true; ";
     }
+    script += "[ -s \"$tmp/" + app.id + ".png\" ] || rm -f \"$tmp/" + app.id + ".png\"; ";
+  }
+  script += osascript_line;
+  for (const auto& app : apps) {
+    if (!valid_bundle_id(app.id)) continue;
     script += "[ -s \"$tmp/" + app.id + ".png\" ] || rm -f \"$tmp/" + app.id + ".png\"; ";
   }
   script +=

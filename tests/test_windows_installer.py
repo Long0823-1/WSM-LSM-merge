@@ -371,6 +371,7 @@ class WindowsNativeParityContract(unittest.TestCase):
         # 67-app fresh install and no icons arrived.
         sync = read("src/lsm-runtime/src/guest_app_sync_linux.cpp")
         self.assertIn("begin += 12", sync)
+        self.assertIn("LSM_ICON_DIR", sync)
 
     def test_vm_settings_endpoints(self):
         for endpoint in ('"/api/vms"', '"/api/vm/select"', '"/api/vm/settings"'):
