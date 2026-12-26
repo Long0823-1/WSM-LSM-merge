@@ -1537,5 +1537,33 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn("parity item 71", self.docs)
 
+    def test_share_cli_note_follows_served_vm(self):
+        # Parity item 72: the daemon serves/mounts its pinned VM
+        # (item 52), but `lsm share add|remove` named the daemon's
+        # VM from a fresh selected-vm resolution, so after
+        # selecting another VM its mount note was backwards. It
+        # now reads the served VM from GET /api/vms (quietly; no
+        # daemon falls back to the resolution the next start
+        # serves), like the Manager password target (item 56).
+        self.assertIn('#include "lsm/served_vm.hpp"', self.cli)
+        self.assertIn(
+            'daemon_http("GET", "/api/vms", "", vms_body, true)',
+            self.cli)
+        self.assertIn("shared_folder_daemon_vm(", self.cli)
+        self.assertIn("shared_folder_cli_note(vm, daemon_vm)",
+                      self.cli)
+        self.assertNotIn(
+            "const std::string daemon_vm = "
+            "lsm::core::resolve_vm_name();", self.cli)
+        header = read("src/lsm-runtime/include/lsm/served_vm.hpp")
+        self.assertIn("Parity item 72", header)
+        self.assertIn("shared_folder_daemon_vm", header)
+        tests = read("tests/lsm_served_vm_tests.cpp")
+        self.assertIn("Parity item 72", tests)
+        self.assertIn(
+            "72. \u2705 Windows share CLI note follows the "
+            "served VM", self.parity)
+        self.assertIn("parity item 72", self.docs)
+
 if __name__ == "__main__":
     unittest.main()

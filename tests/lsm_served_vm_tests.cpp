@@ -38,6 +38,20 @@ int main() {
     assert(password_target_vm("", "GoldenGate") == "GoldenGate");
     assert(password_target_vm("", "") == "lsm-default");
 
+    // Parity item 72: `lsm share add|remove` names the daemon's
+    // served VM, not a fresh selection, so its mount note is not
+    // backwards after selecting another VM.
+    assert(shared_folder_daemon_vm("Tahoe", "GoldenGate") == "Tahoe");
+    assert(shared_folder_daemon_vm("", "GoldenGate") == "GoldenGate");
+    assert(shared_folder_daemon_vm("", "") == "lsm-default");
+    assert(shared_folder_cli_note("Tahoe", "Tahoe").find(
+               "picks this up within a few seconds") !=
+           std::string::npos);
+    const std::string saved = shared_folder_cli_note("GoldenGate", "Tahoe");
+    assert(saved.find("saved for GoldenGate") != std::string::npos);
+    assert(saved.find("shared folders for Tahoe only") !=
+           std::string::npos);
+
     std::cout << "served vm tests passed\n";
     return 0;
 }

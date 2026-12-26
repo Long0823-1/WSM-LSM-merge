@@ -80,4 +80,34 @@ inline std::string password_target_vm(const std::string& daemon_current,
     return served_vm_or_default(resolved);
 }
 
+// Parity item 72: `lsm share add|remove` reports whether the
+// change mounts in the guest now or is saved-only, but it named
+// the daemon's VM from a fresh selected-vm resolution. The
+// daemon serves/mounts its pinned VM (item 52), so after
+// selecting another VM (restart_required) the note was backwards:
+// a folder added for the still-served VM was reported saved-only
+// while the daemon tick mounted it, and one added for the
+// selected-but-not-served VM was reported as picked up within
+// seconds while nothing mounted it. The daemon VM is its served
+// VM from /api/vms, like the password target (item 56); no
+// answer (daemon not running) falls back to the resolution,
+// which the next start serves.
+inline std::string shared_folder_daemon_vm(
+    const std::string& daemon_current, const std::string& resolved) {
+    return password_target_vm(daemon_current, resolved);
+}
+
+inline std::string shared_folder_cli_note(const std::string& vm,
+                                          const std::string& daemon_vm) {
+    if (vm == daemon_vm)
+        return "Note: the Windows daemon serves shared folders at "
+               "~/Linux in macOS; if lsmd is running it picks this "
+               "up within a few seconds, otherwise it mounts when "
+               "the VM next starts.\n";
+    return "Note: saved for " + vm +
+           ", but the Windows daemon serves shared folders for " +
+           daemon_vm + " only, so macOS cannot see this folder "
+           "until " + vm + " is the daemon's VM.\n";
+}
+
 }  // namespace lsm::runtime

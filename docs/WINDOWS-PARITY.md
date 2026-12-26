@@ -1784,6 +1784,25 @@ Linux packaging scripts only.
     test pins the wiring. Linux behaviour/strings unchanged,
     no host `sh`/WSL2 added. Real kit rebuild + assembly 🔬.
 
+72. ✅ Windows share CLI note follows the served VM
+    (served-VM audit, continuing items 42-71). The daemon
+    serves/mounts shared folders for its pinned VM (item 52),
+    but `lsm share add|remove` named the daemon's VM from a
+    fresh `selected-vm` resolution, so after selecting another
+    VM (`restart_required`) its note was backwards: a folder
+    added for the still-served VM was reported saved-only while
+    the daemon tick mounted it, and one added for the
+    selected-but-not-served VM was reported as picked up within
+    seconds while nothing mounted it. The CLI now reads the
+    served VM from `GET /api/vms` (quietly; no daemon answer
+    falls back to the resolution the next start serves), like
+    the Manager password target (item 56), through the shared
+    header-only `lsm/served_vm.hpp`
+    (`shared_folder_daemon_vm` / `shared_folder_cli_note`, note
+    text unchanged). Pinned by both-OS `lsm_served_vm_tests`
+    and a contract test. Linux behaviour/strings unchanged, no
+    host `sh`/WSL2 added. Real-hardware multi-VM share note 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
