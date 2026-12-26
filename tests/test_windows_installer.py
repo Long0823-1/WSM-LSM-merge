@@ -1414,6 +1414,28 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn("parity item 68", self.docs)
 
+    def test_setup_progress_stage_contract(self):
+        # User report 2026-12-26: the Manager sat at "Stage 1/10
+        # Checking this computer" for the whole fresh install
+        # while the guest was already copying the installer. The
+        # Windows provisioner never advanced snap_.stage/stage_index
+        # and to_json() omitted the stage fields the setup UI
+        # renders (it defaults to stage 1 when they are absent),
+        # unlike Linux. Pin the mapping and the full contract.
+        prov = read("src/lsm-runtime/src/provisioner.cpp")
+        self.assertIn("void stage_for(ProvState s", prov)
+        for token in ('stage = "installer-prep"; index = 4',
+                      'stage = "macos-install"; index = 5',
+                      'stage = "done"; index = 10'):
+            self.assertIn(token, prov)
+        self.assertIn("stage_for(s, title, stage, index)", prov)
+        for field in ('\\"stage_index\\":', '\\"stage_total\\":',
+                      '\\"stage_name\\":', '\\"current_activity\\":',
+                      '\\"bytes_done\\":', '\\"input_locked\\":',
+                      '\\"qemu_visible\\":', '\\"started_at\\":',
+                      '\\"stage_started_at\\":', '\\"vm_name\\":'):
+            self.assertIn(field, prov)
+
     def test_hidden_apps_legacy_claim(self):
         # Parity item 69: the per-VM hidden-apps list (item 19)
         # was migrated from the legacy shared hidden-apps.txt by
