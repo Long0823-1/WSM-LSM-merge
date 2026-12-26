@@ -1023,7 +1023,12 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.assertNotIn("runtime\\\\apps\\\\icons", src, rel)
         daemon = read("src/lsm-runtime/src/lsmd.cpp")
         self.assertIn("app_icon_cache_removable(", daemon)
-        self.assertIn("app_icon_cache_orphan_ids(", daemon)
+        cleanup = read(
+            "src/lsm-runtime/include/lsm/"
+            "vm_delete_state_cleanup.hpp")
+        # VM-delete orphan removal is the shared cleanup both
+        # delete paths run since parity item 78.
+        self.assertIn("app_icon_cache_orphan_ids(", cleanup)
         self.assertIn("listed_in_other_vm", daemon)
         header = read("src/lsm-runtime/include/lsm/app_icon_cache.hpp")
         self.assertIn("app_icon_cache_removable", header)
@@ -1056,9 +1061,11 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn("legacy_recent_apps_owner_path(", daemon)
         self.assertIn("recent_apps_legacy_claimable(", daemon)
         self.assertIn("recent_apps_should_migrate(", daemon)
-        self.assertIn("recent_apps_legacy_removable(", daemon)
-        self.assertIn("recent_apps_path(\n                                        lsm_root, name)",
-                      daemon)
+        cleanup = read(
+            "src/lsm-runtime/include/lsm/"
+            "vm_delete_state_cleanup.hpp")
+        self.assertIn("recent_apps_legacy_removable(", cleanup)
+        self.assertIn("recent_apps_path(root, name)", cleanup)
         # No open-coded recent-apps path in the daemon either: the
         # header owns the derivation.
         self.assertNotIn("config\\\\recent-apps", daemon)
@@ -1102,11 +1109,12 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn("legacy_compact_pending_owner_path(", daemon)
         self.assertIn("post_setup_legacy_claimable(", daemon)
         self.assertIn("post_setup_should_migrate(", daemon)
-        self.assertIn("post_setup_legacy_removable(", daemon)
-        self.assertIn("setup_cleaned_path(\n                                        lsm_root, name)",
-                      daemon)
-        self.assertIn("compact_pending_path(\n                                        lsm_root, name)",
-                      daemon)
+        cleanup = read(
+            "src/lsm-runtime/include/lsm/"
+            "vm_delete_state_cleanup.hpp")
+        self.assertIn("post_setup_legacy_removable(", cleanup)
+        self.assertIn("setup_cleaned_path(root, name)", cleanup)
+        self.assertIn("compact_pending_path(root, name)", cleanup)
         # No open-coded shared marker path in the daemon either:
         # the header owns the derivation.
         self.assertNotIn("config\\\\setup-cleaned\"", daemon)
@@ -1207,7 +1215,10 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn("Parity item 65", header)
         self.assertIn("shared_folder_cleanup_paths", header)
         self.assertIn("shared_folder_serving_stops", header)
-        self.assertIn("shared_folder_cleanup_paths(", self.daemon)
+        cleanup = read(
+            "src/lsm-runtime/include/lsm/"
+            "vm_delete_state_cleanup.hpp")
+        self.assertIn("shared_folder_cleanup_paths(", cleanup)
         self.assertIn("shared_folder_serving_stops(", self.daemon)
         self.assertIn("share.clear_shares(shared_token)", self.daemon)
         self.assertIn("shared_vm_deleted", self.daemon)
@@ -1216,8 +1227,8 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertNotIn(
             '"\\\\runtime\\\\config\\\\webdav-token-" + shared_vm',
             self.daemon)
-        self.assertIn("shared_folder_cleanup_paths(root, name)",
-                      self.cli)
+        self.assertIn("vm_delete_state_cleanup(", self.cli)
+        self.assertIn("vm_delete_state_cleanup(", self.daemon)
         tests = read("tests/lsm_shared_folders_tests.cpp")
         self.assertIn("parity item 65", tests)
         self.assertIn(
@@ -1245,13 +1256,18 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn("vm_delete_identity_cleanup_paths", header)
         self.assertIn(
             "runtime_ready_marker_removable_on_delete", header)
+        cleanup = read(
+            "src/lsm-runtime/include/lsm/"
+            "vm_delete_state_cleanup.hpp")
+        # Both delete paths run the shared cleanup (item 78).
         for src in (self.daemon, self.cli):
-            self.assertIn("vm_delete_identity_cleanup_paths(", src)
-            self.assertIn("remove_guest_ssh_config(", src)
-            self.assertIn("clear_temporary_csr_state(", src)
-            self.assertIn(
-                "runtime_ready_marker_removable_on_delete(", src)
-            self.assertIn("runtime_ready_marker_vm(", src)
+            self.assertIn("vm_delete_state_cleanup(", src)
+        self.assertIn("vm_delete_identity_cleanup_paths(", cleanup)
+        self.assertIn("remove_guest_ssh_config(", cleanup)
+        self.assertIn("clear_temporary_csr_state(", cleanup)
+        self.assertIn(
+            "runtime_ready_marker_removable_on_delete(", cleanup)
+        self.assertIn("runtime_ready_marker_vm(", cleanup)
         tests = read("tests/lsm_shared_folders_tests.cpp")
         self.assertIn("parity item 66", tests)
         self.assertIn(
@@ -1336,7 +1352,10 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn("lsm/runtime_password_paths.hpp", daemon)
         self.assertIn("migrate_legacy_runtime_password(lsm_root,",
                       daemon)
-        self.assertIn("runtime_password_legacy_removable(", daemon)
+        cleanup = read(
+            "src/lsm-runtime/include/lsm/"
+            "vm_delete_state_cleanup.hpp")
+        self.assertIn("runtime_password_legacy_removable(", cleanup)
         header = read(
             "src/lsm-runtime/include/lsm/runtime_password_paths.hpp")
         self.assertIn("password-", header)
@@ -1450,7 +1469,10 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn("lsm/hidden_apps.hpp", daemon)
         self.assertIn("hidden_apps_legacy_claimable(", daemon)
         self.assertIn("hidden_apps_should_migrate(", daemon)
-        self.assertIn("hidden_apps_legacy_removable(", daemon)
+        cleanup = read(
+            "src/lsm-runtime/include/lsm/"
+            "vm_delete_state_cleanup.hpp")
+        self.assertIn("hidden_apps_legacy_removable(", cleanup)
         self.assertNotIn("config\\\\hidden-apps", daemon)
         header = read(
             "src/lsm-runtime/include/lsm/hidden_apps.hpp")
@@ -1712,6 +1734,39 @@ class WindowsNativeParityContract(unittest.TestCase):
             "77. \u2705 Windows display-backend CLI and endpoint",
             self.parity)
         self.assertIn("parity item 77", self.docs)
+
+
+    def test_vm_delete_cli_follows_linux_contract(self):
+        # Parity item 78: Windows `lsm vm delete` silently
+        # ignored --stop (and every unknown argument), never
+        # delegated to the running daemon, removed only part
+        # of the per-VM state offline, and refused a missing
+        # --confirm instead of Linux's terminal prompt.
+        self.assertIn("vm_delete_cli_parse_args(", self.cli)
+        self.assertIn("vm_delete_cli_confirm_decision(", self.cli)
+        self.assertIn('"/api/vm/delete?name="', self.cli)
+        self.assertIn("vm_delete_cli_daemon_body(", self.cli)
+        self.assertIn("vm_delete_cli_offline_decision(", self.cli)
+        self.assertIn("vm_delete_state_cleanup(", self.cli)
+        self.assertIn("vm_delete_state_cleanup(", self.daemon)
+        self.assertIn("vm_delete_selected_fixup(", self.cli)
+        self.assertIn("vm_delete_selected_fixup(", self.daemon)
+        self.assertIn("lsm vm delete <name> --confirm <name> [--stop]",
+                      self.cli)
+        header = read(
+            "src/lsm-runtime/include/lsm/vm_delete_cleanup.hpp")
+        self.assertIn("Parity item 78", header)
+        self.assertIn("unknown vm delete argument", header)
+        cleanup = read(
+            "src/lsm-runtime/include/lsm/"
+            "vm_delete_state_cleanup.hpp")
+        self.assertIn("Parity item 78", cleanup)
+        tests = read("tests/lsm_shared_folders_tests.cpp")
+        self.assertIn("parity item 78", tests)
+        self.assertIn(
+            "78. \u2705 Windows `vm delete` CLI follows the Linux "
+            "contract", self.parity)
+        self.assertIn("parity item 78", self.docs)
 
 if __name__ == "__main__":
     unittest.main()

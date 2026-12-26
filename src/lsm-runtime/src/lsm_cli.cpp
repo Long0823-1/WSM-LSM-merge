@@ -18,6 +18,7 @@
 #include "lsm/fresh_install.hpp"
 #include "lsm/shared_folder_cleanup.hpp"
 #include "lsm/vm_delete_cleanup.hpp"
+#include "lsm/vm_delete_state_cleanup.hpp"
 #include "lsm/runtime_ready.hpp"
 #include "lsm/shared_folders_linux.hpp"
 #include "lsm/usb_cli.hpp"
@@ -35,6 +36,7 @@
 #include <cstdlib>
 
 #include <windows.h>
+#include <io.h>
 #include <algorithm>
 #include <tlhelp32.h>
 #include <shlobj.h>
@@ -345,7 +347,13 @@ static int run_disk_cli(int argc, char** argv) {
 // agent-iso command); the import prints the follow-up command instead.
 static bool daemon_http(const std::string& method, const std::string& path,
                         const std::string& body, std::string& resp_body,
-                        bool quiet = false);
+                        bool quiet = false, DWORD timeout_ms = 5000);
+static std::string quote_arg(const std::string& a);
+static int run_process_wait(const std::string& cmdline, std::string* capture);
+// reims-ctl passthrough with the daemon's registry isolation
+// (parity item 47); defined with run_runtime_cli below.
+static int run_reims_ctl_cli(const std::string& root,
+                             const std::vector<std::string>& args);
 static int run_vm_cli(int argc, char** argv) {
     using namespace lsm::runtime;
     std::string sub = argc >= 3 ? argv[2] : "";
@@ -438,59 +446,143 @@ static int run_vm_cli(int argc, char** argv) {
         return 0;
     }
     if (sub == "delete" && argc >= 4) {
+        // Parity item 78: the Linux CLI contract. Arguments are
+        // parsed strictly (--confirm NAME, --stop; anything else
+        // refused instead of silently ignored), a missing
+        // --confirm prompts on a terminal, a running daemon
+        // owns the delete (stop mechanics, full per-VM cleanup,
+        // selected-vm fixup), and offline --stop stops the VM
+        // through reims-ctl before the same shared cleanup.
         std::string name = argv[3];
-        std::string confirm = cli_opt(argc, argv, "--confirm");
+        const auto parsed = vm_delete_cli_parse_args(
+            std::vector<std::string>(argv + 4, argv + argc));
+        if (!parsed.ok) {
+            std::cerr << parsed.error;
+            return 2;
+        }
+        std::string confirm = parsed.confirm;
+        const bool stop = parsed.stop;
         std::string root = lsm::core::resolve_lsm_root();
         VmDeleteInfo info;
         if (!vm_delete_inspect(root, name, info, err)) {
             std::cerr << "Error: " << err << "\n"; return 1;
         }
         std::cout << "VM: " << name << "\nFolder: " << info.path
-                  << "\nSize on host: " << (info.total_bytes / 1073741824.0)
+                  << "\nSize on host: "
+                  << (info.total_bytes / 1073741824.0)
                   << " GiB\n";
         for (auto& w : info.warnings) std::cout << "Preserved: " << w << "\n";
-        if (confirm != name) {
-            std::cerr << "Error: deletion requires --confirm " << name
-                      << "; nothing was deleted.\n";
-            return 2;
+        auto decision = vm_delete_cli_confirm_decision(
+            name, confirm, _isatty(_fileno(stdin)) != 0);
+        if (decision.prompt) {
+            std::cerr << "Type the VM name exactly to permanently "
+                         "delete it: ";
+            std::getline(std::cin, confirm);
+            decision = vm_delete_cli_confirm_decision(name, confirm,
+                                                      false, true);
+        }
+        if (!decision.proceed) {
+            std::cerr << decision.error;
+            return decision.exit_code;
+        }
+        // A running daemon owns the served/selected VM state, so
+        // delegate like Linux instead of deleting the folder
+        // under it. The stop + delete can take far longer than
+        // the default daemon timeout.
+        std::string health;
+        if (daemon_http("GET", "/api/health", "", health, true) &&
+            health.find("\"ok\"") != std::string::npos) {
+            std::string resp;
+            if (!daemon_http("POST", "/api/vm/delete?name=" + name,
+                             vm_delete_cli_daemon_body(name, stop), resp,
+                             false, 180000))
+                return 1;
+            std::cout << resp << "\n";
+            return resp.find("\"ok\":true") != std::string::npos ? 0 : 1;
+        }
+        const auto offline =
+            vm_delete_cli_offline_decision(name, info.running, stop);
+        if (!offline.proceed) {
+            std::cerr << offline.error;
+            return offline.exit_code;
         }
         if (info.running) {
-            std::cerr << "Error: VM '" << name
-                      << "' is running; stop it first.\n";
-            return 1;
+            // Linux offline stop: graceful stop, then --force,
+            // polling the inspect running flag; the VM is not
+            // deleted unless it actually stopped.
+            auto stopped = [&]() {
+                VmDeleteInfo now;
+                std::string e;
+                return vm_delete_inspect(root, name, now, e) &&
+                       !now.running;
+            };
+            run_reims_ctl_cli(root, {"stop", name});
+            bool done = false;
+            for (int i = 0; i < 100 && !done; ++i) {
+                done = stopped();
+                if (!done) Sleep(1000);
+            }
+            if (!done) {
+                run_reims_ctl_cli(root, {"stop", name, "--force"});
+                for (int i = 0; i < 30 && !done; ++i) {
+                    done = stopped();
+                    if (!done) Sleep(1000);
+                }
+            }
+            if (!done) {
+                std::cerr << "Error: VM '" << name
+                          << "' did not stop in time; it was not "
+                             "deleted.\n";
+                return 1;
+            }
         }
         if (!vm_delete(root, name, confirm, info, err)) {
             std::cerr << "Error: " << err << "\n"; return 1;
         }
-        // Parity item 65: the deleted VM's shared-folder config
-        // and WebDAV token go with it, so a VM recreated under
-        // the same name cannot inherit its host folders or token.
-        for (const std::string& p :
-             lsm::runtime::shared_folder_cleanup_paths(root, name)) {
-            std::error_code dec;
-            std::filesystem::remove(p, dec);
+        std::vector<std::string> remaining;
+        {
+            std::error_code rec;
+            for (const auto& e : std::filesystem::directory_iterator(
+                     std::filesystem::path(root) / "runtime" /
+                         "reims-ctl" / "vms",
+                     rec)) {
+                if (!e.is_directory(rec)) continue;
+                const std::string n = e.path().filename().string();
+                if (served_vm_name_valid(n)) remaining.push_back(n);
+            }
+            std::sort(remaining.begin(), remaining.end());
         }
-        // Parity item 66: the deleted VM's identity state goes
-        // with it -- its recorded guest account/SSH target (as
-        // on Linux), fresh-install state and temporary-CSR
-        // state -- so a VM recreated under the same name cannot
-        // inherit the account, a stale not-ready phase, or a
-        // queued CSR relaxation. The runtime-ready marker goes
-        // only when it names the deleted VM (or is a legacy
-        // marker for lsm-default).
-        for (const std::string& p :
-             lsm::runtime::vm_delete_identity_cleanup_paths(root,
-                                                            name)) {
-            std::error_code dec;
-            std::filesystem::remove(p, dec);
-        }
-        lsm::runtime::remove_guest_ssh_config(root, name);
-        lsm::runtime::clear_temporary_csr_state(root, name);
-        if (lsm::runtime::runtime_ready_marker_removable_on_delete(
-                lsm::core::runtime_ready_marker_vm(root), name)) {
-            std::error_code dec;
-            std::filesystem::remove(
-                lsm::core::runtime_ready_marker(root), dec);
+        // The same full per-VM state cleanup the daemon runs
+        // (items 58-69), shared since parity item 78.
+        vm_delete_state_cleanup(root, name, remaining);
+        // A persisted selection naming the deleted VM moves to
+        // the first remaining VM or is removed.
+        {
+            std::string selected;
+            {
+                std::ifstream f(std::filesystem::path(root) / "runtime" /
+                                "config" / "selected-vm");
+                std::getline(f, selected);
+                while (!selected.empty() &&
+                       (selected.back() == '\r' ||
+                        selected.back() == '\n' ||
+                        selected.back() == ' ' ||
+                        selected.back() == '\t'))
+                    selected.pop_back();
+            }
+            if (const auto fixup =
+                    vm_delete_selected_fixup(selected, name, remaining)) {
+                const auto selected_file =
+                    std::filesystem::path(root) / "runtime" / "config" /
+                    "selected-vm";
+                if (fixup->empty()) {
+                    std::error_code sec;
+                    std::filesystem::remove(selected_file, sec);
+                } else {
+                    std::ofstream out(selected_file, std::ios::trunc);
+                    out << *fixup << "\n";
+                }
+            }
         }
         std::cout << "Deleted VM '" << name << "'. This cannot be undone.\n";
         return 0;
@@ -742,7 +834,7 @@ static int run_vm_cli(int argc, char** argv) {
                  "[--name NAME] [--cpus N] [--memory-mib N] "
                  "[--display-mode window|desktop] [--no-agent-iso]\n"
               << "       lsm vm export <name> <dest-folder> [--no-runtime]\n"
-              << "       lsm vm delete <name> --confirm <name>\n"
+              << "       lsm vm delete <name> --confirm <name> [--stop]\n"
               << "       lsm vm catalog\n"
               << "       lsm vm install --os tahoe|goldengate [--name NAME] [--accept-license]\n"
               << "       lsm vm sip show|apply|restore <name> ...\n";
@@ -961,12 +1053,11 @@ static int run_share_cli(int argc, char** argv) {
 // lifecycle, so a refused connection is a clear error, not a spawn.
 static bool daemon_http(const std::string& method, const std::string& path,
                         const std::string& body, std::string& resp_body,
-                        bool quiet) {
+                        bool quiet, DWORD timeout_ms) {
     WSADATA wsa{};
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return false;
     SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (s == INVALID_SOCKET) { WSACleanup(); return false; }
-    DWORD timeout_ms = 5000;
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof(timeout_ms));
     setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof(timeout_ms));
     sockaddr_in addr{};
@@ -1190,9 +1281,9 @@ static int run_daemon_cli(int argc, char** argv) {
     }
     return rc;
 }
-static int run_runtime_cli(int argc, char** argv) {
+static int run_reims_ctl_cli(const std::string& root,
+                             const std::vector<std::string>& args) {
     namespace fs = std::filesystem;
-    const std::string root = lsm::core::resolve_lsm_root();
     const std::vector<fs::path> cand = {
         fs::path(root) / "cache" / "cargo" / "bin" / "reims-ctl.exe",
         fs::path(root) / "bin" / "reims-ctl.exe",
@@ -1230,10 +1321,15 @@ static int run_runtime_cli(int argc, char** argv) {
         }
     }
     std::string cmd = quote_arg(ctl);
-    if (argc < 3) cmd += " doctor";
-    for (int i = 2; i < argc; ++i) cmd += " " + quote_arg(argv[i]);
+    for (const auto& a : args) cmd += " " + quote_arg(a);
     const int rc = run_process_wait(cmd, nullptr);
     return rc < 0 ? 1 : rc;
+}
+static int run_runtime_cli(int argc, char** argv) {
+    std::vector<std::string> args;
+    if (argc < 3) args.push_back("doctor");
+    for (int i = 2; i < argc; ++i) args.push_back(argv[i]);
+    return run_reims_ctl_cli(lsm::core::resolve_lsm_root(), args);
 }
 static int run_usb_cli(int argc, char** argv) {
     using namespace lsm::runtime;
