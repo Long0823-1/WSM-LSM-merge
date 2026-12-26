@@ -3278,6 +3278,57 @@ Linux packaging scripts only.
     Real-hardware VM settings
     answer 🔬.
 
+118. ✅ Windows VM export/delete
+    answers follow the Linux
+    contract (endpoint/CLI
+    audit, continuing items
+    42-117). On Linux
+    `GET /api/vm/export-info`
+    answers name, source/dest
+    dirs, required/free bytes,
+    include_runtime, running
+    and warnings,
+    `POST /api/vm/export`
+    answers dest_dir and
+    required/free bytes,
+    `GET /api/vm/export/progress`
+    answers active/running/
+    ready/failed, vm_name,
+    dest_dir, title, detail,
+    error and elapsed_sec, and
+    `GET /api/vm/delete-info`
+    answers name, path, bytes,
+    running, current and
+    warnings, all with the
+    Linux escaping (quote,
+    backslash, newline and
+    carriage return; a tab or
+    another control character
+    stays raw). The Windows
+    daemon answered the same
+    fields in the same order
+    but escaped its strings its
+    own way (a carriage return
+    or a control character
+    dropped, a tab escaped), so
+    a path or warning carrying
+    one did not read back the
+    same on Windows. Both
+    daemons now build the
+    answers through the shared
+    header-only
+    `lsm/vm_export_delete_answers.hpp`
+    (the Linux bytes verbatim);
+    each keeps its own
+    inspection and running
+    decision. Pinned by both-OS
+    `lsm_vm_export_delete_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware VM
+    export/delete answers 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

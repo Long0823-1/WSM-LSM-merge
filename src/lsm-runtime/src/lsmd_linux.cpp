@@ -8,6 +8,7 @@
 #include "lsm/stream_status_answers.hpp"
 #include "lsm/vm_list_answers.hpp"
 #include "lsm/vm_settings_answers.hpp"
+#include "lsm/vm_export_delete_answers.hpp"
 #include "lsm/vm_status_answers.hpp"
 #include "lsm/compositor.hpp"
 #include "lsm/guest_bridge.hpp"
@@ -3209,21 +3210,8 @@ struct Daemon{
      if(!lsm::runtime::vm_export_inspect(root,name,dest,include_runtime,info,err)){
        code=409;return err_json(err);
      }
-     std::ostringstream o;
-     o<<"{\"ok\":true,\"name\":\""<<esc(info.name)
-      <<"\",\"source_dir\":\""<<esc(info.source_dir)
-      <<"\",\"dest_dir\":\""<<esc(info.dest_dir)
-      <<"\",\"required_bytes\":"<<info.required_bytes
-      <<",\"free_bytes\":"<<info.free_bytes
-      <<",\"include_runtime\":"<<(info.include_runtime?"true":"false")
-      <<",\"running\":"<<((info.running||show_running(vm_show(name)))?"true":"false")
-      <<",\"warnings\":[";
-     for(size_t i=0;i<info.warnings.size();++i){
-       if(i)o<<",";
-       o<<"\""<<esc(info.warnings[i])<<"\"";
-     }
-     o<<"]}";
-     return o.str();
+     // Shared with Windows (parity item 118); bytes unchanged.
+     return lsm::runtime::vm_export_info_json(info.name,info.source_dir,info.dest_dir,info.required_bytes,info.free_bytes,info.include_runtime,info.running||show_running(vm_show(name)),info.warnings);
    }
    if(method=="POST"&&path=="/api/vm/export"){
      build_cfg();std::string name=query_get(query,"name");if(name.empty())name=cfg.name;
@@ -3263,25 +3251,11 @@ struct Daemon{
        export_job.error=ok?"":err;
        if(ok)export_job.dest_dir=res.dest_dir;
      });
-     return ok_json(true,",\"dest_dir\":\""+esc(info.dest_dir)+
-                         "\",\"required_bytes\":"+std::to_string(info.required_bytes)+
-                         ",\"free_bytes\":"+std::to_string(info.free_bytes));
+     return lsm::runtime::vm_export_started_json(info.dest_dir,info.required_bytes,info.free_bytes);
    }
    if(method=="GET"&&path=="/api/vm/export/progress"){
      std::lock_guard<std::mutex> lk(export_job.mu);
-     std::ostringstream o;
-     o<<"{\"ok\":true,\"active\":"<<(export_job.active?"true":"false")
-      <<",\"running\":"<<(export_job.running?"true":"false")
-      <<",\"ready\":"<<(export_job.ready?"true":"false")
-      <<",\"failed\":"<<(export_job.failed?"true":"false")
-      <<",\"vm_name\":\""<<esc(export_job.vm_name)
-      <<"\",\"dest_dir\":\""<<esc(export_job.dest_dir)
-      <<"\",\"title\":\""<<esc(export_job.title)
-      <<"\",\"detail\":\""<<esc(export_job.detail)
-      <<"\",\"error\":\""<<esc(export_job.error)
-      <<"\",\"elapsed_sec\":"<<(export_job.started?std::max<int64_t>(0,static_cast<int64_t>(std::time(nullptr))-export_job.started):0)
-      <<"}";
-     return o.str();
+     return lsm::runtime::vm_export_progress_json(export_job.active,export_job.running,export_job.ready,export_job.failed,export_job.vm_name,export_job.dest_dir,export_job.title,export_job.detail,export_job.error,export_job.started?std::max<int64_t>(0,static_cast<int64_t>(std::time(nullptr))-export_job.started):0);
    }
    if(method=="GET"&&path=="/api/vm/delete-info"){
      build_cfg();std::string name=query_get(query,"name");if(name.empty())name=cfg.name;
@@ -3289,17 +3263,7 @@ struct Daemon{
      if(!lsm::runtime::vm_delete_inspect(root,name,info,err)){
        code=err.rfind("VM not found",0)==0?404:409;return err_json(err);
      }
-     std::ostringstream o;
-     o<<"{\"ok\":true,\"name\":\""<<esc(info.name)<<"\",\"path\":\""<<esc(info.path)
-      <<"\",\"bytes\":"<<info.total_bytes
-      <<",\"running\":"<<((info.running||show_running(vm_show(name)))?"true":"false")
-      <<",\"current\":"<<(name==cfg.name?"true":"false")<<",\"warnings\":[";
-     for(size_t i=0;i<info.warnings.size();++i){
-       if(i)o<<",";
-       o<<"\""<<esc(info.warnings[i])<<"\"";
-     }
-     o<<"]}";
-     return o.str();
+     return lsm::runtime::vm_delete_info_json(info.name,info.path,info.total_bytes,info.running||show_running(vm_show(name)),name==cfg.name,info.warnings);
    }
    if(method=="POST"&&path=="/api/vm/delete"){
      build_cfg();std::string name=query_get(query,"name");if(name.empty())name=cfg.name;

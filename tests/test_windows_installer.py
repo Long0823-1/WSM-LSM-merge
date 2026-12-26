@@ -3440,5 +3440,64 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 117", self.docs)
 
 
+    def test_vm_export_delete_answers_follow_linux(self):
+        # Parity item 118: Linux
+        # GET /api/vm/export-info,
+        # POST /api/vm/export,
+        # GET /api/vm/export/progress
+        # and GET /api/vm/delete-info
+        # answer with the Linux
+        # escaping; the Windows
+        # daemon escaped its strings
+        # its own way (carriage
+        # return/control dropped,
+        # tab escaped).
+        win = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        for fn in ("vm_export_info_json(",
+                   "vm_export_started_json(",
+                   "vm_export_progress_json(",
+                   "vm_delete_info_json("):
+            self.assertIn(
+                "lsm::runtime::" + fn, win)
+        self.assertIn(
+            "vm_export_delete_answers.hpp",
+            win)
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        for fn in ("vm_export_info_json(",
+                   "vm_export_started_json(",
+                   "vm_export_progress_json(",
+                   "vm_delete_info_json("):
+            self.assertIn(
+                "lsm::runtime::" + fn, linux)
+        self.assertIn(
+            "vm_export_delete_answers.hpp",
+            linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "vm_export_delete_answers.hpp")
+        self.assertIn(
+            "Parity item 118", header)
+        self.assertIn(
+            "/api/vm/export-info", header)
+        self.assertIn(
+            "/api/vm/delete-info", header)
+        tests = read(
+            "tests/"
+            "lsm_vm_export_delete_"
+            "answers_tests.cpp")
+        self.assertIn("item 118", tests)
+        self.assertIn(
+            "118. \u2705 Windows VM "
+            "export/delete\n"
+            "    answers follow the Linux\n"
+            "    contract",
+            self.parity)
+        self.assertIn(
+            "parity item 118", self.docs)
+
+
 if __name__ == "__main__":
     unittest.main()
