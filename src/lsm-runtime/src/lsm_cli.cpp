@@ -82,6 +82,7 @@ static void print_usage() {
               << "                          Guest-agent ISO, Windows native (docs/WINDOWS.md)\n"
               << "  lsm display-mode [window|desktop]  WindowMode rootless app windows or full macOS desktop\n"
               << "  lsm display-scale [auto|0.5-3]  Rootless display scale (auto = Windows display scaling)\n"
+              << "  lsm display-backend [auto|x11|wayland]  Rootless window backend (auto = DirectComposition; x11/wayland are Linux-only)\n"
               << "  lsm setup [--accept-license] [--username USER] [--display-name NAME]\n"
               << "            [--language ja-JP] [--region JP] [--keyboard ID] [--timezone Asia/Tokyo]\n"
               << "                          Start fresh macOS setup via the daemon;\n"
@@ -1060,6 +1061,33 @@ static int run_display_scale_cli(int argc, char** argv) {
         return body.find("\"ok\":true") != std::string::npos ? 0 : 1;
     }
     if (!daemon_http("GET", "/api/settings/display-scale", "", body)) return 1;
+    std::cout << body << "\n";
+    return 0;
+}
+// Rootless display backend, mirroring the Linux CLI (parity item
+// 77): same validation message/exit code and daemon endpoint.
+// "auto" is DirectComposition on Windows; x11/wayland are refused
+// by the daemon with 409. The daemon is not auto-started here
+// (Manager owns it), like display-mode/display-scale.
+static int run_display_backend_cli(int argc, char** argv) {
+    std::string body;
+    if (argc >= 3) {
+        std::string backend = argv[2];
+        if (backend != "auto" && backend != "x11" &&
+            backend != "wayland") {
+            std::cerr << "Error: display backend must be auto, x11 "
+                         "or wayland\n";
+            return 2;
+        }
+        if (!daemon_http("POST", "/api/settings/display-backend",
+                         backend, body))
+            return 1;
+        std::cout << body << "\n";
+        return body.find("\"ok\":true") != std::string::npos ? 0 : 1;
+    }
+    if (!daemon_http("GET", "/api/settings/display-backend", "",
+                     body))
+        return 1;
     std::cout << body << "\n";
     return 0;
 }
@@ -2095,6 +2123,7 @@ int main(int argc, char** argv) {
     if (cmd == "agent-iso") return run_agent_iso_cli(argc, argv);
     if (cmd == "display-mode") return run_display_mode_cli(argc, argv);
     if (cmd == "display-scale") return run_display_scale_cli(argc, argv);
+    if (cmd == "display-backend") return run_display_backend_cli(argc, argv);
     if (cmd == "setup") return run_setup_cli(argc, argv);
     if (cmd == "setup-progress") return run_setup_progress_cli(argc, argv);
     if (cmd == "manager") return run_manager_cli(argc, argv);

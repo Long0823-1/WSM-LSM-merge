@@ -38,6 +38,7 @@
 #include "lsm/cpu_pinning.hpp"
 #include "lsm/guest_script_windows.hpp"
 #include "lsm/import_job_state.hpp"
+#include "lsm/display_backend.hpp"
 #include "lsm/runtime_storage.hpp"
 #include "lsm/runtime_idle.hpp"
 #include "lsm/updater.hpp"
@@ -1877,14 +1878,14 @@ int main() {
             code = 400; return err_json("display mode must be window or desktop");
         }
         if (has("rootless_backend")) {
-            const std::string backend = get("rootless_backend");
-            if (backend != "auto" && backend != "x11" && backend != "wayland") {
-                code = 400; return err_json("rootless backend must be auto, x11 or wayland");
-            }
-            if (backend != "auto") {
-                code = 409;
-                return err_json("Windows WindowMode uses DirectComposition; the " + backend +
-                                " backend is Linux-only.");
+            // Same decision as /api/settings/display-backend
+            // (parity item 77, shared header).
+            const auto decision =
+                lsm::runtime::display_backend_windows_decision(
+                    get("rootless_backend"));
+            if (decision.code != 200) {
+                code = decision.code;
+                return err_json(decision.error);
             }
         }
         if (has("rootless_scale") && get("rootless_scale") != "auto") {
@@ -5641,6 +5642,33 @@ int main() {
                 resp = http_response(200, "OK", "{\"ok\":true,\"display_mode\":\"" + mode +
                                      "\",\"rootless_visible\":" + (mode == "window" ? "true" : "false") +
                                      ",\"applies\":\"" + (running ? "immediately-seamless" : "immediately") + "\"}");
+            }
+        } else if (method == "GET" && path == "/api/settings/display-backend") {
+            // Same shape as Linux (parity item 77): the selectable
+            // value is "auto", which is DirectComposition here.
+            resp = http_response(200, "OK",
+                std::string("{\"rootless_backend\":\"auto\""
+                            ",\"active\":\"directcomposition\""
+                            ",\"note\":\"") +
+                lsm::runtime::display_backend_windows_note() +
+                "\",\"backends\":[\"auto\",\"x11\",\"wayland\"]}");
+        } else if (method == "POST" && path == "/api/settings/display-backend") {
+            const auto decision =
+                lsm::runtime::display_backend_windows_decision(
+                    extract_http_body(req));
+            if (decision.code != 200) {
+                resp = http_response(
+                    decision.code,
+                    decision.code == 409 ? "Conflict" : "Bad Request",
+                    err_json(decision.error));
+            } else {
+                resp = http_response(200, "OK",
+                    std::string("{\"ok\":true"
+                                ",\"rootless_backend\":\"auto\""
+                                ",\"active\":\"directcomposition\""
+                                ",\"note\":\"") +
+                    lsm::runtime::display_backend_windows_note() +
+                    "\",\"applies\":\"immediately\"}");
             }
         } else if (method == "POST" && path == "/api/desktop/open") {
             // Explicit macOS Desktop press (Manager button): switch to
