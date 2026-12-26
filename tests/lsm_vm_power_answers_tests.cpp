@@ -1,0 +1,57 @@
+// Parity item 89: the VM power answers
+// (POST /api/vm/start|sleep|stop) follow the Linux
+// contract on both OSes: {"ok":true} on success,
+// 409 {"ok":false,"error":...} on failure. Linux
+// bytes are pinned verbatim.
+#include "lsm/vm_power_answers.hpp"
+
+#include <cassert>
+#include <iostream>
+#include <string>
+
+int main() {
+    using namespace lsm::runtime;
+
+    // Success: bare Linux answer, and the per-OS
+    // fields appended after it (Linux start fields,
+    // Windows state/ms diagnostics).
+    assert(vm_power_success_json() == "{\"ok\":true}");
+    assert(vm_power_success_json(
+               ",\"action\":\"already_running\"") ==
+           "{\"ok\":true,\"action\":\"already_running\"}");
+    assert(vm_power_success_json(
+               ",\"display_mode\":\"window\","
+               "\"agent_forward\":true") ==
+           "{\"ok\":true,\"display_mode\":\"window\","
+           "\"agent_forward\":true}");
+    assert(vm_power_success_json(
+               ",\"state\":\"stopped\"") ==
+           "{\"ok\":true,\"state\":\"stopped\"}");
+
+    // Failure: 409 with the Linux error shape and
+    // escaping, never 500 or 200 ok:false.
+    assert(kVmPowerFailureHttpCode == 409);
+    assert(vm_power_error_json("could not stop macOS") ==
+           "{\"ok\":false,\"error\":"
+           "\"could not stop macOS\"}");
+    assert(vm_power_error_json("say \"hi\"\\\n") ==
+           "{\"ok\":false,\"error\":"
+           "\"say \\\"hi\\\"\\\\\\n\"}");
+
+    // An empty detail falls back to the endpoint's
+    // failure text instead of an empty error; the
+    // Linux sleep/stop texts are verbatim.
+    assert(std::string(kVmSleepFailureError) ==
+           "QMP stop failed; macOS is not running "
+           "through LSM.");
+    assert(std::string(kVmStopFailureError) ==
+           "could not stop macOS");
+    assert(vm_power_error_json("", kVmSleepFailureError) ==
+           "{\"ok\":false,\"error\":\"QMP stop failed; "
+           "macOS is not running through LSM.\"}");
+    assert(vm_power_error_json("detail", kVmStopFailureError) ==
+           "{\"ok\":false,\"error\":\"detail\"}");
+
+    std::cout << "lsm_vm_power_answers_tests: ok\n";
+    return 0;
+}

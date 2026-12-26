@@ -2035,5 +2035,42 @@ class WindowsNativeParityContract(unittest.TestCase):
             "follow the", self.parity)
         self.assertIn("parity item 88", self.docs)
 
+    def test_vm_power_answers_follow_linux(self):
+        # Parity item 89: Linux POST /api/vm/start,
+        # /api/vm/sleep and /api/vm/stop answer
+        # {"ok":true} on success and 409
+        # {"ok":false,"error":...} on failure.
+        # Windows answered start/stop failures with
+        # 500 and a failed sleep with 200
+        # {"ok":false} and no error (the pause error
+        # was discarded).
+        self.assertIn("vm_power_success_json(",
+                      self.daemon)
+        self.assertIn("vm_power_error_json(",
+                      self.daemon)
+        self.assertIn("kVmPowerFailureHttpCode",
+                      self.daemon)
+        self.assertIn("kVmStopFailureError",
+                      self.daemon)
+        self.assertNotIn(
+            '{\\"ok\\":true,\\"state\\":'
+            '\\"stopped\\"}', self.daemon)
+        linux = read("src/lsm-runtime/src/lsmd_linux.cpp")
+        self.assertIn("vm_power_success_json(", linux)
+        self.assertIn("kVmSleepFailureError", linux)
+        self.assertIn("kVmStopFailureError", linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "vm_power_answers.hpp")
+        self.assertIn("Parity item 89", header)
+        self.assertIn("vm_power_error_json", header)
+        tests = read(
+            "tests/lsm_vm_power_answers_tests.cpp")
+        self.assertIn("item 89", tests)
+        self.assertIn(
+            "89. \u2705 Windows VM power answers follow "
+            "the", self.parity)
+        self.assertIn("parity item 89", self.docs)
+
 if __name__ == "__main__":
     unittest.main()
