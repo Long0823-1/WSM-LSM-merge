@@ -16,6 +16,7 @@
 #include "lsm/shell_association_target.hpp"
 #include "lsm/app_icon_cache.hpp"
 #include "lsm/recent_apps.hpp"
+#include "lsm/hidden_apps.hpp"
 #include "lsm/post_setup_cleanup.hpp"
 #include "lsm/runtime_password_paths.hpp"
 #include "lsm/setup_lock.hpp"
@@ -805,15 +806,62 @@ int main() {
         lsm::runtime::app_registry_path(lsm_root, current_vm));
     apps.load();
     const std::string hidden_apps_file =
-        lsm_root + "\\runtime\\config\\hidden-apps-" + current_vm + ".txt";
+        lsm::runtime::hidden_apps_path(lsm_root, current_vm);
     {
-        // Pre-per-VM hidden-apps.txt was the current VM's list.
+        // Parity item 69: pre-per-VM hidden-apps.txt was copied
+        // into whichever VM was served, with no owner recorded,
+        // so every VM served later copied it too and apps removed
+        // from one VM stayed hidden in all of them. Claim it once
+        // for the VM served at first start (or for the recorded
+        // legacy app-library owner), like recent-apps below.
         const std::string legacy_hidden =
-            lsm_root + "\\runtime\\config\\hidden-apps.txt";
+            lsm::runtime::legacy_hidden_apps_path(lsm_root);
+        const std::string hidden_owner_file =
+            lsm::runtime::legacy_hidden_apps_owner_path(lsm_root);
         std::error_code hec;
-        if (!std::filesystem::exists(hidden_apps_file, hec) &&
-            std::filesystem::is_regular_file(legacy_hidden, hec))
-            std::filesystem::copy_file(legacy_hidden, hidden_apps_file, hec);
+        if (!hidden_apps_file.empty() &&
+            std::filesystem::is_regular_file(legacy_hidden, hec)) {
+            std::string recorded;
+            {
+                std::ifstream f(hidden_owner_file);
+                std::getline(f, recorded);
+                while (!recorded.empty() &&
+                       (recorded.back() == '\r' ||
+                        recorded.back() == '\n' ||
+                        recorded.back() == ' '))
+                    recorded.pop_back();
+            }
+            // A legacy app-library owner whose VM folder is gone
+            // no longer attributes the list; it must not block
+            // every later VM from claiming it forever.
+            std::string library_owner =
+                lsm::runtime::legacy_app_registry_owner(lsm_root);
+            if (!library_owner.empty() &&
+                (!lsm::runtime::served_vm_name_valid(library_owner) ||
+                 !std::filesystem::is_directory(
+                     lsm_root + "\\runtime\\reims-ctl\\vms\\" +
+                         library_owner,
+                     hec)))
+                library_owner.clear();
+            hec.clear();
+            if (lsm::runtime::hidden_apps_legacy_claimable(
+                    recorded, library_owner, current_vm)) {
+                if (lsm::runtime::hidden_apps_should_migrate(
+                        std::filesystem::exists(hidden_apps_file, hec),
+                        true, recorded, library_owner, current_vm)) {
+                    hec.clear();
+                    std::filesystem::copy_file(legacy_hidden,
+                                               hidden_apps_file, hec);
+                }
+                // Claim even when the per-VM list already existed
+                // (or the copy failed and a later start of this
+                // same VM retries it): the legacy list is this
+                // VM's, never a later-served VM's.
+                if (recorded.empty())
+                    std::ofstream(hidden_owner_file, std::ios::trunc)
+                        << current_vm << "\n";
+            }
+        }
     }
     {
         // Parity item 59: the streamer's recent-apps list was one
@@ -4567,10 +4615,14 @@ int main() {
                                 std::filesystem::path(lsm_root) / "runtime" /
                                     "config" / "apps" / name,
                                 dec);
-                            std::filesystem::remove(
-                                lsm_root + "\\runtime\\config\\hidden-apps-" +
-                                    name + ".txt",
-                                dec);
+                            {
+                                const std::string hidden_file =
+                                    lsm::runtime::hidden_apps_path(
+                                        lsm_root, name);
+                                if (!hidden_file.empty())
+                                    std::filesystem::remove(hidden_file,
+                                                            dec);
+                            }
                             // Parity item 65: the deleted VM's
                             // shared-folder config and WebDAV
                             // token go with it (like the Linux
@@ -4775,14 +4827,49 @@ int main() {
                                         dec);
                                 }
                             }
+                            // Parity item 69: the legacy hidden-apps
+                            // list goes only with its owner -- the
+                            // recorded claim, or (unclaimed) the
+                            // legacy app-library owner -- never
+                            // another VM's.
+                            {
+                                std::string recorded;
+                                {
+                                    std::ifstream f(
+                                        lsm::runtime::
+                                            legacy_hidden_apps_owner_path(
+                                                lsm_root));
+                                    std::getline(f, recorded);
+                                    while (!recorded.empty() &&
+                                           (recorded.back() == '\r' ||
+                                            recorded.back() == '\n' ||
+                                            recorded.back() == ' '))
+                                        recorded.pop_back();
+                                }
+                                if (lsm::runtime::
+                                        hidden_apps_legacy_removable(
+                                            recorded,
+                                            lsm::runtime::
+                                                legacy_app_registry_owner(
+                                                    lsm_root),
+                                            name)) {
+                                    std::filesystem::remove(
+                                        lsm::runtime::
+                                            legacy_hidden_apps_path(
+                                                lsm_root),
+                                        dec);
+                                    std::filesystem::remove(
+                                        lsm::runtime::
+                                            legacy_hidden_apps_owner_path(
+                                                lsm_root),
+                                        dec);
+                                }
+                            }
                             if (lsm::runtime::legacy_app_registry_owner(lsm_root) == name) {
                                 std::filesystem::remove(
                                     lsm_root + "\\runtime\\config\\apps.json", dec);
                                 std::filesystem::remove(
                                     lsm_root + "\\runtime\\config\\apps\\.legacy-owner",
-                                    dec);
-                                std::filesystem::remove(
-                                    lsm_root + "\\runtime\\config\\hidden-apps.txt",
                                     dec);
                             }
                             if (name == current_vm) apps.load();
@@ -6054,8 +6141,8 @@ int main() {
                 // it back in that VM (Apple's apps stay in macOS;
                 // others until their removal there has finished).
                 if (removed)
-                    std::ofstream(lsm_root + "\\runtime\\config\\hidden-apps-" +
-                                      vm_name + ".txt",
+                    std::ofstream(lsm::runtime::hidden_apps_path(
+                                      lsm_root, vm_name),
                                   std::ios::app)
                         << app_id << "\n";
                 resp = http_response(200, "OK",
