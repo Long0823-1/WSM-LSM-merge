@@ -13,6 +13,7 @@
 #include "lsm/graphical_session_linux.hpp"
 #include "lsm/host_probe.hpp"
 #include "lsm/install_progress.hpp"
+#include "lsm/setup_progress_answers.hpp"
 #include "lsm/paths.hpp"
 #include "lsm/provisioner.hpp"
 #include "lsm/fresh_install.hpp"
@@ -1980,41 +1981,38 @@ struct Daemon{
      }
    lsm::runtime::TemporaryCsrState cst;
    bool pending=lsm::runtime::load_temporary_csr_state(root,cst)&&cst.temporary;
-   std::ostringstream o;
    // Percent only from measured bytes or the terminal ready state.
    int pct=import_job.ready?100:lsm::runtime::measured_stage_percent(
        import_job.stage_index,bytes,import_job.bytes_total);
-   o<<"{\"state\":\""<<import_job.state<<"\",\"percent\":"
-    <<pct
-    <<",\"stage\":\""<<import_job.stage<<"\",\"stage_index\":"<<import_job.stage_index
-    <<",\"stage_count\":10,\"stage_total\":"<<lsm::runtime::kInstallStageTotal
-    <<",\"stage_name\":\""<<import_job.stage<<"\""
-    <<",\"stage_percent\":"<<pct
-    <<",\"indeterminate\":"<<(pct>=0?"false":"true")
-    <<",\"bytes_done\":"<<bytes
-    <<",\"bytes_total\":"<<import_job.bytes_total
-    <<",\"current_activity\":\""<<esc(import_job.detail)<<"\""
-    <<",\"resume_hint\":\""<<esc(import_job.resume_hint)<<"\""
-    <<",\"input_locked\":"<<(import_job.input_locked?"true":"false")
-    <<",\"qemu_visible\":"<<(import_job.qemu_visible?"true":"false")
-    <<",\"os_kind\":\""<<esc(import_job.os_kind)<<"\""
-    <<",\"elapsed_sec\":"<<(import_job.started?std::max<int64_t>(0,now-import_job.started):0)
-    <<",\"stage_elapsed_sec\":"<<(import_job.stage_started?std::max<int64_t>(0,now-import_job.stage_started):0)
-    <<",\"started_epoch\":"<<import_job.started
-    <<",\"started_at\":"<<import_job.started
-    <<",\"stage_started_at\":"<<import_job.stage_started
-    <<",\"resumable\":"<<(import_job.resumable?"true":"false")
-    <<",\"title\":\""<<esc(import_job.title)<<"\",\"detail\":\""<<esc(import_job.detail)
-    <<"\",\"error\":\""<<esc(import_job.error)
-    <<"\",\"busy\":"<<(import_job.running?"true":"false")
-    <<",\"running\":"<<(import_job.running?"true":"false")
-    <<",\"vm_exists\":"<<(any_vm_installed()?"true":"false")
-    <<",\"job_vm_exists\":"<<(fs::exists(vm_dir_for(import_job.vm_name)/"disk.qcow2")?"true":"false")
-    <<",\"platform\":\"linux\",\"mode\":\"import\",\"vm_name\":\""<<esc(import_job.vm_name)
-    <<"\",\"job_vm_name\":\""<<esc(import_job.vm_name)
-    <<"\",\"runtime_vm_name\":\""<<esc(cfg.name)
-    <<"\",\"csr_pending_restore\":"<<(pending?"true":"false")<<"}";
-   return o.str();
+   // Shared with Windows (parity item 96); the
+   // JSON bytes are unchanged.
+   lsm::runtime::SetupProgressAnswer a;
+   a.state=import_job.state;a.percent=pct;
+   a.stage=import_job.stage;
+   a.stage_index=import_job.stage_index;
+   a.stage_count=10;
+   a.stage_total=lsm::runtime::kInstallStageTotal;
+   a.stage_percent=pct;
+   a.bytes_done=bytes;a.bytes_total=import_job.bytes_total;
+   a.detail=import_job.detail;
+   a.resume_hint=import_job.resume_hint;
+   a.input_locked=import_job.input_locked;
+   a.qemu_visible=import_job.qemu_visible;
+   a.os_kind=import_job.os_kind;
+   a.elapsed_sec=import_job.started?std::max<int64_t>(0,now-import_job.started):0;
+   a.stage_elapsed_sec=import_job.stage_started?std::max<int64_t>(0,now-import_job.stage_started):0;
+   a.started_epoch=import_job.started;
+   a.stage_started_at=import_job.stage_started;
+   a.resumable=import_job.resumable;
+   a.title=import_job.title;a.error=import_job.error;
+   a.busy=import_job.running;
+   a.vm_exists=any_vm_installed();
+   a.job_vm_exists=fs::exists(vm_dir_for(import_job.vm_name)/"disk.qcow2");
+   a.platform="linux";a.vm_name=import_job.vm_name;
+   a.runtime_vm_name=cfg.name;
+   a.csr_pending_restore=pending;
+   a.import_mode=true;a.escape_cr=true;
+   return lsm::runtime::setup_progress_json(a);
  }
  void import_set(int stage_index,const std::string& stage,const std::string& title,
                  const std::string& detail=""){

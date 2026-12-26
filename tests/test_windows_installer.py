@@ -1452,12 +1452,19 @@ class WindowsNativeParityContract(unittest.TestCase):
                       'stage = "done"; index = 10'):
             self.assertIn(token, prov)
         self.assertIn("stage_for(s, title, stage, index)", prov)
+        # The JSON itself is the shared header since
+        # parity item 96; pin the fields there and
+        # the provisioner's use of it.
+        self.assertIn("setup_progress_json(a)", prov)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "setup_progress_answers.hpp")
         for field in ('\\"stage_index\\":', '\\"stage_total\\":',
                       '\\"stage_name\\":', '\\"current_activity\\":',
                       '\\"bytes_done\\":', '\\"input_locked\\":',
                       '\\"qemu_visible\\":', '\\"started_at\\":',
                       '\\"stage_started_at\\":', '\\"vm_name\\":'):
-            self.assertIn(field, prov)
+            self.assertIn(field, header)
 
     def test_hidden_apps_legacy_claim(self):
         # Parity item 69: the per-VM hidden-apps list (item 19)
@@ -2300,6 +2307,57 @@ class WindowsNativeParityContract(unittest.TestCase):
             "95. \u2705 Windows VM list/settings state "
             "follows the Linux", self.parity)
         self.assertIn("parity item 95", self.docs)
+
+    def test_setup_progress_follows_linux(self):
+        # Parity item 96: Linux GET
+        # /api/setup/progress reports fresh and
+        # import jobs with stage_percent /
+        # indeterminate, vm_exists (any VM with a
+        # disk) beside job_vm_exists, and
+        # csr_pending_restore, which the Manager
+        # reads for the "Temporary SIP relaxation
+        # is active" notice. Windows omitted
+        # csr_pending_restore (both), origin/phase
+        # (fresh) and stage_percent/indeterminate/
+        # job_vm_exists/runtime_vm_name (import),
+        # and reported vm_exists as the job VM
+        # only, so the notice never showed.
+        self.assertIn(
+            "lsm::runtime::setup_progress_json(a)",
+            self.daemon)
+        self.assertIn("a.csr_pending_restore = pending",
+                      self.daemon)
+        self.assertIn("a.runtime_vm_name = current_vm",
+                      self.daemon)
+        provisioner = read(
+            "src/lsm-runtime/src/provisioner.cpp")
+        self.assertIn("setup_progress_json(a)",
+                      provisioner)
+        self.assertIn("a.csr_pending_restore =",
+                      provisioner)
+        self.assertIn("any_vm_installed(fs::path(root_))",
+                      provisioner)
+        linux = read("src/lsm-runtime/src/lsmd_linux.cpp")
+        self.assertIn(
+            "lsm::runtime::setup_progress_json(a)",
+            linux)
+        linux_prov = read(
+            "src/lsm-runtime/src/provisioner_linux.cpp")
+        self.assertIn("setup_progress_json(a)",
+                      linux_prov)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "setup_progress_answers.hpp")
+        self.assertIn("Parity item 96", header)
+        self.assertIn("/api/setup/progress", header)
+        self.assertIn("csr_pending_restore", header)
+        tests = read(
+            "tests/lsm_setup_progress_answers_tests.cpp")
+        self.assertIn("item 96", tests)
+        self.assertIn(
+            "96. \u2705 Windows setup progress answers "
+            "follow the Linux", self.parity)
+        self.assertIn("parity item 96", self.docs)
 
 
 if __name__ == "__main__":

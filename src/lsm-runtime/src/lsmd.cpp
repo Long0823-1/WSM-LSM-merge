@@ -63,6 +63,7 @@
 #include "lsm/vm_install.hpp"
 #include "lsm/goldengate_install.hpp"
 #include "lsm/install_progress.hpp"
+#include "lsm/setup_progress_answers.hpp"
 #include <shobjidl.h>
 
 #include <winsock2.h>
@@ -2316,44 +2317,73 @@ int main() {
     auto import_progress_json = [&]() {
         std::lock_guard<std::mutex> lk(import_job.mu);
         const long long now = static_cast<long long>(std::time(nullptr));
-        std::ostringstream o;
-        o << "{\"ok\":true,\"mode\":\"import\",\"platform\":\"windows\""
-          << ",\"state\":\"" << json_escape_str(import_job.state) << "\""
-          << ",\"stage\":\"" << json_escape_str(import_job.stage) << "\""
-          << ",\"stage_name\":\"" << json_escape_str(import_job.stage) << "\""
-          << ",\"stage_index\":" << import_job.stage_index
-          << ",\"stage_total\":10,\"stage_count\":10"
-          << ",\"percent\":" << (import_job.ready ? 100
-              : lsm::runtime::measured_stage_percent(
-                    import_job.stage_index, import_job.bytes_done,
-                    import_job.bytes_total))
-          << ",\"title\":\"" << json_escape_str(import_job.title) << "\""
-          << ",\"detail\":\"" << json_escape_str(import_job.detail) << "\""
-          << ",\"current_activity\":\"" << json_escape_str(import_job.detail) << "\""
-          << ",\"error\":\"" << json_escape_str(import_job.error) << "\""
-          << ",\"resume_hint\":\"" << json_escape_str(import_job.resume_hint) << "\""
-          << ",\"busy\":" << (import_job.running ? "true" : "false")
-          << ",\"running\":" << (import_job.running ? "true" : "false")
-          << ",\"ready\":" << (import_job.ready ? "true" : "false")
-          << ",\"failed\":" << (import_job.failed ? "true" : "false")
-          << ",\"resumable\":" << (import_job.resumable ? "true" : "false")
-          << ",\"vm_name\":\"" << json_escape_str(import_job.vm_name) << "\""
-          << ",\"job_vm_name\":\"" << json_escape_str(import_job.vm_name) << "\""
-          << ",\"os_kind\":\"" << json_escape_str(import_job.os_kind)
-          << "\",\"source_kind\":\""
-          << json_escape_str(import_job.source_kind) << "\""
-          << ",\"input_locked\":" << (import_job.input_locked ? "true" : "false")
-          << ",\"qemu_visible\":" << (import_job.qemu_visible ? "true" : "false")
-          << ",\"bytes_done\":" << import_job.bytes_done
-          << ",\"bytes_total\":" << import_job.bytes_total
-          << ",\"started_at\":" << import_job.started
-          << ",\"started_epoch\":" << import_job.started
-          << ",\"stage_started_at\":" << import_job.stage_started
-          << ",\"elapsed_sec\":" << (import_job.started ? std::max<long long>(0, now - import_job.started) : 0)
-          << ",\"stage_elapsed_sec\":" << (import_job.stage_started ? std::max<long long>(0, now - import_job.stage_started) : 0)
-          << ",\"vm_exists\":" << (std::filesystem::exists(vm_dir_for(import_job.vm_name) + "\\vm.toml") ? "true" : "false")
-          << "}";
-        return o.str();
+        // Linux contract (parity item 96): the
+        // shared setup-progress answer, including
+        // stage_percent/indeterminate,
+        // csr_pending_restore (the Manager's
+        // temporary SIP relaxation notice),
+        // job_vm_exists/runtime_vm_name and
+        // vm_exists as any VM with a disk, instead
+        // of omitting them and reporting the job
+        // VM's vm.toml only. Windows ready/failed/
+        // source_kind stay after the Linux fields.
+        const int pct = import_job.ready ? 100
+            : lsm::runtime::measured_stage_percent(
+                  import_job.stage_index,
+                  import_job.bytes_done,
+                  import_job.bytes_total);
+        lsm::runtime::TemporaryCsrState cst;
+        const bool pending =
+            lsm::runtime::load_temporary_csr_state(
+                lsm_root, cst) && cst.temporary;
+        lsm::runtime::SetupProgressAnswer a;
+        a.state = import_job.state;
+        a.percent = pct;
+        a.stage = import_job.stage;
+        a.stage_index = import_job.stage_index;
+        a.stage_count = 10;
+        a.stage_total =
+            lsm::runtime::kInstallStageTotal;
+        a.stage_percent = pct;
+        a.bytes_done = import_job.bytes_done;
+        a.bytes_total = import_job.bytes_total;
+        a.detail = import_job.detail;
+        a.resume_hint = import_job.resume_hint;
+        a.input_locked = import_job.input_locked;
+        a.qemu_visible = import_job.qemu_visible;
+        a.os_kind = import_job.os_kind;
+        a.elapsed_sec = import_job.started
+            ? std::max<long long>(
+                  0, now - import_job.started) : 0;
+        a.stage_elapsed_sec = import_job.stage_started
+            ? std::max<long long>(
+                  0, now - import_job.stage_started) : 0;
+        a.started_epoch = import_job.started;
+        a.stage_started_at = import_job.stage_started;
+        a.resumable = import_job.resumable;
+        a.title = import_job.title;
+        a.error = import_job.error;
+        a.busy = import_job.running;
+        a.vm_exists = lsm::runtime::any_vm_installed(
+            std::filesystem::path(lsm_root));
+        a.job_vm_exists = std::filesystem::exists(
+            vm_dir_for(import_job.vm_name) +
+            "\\disk.qcow2");
+        a.platform = "windows";
+        a.vm_name = import_job.vm_name;
+        a.runtime_vm_name = current_vm;
+        a.csr_pending_restore = pending;
+        a.import_mode = true;
+        a.escape_cr = true;
+        a.extra =
+            std::string(",\"ready\":") +
+            (import_job.ready ? "true" : "false") +
+            ",\"failed\":" +
+            (import_job.failed ? "true" : "false") +
+            ",\"source_kind\":\"" +
+            json_escape_str(import_job.source_kind) +
+            "\"";
+        return lsm::runtime::setup_progress_json(a);
     };
     auto allocate_ssh_port = [&](const std::string& exclude_vm) {
         std::set<int> used;

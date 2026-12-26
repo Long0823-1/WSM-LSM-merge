@@ -2388,6 +2388,42 @@ Linux packaging scripts only.
     unchanged, no host `sh`/WSL2 added.
     Real-hardware VM list state 🔬.
 
+96. ✅ Windows setup progress answers follow the Linux
+    contract (endpoint/CLI audit, continuing
+    items 42-95). On Linux `GET /api/setup/progress`
+    (and its `/api/provision/status` alias) reports
+    the fresh-install job with `stage_percent` /
+    `indeterminate`, `vm_exists` (any VM with a
+    disk) beside `job_vm_exists`, and the tail
+    fields `platform` / `reims_ctl` / `vm_dir` /
+    `origin` / `phase` / `mode:"fresh"` /
+    `vm_name` / `csr_pending_restore`; an import
+    job reports the same head with `mode:"import"`
+    / `vm_name` / `job_vm_name` /
+    `runtime_vm_name` / `csr_pending_restore`. The
+    Manager reads `csr_pending_restore` to show
+    the "Temporary SIP relaxation is active"
+    notice and `indeterminate` for the progress
+    ring. The Windows answers omitted
+    `csr_pending_restore` (fresh and import),
+    `origin`/`phase`/`reims_ctl`/`vm_dir` (fresh)
+    and `stage_percent`/`indeterminate`/
+    `job_vm_exists`/`runtime_vm_name` (import),
+    and reported `vm_exists` as the job VM only,
+    so the SIP-relaxation notice never showed on
+    Windows and an import into a second VM looked
+    like no VM existed. The answers now follow the
+    Linux contract via the shared header-only
+    `lsm/setup_progress_answers.hpp` (Linux
+    escaping, field order and strings verbatim;
+    Linux bytes unchanged; Windows keeps its
+    import `ready`/`failed`/`source_kind` fields
+    after the Linux fields). Pinned by both-OS
+    `lsm_setup_progress_answers_tests` and a
+    contract test. Linux behaviour/strings
+    unchanged, no host `sh`/WSL2 added.
+    Real-hardware setup progress 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

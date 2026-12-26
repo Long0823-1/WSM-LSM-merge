@@ -2,6 +2,7 @@
 #include "lsm/app_registry.hpp"
 #include "lsm/guest_app_sync.hpp"
 #include "lsm/install_progress.hpp"
+#include "lsm/setup_progress_answers.hpp"
 #include "lsm/host_probe.hpp"
 #include "lsm/guest_script_lookup.hpp"
 #include "lsm/recovery_screen_wake.hpp"
@@ -310,34 +311,31 @@ std::string Provisioner::to_json() const {
    for(auto&e:fs::directory_iterator(vms,ec))
      if(e.is_directory(ec)&&fs::exists(e.path()/"disk.qcow2",ec)){vm_exists=true;break;}
  }
- std::ostringstream o;
- o<<"{\"state\":\""<<prov_state_name(s.state)<<"\",\"percent\":"<<s.percent
-  <<",\"stage\":\""<<s.stage<<"\",\"stage_index\":"<<s.stage_index
-  <<",\"stage_count\":"<<s.stage_count<<",\"stage_total\":"<<kInstallStageTotal
-  <<",\"stage_name\":\""<<s.stage<<"\""
-  <<",\"stage_percent\":"<<s.stage_percent
-  <<",\"indeterminate\":"<<(s.stage_percent<0?"true":"false")
-  <<",\"bytes_done\":"<<bytes<<",\"bytes_total\":"<<bytes_total
-  <<",\"current_activity\":\""<<esc(s.detail)<<"\""
-  <<",\"resume_hint\":\""<<esc(s.resume_hint)<<"\""
-  <<",\"input_locked\":"<<(s.input_locked?"true":"false")
-  <<",\"qemu_visible\":"<<(s.qemu_visible?"true":"false")
-  <<",\"os_kind\":\""<<esc(s.os_kind)<<"\""
-  <<",\"elapsed_sec\":"<<elapsed<<",\"stage_elapsed_sec\":"<<stage_elapsed
-  <<",\"started_epoch\":"<<s.started_epoch
-  <<",\"started_at\":"<<s.started_epoch
-  <<",\"stage_started_at\":"<<s.stage_started_epoch
-  <<",\"resumable\":"<<(s.resumable?"true":"false")
-  <<",\"title\":\""<<esc(s.title)
-  <<"\",\"detail\":\""<<esc(s.detail)<<"\",\"error\":\""<<esc(s.error)
-  <<"\",\"busy\":"<<(busy()?"true":"false")<<",\"running\":"<<(busy()?"true":"false")
-  <<",\"vm_exists\":"<<(vm_exists?"true":"false")
-  <<",\"job_vm_exists\":"<<(job_vm_exists?"true":"false")
-  <<",\"platform\":\"linux\",\"reims_ctl\":\""<<esc(reims_ctl_)<<"\",\"vm_dir\":\""<<esc(vm_dir_)
-  <<"\",\"origin\":\""<<(have?esc(st.origin):"")<<"\",\"phase\":\""<<(have?esc(st.phase):"")
-  <<"\",\"mode\":\"fresh\",\"vm_name\":\""<<esc(vm_)<<"\",\"csr_pending_restore\":"
-  <<([this]{TemporaryCsrState c;return load_temporary_csr_state(root_,c)&&c.temporary;}()?"true":"false")<<"}";
- return o.str();
+ // Shared with Windows (parity item 96); the
+ // JSON bytes are unchanged.
+ SetupProgressAnswer a;
+ a.state=prov_state_name(s.state);a.percent=s.percent;
+ a.stage=s.stage;a.stage_index=s.stage_index;
+ a.stage_count=s.stage_count;
+ a.stage_total=kInstallStageTotal;
+ a.stage_percent=s.stage_percent;
+ a.bytes_done=bytes;a.bytes_total=bytes_total;
+ a.detail=s.detail;a.resume_hint=s.resume_hint;
+ a.input_locked=s.input_locked;
+ a.qemu_visible=s.qemu_visible;a.os_kind=s.os_kind;
+ a.elapsed_sec=elapsed;a.stage_elapsed_sec=stage_elapsed;
+ a.started_epoch=s.started_epoch;
+ a.stage_started_at=s.stage_started_epoch;
+ a.resumable=s.resumable;a.title=s.title;a.error=s.error;
+ a.busy=busy();a.vm_exists=vm_exists;
+ a.job_vm_exists=job_vm_exists;a.platform="linux";
+ a.reims_ctl=reims_ctl_;a.vm_dir=vm_dir_;
+ a.origin=have?st.origin:"";a.phase=have?st.phase:"";
+ a.vm_name=vm_;
+ {TemporaryCsrState c;
+  a.csr_pending_restore=
+      load_temporary_csr_state(root_,c)&&c.temporary;}
+ return setup_progress_json(a);
 }
 uint64_t Provisioner::runtime_free_bytes() const {
  std::error_code ec;fs::create_directories(root_,ec);struct statvfs sv{};if(::statvfs(root_.c_str(),&sv)!=0)return 0;
