@@ -1899,5 +1899,31 @@ class WindowsNativeParityContract(unittest.TestCase):
             "named/served VM", self.parity)
         self.assertIn("parity item 83", self.docs)
 
+    def test_runtime_start_cli_runs_picker_autoboot_guard(self):
+        # Parity item 84: item 67 guarded the daemon start
+        # paths, but a plain `lsm runtime start <vm>`
+        # passthrough ran no OpenCore picker auto-boot guard
+        # on Windows, while the Linux CLI runs it before
+        # handing `start` to reims-ctl -- a VM left at the
+        # offline-repair temporary picker value sat at the
+        # picker forever.
+        self.assertIn(
+            "lsm::runtime::picker_autoboot_cli_start_target(args)",
+            self.cli)
+        self.assertIn("lsm::runtime::opencore_ensure_autoboot(",
+                      self.cli)
+        self.assertIn("picker_autoboot_cli_failure_message",
+                      self.cli)
+        header = read(
+            "src/lsm-runtime/include/lsm/picker_autoboot.hpp")
+        self.assertIn("Parity item 84", header)
+        self.assertIn("picker_autoboot_cli_start_target", header)
+        tests = read("tests/lsm_shared_folders_tests.cpp")
+        self.assertIn("item 84", tests)
+        self.assertIn(
+            "84. \u2705 Windows `runtime start` CLI runs the "
+            "picker auto-boot guard", self.parity)
+        self.assertIn("parity item 84", self.docs)
+
 if __name__ == "__main__":
     unittest.main()
