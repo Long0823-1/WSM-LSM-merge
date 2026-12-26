@@ -41,6 +41,7 @@ constexpr UINT WM_LSM_CREATE_OR_UPDATE = WM_APP + 1;
 constexpr UINT WM_LSM_DESTROY          = WM_APP + 2;
 constexpr UINT WM_LSM_QUIT             = WM_APP + 3;
 constexpr UINT WM_LSM_RESCALE          = WM_APP + 4;   // UI scale changed: re-place every window
+constexpr UINT WM_LSM_SET_VISIBLE      = WM_APP + 5;   // display mode: show/hide rootless windows
 
 std::wstring utf8_to_wide(const std::string& s) {
     if (s.empty()) return {};
@@ -396,6 +397,22 @@ struct RootlessCompositor::Impl {
             } else if (msg == WM_LSM_DESTROY) {
                 uint64_t wid = static_cast<uint64_t>(wParam);
                 self->handle_destroy(wid);
+                return 0;
+            } else if (msg == WM_LSM_SET_VISIBLE) {
+                // On the pump thread, which owns the rootless
+                // windows: ShowWindow from another thread sends
+                // WM_SHOWWINDOW synchronously and waits for this
+                // thread, whose WindowProc takes the same mutex
+                // the caller held -- a deadlock that wedged the
+                // daemon's HTTP loop on a display-mode toggle
+                // (2026-12-26, G83).
+                const bool visible = wParam != 0;
+                std::lock_guard<std::recursive_mutex> lock(self->mutex);
+                for (auto& [id, entry] : self->windows)
+                    if (entry->hwnd)
+                        ShowWindow(entry->hwnd,
+                                   visible && entry->visible ? SW_SHOWNA
+                                                             : SW_HIDE);
                 return 0;
             } else if (msg == WM_LSM_QUIT) {
                 PostQuitMessage(0);
@@ -972,9 +989,14 @@ void RootlessCompositor::stop() {
 
 void RootlessCompositor::set_windows_visible(bool visible) {
     if (impl_->windows_visible.exchange(visible) == visible) return;
-    std::lock_guard<std::recursive_mutex> lock(impl_->mutex);
-    for (auto& [id, entry] : impl_->windows)
-        if (entry->hwnd) ShowWindow(entry->hwnd, visible && entry->visible ? SW_SHOWNA : SW_HIDE);
+    // Never ShowWindow the rootless windows from here: they belong
+    // to the pump thread, and a synchronous ShowWindow under the
+    // compositor mutex deadlocks against its WindowProc (see
+    // WM_LSM_SET_VISIBLE). Post it to the pump instead; windows
+    // created later read windows_visible directly.
+    if (impl_->control_hwnd)
+        PostMessageW(impl_->control_hwnd, WM_LSM_SET_VISIBLE,
+                     visible ? 1 : 0, 0);
 }
 bool RootlessCompositor::windows_visible() const { return impl_->windows_visible.load(); }
 void RootlessCompositor::refresh_windows() {}
