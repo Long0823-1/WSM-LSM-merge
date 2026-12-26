@@ -1694,6 +1694,28 @@ Linux packaging scripts only.
     unchanged, no host `sh`/WSL2 added. Real-hardware start
     of a picker-temporary VM 🔬.
 
+68. ✅ Windows app sync runs the fresh-install SSH backfill
+    (shared-state audit, continuing items 42-67). The Linux
+    daemon and CLI resolve a VM's guest SSH route with
+    `load_or_backfill_guest_ssh_config`: a finish that never
+    wrote `runtime/config/guest-ssh-<vm>.conf` (an older
+    GoldenGate finish) still recorded the chosen account in
+    `runtime/config/fresh-install-<vm>.state`, and the scoped
+    conf is recreated from it. The shared Windows route
+    (`resolve_guest_apps_sync_route`, used by the daemon's
+    `POST /api/apps/sync-guest` and `lsm apps-sync`) only read
+    the conf, so such a VM -- including one imported from a
+    Linux root -- was reported not connected on Windows (or
+    fell through to the environment route) while Linux synced
+    it. The route now runs the same backfill, strictly per-VM:
+    the legacy unscoped state/conf are never attributed to a
+    VM and a not-ready phase does not backfill. Pinned by
+    both-OS `lsm_guest_app_sync_tests` (backfill ahead of the
+    environment route, conf recreated, legacy/not-ready fall
+    through) and a contract test. Linux behaviour/strings
+    unchanged, no host `sh`/WSL2 added. Real-hardware sync of
+    a backfilled VM 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

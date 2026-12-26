@@ -277,6 +277,44 @@ int main() {
         CHECK(route.key == "cfg-key");
         CHECK(remove_guest_ssh_config(droot.string(), "lsm-default"));
 
+        // Parity item 68: fresh-install SSH backfill, as on Linux.
+        // A finish that never wrote guest-ssh-<vm>.conf still left
+        // the chosen account in fresh-install-<vm>.state; the
+        // route resolves to it (ahead of the environment route
+        // still set above) and the scoped conf is recreated.
+        fs::path dcfg = droot / "runtime" / "config";
+        fs::create_directories(dcfg / "guest", ec);
+        { std::ofstream(dcfg / "guest" / "id_ed25519") << "key"; }
+        { std::ofstream(dcfg / "fresh-install-lsm-default.state")
+              << "origin=fresh\nphase=ready\nusername=backfilluser\n"; }
+        route = resolve_guest_apps_sync_route(droot.string(),
+                                              "lsm-default");
+        CHECK(route.target == "backfilluser@127.0.0.1");
+        CHECK(route.key ==
+              (dcfg / "guest" / "id_ed25519").string());
+        CHECK(fs::is_regular_file(
+            dcfg / "guest-ssh-lsm-default.conf"));
+        CHECK(remove_guest_ssh_config(droot.string(), "lsm-default"));
+        fs::remove(dcfg / "fresh-install-lsm-default.state", ec);
+        // The legacy unscoped state is never attributed to a VM,
+        // and a not-ready phase does not backfill either: both
+        // fall through to the environment route.
+        { std::ofstream(dcfg / "fresh-install.state")
+              << "origin=fresh\nphase=ready\nusername=legacyuser\n"; }
+        { std::ofstream(dcfg / "fresh-install-lsm-default.state")
+              << "origin=fresh\nphase=prepared\nusername=earlyuser\n"; }
+        route = resolve_guest_apps_sync_route(droot.string(),
+                                              "lsm-default");
+#ifdef _WIN32
+        CHECK(route.target == "wsm@127.0.0.1");
+#else
+        CHECK(route.target == "lsm@127.0.0.1");
+#endif
+        CHECK(!fs::exists(dcfg / "guest-ssh-lsm-default.conf"));
+        fs::remove(dcfg / "fresh-install.state", ec);
+        fs::remove(dcfg / "fresh-install-lsm-default.state", ec);
+        clear_route_env();
+
         // Legacy single library: migrated to the current VM once.
         AppRegistry daemon_reg(
             (droot / "runtime" / "config" / "apps.json").string());

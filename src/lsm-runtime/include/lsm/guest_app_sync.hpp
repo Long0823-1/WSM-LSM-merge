@@ -31,9 +31,10 @@ bool sync_guest_apps(AppRegistry& registry, int ssh_port, const std::string& tar
 // ---- Daemon app-library endpoints (shared JSON / routing) ----
 // POST /api/apps/sync-guest and GET /api/apps/status serve the same
 // JSON on both daemons, over the per-VM libraries
-// (runtime/config/apps/<vm>.json) on both OSes. Linux additionally
-// keeps the fresh-install SSH backfill; the Windows daemon resolves
-// the SSH route exactly like the Windows `lsm apps-sync` CLI. No
+// (runtime/config/apps/<vm>.json) on both OSes, including the
+// fresh-install SSH backfill (parity item 68); the Windows daemon
+// resolves the SSH route exactly like the Windows `lsm apps-sync`
+// CLI. No
 // request body is read by either endpoint, so no password can be
 // accepted through them.
 
@@ -61,8 +62,10 @@ struct GuestAppsSyncRoute {
     std::string target;
     std::string key;
 };
-// SSH route for one VM without the Linux fresh-install backfill: the
-// per-VM guest-ssh-<vm>.conf first, then the environment target/key
+// SSH route for one VM, with the Linux fresh-install backfill
+// (parity item 68): the per-VM guest-ssh-<vm>.conf first
+// (backfilled from fresh-install-<vm>.state when an older finish
+// never wrote it), then the environment target/key
 // (WSM_* first on Windows, LSM_* first on Linux, the other name as
 // alias). Port: WSM_SSH_PORT/LSM_SSH_PORT (platform order, default
 // 2222), overridden by ssh_port in the VM's vm.toml when valid.
