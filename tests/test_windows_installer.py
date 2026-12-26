@@ -1822,5 +1822,34 @@ class WindowsNativeParityContract(unittest.TestCase):
             "Linux report", self.parity)
         self.assertIn("parity item 80", self.docs)
 
+    def test_import_clis_mount_agent_iso_like_linux(self):
+        # Parity item 81: Windows disk/vm import only printed
+        # the mount command (a pre-agent-iso.ps1 leftover);
+        # Linux mounts automatically, daemon routes already did.
+        self.assertIn("disk_import_agent_iso_should_mount",
+                      self.cli)
+        self.assertIn("vm_import_agent_iso_should_mount", self.cli)
+        self.assertIn('run_agent_iso_for_vm(\n            "mount", '
+                      'lsm::core::resolve_vm_name())', self.cli)
+        self.assertIn('run_agent_iso_for_vm("mount", o.dest_name)',
+                      self.cli)
+        self.assertNotIn("Guest-agent ISO: run 'lsm agent-iso "
+                         "mount'", self.cli)
+        linux_cli = read("src/lsm-runtime/src/lsm_cli_linux.cpp")
+        self.assertIn("disk_import_agent_iso_should_mount",
+                      linux_cli)
+        self.assertIn("vm_import_agent_iso_should_mount",
+                      linux_cli)
+        header = read("src/lsm-runtime/include/lsm/"
+                      "import_agent_iso_cli.hpp")
+        self.assertIn("Parity item 81", header)
+        self.assertIn("disk_import_agent_iso_next_message", header)
+        tests = read("tests/lsm_import_agent_iso_cli_tests.cpp")
+        self.assertIn("parity item 81", tests)
+        self.assertIn(
+            "81. \u2705 Windows import CLIs mount the guest-agent "
+            "ISO", self.parity)
+        self.assertIn("parity item 81", self.docs)
+
 if __name__ == "__main__":
     unittest.main()

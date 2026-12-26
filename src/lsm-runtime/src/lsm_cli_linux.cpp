@@ -16,6 +16,7 @@
 #include "lsm/guest_agent_install.hpp"
 #include "lsm/guest_session_policy.hpp"
 #include "lsm/guest_app_sync.hpp"
+#include "lsm/import_agent_iso_cli.hpp"
 #include "lsm/graphical_session_linux.hpp"
 #include "lsm/setup_options.hpp"
 #include "lsm/setup_progress_cli.hpp"
@@ -640,13 +641,11 @@ int main(int argc,char** argv){
      std::cout<<disk_info_json(res.info)<<"\n";
      std::cout<<"Imported ("<<res.mode_used<<"): "<<res.output_path<<"\n"
               <<res.note<<"\nSource image unchanged.\n";
-     if(res.mode_used=="data"){
-       std::cout<<"Guest-agent ISO: skipped (data disk, not the system disk).\n";
-       return 0;
-     }
-     if(no_agent_iso){
-       std::cout<<"Guest-agent ISO: skipped (--no-agent-iso). "
-                  "Run 'lsm agent-iso mount' when ready.\n";
+     // Decision/messages shared with Windows
+     // (lsm/import_agent_iso_cli.hpp, parity item 81); output
+     // and exit codes are the historical Linux ones.
+     if(!lsm::runtime::disk_import_agent_iso_should_mount(res.mode_used,no_agent_iso)){
+       std::cout<<lsm::runtime::disk_import_agent_iso_skipped_message(res.mode_used,no_agent_iso);
        return 0;
      }
      // Automatic part: build (if stale) + mount the guest-agent ISO so it
@@ -654,18 +653,11 @@ int main(int argc,char** argv){
      // and the guest is not booted on the imported disk yet, so installing
      // the agent inside macOS cannot be automated from here: it needs the
      // SSH route or one explicit install.command double-click after boot.
-     std::cout<<"Guest-agent ISO: building (if stale) and mounting...\n"<<std::flush;
+     std::cout<<lsm::runtime::disk_import_agent_iso_before_message()<<std::flush;
      int iso_rc=run_agent_iso("mount",root);
      if(iso_rc!=0)
-       std::cout<<"Warning: disk import succeeded, but the guest-agent ISO "
-                  "could not be mounted (rc="<<iso_rc<<"). "
-                  "Retry with: lsm agent-iso mount\n";
-     std::cout<<"Next, after booting the imported macOS: run "
-                "'lsm guest-agent install' (SSH; enable Remote Login in "
-                "macOS and set LSM_GUEST_SSH_TARGET=user@127.0.0.1), or "
-                "double-click install.command on the LSM_AGENT volume. "
-                "macOS does not auto-run the ISO, so one of those two "
-                "actions is required.\n";
+       std::cout<<lsm::runtime::disk_import_agent_iso_warning(iso_rc);
+     std::cout<<lsm::runtime::disk_import_agent_iso_next_message("LSM_GUEST_SSH_TARGET");
      return 0;
    }
    if(sub=="resize"&&argc>=5){
@@ -1034,12 +1026,11 @@ int main(int argc,char** argv){
      if(!vm_import_copy(*chosen,root,o,res,err)){std::cerr<<"Error: "<<err<<"\n";return 1;}
      std::string mark_err;mark_imported_install(root,mark_err);
      std::cout<<"Imported LSM VM '"<<o.dest_name<<"' to "<<res.dest_dir<<"\n"<<res.note<<"\n";
-     if(no_agent_iso){
-       std::cout<<"Guest-agent ISO: skipped (--no-agent-iso).\n";return 0;}
+     if(!lsm::runtime::vm_import_agent_iso_should_mount(no_agent_iso)){
+       std::cout<<lsm::runtime::vm_import_agent_iso_skipped_message(no_agent_iso);return 0;}
      ::setenv("LSM_VM_NAME",o.dest_name.c_str(),1);
      int iso_rc=run_agent_iso("mount",root);
-     if(iso_rc!=0)std::cout<<"Warning: VM import succeeded, but the guest-agent ISO "
-                            "could not be mounted (rc="<<iso_rc<<"). Retry with: lsm agent-iso mount\n";
+     if(iso_rc!=0)std::cout<<lsm::runtime::vm_import_agent_iso_warning(iso_rc);
      return 0;
    }
    std::cerr<<"usage: lsm vm catalog|install|inspect|import|export|delete|sip ...\n";return 2;
