@@ -1950,5 +1950,32 @@ class WindowsNativeParityContract(unittest.TestCase):
             "Linux contract", self.parity)
         self.assertIn("parity item 85", self.docs)
 
+    def test_app_install_status_names_vm(self):
+        # Parity item 86: Linux install/add-builtin answers
+        # carry vm_name (400 path is required on empty body)
+        # and install/status reports vm_name, which the
+        # Manager uses to keep another VM's job out of the
+        # selected library. Windows omitted vm_name from
+        # both, so that guard never fired there.
+        self.assertIn("app_install_start_json(job, current_vm)",
+                      self.daemon)
+        self.assertIn("app_install_path_required_json",
+                      self.daemon)
+        installer = read(
+            "src/lsm-runtime/src/app_installer.cpp")
+        self.assertIn("app_install_status_json(f)", installer)
+        self.assertIn("f.vm_name = vm_name_", installer)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_install_status.hpp")
+        self.assertIn("Parity item 86", header)
+        self.assertIn("app_install_status_json", header)
+        tests = read("tests/lsm_app_install_status_tests.cpp")
+        self.assertIn("item 86", tests)
+        self.assertIn(
+            "86. \u2705 Windows app-install job answers name "
+            "their VM", self.parity)
+        self.assertIn("parity item 86", self.docs)
+
 if __name__ == "__main__":
     unittest.main()

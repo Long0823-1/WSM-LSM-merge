@@ -2114,6 +2114,29 @@ Linux packaging scripts only.
     and a contract test. Linux behaviour/strings unchanged,
     no host `sh`/WSL2 added. Real-hardware `qmp-type` 🔬.
 
+86. ✅ Windows app-install job answers name their VM
+    (endpoint/CLI audit, continuing items 42-85). The Linux
+    daemon answers `POST /api/apps/install` /
+    `/api/apps/add-builtin` with
+    `{"ok":true,"job":N,"vm_name":"<vm>"}` (400
+    `path is required` for an empty body) and
+    `GET /api/apps/install/status` reports the job with its
+    `vm_name`, which the Manager's `pollInstall` uses to keep
+    another VM's install job out of the selected VM's
+    library. The Windows daemon omitted `vm_name` from both
+    answers, so that guard never fired on Windows and the
+    served VM's install progress/completion (toast,
+    just-installed marks) was shown in whichever VM library
+    was selected; an empty install body also started a job
+    that then failed instead of answering 400. Both answers
+    now follow the Linux contract via the shared header-only
+    `lsm/app_install_status.hpp` (Linux escaping/field order
+    verbatim, so Linux bytes are unchanged). Pinned by
+    both-OS `lsm_app_install_status_tests` and a contract
+    test. Linux behaviour/strings unchanged, no host
+    `sh`/WSL2 added. Real-hardware app install with another
+    VM selected 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

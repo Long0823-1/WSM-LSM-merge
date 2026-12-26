@@ -1,0 +1,55 @@
+// Parity item 86: the app-install job contract carries
+// vm_name on both OSes (start answer and install status),
+// so the Manager never shows another VM's install job in
+// the selected VM's library, and an empty install body is
+// the Linux 400 "path is required". Linux JSON bytes are
+// pinned verbatim.
+#include "lsm/app_install_status.hpp"
+
+#include <cassert>
+#include <iostream>
+#include <string>
+
+int main() {
+    using namespace lsm::runtime;
+
+    // Idle status, Linux field order and spelling.
+    AppInstallStatusFields idle;
+    assert(app_install_status_json(idle) ==
+           "{\"job\":0,\"running\":false,\"done\":false,"
+           "\"ok\":false,\"opens\":true,\"percent\":0,"
+           "\"stage\":\"\",\"file\":\"\",\"error\":\"\","
+           "\"vm_name\":\"\",\"apps\":[]}");
+
+    // A finished job names its VM and its apps; quotes and
+    // newlines escape the Linux way.
+    AppInstallStatusFields done;
+    done.job = 7;
+    done.done = true;
+    done.ok = true;
+    done.opens = false;
+    done.percent = 100;
+    done.stage = "Done";
+    done.file = "Safari.app";
+    done.vm_name = "tahoe-1";
+    done.apps = {{"com.apple.Safari", "Safari"},
+                 {"com.example.\"x\"", "Ex\nample"}};
+    assert(app_install_status_json(done) ==
+           "{\"job\":7,\"running\":false,\"done\":true,"
+           "\"ok\":true,\"opens\":false,\"percent\":100,"
+           "\"stage\":\"Done\",\"file\":\"Safari.app\","
+           "\"error\":\"\",\"vm_name\":\"tahoe-1\",\"apps\":["
+           "{\"id\":\"com.apple.Safari\",\"name\":\"Safari\"},"
+           "{\"id\":\"com.example.\\\"x\\\"\","
+           "\"name\":\"Ex\\nample\"}]}");
+
+    // Start answer and empty-body answer, Linux verbatim.
+    assert(app_install_start_json(3, "lsm-default") ==
+           "{\"ok\":true,\"job\":3,"
+           "\"vm_name\":\"lsm-default\"}");
+    assert(std::string(app_install_path_required_json()) ==
+           "{\"ok\":false,\"error\":\"path is required\"}");
+
+    std::cout << "lsm_app_install_status_tests: ok\n";
+    return 0;
+}

@@ -1,4 +1,5 @@
 #include "lsm/app_installer.hpp"
+#include "lsm/app_install_status.hpp"
 #include "lsm/guest_app_path.hpp"
 #include "lsm/shell_integration.hpp"
 #include "lsm/guest_script_windows.hpp"
@@ -17,23 +18,6 @@ namespace lsm::runtime {
 namespace fs = std::filesystem;
 
 namespace {
-
-std::string jesc(const std::string& s) {
-    std::string o;
-    for (char c : s) {
-        switch (c) {
-            case '"': o += "\\\""; break;
-            case '\\': o += "\\\\"; break;
-            case '\n': o += "\\n"; break;
-            case '\r': break;
-            case '\t': o += "\\t"; break;
-            default:
-                if (static_cast<unsigned char>(c) < 0x20) break;
-                o += c;
-        }
-    }
-    return o;
-}
 
 std::string lower(std::string s) {
     for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -193,16 +177,26 @@ InstallStatus AppInstaller::status() const {
 }
 
 std::string AppInstaller::status_json() const {
+    // Linux contract (parity item 86): the status names the
+    // VM the job installs into, so the Manager keeps another
+    // VM's install job out of the selected VM's library.
     InstallStatus s = status();
-    std::ostringstream o;
-    o << "{\"job\":" << s.job << ",\"running\":" << (s.running ? "true" : "false")
-      << ",\"done\":" << (s.done ? "true" : "false") << ",\"ok\":" << (s.ok ? "true" : "false")
-      << ",\"percent\":" << s.percent << ",\"stage\":\"" << jesc(s.stage) << "\",\"error\":\"" << jesc(s.error)
-      << "\",\"file\":\"" << jesc(s.file) << "\",\"opens\":" << (s.opens ? "true" : "false") << ",\"apps\":[";
+    AppInstallStatusFields f;
+    f.job = s.job;
+    f.running = s.running;
+    f.done = s.done;
+    f.ok = s.ok;
+    f.opens = s.opens;
+    f.percent = s.percent;
+    f.stage = s.stage;
+    f.file = s.file;
+    f.error = s.error;
+    f.vm_name = vm_name_;
     for (size_t i = 0; i < s.app_ids.size(); ++i)
-        o << (i ? "," : "") << "{\"id\":\"" << jesc(s.app_ids[i]) << "\",\"name\":\"" << jesc(s.app_names[i]) << "\"}";
-    o << "]}";
-    return o.str();
+        f.apps.emplace_back(s.app_ids[i],
+                            i < s.app_names.size() ? s.app_names[i]
+                                                   : std::string());
+    return app_install_status_json(f);
 }
 
 void AppInstaller::set(int percent, const std::string& stage) {
