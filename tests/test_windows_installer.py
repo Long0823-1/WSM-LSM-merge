@@ -1925,5 +1925,30 @@ class WindowsNativeParityContract(unittest.TestCase):
             "picker auto-boot guard", self.parity)
         self.assertIn("parity item 84", self.docs)
 
+    def test_qmp_type_cli_matches_linux(self):
+        # Parity item 85: Linux `lsm qmp-type` joins every
+        # argument with single spaces and types it exactly as
+        # given, exit code = typing result. Windows sent Ctrl+C
+        # first, typed only argv[2] plus a newline, dropped
+        # later words, and claimed success (exit 0) even when
+        # QMP was unreachable; usage omitted the qmp commands.
+        self.assertIn("lsm::runtime::qmp_type_cli_text(args)",
+                      self.cli)
+        self.assertIn("qmp_type_cli_usage", self.cli)
+        self.assertIn("qmp_type_cli_failure_message", self.cli)
+        self.assertNotIn("Cleared prompt and typed command",
+                         self.cli)
+        self.assertIn("lsm qmp-type <text>", self.cli)
+        header = read(
+            "src/lsm-runtime/include/lsm/qmp_type_cli.hpp")
+        self.assertIn("Parity item 85", header)
+        self.assertIn("qmp_type_cli_text", header)
+        tests = read("tests/lsm_qmp_type_cli_tests.cpp")
+        self.assertIn("item 85", tests)
+        self.assertIn(
+            "85. \u2705 Windows `qmp-type` CLI follows the "
+            "Linux contract", self.parity)
+        self.assertIn("parity item 85", self.docs)
+
 if __name__ == "__main__":
     unittest.main()

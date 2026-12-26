@@ -4,6 +4,7 @@
 #include "lsm/compositor.hpp"
 #include "lsm/host_probe.hpp"
 #include "lsm/paths.hpp"
+#include "lsm/qmp_type_cli.hpp"
 #include "lsm/qmp_unix.hpp"
 #include "lsm/services.hpp"
 #include "lsm/shell_integration.hpp"
@@ -452,9 +453,13 @@ int main(int argc,char** argv){
    return rc;
  }
  if(cmd=="qmp-type"&&argc>=3){
-   lsm::core::QmpUnixClient qmp;std::string text=argv[2];
-   for(int i=3;i<argc;++i){text+=" ";text+=argv[i];}
-   return qmp.type_ascii_text(text)?0:1;
+   // Text join shared with Windows (lsm/qmp_type_cli.hpp,
+   // parity item 85); output and exit codes are the
+   // historical Linux ones.
+   lsm::core::QmpUnixClient qmp;
+   std::vector<std::string> args;
+   for(int i=2;i<argc;++i)args.emplace_back(argv[i]);
+   return qmp.type_ascii_text(lsm::runtime::qmp_type_cli_text(args))?0:1;
  }
  if(cmd=="compositor-verify"||cmd=="bench"){
    lsm::compositor::RootlessCompositor comp;std::string err;

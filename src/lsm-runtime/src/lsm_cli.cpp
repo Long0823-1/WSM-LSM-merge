@@ -32,6 +32,7 @@
 #include "lsm/import_agent_iso_cli.hpp"
 #include "lsm/shell_association_target.hpp"
 #include "lsm/picker_autoboot.hpp"
+#include "lsm/qmp_type_cli.hpp"
 #include "lsm/served_vm.hpp"
 #include "lsm/version.hpp"
 #include <cstdint>
@@ -109,6 +110,9 @@ static void print_usage() {
               << "  lsm guest-session enable [--user USER] [--replace-existing]  Interactive in macOS; password never leaves the guest prompt\n"
               << "  lsm guest-session disable [--user USER]  Restore settings captured before enable\n"
               << "  lsm guest-session verify [--user USER]  Check a logged-in Finder session over SSH\n"
+              << "  lsm qmp-status          Query QMP status\n"
+              << "  lsm qmp <json>...       Send raw QMP commands\n"
+              << "  lsm qmp-type <text>     Type ASCII text through QMP\n"
               << "  lsm help | --version\n";
 }
 
@@ -2219,14 +2223,24 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    if (cmd == "qmp-type" && argc >= 3) {
+    if (cmd == "qmp-type") {
+        // Linux contract (parity item 85): every argument is
+        // joined with single spaces and typed exactly as given
+        // -- no Ctrl+C prefix, no appended newline -- and the
+        // exit code is the typing result, never a success claim
+        // for text that was not typed.
+        if (argc < 3) {
+            std::cerr << lsm::runtime::qmp_type_cli_usage();
+            return 2;
+        }
+        std::vector<std::string> args;
+        for (int i = 2; i < argc; ++i) args.emplace_back(argv[i]);
         lsm::core::QmpUnixClient qmp;
-        // Send Ctrl+C first to clear any partial bash line
-        std::string resp;
-        qmp.execute("{\"execute\":\"send-key\",\"arguments\":{\"keys\":[{\"type\":\"qcode\",\"data\":\"ctrl\"},{\"type\":\"qcode\",\"data\":\"c\"}],\"hold-time\":40}}", resp);
-        Sleep(200);
-        qmp.type_ascii_text(std::string(argv[2]) + "\n");
-        std::cout << "Cleared prompt and typed command into guest via AF_UNIX QMP.\n";
+        if (!qmp.type_ascii_text(
+                lsm::runtime::qmp_type_cli_text(args))) {
+            std::cerr << lsm::runtime::qmp_type_cli_failure_message();
+            return 1;
+        }
         return 0;
     }
 
