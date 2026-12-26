@@ -64,6 +64,7 @@
 #include "lsm/goldengate_install.hpp"
 #include "lsm/install_progress.hpp"
 #include "lsm/setup_progress_answers.hpp"
+#include "lsm/provision_status_answers.hpp"
 #include <shobjidl.h>
 
 #include <winsock2.h>
@@ -633,22 +634,26 @@ struct ProvisionState {
         }
     }
 
-    std::string to_json() {
+    // Parity item 97: the legacy job state is
+    // appended after the Linux setup-progress
+    // fields (see provision_status_answers.hpp);
+    // it no longer answers /api/provision/status
+    // on its own.
+    lsm::runtime::LegacyProvisionStatus legacy_status() {
         std::lock_guard<std::mutex> lock(mutex);
-        std::ostringstream oss;
-        oss << "{\"running\":" << (running ? "true" : "false")
-            << ",\"stage\":\"" << json_escape_str(stage) << "\""
-            << ",\"percent\":" << percent
-            << ",\"exit_code\":" << exit_code
-            << ",\"reims_ctl_ready\":" << (std::filesystem::exists(lsm::core::resolve_lsm_root() + "\\cache\\cargo\\bin\\reims-ctl.exe") ? "true" : "false")
-            << ",\"qemu_ready\":" << (std::filesystem::exists(lsm::core::resolve_lsm_root() + "\\runtime\\reims-ctl\\qemu\\current\\bin\\qemu-system-x86_64.exe") ? "true" : "false")
-            << ",\"vm_exists\":" << (lsm::runtime::any_vm_installed(std::filesystem::path(lsm::core::resolve_lsm_root())) ? "true" : "false")
-            << ",\"logs\":[";
-        for (size_t i = 0; i < logs.size(); ++i) {
-            oss << "\"" << json_escape_str(logs[i]) << "\"" << (i + 1 < logs.size() ? "," : "");
-        }
-        oss << "]}";
-        return oss.str();
+        lsm::runtime::LegacyProvisionStatus legacy;
+        legacy.running = running;
+        legacy.stage = stage;
+        legacy.percent = percent;
+        legacy.exit_code = exit_code;
+        legacy.reims_ctl_ready = std::filesystem::exists(
+            lsm::core::resolve_lsm_root() +
+            "\\cache\\cargo\\bin\\reims-ctl.exe");
+        legacy.qemu_ready = std::filesystem::exists(
+            lsm::core::resolve_lsm_root() +
+            "\\runtime\\reims-ctl\\qemu\\current\\bin\\qemu-system-x86_64.exe");
+        legacy.logs = logs;
+        return legacy;
     }
 };
 
@@ -5134,8 +5139,15 @@ int main() {
                 }
             }
             if (!error.empty()) resp = http_response(409, "Conflict", "{\"ok\":false,\"error\":\"" + json_escape_str(error) + "\"}");
-        } else if (method == "GET" && path == "/api/setup/progress") {
-            // Same routing as Linux: a finished job stays visible
+        } else if (method == "GET" &&
+                   lsm::runtime::setup_progress_endpoint(path)) {
+            // Parity item 97: /api/provision/status is
+            // the Linux alias of /api/setup/progress
+            // (the Manager status pill reads the
+            // installing stage from it); the legacy
+            // provision fields ride after the Linux
+            // fields. Same routing as Linux: a
+            // finished job stays visible
             // until the next job starts, and the newer of the
             // import record and the provisioner record wins, so a
             // persisted import result never masks a newer setup
@@ -5156,10 +5168,13 @@ int main() {
             // its provisioner snapshot (started later) must not
             // mask the job's stage/error/resume_hint.
             resp = http_response(200, "OK",
-                !provisioner.busy() && import_active &&
-                        (goldengate_job || !prov_job ||
-                         import_started >= snap.started_epoch)
-                    ? import_progress_json() : provisioner.to_json());
+                lsm::runtime::provision_status_with_legacy(
+                    !provisioner.busy() && import_active &&
+                            (goldengate_job || !prov_job ||
+                             import_started >= snap.started_epoch)
+                        ? import_progress_json()
+                        : provisioner.to_json(),
+                    provision.legacy_status()));
         } else if (method == "POST" && (path == "/api/setup/begin" || path == "/api/provision/start")) {
             std::string body = extract_http_body(req);
             bool accepted = body.find("\"license_accepted\":true") != std::string::npos ||
@@ -5821,12 +5836,10 @@ int main() {
         } else if (method == "POST" && path == "/api/compositor/close-test") {
             compositor.destroy_window(9001);
             resp = http_response(200, "OK", "{\"ok\":true}");
-        } else if (method == "GET" && path == "/api/provision/status") {
-            resp = http_response(200, "OK", provision.to_json());
-        } else if (method == "POST" && path == "/api/provision/start") {
-            // Retired: it made a runtime without LSM's setup (no account, no auto-login, no SSH).
-            // Setup is POST /api/setup/begin (the wizard), repairs POST /api/setup/repair.
-            resp = http_response(410, "Gone", "{\"ok\":false,\"error\":\"Use /api/setup/begin.\"}");
+        // GET /api/provision/status is answered by
+        // the setup-progress handler above (parity
+        // item 97), and POST /api/provision/start by
+        // the setup/begin handler, as on Linux.
         } else if (method == "POST" && path == "/api/provision/delete") {
             // Retired (parity item 44): it force-killed every QEMU
             // process on the host and deleted a hardcoded
