@@ -24,6 +24,7 @@
 #include "lsm/daemon_json_string.hpp"
 #include "lsm/daemon_json_value.hpp"
 #include "lsm/daemon_query.hpp"
+#include "lsm/daemon_http_request.hpp"
 #include "lsm/paths.hpp"
 #include "lsm/provisioner.hpp"
 #include "lsm/fresh_install.hpp"
@@ -4220,21 +4221,16 @@ struct Daemon{
  }
 };
 void serve_client(Daemon& d,int s){
- timeval tv{15,0};setsockopt(s,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof(tv));
+ timeval tv{lsm::runtime::kDaemonHttpRecvTimeoutSeconds,0};setsockopt(s,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof(tv));
  std::string req;char buf[8192];size_t header_end=std::string::npos;
- while(req.size()<131072&&(header_end=req.find("\r\n\r\n"))==std::string::npos){
+ while(req.size()<lsm::runtime::kDaemonHttpHeaderLimit&&(header_end=lsm::runtime::daemon_http_header_end(req))==std::string::npos){
    ssize_t n=::recv(s,buf,sizeof(buf),0);if(n<=0){::close(s);return;}req.append(buf,static_cast<size_t>(n));
  }
- if(header_end==std::string::npos){send_all(s,http_resp(431,err_json("headers too large")));::close(s);return;}
- std::istringstream hs(req.substr(0,header_end));std::string method,raw,version;hs>>method>>raw>>version;
- size_t content_length=0;std::string line;
- while(std::getline(hs,line)){auto p=line.find(':');if(p==std::string::npos)continue;std::string k=line.substr(0,p);
-   std::transform(k.begin(),k.end(),k.begin(),[](unsigned char c){return std::tolower(c);});
-   if(k=="content-length"){try{content_length=std::stoull(line.substr(p+1));}catch(...){}}}
+ if(header_end==std::string::npos){send_all(s,http_resp(lsm::runtime::kDaemonHttpHeadersTooLargeCode,lsm::runtime::daemon_http_headers_too_large_json()));::close(s);return;}
+ auto head=lsm::runtime::daemon_http_parse_head(req.substr(0,header_end));
  std::string body=req.substr(header_end+4);
- while(body.size()<content_length){ssize_t n=::recv(s,buf,std::min(sizeof(buf),content_length-body.size()),0);if(n<=0)break;body.append(buf,static_cast<size_t>(n));}
- std::string path=raw,query;auto q=raw.find('?');if(q!=std::string::npos){path=raw.substr(0,q);query=raw.substr(q+1);}
- int code=200;std::string type;std::string resp=d.handle(method,path,query,body,code,type);
+ while(body.size()<head.content_length){ssize_t n=::recv(s,buf,std::min(sizeof(buf),head.content_length-body.size()),0);if(n<=0)break;body.append(buf,static_cast<size_t>(n));}
+ int code=200;std::string type;std::string resp=d.handle(head.method,head.path,head.query,body,code,type);
  send_all(s,http_resp(code,resp,type));::close(s);
 }
 } // namespace

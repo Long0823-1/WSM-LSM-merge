@@ -2888,6 +2888,58 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn("parity item 108", self.docs)
 
+    def test_daemon_http_request_follows_linux(self):
+        # Parity item 109: Linux reads
+        # headers within a 128 KiB
+        # budget (431 past that, a
+        # connection dying mid-headers
+        # runs no handler), then exactly
+        # Content-Length body bytes
+        # from the header of that exact
+        # name; the Windows reader
+        # substring-searched the header
+        # block for "content-length:",
+        # capped headers and body
+        # together at 256 KiB, gave up
+        # after 2 s and ran the handler
+        # on partial requests.
+        win = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        self.assertIn(
+            "lsm::runtime::daemon_http_parse_head(",
+            win)
+        self.assertIn(
+            "lsm::runtime::kDaemonHttpHeaderLimit",
+            win)
+        self.assertIn(
+            "lsm::runtime::"
+            "daemon_http_headers_too_large_json(",
+            win)
+        self.assertNotIn(
+            'lower.find("content-length:")', win)
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertIn(
+            "lsm::runtime::daemon_http_parse_head(",
+            linux)
+        self.assertIn(
+            "lsm::runtime::kDaemonHttpHeaderLimit",
+            linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "daemon_http_request.hpp")
+        self.assertIn("Parity item 109", header)
+        tests = read(
+            "tests/"
+            "lsm_daemon_http_request_tests.cpp")
+        self.assertIn("item 109", tests)
+        self.assertIn(
+            "109. \u2705 Windows daemon HTTP request\n"
+            "    parsing follows",
+            self.parity)
+        self.assertIn("parity item 109", self.docs)
+
 
 if __name__ == "__main__":
     unittest.main()

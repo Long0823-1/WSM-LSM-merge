@@ -75,6 +75,7 @@
 #include "lsm/daemon_json_string.hpp"
 #include "lsm/daemon_json_value.hpp"
 #include "lsm/daemon_query.hpp"
+#include "lsm/daemon_http_request.hpp"
 #include <shobjidl.h>
 
 #include <winsock2.h>
@@ -121,38 +122,40 @@ std::string read_file_text(const std::string& path) {
     return ss.str();
 }
 
-std::string read_full_http_request(SOCKET client) {
-    DWORD timeout_ms = 2000;
+// The Linux request reader (parity item 109): headers are read
+// within the shared 128 KiB budget, then exactly Content-Length
+// body bytes. Returns the whole request; empty means the
+// connection died or stalled mid-headers and no handler runs,
+// and headers_too_large means answer the shared 431 instead.
+std::string read_full_http_request(SOCKET client, bool& headers_too_large) {
+    headers_too_large = false;
+    DWORD timeout_ms = static_cast<DWORD>(
+        lsm::runtime::kDaemonHttpRecvTimeoutSeconds * 1000);
     setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof(timeout_ms));
 
     std::string req;
-    char buf[4096];
+    char buf[8192];
     size_t header_end = std::string::npos;
-    size_t content_length = 0;
-
-    while (req.size() < 262144) {
+    while (req.size() < lsm::runtime::kDaemonHttpHeaderLimit &&
+           (header_end = lsm::runtime::daemon_http_header_end(req)) ==
+               std::string::npos) {
         int n = recv(client, buf, sizeof(buf), 0);
+        if (n <= 0) return {};
+        req.append(buf, static_cast<size_t>(n));
+    }
+    if (header_end == std::string::npos) {
+        headers_too_large = true;
+        return {};
+    }
+    const auto head = lsm::runtime::daemon_http_parse_head(
+        req.substr(0, header_end));
+    while (req.size() - (header_end + 4) < head.content_length) {
+        const size_t want = std::min(
+            sizeof(buf),
+            head.content_length - (req.size() - (header_end + 4)));
+        int n = recv(client, buf, static_cast<int>(want), 0);
         if (n <= 0) break;
         req.append(buf, static_cast<size_t>(n));
-
-        if (header_end == std::string::npos) {
-            header_end = req.find("\r\n\r\n");
-            if (header_end != std::string::npos) {
-                // Case-insensitive search for Content-Length
-                std::string lower = req.substr(0, header_end);
-                for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                auto cl_pos = lower.find("content-length:");
-                if (cl_pos != std::string::npos) {
-                    size_t val_start = cl_pos + 15;
-                    while (val_start < lower.size() && (lower[val_start] == ' ' || lower[val_start] == '\t')) ++val_start;
-                    content_length = static_cast<size_t>(std::strtoull(lower.c_str() + val_start, nullptr, 10));
-                }
-            }
-        }
-        if (header_end != std::string::npos) {
-            size_t body_have = req.size() - (header_end + 4);
-            if (body_have >= content_length) break;
-        }
     }
     return req;
 }
@@ -187,9 +190,7 @@ std::string pick_macos_file_dialog() {
 }
 
 std::string extract_http_body(const std::string& req) {
-    auto pos = req.find("\r\n\r\n");
-    if (pos == std::string::npos) return {};
-    return req.substr(pos + 4);
+    return lsm::runtime::daemon_http_body(req);
 }
 
 std::string pick_storage_folder(const wchar_t* title = L"Choose a drive or folder for the macOS runtime") {
@@ -3932,16 +3933,27 @@ int main() {
         SOCKET client = accept(listen_sock, nullptr, nullptr);
         if (client == INVALID_SOCKET) continue;
 
-        std::string req = read_full_http_request(client);
+        bool headers_too_large = false;
+        std::string req = read_full_http_request(client, headers_too_large);
+        if (headers_too_large) {
+            const std::string resp = http_response(
+                lsm::runtime::kDaemonHttpHeadersTooLargeCode,
+                "Request Header Fields Too Large",
+                lsm::runtime::daemon_http_headers_too_large_json());
+            send(client, resp.c_str(), static_cast<int>(resp.size()), 0);
+            closesocket(client);
+            continue;
+        }
         if (req.empty()) {
             closesocket(client);
             continue;
         }
-        std::istringstream iss(req);
-        std::string method, path, query;
-        iss >> method >> path;
+        const auto head = lsm::runtime::daemon_http_parse_head(
+            req.substr(0, lsm::runtime::daemon_http_header_end(req)));
+        const std::string method = head.method;
+        const std::string path = head.path;
+        const std::string query = head.query;
         std::unique_lock<std::mutex> apps_lock(apps_mu);
-        if (auto q = path.find('?'); q != std::string::npos) { query = path.substr(q + 1); path = path.substr(0, q); }
 
         std::string resp;
         std::lock_guard<std::mutex> lock(api_mutex);
