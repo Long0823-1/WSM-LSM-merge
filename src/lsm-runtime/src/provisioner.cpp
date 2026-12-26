@@ -109,7 +109,7 @@ Provisioner::Provisioner(std::string root) : root_(std::move(root)) {
     reims_ctl_ = root_ + "\\cache\\cargo\\bin\\reims-ctl.exe";
     qemu_img_ = root_ + "\\runtime\\reims-ctl\\qemu\\current\\bin\\qemu-img.exe";
     share_dir_ = root_ + "\\fs";
-    if (lsm::core::runtime_ready(root_)) {
+    if (lsm::core::runtime_ready_for_vm(root_, vm_)) {
         snap_.state = ProvState::Ready; snap_.percent = 100; snap_.title = "macOS is ready";
     }
 }
@@ -132,7 +132,7 @@ void Provisioner::set_vm_name(std::string vm) {
     vm_ = t.vm; vm_dir_ = t.vm_dir; ssh_port_ = t.ssh_port;
     std::lock_guard<std::mutex> l(mu_);
     if (snap_.state == ProvState::Idle || snap_.state == ProvState::Ready) {
-        if (lsm::core::runtime_ready(root_)) {
+        if (lsm::core::runtime_ready_for_vm(root_, vm_)) {
             snap_.state = ProvState::Ready; snap_.percent = 100;
             snap_.title = "macOS is ready";
         } else {

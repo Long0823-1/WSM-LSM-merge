@@ -3184,9 +3184,12 @@ int main() {
     std::thread([&] {
         Sleep(3000);
         std::string e;
-        // Only a runtime that finished setup; a half-set-up one belongs to setup.
+        // Only the served runtime once it finished its own setup
+        // (parity item 64); a half-set-up one belongs to setup, even
+        // when another VM on this root is already ready. The idle
+        // pause and app scan below gate on the same per-VM proof.
         if (std::filesystem::exists(auto_start_file) && runtime.status().state != lsm::runtime::RtState::NotInstalled &&
-            lsm::core::runtime_ready(lsm_root))
+            lsm::core::runtime_ready_for_vm(lsm_root, current_vm))
             runtime.ensure_running(e);
         int64_t idle_since = 0;
         int64_t idle_paused_at = 0;   // when the idle rule below paused the runtime
@@ -3229,7 +3232,7 @@ int main() {
                         streamer.desktop_ready(), streamer.window_count(),
                         installer.busy() || provisioner.busy() || app_scan_busy.load() || streamer.launching(),
                         now - streamer.last_activity_ms()) &&
-                        lsm::core::runtime_ready(lsm_root) &&
+                        lsm::core::runtime_ready_for_vm(lsm_root, current_vm) &&
                         !lsm::runtime::setup_lock_active(lsm_root) &&
                         !std::filesystem::exists(lsm_root + "\\runtime\\config\\no-autopause") &&
                         ![&] { std::lock_guard<std::mutex> l(provision.mutex); return provision.running; }();
@@ -3292,7 +3295,7 @@ int main() {
         for (;;) {
             Sleep(20000);
             if (!streamer.watching() || streamer.setup_active() || installer.busy() ||
-                !lsm::core::runtime_ready(lsm_root))
+                !lsm::core::runtime_ready_for_vm(lsm_root, current_vm))
                 continue;
             struct ScanActivity {
                 std::atomic<bool>& busy;

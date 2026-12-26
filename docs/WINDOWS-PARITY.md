@@ -1574,6 +1574,33 @@ Linux packaging scripts only.
     unchanged, no host `sh`/WSL2 added. Real-hardware
     crash-mid-setup recovery 🔬.
 
+64. ✅ Windows runtime-ready gates are per served VM
+    (shared-state audit, continuing items 42-63). Item 61 made
+    `runtime-ready.json` proof for the VM it names in the
+    provisioner and the streamer's post-setup cleanup, but the
+    remaining gates that act on the served VM still used the
+    global `runtime_ready()` (at least one VM finished): the
+    daemon's warm boot, idle pause and app scan, the streamer's
+    watch loop, RuntimeHost's disk profile (`REIMS_VGPU_WINDOW=0`
+    and the virtio trial, which must wait until setup ejects the
+    installer), and the provisioner snapshot. On a root where
+    another VM finished first, a still-installing served VM was
+    therefore warm-booted and idle-paused, app-scanned, SSHed
+    into by the streamer once no setup lock was held (interrupted
+    setup, daemon restarted), switched to virtio early, and
+    reported "macOS is ready" at 100%. Every such gate now asks
+    `runtime_ready_for_vm` for its own VM (the pinned served VM,
+    item 52); the global answer remains only for the Manager
+    wizard-vs-main-UI choice, and the legacy provision-status
+    `vm_exists` any-VM rule (item 44) is unchanged. Pinned by
+    both-OS `lsm_runtime_ready_tests` (globally ready root,
+    absent/installing served VM not ready until its own
+    `lsm-installing` marker goes away) and a contract test
+    forbidding the global call returning in the daemon,
+    provisioner, RuntimeHost and streamer. Linux
+    behaviour/strings unchanged, no host `sh`/WSL2 added.
+    Real-hardware multi-VM warm boot / streamer gating 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

@@ -104,6 +104,24 @@ int main() {
     assert(runtime_ready_marker_vm(later.string()) == "lsm-default");
     if (read_marker(later).empty()) return 1;
 
+    // Parity item 64: the served-VM gates (warm boot, idle pause,
+    // app scan, streamer, disk profile, provisioner snapshot) ask
+    // about the served VM, not the root. A root whose other VM is
+    // complete is globally ready, yet a served VM that is absent
+    // or still installing is not ready -- and becomes ready only
+    // when its own installing marker goes away.
+    const fs::path served = tmp / "served-gate";
+    make_vm(served, "Tahoe", false);
+    write_marker(served, "{\"runtime\":\"full\",\"vm\":\"Tahoe\"}\n");
+    assert(runtime_ready(served.string()));
+    assert(!runtime_ready_for_vm(served.string(), "lsm-default"));
+    make_vm(served, "lsm-default", true);
+    assert(runtime_ready(served.string()));
+    assert(!runtime_ready_for_vm(served.string(), "lsm-default"));
+    fs::remove(served / "runtime" / "reims-ctl" / "vms" /
+               "lsm-default" / "lsm-installing");
+    assert(runtime_ready_for_vm(served.string(), "lsm-default"));
+
     fs::remove_all(tmp);
     std::cout << "runtime-ready per-VM tests passed\n";
     return 0;

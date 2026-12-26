@@ -563,7 +563,8 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn("mark_runtime_ready(root_, vm_)", provisioner)
         self.assertNotIn('"vm\\":\\"lsm-default', provisioner)
         self.assertIn("adopt_existing_runtime(lsm_root)", self.daemon)
-        self.assertIn("lsm::core::runtime_ready(lsm_root)", self.daemon)
+        self.assertIn("runtime_ready_for_vm(lsm_root, current_vm)",
+                      self.daemon)
 
     def test_iscc_discovery_covers_per_user_winget_install(self):
         # winget installs Inno Setup per-user; -InstallInno used to
@@ -1150,6 +1151,43 @@ class WindowsNativeParityContract(unittest.TestCase):
             "61. \u2705 Windows runtime-ready marker is per-VM proof",
             self.parity)
         self.assertIn("parity item 61", self.docs)
+
+    def test_runtime_ready_gates_are_per_served_vm(self):
+        # Parity item 64: item 61 made the marker per-VM proof for
+        # the provisioner/streamer cleanup, but the remaining
+        # served-VM gates still used the global runtime_ready():
+        # warm boot, idle pause and the app scan in the daemon,
+        # the streamer's watch loop, RuntimeHost's disk profile
+        # (REIMS_VGPU_WINDOW / virtio trial) and the provisioner
+        # snapshot. Another VM having finished therefore let a
+        # still-installing served VM be warm-booted, idle-paused,
+        # app-scanned, SSHed into by the streamer, switched to
+        # virtio before its installer was ejected, and reported
+        # "macOS is ready" at 100%. Every such gate now asks
+        # runtime_ready_for_vm for its own VM; the global answer
+        # remains only for the Manager wizard-vs-main choice.
+        for path, needle in (
+            ("src/lsm-runtime/src/lsmd.cpp",
+             "runtime_ready_for_vm(lsm_root, current_vm)"),
+            ("src/lsm-runtime/src/provisioner.cpp",
+             "runtime_ready_for_vm(root_, vm_)"),
+            ("src/lsm-runtime/src/runtime_host.cpp",
+             "runtime_ready_for_vm(root_, vm_)"),
+            ("src/lsm-runtime/src/window_streamer.cpp",
+             "runtime_ready_for_vm(root_, vm_)"),
+        ):
+            src = read(path)
+            self.assertIn(needle, src, path)
+            self.assertNotIn("runtime_ready(root_)", src, path)
+            self.assertNotIn("runtime_ready(lsm_root)", src, path)
+        launcher = read("src/lsm-runtime/src/lsm_manager_launcher.cpp")
+        self.assertIn("lsm::core::runtime_ready(", launcher)
+        ready = read("src/lsm-core/include/lsm/runtime_ready.hpp")
+        self.assertIn("parity item 64", ready)
+        self.assertIn(
+            "64. \u2705 Windows runtime-ready gates are per served VM",
+            self.parity)
+        self.assertIn("parity item 64", self.docs)
 
     def test_runtime_password_is_per_vm(self):
         # Parity item 62: the saved guest-account password was one
