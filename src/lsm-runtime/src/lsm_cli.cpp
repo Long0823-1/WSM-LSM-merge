@@ -1232,7 +1232,11 @@ static int run_usb_cli(int argc, char** argv) {
 static int run_argv_wait(const std::vector<std::string>& argv);
 static int guest_session_env_port(const char* wsm_name,
                                   const char* lsm_name, int fallback);
-static int guest_ssh_port_for_served_vm(const std::string& root);
+static std::string guest_ssh_target_vm();
+static int guest_ssh_port_for_served_vm(const std::string& root,
+                                        const std::string& vm);
+static lsm::core::QmpUnixClient guest_qmp_client(const std::string& root,
+                                                 const std::string& vm);
 
 // `guest-agent install` mirrors Linux (parity item 30): with an SSH
 // target configured it copies the payload into the booted guest and
@@ -1269,13 +1273,14 @@ static int run_guest_agent_install_ssh(const std::string& target) {
         std::cerr << "Error: guest-agent files not found; reinstall WSM.\n";
         return 1;
     }
-    int ssh_port = guest_ssh_port_for_served_vm(root);
+    const std::string ssh_vm = guest_ssh_target_vm();
+    int ssh_port = guest_ssh_port_for_served_vm(root, ssh_vm);
     {
         // Best effort, as on Linux and in guest-session: add loopback
         // SSH/agent forwards to an already-running VM. The Windows
         // QEMU command already forwards both, so failure here
         // (already forwarded, VM not running) is not an error.
-        lsm::core::QmpUnixClient qmp;
+        lsm::core::QmpUnixClient qmp = guest_qmp_client(root, ssh_vm);
         std::string resp;
         auto hostfwd = [&](int host_port, int guest_port) {
             qmp.execute("{\"execute\":\"human-monitor-command\","
@@ -1426,19 +1431,57 @@ static int guest_session_env_port(const char* wsm_name, const char* lsm_name,
     return fallback;
 }
 
-// Guest SSH port for the served VM (parity item 46): explicit
-// WSM_SSH_PORT/LSM_SSH_PORT wins, otherwise the resolved VM's
-// vm.toml ssh_port (the forward moves when 2222 is taken), not a
-// hardcoded 2222.
-static int guest_ssh_port_for_served_vm(const std::string& root) {
+// Which VM the guest-session / guest-agent SSH route targets
+// (parity item 73): the daemon's pinned served VM, read from
+// GET /api/vms like the share note (item 72), not a fresh
+// selected-vm resolution -- after selecting another VM
+// (restart_required) the booted guest is still the served one.
+// An explicit WSM_VM_NAME / LSM_VM_NAME names the target
+// directly and wins; no daemon answer falls back to the
+// resolution the next start serves.
+static std::string guest_ssh_target_vm() {
+    std::string vms_body;
+    daemon_http("GET", "/api/vms", "", vms_body, true);
+    const char* explicit_vm = std::getenv("WSM_VM_NAME");
+    if (!explicit_vm || !*explicit_vm)
+        explicit_vm = std::getenv("LSM_VM_NAME");
+    return lsm::runtime::guest_ssh_target_vm(
+        lsm::runtime::served_vm_from_vms_json(vms_body),
+        lsm::core::resolve_vm_name(),
+        explicit_vm ? explicit_vm : "");
+}
+
+// Guest SSH port for the target VM (parity items 46/73):
+// explicit WSM_SSH_PORT/LSM_SSH_PORT wins, otherwise that VM's
+// vm.toml ssh_port (the forward moves when 2222 is taken), not
+// a hardcoded 2222.
+static int guest_ssh_port_for_served_vm(const std::string& root,
+                                        const std::string& vm) {
     namespace fs = std::filesystem;
     const fs::path toml = fs::path(root) / "runtime" / "reims-ctl" /
-                          "vms" / lsm::core::resolve_vm_name() / "vm.toml";
+                          "vms" / vm / "vm.toml";
     std::ifstream in(toml, std::ios::binary);
     const std::string text((std::istreambuf_iterator<char>(in)),
                            std::istreambuf_iterator<char>());
     return lsm::runtime::resolve_guest_ssh_port(
         std::getenv("WSM_SSH_PORT"), std::getenv("LSM_SSH_PORT"), text);
+}
+
+// QMP client for the same target VM's best-effort hostfwd
+// (parity item 73): the WSM_QMP_SOCKET / LSM_QMP_SOCKET dev
+// override still wins, otherwise the target VM's socket --
+// never a fresh selected-vm resolution.
+static lsm::core::QmpUnixClient guest_qmp_client(const std::string& root,
+                                                 const std::string& vm) {
+    const std::string override_path = lsm::core::qmp_socket_env_override(
+        std::getenv("WSM_QMP_SOCKET"), std::getenv("LSM_QMP_SOCKET"));
+    if (!override_path.empty())
+        return lsm::core::QmpUnixClient(override_path);
+    namespace fs = std::filesystem;
+    const fs::path vm_dir = fs::path(root) / "runtime" / "reims-ctl" /
+                            "vms" / vm;
+    return lsm::core::QmpUnixClient(
+        lsm::core::qmp_socket_in_vm_dir(vm_dir.string(), '\\'));
 }
 static int run_argv_wait(const std::vector<std::string>& argv) {
     std::string cmdline;
@@ -1475,7 +1518,8 @@ static int run_guest_session_cli(int argc, char** argv) {
         return 2;
     }
     std::string root = lsm::core::resolve_lsm_root();
-    int ssh_port = guest_ssh_port_for_served_vm(root);
+    const std::string ssh_vm = guest_ssh_target_vm();
+    int ssh_port = guest_ssh_port_for_served_vm(root, ssh_vm);
     auto st = guest_session_host_status(root, ssh_port);
     if (sub == "script") {
         if (!st.script_present) {
@@ -1521,7 +1565,7 @@ static int run_guest_session_cli(int argc, char** argv) {
         // an already-running VM. The Windows QEMU command already
         // forwards both, so failure here (already forwarded, VM not
         // running) is not an error.
-        lsm::core::QmpUnixClient qmp;
+        lsm::core::QmpUnixClient qmp = guest_qmp_client(root, ssh_vm);
         std::string resp;
         auto hostfwd = [&](int host_port, int guest_port) {
             qmp.execute("{\"execute\":\"human-monitor-command\","

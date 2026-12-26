@@ -97,6 +97,26 @@ inline std::string shared_folder_daemon_vm(
     return password_target_vm(daemon_current, resolved);
 }
 
+// Parity item 73: `lsm guest-session` and the SSH route of
+// `lsm guest-agent install` talk to the booted guest, but their
+// SSH port came from the vm.toml of a fresh selected-vm
+// resolution (item 46 named it "for the served VM" without
+// asking the daemon), and their best-effort QMP hostfwd used
+// the same fresh resolution -- so after selecting another VM
+// (restart_required) both SSHed to the selected-but-not-served
+// VM's forwarded port while the daemon's guest-session
+// status/verify used the pinned served VM's. The target is the
+// daemon's served VM from /api/vms, like items 56/72; an
+// explicit WSM_VM_NAME / LSM_VM_NAME is the operator naming
+// the target VM themselves and still wins, and no daemon
+// answer falls back to the resolution the next start serves.
+inline std::string guest_ssh_target_vm(const std::string& daemon_current,
+                                       const std::string& resolved,
+                                       const std::string& explicit_env_vm) {
+    if (served_vm_name_valid(explicit_env_vm)) return explicit_env_vm;
+    return password_target_vm(daemon_current, resolved);
+}
+
 inline std::string shared_folder_cli_note(const std::string& vm,
                                           const std::string& daemon_vm) {
     if (vm == daemon_vm)
