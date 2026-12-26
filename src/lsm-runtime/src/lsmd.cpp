@@ -66,6 +66,7 @@
 #include "lsm/setup_progress_answers.hpp"
 #include "lsm/provision_status_answers.hpp"
 #include "lsm/desktop_open_answers.hpp"
+#include "lsm/daemon_unknown_route_answers.hpp"
 #include <shobjidl.h>
 
 #include <winsock2.h>
@@ -6595,7 +6596,18 @@ int main() {
             bool ok = streamer.debug_dump_frame(static_cast<uint32_t>(std::strtoul(body.c_str(), nullptr, 10)), out);
             resp = http_response(ok ? 200 : 404, ok ? "OK" : "Not Found", std::string("{\"ok\":") + (ok ? "true" : "false") + "}");
         } else {
-            resp = http_response(404, "Not Found", "{\"error\":\"not_found\"}");
+            // Linux contract (parity item 99): an
+            // unmatched route (unknown path, or a
+            // known path with the wrong method)
+            // names the method and path it missed,
+            // with the ok:false error shape every
+            // other daemon answer uses, instead of
+            // a bare {"error":"not_found"}.
+            resp = http_response(
+                lsm::runtime::kDaemonUnknownRouteHttpCode,
+                "Not Found",
+                lsm::runtime::daemon_unknown_route_json(
+                    method, path));
         }
 
         send(client, resp.c_str(), static_cast<int>(resp.size()), 0);

@@ -16,6 +16,7 @@
 #include "lsm/setup_progress_answers.hpp"
 #include "lsm/provision_status_answers.hpp"
 #include "lsm/desktop_open_answers.hpp"
+#include "lsm/daemon_unknown_route_answers.hpp"
 #include "lsm/paths.hpp"
 #include "lsm/provisioner.hpp"
 #include "lsm/fresh_install.hpp"
@@ -3997,7 +3998,10 @@ struct Daemon{
      st.physical_input=stream_physical_input();
      st.monitors=stream_monitors();
      return lsm::runtime::stream_status_json(st);}
-   code=404;return err_json("unknown route: "+method+" "+path);
+   // Shared with Windows (parity item 99); the
+   // JSON bytes are unchanged.
+   code=lsm::runtime::kDaemonUnknownRouteHttpCode;
+   return lsm::runtime::daemon_unknown_route_json(method,path);
  }
 
  // QEMU vCPU thread pinning. Unpinned, the hot vCPUs (WindowServer

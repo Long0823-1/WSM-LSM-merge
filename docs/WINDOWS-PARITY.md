@@ -2496,6 +2496,31 @@ Linux packaging scripts only.
     unchanged, no host `sh`/WSL2 added.
     Real-hardware desktop open 🔬.
 
+99. ✅ Windows daemon unknown-route answers follow
+    the Linux contract (endpoint/CLI audit,
+    continuing items 42-98). On Linux an
+    unmatched daemon route -- an unknown path,
+    or a known path with the wrong method --
+    is a 404 `{"ok":false,"error":"unknown
+    route: <method> <path>"}`, so a caller
+    hitting a mistyped or not-yet-existing
+    endpoint learns which route missed. The
+    Windows daemon instead answered a bare
+    `{"error":"not_found"}`: no `ok` field for
+    the Manager's error handling and no
+    method/path naming the miss, so its toast
+    could only say "not_found". Both daemons
+    now build the answer through the shared
+    header-only
+    `lsm/daemon_unknown_route_answers.hpp`
+    (Linux bytes unchanged, including its
+    escaping). Pinned by both-OS
+    `lsm_daemon_unknown_route_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged, no host
+    `sh`/WSL2 added. Real-hardware
+    unknown-route answer 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
