@@ -71,6 +71,7 @@
 #include "lsm/daemon_toggle_answers.hpp"
 #include "lsm/ui_scale_answers.hpp"
 #include "lsm/daemon_error_answers.hpp"
+#include "lsm/smbios_apply_answers.hpp"
 #include <shobjidl.h>
 
 #include <winsock2.h>
@@ -4275,29 +4276,22 @@ int main() {
                     target = vm_dir_for(vm_name) +
                              (esp ? "\\opencore.qcow2" : "\\EFI\\OC\\config.plist");
                 }
+                // Linux contract (parity item 105):
+                // the body is read by presence, so
+                // an empty override clears the
+                // generated field, and a model
+                // that cannot generate (empty or
+                // unknown) is a 400, not the
+                // apply-failure 409.
                 lsm::runtime::SmbiosIdentity id; std::string err;
-                bool ok = true;
-                if (!get("model").empty()) {
-                    uint64_t seed = 0;
-                    try { seed = get("seed").empty() ? 0 : std::stoull(get("seed")); }
-                    catch (...) {}
-                    ok = lsm::runtime::smbios_generate(get("model"), seed, id, err);
-                }
-                if (!get("product").empty()) id.system_product_name = get("product");
-                if (!get("serial").empty()) id.system_serial_number = get("serial");
-                if (!get("mlb").empty()) id.mlb = get("mlb");
-                if (!get("uuid").empty()) id.system_uuid = get("uuid");
-                if (!get("rom").empty()) id.rom = get("rom");
-                if (!get("board_product").empty()) id.board_product = get("board_product");
                 std::string backup;
-                if (ok) {
-                    ok = esp
+                if (!lsm::runtime::smbios_apply_identity(kv, id, err)) {
+                    resp = http_response(400, "Bad Request", err_json(err));
+                } else if (!(esp
                         ? lsm::runtime::smbios_apply_opencore_qcow2(
                               target, id, backup, err,
                               get("allow_running_replace") == "true")
-                        : lsm::runtime::smbios_apply_config(target, id, backup, err);
-                }
-                if (!ok) {
+                        : lsm::runtime::smbios_apply_config(target, id, backup, err))) {
                     resp = http_response(409, "Conflict", err_json(err));
                 } else {
                     lsm::runtime::SmbiosIdentity back;
@@ -4308,8 +4302,9 @@ int main() {
                         resp = http_response(500, "Internal Server Error", err_json(err));
                     } else {
                         resp = http_response(200, "OK",
-                            "{\"ok\":true,\"backup\":\"" + json_escape_str(backup) +
-                            "\",\"smbios\":" + lsm::runtime::smbios_to_json(back) + "}");
+                            lsm::runtime::smbios_apply_success_json(
+                                backup,
+                                lsm::runtime::smbios_to_json(back)));
                     }
                 }
             }

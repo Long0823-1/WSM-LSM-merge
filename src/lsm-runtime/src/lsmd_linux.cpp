@@ -20,6 +20,7 @@
 #include "lsm/daemon_toggle_answers.hpp"
 #include "lsm/ui_scale_answers.hpp"
 #include "lsm/daemon_error_answers.hpp"
+#include "lsm/smbios_apply_answers.hpp"
 #include "lsm/paths.hpp"
 #include "lsm/provisioner.hpp"
 #include "lsm/fresh_install.hpp"
@@ -3819,21 +3820,14 @@ struct Daemon{
      std::map<std::string,std::string> kv;std::istringstream is(body);std::string line;
      while(std::getline(is,line)){auto eq=line.find('=');if(eq!=std::string::npos)kv[line.substr(0,eq)]=line.substr(eq+1);}
      std::string cfg=kv.count("path")?kv["path"]:lsm::core::resolve_vm_dir(root)+"/EFI/OC/config.plist";
+     // Shared with Windows (parity item 105);
+     // presence semantics and bytes unchanged.
      lsm::runtime::SmbiosIdentity id;std::string err;
-     if(kv.count("model")){
-       uint64_t seed=0;try{seed=kv.count("seed")?std::stoull(kv["seed"]):0;}catch(...){}
-       if(!lsm::runtime::smbios_generate(kv["model"],seed,id,err)){code=400;return err_json(err);}
-     }
-     if(kv.count("product"))id.system_product_name=kv["product"];
-     if(kv.count("serial"))id.system_serial_number=kv["serial"];
-     if(kv.count("mlb"))id.mlb=kv["mlb"];
-     if(kv.count("uuid"))id.system_uuid=kv["uuid"];
-     if(kv.count("rom"))id.rom=kv["rom"];
-     if(kv.count("board_product"))id.board_product=kv["board_product"];
+     if(!lsm::runtime::smbios_apply_identity(kv,id,err)){code=400;return err_json(err);}
      std::string backup;
      if(!lsm::runtime::smbios_apply_config(cfg,id,backup,err)){code=409;return err_json(err);}
      lsm::runtime::SmbiosIdentity back;lsm::runtime::smbios_read_config(cfg,back,err);
-     return "{\"ok\":true,\"backup\":\""+esc(backup)+"\",\"smbios\":"+lsm::runtime::smbios_to_json(back)+"}";
+     return lsm::runtime::smbios_apply_success_json(backup,lsm::runtime::smbios_to_json(back));
    }
 
    if(path=="/api/smbios/esp-show"){
@@ -3857,23 +3851,16 @@ struct Daemon{
        if(!valid_vm_name(kv["vm"])){code=400;return err_json("invalid VM name");}
        img=(vm_dir_for(kv["vm"])/"opencore.qcow2").string();
      }
+     // Shared with Windows (parity item 105);
+     // presence semantics and bytes unchanged.
      lsm::runtime::SmbiosIdentity id;std::string err;
-     if(kv.count("model")){
-       uint64_t seed=0;try{seed=kv.count("seed")?std::stoull(kv["seed"]):0;}catch(...){}
-       if(!lsm::runtime::smbios_generate(kv["model"],seed,id,err)){code=400;return err_json(err);}
-     }
-     if(kv.count("product"))id.system_product_name=kv["product"];
-     if(kv.count("serial"))id.system_serial_number=kv["serial"];
-     if(kv.count("mlb"))id.mlb=kv["mlb"];
-     if(kv.count("uuid"))id.system_uuid=kv["uuid"];
-     if(kv.count("rom"))id.rom=kv["rom"];
-     if(kv.count("board_product"))id.board_product=kv["board_product"];
+     if(!lsm::runtime::smbios_apply_identity(kv,id,err)){code=400;return err_json(err);}
      std::string backup;
      bool allow=kv["allow_running_replace"]=="true";
      if(!lsm::runtime::smbios_apply_opencore_qcow2(img,id,backup,err,allow)){code=409;return err_json(err);}
      lsm::runtime::SmbiosIdentity back;
      if(!lsm::runtime::smbios_read_opencore_qcow2(img,back,err)){code=500;return err_json(err);}
-     return "{\"ok\":true,\"backup\":\""+esc(backup)+"\",\"smbios\":"+lsm::runtime::smbios_to_json(back)+"}";
+     return lsm::runtime::smbios_apply_success_json(backup,lsm::runtime::smbios_to_json(back));
    }
    if(path=="/api/runtime/doctor"||path=="/api/runtime/list"||path=="/api/runtime/show"||path=="/api/runtime/command"||
       path=="/api/reims/doctor"||path=="/api/reims/list"||path=="/api/reims/show"||path=="/api/reims/command"){  // /api/reims/* is a compat alias

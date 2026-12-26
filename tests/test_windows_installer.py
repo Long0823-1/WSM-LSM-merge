@@ -2734,6 +2734,43 @@ class WindowsNativeParityContract(unittest.TestCase):
             "    answer follows", self.parity)
         self.assertIn("parity item 104", self.docs)
 
+    def test_smbios_apply_follows_linux(self):
+        # Parity item 105: Linux reads
+        # the SMBIOS apply key=value body
+        # by presence (empty model is a
+        # 400 generate failure, empty
+        # overrides clear); the Windows
+        # daemon read it by non-empty
+        # value and answered an unknown
+        # model 409.
+        win = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        self.assertIn(
+            "smbios_apply_identity(kv", win)
+        self.assertIn(
+            "smbios_apply_success_json(", win)
+        self.assertNotIn(
+            'get("model").empty()', win)
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertEqual(
+            linux.count(
+                "smbios_apply_identity(kv"),
+            2)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "smbios_apply_answers.hpp")
+        self.assertIn("Parity item 105", header)
+        tests = read(
+            "tests/"
+            "lsm_smbios_apply_answers_tests.cpp")
+        self.assertIn("item 105", tests)
+        self.assertIn(
+            "105. \u2705 Windows SMBIOS apply\n"
+            "    request follows", self.parity)
+        self.assertIn("parity item 105", self.docs)
+
 
 if __name__ == "__main__":
     unittest.main()
