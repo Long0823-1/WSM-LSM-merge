@@ -2297,6 +2297,35 @@ Linux packaging scripts only.
     unchanged, no host `sh`/WSL2 added.
     Real-hardware window list 🔬.
 
+93. ✅ Windows stream status answers follow the Linux
+    contract (endpoint/CLI audit, continuing
+    items 42-92). On Linux `GET /api/stream/status`
+    answers `guest_connected`, `compositor_running`,
+    `display_mode`, `rootless_visible`, the rootless
+    backend/scale fields, `agent_version`,
+    `presented_total`/`present_rejected_total`/
+    `presented_fps`, the guest-bridge frame/event
+    and guest-agent pipeline counters,
+    `physical_input` and `monitors`. The Windows
+    daemon instead answered only its streamer shape
+    (`watching`/`launching`/`setup_active`/
+    `setup_needs_attention`/`windows`/`frames`/
+    `transport`), so a diagnostic fetch that reads
+    the Linux fields found them absent on Windows
+    even though the Windows guest bridge and
+    compositor track the same counters. The answer
+    now follows the Linux contract via the shared
+    header-only `lsm/stream_status_answers.hpp`
+    (Linux escaping, field order and number
+    formatting verbatim; Linux bytes unchanged;
+    Windows keeps its streamer fields after the
+    Linux fields, and its presented total is the
+    streamer's). Pinned by both-OS
+    `lsm_stream_status_answers_tests` and a contract
+    test. Linux behaviour/strings unchanged, no
+    host `sh`/WSL2 added. Real-hardware stream
+    status 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

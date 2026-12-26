@@ -31,6 +31,7 @@
 #include "lsm/daemon_diagnostic_answers.hpp"
 #include "lsm/vm_power_answers.hpp"
 #include "lsm/window_list_answers.hpp"
+#include "lsm/stream_status_answers.hpp"
 #include "lsm/diagnostic_output.hpp"
 #include "lsm/setup_repair_contract.hpp"
 #include "lsm/reims_registry.hpp"
@@ -6190,13 +6191,201 @@ int main() {
                           "input-test failed: unknown window or action '" + action + "'"));
             }
         } else if (method == "GET" && path == "/api/stream/status") {
-            resp = http_response(200, "OK", std::string("{\"watching\":") + (streamer.watching() ? "true" : "false") +
-                                 ",\"launching\":" + (streamer.launching() ? "true" : "false") +
-                                 ",\"setup_active\":" + (streamer.setup_active() ? "true" : "false") +
-                                 ",\"setup_needs_attention\":" + (streamer.setup_needs_attention() ? "true" : "false") +
-                                 ",\"windows\":" + std::to_string(streamer.window_count()) +
-                                 ",\"frames\":" + std::to_string(streamer.frames_presented()) +
-                                 ",\"transport\":\"" + (streamer.vnc_live() ? "vnc" : "screendump") + "\"}");
+            // Linux contract (parity item 93): the
+            // same stream-status fields as Linux
+            // (guest_connected, display_mode,
+            // rootless_visible, backend/scale,
+            // agent_version, presented totals/fps,
+            // guest-bridge and guest-agent counters,
+            // physical_input, monitors) instead of
+            // only the Windows streamer shape, which
+            // stays after the Linux fields. The
+            // presented total is the streamer's (the
+            // Windows compositor does not count
+            // presents itself).
+            static uint64_t prev_presented = 0;
+            static double prev_at_secs = 0;
+            const uint64_t presented =
+                streamer.frames_presented();
+            const double now_secs =
+                std::chrono::duration<double>(
+                    std::chrono::steady_clock::now()
+                        .time_since_epoch())
+                    .count();
+            lsm::runtime::StreamStatus st;
+            st.guest_connected =
+                guest_bridge.is_connected();
+            st.compositor_running =
+                compositor.is_running();
+            st.display_mode = display_mode_setting();
+            st.rootless_visible =
+                compositor.windows_visible();
+            st.rootless_backend = "auto";
+            st.rootless_backend_active =
+                "directcomposition";
+            st.rootless_backend_note =
+                "Windows WindowMode uses "
+                "DirectComposition; x11/wayland "
+                "backends are Linux-only.";
+            st.rootless_scale = rootless_scale_string();
+            st.host_scale = host_dpi_scale();
+            st.effective_scale =
+                compositor.effective_scale();
+            st.guest_density =
+                compositor.guest_density();
+            st.agent_version =
+                guest_bridge.agent_version();
+            st.presented_total = presented;
+            st.present_rejected_total =
+                compositor.present_rejected_total();
+            st.presented_fps =
+                lsm::runtime::stream_presented_fps(
+                    prev_presented, prev_at_secs,
+                    presented, now_secs);
+            st.ime_active = compositor.ime_active();
+            st.frames_received =
+                guest_bridge.frames_received();
+            st.events_sent = guest_bridge.events_sent();
+            st.wl_buffer_busy_drops_total =
+                compositor.wl_buffer_busy_drops_total();
+            st.guest_stream_complete =
+                guest_bridge.guest_stream_complete();
+            st.guest_win_complete =
+                guest_bridge.guest_win_complete();
+            st.guest_coalesced =
+                guest_bridge.guest_coalesced();
+            st.guest_frames_sent =
+                guest_bridge.guest_frames_sent();
+            st.guest_dirty_rect_seen =
+                guest_bridge.guest_dirty_rect_seen();
+            st.guest_dirty_rect_full =
+                guest_bridge.guest_dirty_rect_full();
+            st.guest_dirty_rect_used =
+                guest_bridge.guest_dirty_rect_used();
+            st.guest_dirty_rect_rows =
+                guest_bridge.guest_dirty_rect_rows();
+            st.guest_dirty_rect_frame_rows =
+                guest_bridge
+                    .guest_dirty_rect_frame_rows();
+            {
+                const auto in =
+                    compositor.physical_input_stats();
+                auto& pi = st.physical_input;
+                pi.wl_pointer_enter =
+                    in.wl_pointer_enter;
+                pi.wl_pointer_leave =
+                    in.wl_pointer_leave;
+                pi.wl_pointer_motion =
+                    in.wl_pointer_motion;
+                pi.wl_pointer_button =
+                    in.wl_pointer_button;
+                pi.wl_pointer_axis = in.wl_pointer_axis;
+                pi.wl_keyboard_enter =
+                    in.wl_keyboard_enter;
+                pi.wl_keyboard_leave =
+                    in.wl_keyboard_leave;
+                pi.wl_keyboard_key = in.wl_keyboard_key;
+                pi.wl_keyboard_modifiers =
+                    in.wl_keyboard_modifiers;
+                pi.wl_seat_capabilities_events =
+                    in.wl_seat_capabilities_events;
+                pi.wl_seat_capabilities =
+                    in.wl_seat_capabilities;
+                pi.wl_pointer_bound =
+                    in.wl_pointer_bound;
+                pi.wl_keyboard_bound =
+                    in.wl_keyboard_bound;
+                pi.wl_button_forwarded =
+                    in.wl_button_forwarded;
+                pi.wl_button_consumed_traffic_light =
+                    in.wl_button_consumed_traffic_light;
+                pi.wl_button_consumed_move_resize =
+                    in.wl_button_consumed_move_resize;
+                pi.wl_button_dropped_no_window =
+                    in.wl_button_dropped_no_window;
+                pi.wl_button_release_swallowed =
+                    in.wl_button_release_swallowed;
+                pi.wl_key_forwarded =
+                    in.wl_key_forwarded;
+                pi.wl_key_dropped_no_window =
+                    in.wl_key_dropped_no_window;
+                pi.wl_key_dropped_preedit =
+                    in.wl_key_dropped_preedit;
+                pi.wl_key_dropped_unmapped =
+                    in.wl_key_dropped_unmapped;
+                pi.wl_key_release_swallowed =
+                    in.wl_key_release_swallowed;
+                pi.wl_text_commit_forwarded =
+                    in.wl_text_commit_forwarded;
+                pi.wl_leave_stale_ignored =
+                    in.wl_leave_stale_ignored;
+                pi.x11_button = in.x11_button;
+                pi.x11_key = in.x11_key;
+                pi.x11_motion = in.x11_motion;
+                pi.x11_focus_in = in.x11_focus_in;
+                pi.x11_focus_out = in.x11_focus_out;
+                pi.x11_button_forwarded =
+                    in.x11_button_forwarded;
+                pi.x11_key_forwarded =
+                    in.x11_key_forwarded;
+                pi.x11_button_consumed_traffic_light =
+                    in.x11_button_consumed_traffic_light;
+                pi.x11_button_release_swallowed =
+                    in.x11_button_release_swallowed;
+                pi.x11_key_dropped_unmapped =
+                    in.x11_key_dropped_unmapped;
+                pi.x11_text_commit_forwarded =
+                    in.x11_text_commit_forwarded;
+                pi.wl_pointer_window =
+                    in.wl_pointer_window;
+                pi.wl_keyboard_window =
+                    in.wl_keyboard_window;
+                pi.ime_preedit_active =
+                    in.ime_preedit_active;
+                pi.last_unix_ms = in.last_unix_ms;
+                pi.last_kind = in.last_kind;
+                pi.last_window_id = in.last_window_id;
+            }
+            {
+                const int screen_w =
+                    GetSystemMetrics(SM_CXSCREEN);
+                const int screen_h =
+                    GetSystemMetrics(SM_CYSCREEN);
+                if (screen_w > 0 && screen_h > 0) {
+                    lsm::runtime::StreamMonitor m;
+                    m.name = "primary";
+                    m.width = screen_w;
+                    m.height = screen_h;
+                    m.scale = host_dpi_scale();
+                    m.dpi = GetDpiForSystem();
+                    m.primary = true;
+                    st.monitors.push_back(m);
+                }
+            }
+            st.extra_json =
+                std::string(",\"watching\":") +
+                (streamer.watching() ? "true" : "false") +
+                ",\"launching\":" +
+                (streamer.launching() ? "true" : "false") +
+                ",\"setup_active\":" +
+                (streamer.setup_active() ? "true"
+                                          : "false") +
+                ",\"setup_needs_attention\":" +
+                (streamer.setup_needs_attention()
+                     ? "true"
+                     : "false") +
+                ",\"windows\":" +
+                std::to_string(streamer.window_count()) +
+                ",\"frames\":" +
+                std::to_string(
+                    streamer.frames_presented()) +
+                ",\"transport\":\"" +
+                (streamer.vnc_live() ? "vnc"
+                                      : "screendump") +
+                "\"";
+            resp = http_response(
+                200, "OK",
+                lsm::runtime::stream_status_json(st));
         } else if (method == "GET" && path == "/api/stream/latency") {
             resp = http_response(200, "OK", streamer.latency_json());
         } else if (method == "POST" && path == "/api/stream/key") {
