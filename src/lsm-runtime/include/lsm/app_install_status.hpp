@@ -1,0 +1,87 @@
+#pragma once
+// Parity item 86: the app-install job contract is the Linux
+// one -- POST /api/apps/install and /api/apps/add-builtin
+// answer {"ok":true,"job":N,"vm_name":"<vm>"} (400
+// "path is required" for an empty body), and
+// GET /api/apps/install/status reports the job with its
+// vm_name, which the Manager's pollInstall uses to keep
+// another VM's install job out of the selected VM's library.
+// The Windows daemon omitted vm_name from both answers, so
+// that guard never fired on Windows and a served VM's
+// install progress/completion was shown in whichever VM
+// library was selected; an empty install body also started
+// a job that then failed instead of answering 400. The JSON
+// arithmetic lives here so both OSes pin it; the escaping
+// and field order are the Linux daemon's verbatim, so Linux
+// behaviour/strings are unchanged.
+#include <cstdint>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace lsm::runtime {
+
+struct AppInstallStatusFields {
+    uint64_t job = 0;
+    bool running = false;
+    bool done = false;
+    bool ok = false;
+    bool opens = true;
+    int percent = 0;
+    std::string stage;
+    std::string file;
+    std::string error;
+    std::string vm_name;
+    // (bundle id, display name) per installed app.
+    std::vector<std::pair<std::string, std::string>> apps;
+};
+
+// The Linux daemon's esc(), verbatim.
+inline std::string app_install_json_escape(const std::string& s) {
+    std::string o;
+    for (char c : s) {
+        if (c == '"' || c == '\\') o += '\\';
+        if (c == '\n') o += "\\n";
+        else if (c == '\r') o += "\\r";
+        else o += c;
+    }
+    return o;
+}
+
+inline std::string app_install_status_json(
+    const AppInstallStatusFields& s) {
+    std::string o = "{\"job\":" + std::to_string(s.job) +
+        ",\"running\":" + (s.running ? "true" : "false") +
+        ",\"done\":" + (s.done ? "true" : "false") +
+        ",\"ok\":" + (s.ok ? "true" : "false") +
+        ",\"opens\":" + (s.opens ? "true" : "false") +
+        ",\"percent\":" + std::to_string(s.percent) +
+        ",\"stage\":\"" + app_install_json_escape(s.stage) +
+        "\",\"file\":\"" + app_install_json_escape(s.file) +
+        "\",\"error\":\"" + app_install_json_escape(s.error) +
+        "\",\"vm_name\":\"" + app_install_json_escape(s.vm_name) +
+        "\",\"apps\":[";
+    for (size_t i = 0; i < s.apps.size(); ++i) {
+        if (i) o += ',';
+        o += "{\"id\":\"" + app_install_json_escape(s.apps[i].first) +
+             "\",\"name\":\"" +
+             app_install_json_escape(s.apps[i].second) + "\"}";
+    }
+    o += "]}";
+    return o;
+}
+
+// The Linux install/add-builtin start answer, verbatim.
+inline std::string app_install_start_json(uint64_t job,
+                                          const std::string& vm_name) {
+    return "{\"ok\":true,\"job\":" + std::to_string(job) +
+           ",\"vm_name\":\"" + app_install_json_escape(vm_name) +
+           "\"}";
+}
+
+// The Linux empty-body answer, verbatim.
+inline const char* app_install_path_required_json() {
+    return "{\"ok\":false,\"error\":\"path is required\"}";
+}
+
+}  // namespace lsm::runtime

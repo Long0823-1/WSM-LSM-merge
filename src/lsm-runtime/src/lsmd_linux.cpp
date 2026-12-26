@@ -1,5 +1,6 @@
 // LSM Linux daemon: Manager HTTP API + VM/QMP/guest-bridge/WebDAV ownership.
 #include "lsm/app_registry.hpp"
+#include "lsm/app_install_status.hpp"
 #include "lsm/compositor.hpp"
 #include "lsm/guest_bridge.hpp"
 #include "lsm/graphical_session_linux.hpp"
@@ -1103,12 +1104,17 @@ struct Daemon{
    return {};
  }
  std::string install_status_json(){
-   std::lock_guard<std::mutex> lk(install.mu);std::ostringstream o;
-   o<<"{\"job\":"<<install.job<<",\"running\":"<<(install.running?"true":"false")<<",\"done\":"<<(install.done?"true":"false")
-    <<",\"ok\":"<<(install.ok?"true":"false")<<",\"opens\":"<<(install.opens?"true":"false")<<",\"percent\":"<<install.percent
-    <<",\"stage\":\""<<esc(install.stage)<<"\",\"file\":\""<<esc(install.file)<<"\",\"error\":\""<<esc(install.error)<<"\",\"vm_name\":\""<<esc(install.vm_name)<<"\",\"apps\":[";
-   for(size_t i=0;i<install.apps.size();++i){if(i)o<<',';o<<"{\"id\":\""<<esc(install.apps[i].id)<<"\",\"name\":\""<<esc(install.apps[i].name)<<"\"}";}
-   o<<"]}";return o.str();
+   // Shared with Windows (lsm/app_install_status.hpp, parity
+   // item 86); output is byte-identical to the historical
+   // Linux JSON, vm_name included.
+   std::lock_guard<std::mutex> lk(install.mu);
+   lsm::runtime::AppInstallStatusFields s;
+   s.job=install.job;s.running=install.running;s.done=install.done;
+   s.ok=install.ok;s.opens=install.opens;s.percent=install.percent;
+   s.stage=install.stage;s.file=install.file;s.error=install.error;
+   s.vm_name=install.vm_name;
+   for(auto&a:install.apps)s.apps.emplace_back(a.id,a.name);
+   return lsm::runtime::app_install_status_json(s);
  }
  std::string pick_path(bool directory){
    // lsmd is often started outside the graphical session; without
@@ -3560,7 +3566,7 @@ struct Daemon{
      if(body.empty()){code=400;return err_json("path is required");}
      install_async(name,body,path=="/api/apps/add-builtin");
      std::lock_guard<std::mutex> lk(install.mu);
-     return ok_json(true,",\"job\":"+std::to_string(install.job)+",\"vm_name\":\""+esc(name)+"\"");
+     return lsm::runtime::app_install_start_json(install.job,name);
    }
    if(path=="/api/apps/install/status")return install_status_json();
    if(method=="POST"&&path=="/api/apps/launch"){

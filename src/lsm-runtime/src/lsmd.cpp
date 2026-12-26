@@ -26,6 +26,7 @@
 #include "lsm/runtime_host.hpp"
 #include "lsm/window_streamer.hpp"
 #include "lsm/app_installer.hpp"
+#include "lsm/app_install_status.hpp"
 #include "lsm/diagnostic_output.hpp"
 #include "lsm/setup_repair_contract.hpp"
 #include "lsm/reims_registry.hpp"
@@ -5980,9 +5981,18 @@ int main() {
                 }
             }
             std::string file = extract_http_body(req);
+            if (file.empty()) {
+                // Linux contract (parity item 86): an empty
+                // body is a 400, not a job that then fails.
+                resp = http_response(400, "Bad Request",
+                    lsm::runtime::app_install_path_required_json());
+                send(client, resp.c_str(), static_cast<int>(resp.size()), 0);
+                closesocket(client);
+                continue;
+            }
             uint64_t job = installer.start(file, true);
             resp = http_response(job ? 200 : 409, job ? "OK" : "Conflict",
-                                 job ? "{\"ok\":true,\"job\":" + std::to_string(job) + "}"
+                                 job ? lsm::runtime::app_install_start_json(job, current_vm)
                                      : std::string("{\"ok\":false,\"error\":\"Another app is being installed. Try again when it finishes.\"}"));
         } else if (method == "POST" && path == "/api/apps/add-builtin") {
             {
@@ -6001,9 +6011,16 @@ int main() {
             // Body: path of an app that ships with macOS, e.g. /Applications/Safari.app.
             std::string app = extract_http_body(req);
             while (!app.empty() && (app.back() == '\r' || app.back() == '\n' || app.back() == ' ')) app.pop_back();
+            if (app.empty()) {
+                resp = http_response(400, "Bad Request",
+                    lsm::runtime::app_install_path_required_json());
+                send(client, resp.c_str(), static_cast<int>(resp.size()), 0);
+                closesocket(client);
+                continue;
+            }
             uint64_t job = installer.start_builtin(app, true);
             resp = http_response(job ? 200 : 409, job ? "OK" : "Conflict",
-                                 job ? "{\"ok\":true,\"job\":" + std::to_string(job) + "}"
+                                 job ? lsm::runtime::app_install_start_json(job, current_vm)
                                      : std::string("{\"ok\":false,\"error\":\"LSM is busy adding another app. Try again when it finishes.\"}"));
         } else if (method == "GET" && path == "/api/apps/install/status") {
             resp = http_response(200, "OK", installer.status_json());
