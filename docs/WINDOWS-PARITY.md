@@ -2988,6 +2988,49 @@ Linux packaging scripts only.
     Real-hardware daemon HTTP
     response head 🔬.
 
+112. ✅ Windows daemon /ui/ static
+    files follow the Linux contract
+    (endpoint/CLI audit, continuing
+    items 42-111). On Linux GET
+    /ui/<name> serves one flat file
+    of the Manager UI folder: a name
+    containing ".." or "/" is a 400
+    "bad ui path", the type comes
+    from the extension (.css/.js/
+    .png, else application/
+    octet-stream), and a missing or
+    empty file is a 404 text/plain
+    "UI file not found: <name>".
+    The Windows daemon served nested
+    paths under the UI folder, typed
+    .svg/.webp as images, answered a
+    missing file with the
+    unknown-route JSON, and answered
+    a missing or empty setup.js/
+    styles.css/app.js with 200 and an
+    empty body, so a broken install
+    looked like a blank Manager
+    instead of a missing file. Both
+    daemons now decide the name, type
+    and error answers through the
+    shared header-only
+    `lsm/daemon_ui_file.hpp` (the
+    Linux rules verbatim); Windows
+    keeps its WSM branding rewrite of
+    .js/.html bodies and its HTML
+    page for a missing index/setup,
+    and a backslash, colon or
+    trailing dot/space in the name
+    takes the same 404 instead of
+    naming a nested, alternate-stream
+    or stripped file. Pinned by
+    both-OS `lsm_daemon_ui_file_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added.
+    Real-hardware daemon /ui/ static
+    files 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
