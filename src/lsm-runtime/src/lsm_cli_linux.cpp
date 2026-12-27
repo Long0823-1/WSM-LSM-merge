@@ -7,6 +7,7 @@
 #include "lsm/qmp_type_cli.hpp"
 #include "lsm/cli_usage_answers.hpp"
 #include "lsm/cli_opt_scan.hpp"
+#include "lsm/cli_result_lines.hpp"
 #include "lsm/qmp_unix.hpp"
 #include "lsm/services.hpp"
 #include "lsm/shell_integration.hpp"
@@ -394,7 +395,7 @@ int main(int argc,char** argv){
      ?lsm::runtime::sync_guest_apps(reg,port,target,key,synced,err)
      :(err="App sync is not connected for "+vm+" yet.",false);
    if(!ok){std::cerr<<"Error: "<<err<<"\n";return 1;}
-   std::cout<<"Synced "<<synced<<" macOS apps for "<<vm<<". No shortcuts created; use 'lsm app-shortcut <bundle-id>' or the Manager context menu for one app.\n";
+   std::cout<<lsm::runtime::apps_sync_success_message(synced,vm);
    std::cout<<reg.to_json();return 0;
  }
  if((cmd=="import"||cmd=="open")&&argc>=3){
@@ -446,7 +447,7 @@ int main(int argc,char** argv){
  }
  if(cmd=="qmp-status"){
    lsm::core::QmpUnixClient qmp;std::string resp;
-   if(!qmp.execute("{\"execute\":\"query-status\"}",resp)){std::cerr<<"QMP query failed: "<<resp<<"\n";return 1;}
+   if(!qmp.execute("{\"execute\":\"query-status\"}",resp)){std::cerr<<lsm::runtime::qmp_status_failure_message(resp);return 1;}
    std::cout<<resp<<"\n";return 0;
  }
  if(cmd=="qmp"&&argc>=3){
@@ -469,7 +470,7 @@ int main(int argc,char** argv){
    if(cmd=="bench"){
      auto m=comp.benchmark_present(1280,720,60,false);
      std::cout<<"frames="<<m.frames<<" avg_us="<<m.avg_us<<" p50_us="<<m.p50_us<<" p99_us="<<m.p99_us<<" fps="<<m.fps<<"\n";
-     return m.frames?0:1;
+     return lsm::runtime::bench_exit_code(m.frames);
    }
    lsm::proto::WindowDescriptor d{};d.window_id=1;d.bounds={100,100,640,400};d.visible=1;
    if(!comp.create_or_update_window(d,"LSM Linux compositor verify")){std::cerr<<"window creation failed\n";return 1;}
@@ -881,8 +882,7 @@ int main(int argc,char** argv){
        }
        std::cout<<"Current VM: "<<(next.empty()?"(none)":next)<<"\n";
      }
-     std::cout<<"Deleted VM '"<<name<<"' ("<<(info.total_bytes/1073741824.0)
-              <<" GiB). This cannot be undone.\n";
+     std::cout<<lsm::runtime::vm_delete_success_message(name,info.total_bytes);
      return 0;
    }
 

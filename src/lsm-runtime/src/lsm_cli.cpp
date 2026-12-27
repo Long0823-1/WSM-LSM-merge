@@ -26,6 +26,7 @@
 #include "lsm/guest_agent_install.hpp"
 #include "lsm/guest_session_policy.hpp"
 #include "lsm/setup_progress_cli.hpp"
+#include "lsm/cli_result_lines.hpp"
 #include "lsm/setup_repair_contract.hpp"
 #include "lsm/reims_registry.hpp"
 #include "lsm/guest_app_sync.hpp"
@@ -643,7 +644,8 @@ static int run_vm_cli(int argc, char** argv) {
                 }
             }
         }
-        std::cout << "Deleted VM '" << name << "'. This cannot be undone.\n";
+        std::cout << lsm::runtime::vm_delete_success_message(
+            name, info.total_bytes);
         return 0;
     }
     if (sub == "install") {
@@ -2088,8 +2090,8 @@ int main(int argc, char** argv) {
             std::cerr << "Error: " << err << "\n";
             return 1;
         }
-        std::cout << "Synced " << synced << " macOS apps for " << vm
-                  << ". No shortcuts created.\n";
+        std::cout << lsm::runtime::apps_sync_success_message(
+            synced, vm);
         std::cout << reg.to_json();
         return 0;
     }
@@ -2220,7 +2222,8 @@ int main(int argc, char** argv) {
         lsm::core::QmpUnixClient qmp;
         std::string resp;
         if (!qmp.execute("{\"execute\":\"query-status\"}", resp)) {
-            std::cerr << "QMP AF_UNIX query failed: " << resp << "\n";
+            std::cerr << lsm::runtime::qmp_status_failure_message(
+                resp);
             return 1;
         }
         std::cout << resp << "\n";
@@ -2282,7 +2285,8 @@ int main(int argc, char** argv) {
                   << "  Dirty-rect 128x64: avg=" << dirty.avg_us << " us, p50=" << dirty.p50_us
                   << " us, p99=" << dirty.p99_us << " us (" << dirty.fps << " FPS)\n";
         comp.stop();
-        return 0;
+        return lsm::runtime::bench_exit_code(full.frames,
+                                             dirty.frames);
     }
 
     if (cmd == "compositor-verify") {
