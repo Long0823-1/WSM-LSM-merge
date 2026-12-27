@@ -81,10 +81,29 @@ int main() {
         "desktop");
   CHECK(vm_import_display_mode("", "desktop", "window") == "desktop");
   CHECK(vm_import_display_mode("", "", "desktop") == "desktop");
-  CHECK(vm_import_agent_iso(true, false, true) == false);
-  CHECK(vm_import_agent_iso(true, true, false) == true);
-  CHECK(vm_import_agent_iso(false, true, false) == false);
-  CHECK(vm_import_agent_iso(false, false, true) == true);
+  // agent_iso body reading (parity item 172): the Linux boolean
+  // reader against the route fallback (source mounted state on
+  // the VM-folder route, true on the disk-image route). An
+  // unrecognised value reads as the fallback, never as a
+  // specified true.
+  CHECK(vm_import_agent_iso_from_body("{}", false) == false);
+  CHECK(vm_import_agent_iso_from_body("{}", true) == true);
+  CHECK(vm_import_agent_iso_from_body(
+            "{\"agent_iso\":true}", false) == true);
+  CHECK(vm_import_agent_iso_from_body(
+            "{\"agent_iso\":false}", true) == false);
+  CHECK(vm_import_agent_iso_from_body(
+            "{\"agent_iso\":\"false\"}", true) == false);
+  CHECK(vm_import_agent_iso_from_body(
+            "{\"agent_iso\":null}", false) == false);
+  CHECK(vm_import_agent_iso_from_body(
+            "{\"agent_iso\":null}", true) == true);
+  CHECK(vm_import_agent_iso_from_body(
+            "{\"agent_iso\":1}", false) == false);
+  CHECK(vm_import_agent_iso_from_body(
+            "{\"agent_iso\":    false}", false) == false);
+  CHECK(vm_import_agent_iso_from_body(
+            "{\"agent_iso\":   false}", true) == false);
 
   // Import gate, Linux decision order (parity item 158):
   // validation (name, CPU/memory range, display mode) before

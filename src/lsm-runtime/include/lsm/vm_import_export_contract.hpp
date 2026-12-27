@@ -7,6 +7,8 @@
 // inventing its own wording. Linux behaviour is unchanged.
 #include <string>
 
+#include "lsm/daemon_json_value.hpp"
+
 namespace lsm::runtime {
 
 // POST /api/setup/import and /api/vm/import, invalid vm_name.
@@ -98,9 +100,7 @@ inline VmDeleteGate vm_delete_gate(const std::string& name,
 // VM-folder import defaults, the Linux start_vm_import resolution:
 // an explicit request value wins, then the source VM's recorded
 // value, then the daemon's current setting. Empty display_mode in
-// the request means "not specified", as does an absent agent_iso
-// field (the caller passes agent_iso_specified separately because
-// false is a real choice).
+// the request means "not specified".
 inline std::string vm_import_display_mode(const std::string& requested,
                                           const std::string& candidate,
                                           const std::string& setting) {
@@ -109,9 +109,39 @@ inline std::string vm_import_display_mode(const std::string& requested,
   return setting;
 }
 
-inline bool vm_import_agent_iso(bool specified, bool requested,
-                                bool candidate_mounted) {
-  return specified ? requested : candidate_mounted;
+// Parity item 172: the agent_iso
+// reading of POST /api/setup/import
+// (and its /api/vm/import alias).
+// On Linux the field is read with
+// the daemon JSON boolean reader
+// (parity item 108) against a
+// route fallback: the source VM's
+// recorded mounted state on the
+// VM-folder route, true on the
+// disk-image route. A value the
+// reader does not recognise as
+// true/false -- an absent field,
+// null, a number, or four or more
+// spaces before false -- reads as
+// that fallback. The Windows
+// daemon instead treated the mere
+// presence of "agent_iso" in the
+// body as specified and read it
+// against a fixed true fallback,
+// so a VM-folder import whose
+// source had no agent ISO mounted
+// mounted one on Windows (and not
+// on Linux) when the body carried
+// e.g. "agent_iso":null or
+// "agent_iso":    false. Both
+// daemons now read the field here
+// (the Linux reading, verbatim;
+// each caller passes its route
+// fallback and keeps its own
+// import mechanics).
+inline bool vm_import_agent_iso_from_body(
+    const std::string& body, bool fallback) {
+  return daemon_json_bool(body, "agent_iso", fallback);
 }
 
 // Parity item 158: the gate in front of POST /api/setup/import (and
