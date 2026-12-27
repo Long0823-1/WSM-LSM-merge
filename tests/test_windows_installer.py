@@ -2748,6 +2748,39 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn("parity item 188", self.docs)
 
+    def test_vm_catalog_output_follows_linux(self):
+        # Parity item 189: `lsm vm catalog`
+        # prints the catalog text alone on
+        # Linux. Windows appended a
+        # "Note: on Windows Tahoe and
+        # Golden Gate are installable ..."
+        # line, so the same command's
+        # output differed by one line.
+        self.assertIn(
+            "vm_catalog_cli_output()", self.cli)
+        self.assertNotIn(
+            "Note: on Windows", self.cli)
+        linux_cli = read(
+            "src/lsm-runtime/src/"
+            "lsm_cli_linux.cpp")
+        self.assertIn(
+            "vm_catalog_cli_output()", linux_cli)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "vm_catalog_cli.hpp")
+        self.assertIn("Parity item 189", header)
+        self.assertIn(
+            "vm_catalog_cli_output", header)
+        tests = read(
+            "tests/"
+            "lsm_vm_catalog_cli_tests.cpp")
+        self.assertIn("item 189", tests)
+        self.assertIn(
+            "189. \u2705 Windows `vm catalog`\n"
+            "    output follows the Linux contract",
+            self.parity)
+        self.assertIn("parity item 189", self.docs)
+
     def test_provision_status_alias_follows_linux(self):
         # Parity item 97: on Linux
         # GET /api/provision/status is the alias of

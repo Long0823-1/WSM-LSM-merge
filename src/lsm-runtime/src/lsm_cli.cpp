@@ -756,11 +756,9 @@ static int run_vm_cli(int argc, char** argv) {
     }
     if (sub == "catalog") {
         // vm_install.cpp is plain C++ and compiled on Windows too, so
-        // the catalog text is identical to Linux.
-        std::cout << vm_catalog_cli_text()
-                  << "Note: on Windows Tahoe and Golden Gate are installable "
-                     "('lsm vm install --os tahoe|goldengate'); legacy "
-                     "releases are catalog information only.\n";
+        // the catalog output is identical to Linux
+        // (parity item 189: no trailing note line).
+        std::cout << vm_catalog_cli_output();
         return 0;
     }
     if (sub == "sip" && argc >= 5) {

@@ -58,4 +58,14 @@ inline std::string vm_catalog_cli_text() {
     return out;
 }
 
+// Parity item 189: the complete `lsm vm catalog` output is the
+// catalog text alone -- Linux prints nothing after it. The
+// Windows CLI appended a "Note: on Windows Tahoe and Golden
+// Gate are installable ..." line, so the same command's output
+// differed by one line (and scripts parsing the last line saw
+// prose instead of a catalog entry). Both CLIs print this.
+inline std::string vm_catalog_cli_output() {
+    return vm_catalog_cli_text();
+}
+
 }  // namespace lsm::runtime
