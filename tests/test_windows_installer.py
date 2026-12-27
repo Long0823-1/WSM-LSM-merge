@@ -5154,5 +5154,85 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 146", self.docs)
 
 
+    def test_display_scale_backend_bodies_follow_linux(self):
+        # Parity item 147: Linux
+        # reads the display-scale
+        # and display-backend
+        # endpoint bodies literally
+        # (the bare value, trailing
+        # newline/CR/space dropped)
+        # and refuses the per-VM
+        # settings form's
+        # rootless_scale=1.5 /
+        # rootless_backend=auto
+        # spellings, which belong
+        # to /api/vm/settings. The
+        # Windows daemon stripped
+        # those prefixes and set
+        # the scale / accepted the
+        # backend for bodies Linux
+        # refuses 400. Both daemons
+        # now read through the
+        # shared display_scale_
+        # from_body / display_
+        # backend_from_body.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "display_scale_answers.hpp")
+        self.assertIn(
+            "Parity item 147", header)
+        self.assertIn(
+            "display_scale_from_body", header)
+        self.assertIn(
+            "display_scale_valid", header)
+        backend_header = read(
+            "src/lsm-runtime/include/lsm/"
+            "display_backend.hpp")
+        self.assertIn(
+            "Parity item 147", backend_header)
+        self.assertNotIn(
+            'const std::string prefix = '
+            '"rootless_backend=";',
+            backend_header)
+        self.assertIn(
+            "display_scale_from_body(\n"
+            "                    "
+            "extract_http_body(req))",
+            self.daemon)
+        self.assertNotIn(
+            'const std::string prefix = '
+            '"rootless_scale=";',
+            self.daemon)
+        linux_daemon = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertIn(
+            "display_scale_from_body(body)",
+            linux_daemon)
+        self.assertIn(
+            "display_scale_valid(scale)",
+            linux_daemon)
+        self.assertIn(
+            "display_backend_from_body(body)",
+            linux_daemon)
+        self.assertIn(
+            "display_backend_valid(backend)",
+            linux_daemon)
+        tests = read(
+            "tests/"
+            "lsm_display_scale_answers_tests.cpp")
+        self.assertIn("item 147", tests)
+        backend_tests = read(
+            "tests/"
+            "lsm_display_backend_tests.cpp")
+        self.assertIn("item 147", backend_tests)
+        self.assertIn(
+            "147. \u2705 Windows display-scale /\n"
+            "    display-backend bodies",
+            self.parity)
+        self.assertIn(
+            "parity item 147", self.docs)
+
+
 if __name__ == "__main__":
     unittest.main()

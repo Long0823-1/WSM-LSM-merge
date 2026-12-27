@@ -4638,6 +4638,56 @@ Linux packaging scripts only.
     Real-hardware display-mode
     body 🔬.
 
+147. ✅ Windows display-scale /
+    display-backend bodies follow
+    the Linux contract
+    (endpoint/CLI audit, continuing
+    items 42-146). Linux reads
+    `POST /api/settings/display-scale`
+    and
+    `POST /api/settings/display-backend`
+    literally: the body is the bare
+    value (`1.5\n` / `auto\n` from
+    the CLI), trailing newline /
+    carriage return / space drop,
+    and anything else is refused
+    400 -- including the per-VM
+    settings form's
+    `rootless_scale=1.5` /
+    `rootless_backend=auto`
+    key=value spellings, which
+    belong to `/api/vm/settings`.
+    The Windows daemon additionally
+    stripped those prefixes, so the
+    same bodies set the scale /
+    were accepted (409 for
+    x11/wayland) there and were
+    refused on Linux; the Manager
+    posts the key=value spellings
+    to `/api/vm/settings`, not to
+    these routes. The shared
+    header-only
+    `lsm/display_scale_answers.hpp`
+    now carries the Linux scale
+    reading verbatim
+    (`display_scale_from_body` /
+    `display_scale_valid`, atof
+    range check included) and
+    `lsm/display_backend.hpp`'s
+    `display_backend_from_body` no
+    longer strips its prefix; both
+    daemons read through them. The
+    per-VM settings form, answers
+    and status codes are unchanged.
+    Pinned by both-OS
+    `lsm_display_scale_answers_tests`
+    / `lsm_display_backend_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware display-scale /
+    display-backend bodies 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
