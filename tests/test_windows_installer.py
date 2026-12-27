@@ -3173,6 +3173,73 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn("parity item 196", self.docs)
 
+    def test_goldengate_assembly_subtracts_other_vms(self):
+        # Parity item 197: Linux sizes the
+        # Golden Gate assembly QEMU from
+        # host resources minus the other
+        # running VMs (a Tahoe beside the
+        # assembly keeps its cpus/memory);
+        # the target itself and stopped VMs
+        # never count and an unparseable
+        # vm.toml value contributes nothing.
+        # Windows passed a fixed 0/0, so
+        # the assembly was sized as if the
+        # host were empty and could starve
+        # the running VM. Both daemons now
+        # sum through the shared rule.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "install_progress.hpp")
+        self.assertIn("Parity item 197", header)
+        for fn in (
+                "OtherVmInstallResourcesInput",
+                "OtherVmInstallResources",
+                "other_vm_install_resources"):
+            self.assertIn(fn, header)
+        # Windows daemon: gathers every VM
+        # folder's running state and vm.toml
+        # values and subtracts the shared
+        # totals, never a fixed 0/0.
+        gg_at = self.daemon.index(
+            "goldengate assembly resources: ")
+        gg = self.daemon[max(0, gg_at - 3000):gg_at]
+        self.assertIn(
+            "other_vm_install_resources(name,",
+            gg)
+        self.assertIn("vm_running(other)", gg)
+        self.assertIn(
+            'toml_value(other, "cpus")', gg)
+        self.assertIn(
+            'toml_value(other, "memory_mib")', gg)
+        self.assertIn(
+            "other_res.cpus, other_res.memory_mib",
+            gg)
+        self.assertNotIn("host_mib, 0, 0", gg)
+        self.assertIn(
+            '" MiB (other VMs "',
+            self.daemon[gg_at:gg_at + 400])
+        # Linux daemon sums through the
+        # same rule, log line unchanged.
+        linux = read(
+            "src/lsm-runtime/src/lsmd_linux.cpp")
+        self.assertIn(
+            "other_vm_install_resources(",
+            linux)
+        self.assertIn(
+            '"goldengate assembly resources: "',
+            linux)
+        self.assertIn('" vCPU/"', linux)
+        tests = read(
+            "tests/lsm_install_resources_tests.cpp")
+        self.assertIn("item 197", tests)
+        self.assertIn(
+            "197. \u2705 Windows Golden Gate assembly "
+            "sizing\n"
+            "    subtracts the other running VMs, "
+            "like Linux",
+            self.parity)
+        self.assertIn("parity item 197", self.docs)
+
     def test_provision_status_alias_follows_linux(self):
         # Parity item 97: on Linux
         # GET /api/provision/status is the alias of
