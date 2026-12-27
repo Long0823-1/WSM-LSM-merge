@@ -35,6 +35,27 @@
 // CLIs now print the Linux line
 // through here (Linux behaviour and
 // strings unchanged).
+//
+// Parity item 185: the `vm` usage
+// line. On Linux an unknown or
+// missing `vm` subcommand answers
+// the terse
+// `usage: lsm vm
+// catalog|install|inspect|import|
+// export|delete|sip ...` and exits 2;
+// the per-subcommand argument
+// details live in the top-level help
+// (the Windows help now carries the
+// Linux inspect/import/export/delete
+// lines, WSM-branded, instead of one
+// generic line). The Windows CLI
+// expanded the line into six
+// per-subcommand lines, so the same
+// typo'd command answered different
+// usage there. Both CLIs now print
+// the Linux line through here
+// (Linux behaviour and strings
+// unchanged).
 #include <string>
 
 namespace lsm::runtime {
@@ -68,6 +89,16 @@ inline int cli_usage_exit_code(
 inline const char* guest_agent_usage_line() {
     return "usage: lsm guest-agent "
            "install|offline-repair|btm-profile\n";
+}
+
+// The `vm` usage line for an unknown
+// or missing subcommand: the Linux
+// CLI's line, verbatim (parity item
+// 185).
+inline const char* vm_usage_line() {
+    return "usage: lsm vm "
+           "catalog|install|inspect|import|"
+           "export|delete|sip ...\n";
 }
 
 }  // namespace lsm::runtime

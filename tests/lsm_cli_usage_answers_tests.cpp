@@ -17,6 +17,15 @@
 // it with `[--user USER]` / `[path]`
 // details, so the same typo answered a
 // different line there.
+//
+// Parity item 185: the `vm` usage
+// line. Linux answers an unknown or
+// missing subcommand with the terse
+// line below; the Windows CLI
+// expanded it into six
+// per-subcommand lines, so the same
+// typo answered different usage
+// there.
 #include "lsm/cli_usage_answers.hpp"
 
 #include <cassert>
@@ -57,6 +66,17 @@ int main() {
     assert(std::string(guest_agent_usage_line()) ==
            "usage: lsm guest-agent "
            "install|offline-repair|btm-profile\n");
+
+    // Item 185: the vm usage line is
+    // the Linux line verbatim, without
+    // the six per-subcommand lines the
+    // Windows CLI used to print (the
+    // argument details move to the
+    // Windows top-level help).
+    assert(std::string(vm_usage_line()) ==
+           "usage: lsm vm "
+           "catalog|install|inspect|import|"
+           "export|delete|sip ...\n");
 
     std::cout << "cli usage answers ok\n";
     return 0;

@@ -76,8 +76,12 @@ static void print_usage() {
               << "                          SMBIOS identity editing (same options as Linux)\n"
               << "  lsm disk inspect|import|resize <image> ...\n"
               << "                          Disk-image inspect/import/resize (bundled runtime qemu-img, PATH fallback)\n"
-              << "  lsm vm inspect|import|export|delete ...\n"
-              << "                          VM folder import/export (same options as Linux)\n"
+              << "  lsm vm inspect <vm-folder-or-wsm-root>  List WSM VMs that can be imported\n"
+              << "  lsm vm import <vm-folder-or-wsm-root> [--source-vm NAME] [--name NAME]\n"
+              << "                          [--cpus N] [--memory-mib N] [--display-mode window|desktop] [--no-agent-iso]\n"
+              << "                          Copy a complete WSM VM (disk/OpenCore/firmware/settings); source is never modified\n"
+              << "  lsm vm export <name> <dest-folder> [--no-runtime]  Export a stopped VM (disk copied as-is)\n"
+              << "  lsm vm delete <name> --confirm <name> [--stop]  Permanently delete a VM folder (cannot be undone)\n"
               << "  lsm vm catalog          List installable macOS versions with support levels\n"
               << "  lsm vm install --os tahoe|goldengate [--name NAME] [--accept-license]\n"
               << "                          [--username USER] [--display-name NAME] [--language ja-JP]\n"
@@ -946,14 +950,7 @@ static int run_vm_cli(int argc, char** argv) {
         }
         return 0;
     }
-    std::cerr << "usage: lsm vm inspect|import <path> [--source-vm NAME] "
-                 "[--name NAME] [--cpus N] [--memory-mib N] "
-                 "[--display-mode window|desktop] [--no-agent-iso]\n"
-              << "       lsm vm export <name> <dest-folder> [--no-runtime]\n"
-              << "       lsm vm delete <name> --confirm <name> [--stop]\n"
-              << "       lsm vm catalog\n"
-              << "       lsm vm install --os tahoe|goldengate [--name NAME] [--accept-license]\n"
-              << "       lsm vm sip show|apply|restore <name> ...\n";
+    std::cerr << lsm::runtime::vm_usage_line();
     return 2;
 }
 

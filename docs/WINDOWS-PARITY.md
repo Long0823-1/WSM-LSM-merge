@@ -6259,6 +6259,38 @@ Linux packaging scripts only.
     Real-hardware guest-agent usage
     line 🔬.
 
+185. ✅ Windows vm usage line
+    follows the Linux contract
+    (endpoint/CLI audit, continuing
+    items 42-184). On Linux an unknown
+    or missing `vm` subcommand answers
+    the terse
+    `usage: lsm vm
+    catalog|install|inspect|import|
+    export|delete|sip ...`
+    and exits 2; the per-subcommand
+    argument details live in the
+    top-level help (the Windows help
+    now carries the Linux
+    inspect/import/export/delete
+    lines, WSM-branded, instead of
+    one generic line). The
+    Windows CLI expanded the line into
+    six per-subcommand lines, so the
+    same typo'd command answered
+    different usage there. The shared
+    header-only
+    `lsm/cli_usage_answers.hpp` now
+    carries the Linux line
+    (`vm_usage_line`) and both CLIs
+    print through it. Pinned by
+    both-OS
+    `lsm_cli_usage_answers_tests` and
+    a contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added.
+    Real-hardware vm usage line 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

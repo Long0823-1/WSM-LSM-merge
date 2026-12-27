@@ -2539,6 +2539,42 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn("parity item 184", self.docs)
 
+    def test_vm_usage_line_follows_linux(self):
+        # Parity item 185: Linux answers an
+        # unknown or missing vm subcommand
+        # with the terse usage line (exit
+        # 2); the per-subcommand argument
+        # details live in the top-level
+        # help (Windows now carries the
+        # Linux inspect/import/export/
+        # delete lines there). The Windows
+        # CLI expanded the line into six
+        # per-subcommand lines, so the same
+        # typo answered different usage.
+        self.assertIn("vm_usage_line()", self.cli)
+        self.assertNotIn(
+            "usage: lsm vm inspect|import <path>",
+            self.cli)
+        linux = read(
+            "src/lsm-runtime/src/lsm_cli_linux.cpp")
+        self.assertIn("vm_usage_line()", linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "cli_usage_answers.hpp")
+        self.assertIn("Parity item 185", header)
+        self.assertIn("vm_usage_line", header)
+        self.assertIn(
+            '"export|delete|sip ...\\n"',
+            header)
+        tests = read(
+            "tests/lsm_cli_usage_answers_tests.cpp")
+        self.assertIn("item 185", tests)
+        self.assertIn(
+            "185. \u2705 Windows vm usage line\n"
+            "    follows the Linux contract",
+            self.parity)
+        self.assertIn("parity item 185", self.docs)
+
     def test_provision_status_alias_follows_linux(self):
         # Parity item 97: on Linux
         # GET /api/provision/status is the alias of
