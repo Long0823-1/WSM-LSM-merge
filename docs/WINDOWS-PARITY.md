@@ -6154,6 +6154,48 @@ Linux packaging scripts only.
     offline-repair `user`
     validation 🔬.
 
+182. ✅ Windows setup progress import
+    bytes_done follows the Linux
+    contract (endpoint/CLI audit,
+    continuing items 42-181).
+    On Linux `GET /api/setup/progress`
+    measures an import job's
+    `bytes_done` at read time from
+    the allocated size of the regular
+    files under the job's `dest_dir`
+    when no progress line recorded
+    bytes -- which the VM-folder and
+    disk-image imports never do -- so
+    the Manager shows the copy /
+    conversion growing, with
+    `dest_dir` the VM folder on the
+    VM-folder route and its
+    `imported/` subfolder on the
+    disk-image route. The Windows
+    daemon persisted `dest_dir` but
+    never read it for progress (and
+    set it to the VM folder on both
+    routes), so `bytes_done` stayed
+    0 for the whole import. The
+    shared header-only
+    `lsm/setup_progress_answers.hpp`
+    now carries the Linux measurement
+    (`setup_progress_import_bytes_done`,
+    `st_blocks` verbatim on POSIX and
+    `GetCompressedFileSizeW` for the
+    same sparse/compressed allocation
+    on Windows, recorded bytes still
+    winning) and the dest_dir rule
+    (`setup_progress_import_dest_dir`),
+    and both daemons answer through
+    them. Pinned by both-OS
+    `lsm_setup_progress_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added.
+    Real-hardware import progress
+    bytes_done 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

@@ -2059,12 +2059,10 @@ struct Daemon{
  std::string import_progress_json(){
    std::lock_guard<std::mutex> lk(import_job.mu);
    int64_t now=static_cast<int64_t>(std::time(nullptr));
-   uint64_t bytes=import_job.bytes_done;std::error_code ec;
-   if(bytes==0&&!import_job.dest_dir.empty())
-     for(auto& e:fs::recursive_directory_iterator(import_job.dest_dir,ec)){
-       struct stat st{};if(e.is_regular_file(ec)&&::stat(e.path().c_str(),&st)==0)
-         bytes+=static_cast<uint64_t>(st.st_blocks)*512;
-     }
+   // Shared with Windows (parity item 182);
+   // the dest_dir measurement is unchanged.
+   uint64_t bytes=lsm::runtime::setup_progress_import_bytes_done(
+       import_job.bytes_done,import_job.dest_dir);
    lsm::runtime::TemporaryCsrState cst;
    bool pending=lsm::runtime::load_temporary_csr_state(root,cst)&&cst.temporary;
    // Percent only from measured bytes or the terminal ready state.
@@ -2186,7 +2184,7 @@ struct Daemon{
      import_job.stage="preflight";import_job.error.clear();import_job.running=true;import_job.source_kind="vm";
      import_job.os_kind="import";import_job.resume_hint.clear();import_job.bytes_done=0;import_job.bytes_total=0;
      import_job.input_locked=false;import_job.qemu_visible=false;
-     import_job.vm_name=name;import_job.dest_dir=vm_dir_for(name).string();
+     import_job.vm_name=name;import_job.dest_dir=lsm::runtime::setup_progress_import_dest_dir("vm",vm_dir_for(name).string());
      import_job.started=import_job.stage_started=static_cast<int64_t>(std::time(nullptr));
      import_job.title="Checking the LSM VM";
      import_job.detail=cand.name+" · disk, OpenCore, firmware and settings; source VM is never modified";
@@ -2627,7 +2625,7 @@ struct Daemon{
      import_job.os_kind="import";import_job.resume_hint.clear();import_job.bytes_done=0;import_job.bytes_total=0;
      import_job.input_locked=false;import_job.qemu_visible=false;
      import_job.vm_name=name;
-     import_job.dest_dir=(vm_dir/"imported").string();
+     import_job.dest_dir=lsm::runtime::setup_progress_import_dest_dir("disk",vm_dir.string());
      import_job.started=import_job.stage_started=static_cast<int64_t>(std::time(nullptr));
      import_job.title="Checking the disk image";
    }
