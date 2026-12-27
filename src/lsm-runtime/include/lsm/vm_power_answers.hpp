@@ -66,4 +66,39 @@ inline std::string vm_power_error_json(
            "\"}";
 }
 
+// Parity item 139: the POST /api/vm/action gate
+// follows the Linux contract. Linux validates the
+// VM name, then the action, and never asks whether
+// the VM folder exists: an action naming a VM that
+// is not there still answers by state -- stop is
+// the 200 already_stopped (nothing is running),
+// start/restart/desktop reach the runtime and fail
+// as the 409 "VM <action> failed for <name>: ...",
+// and an unknown action is the 400 below. The
+// Windows daemon inserted a folder check between
+// the name and action checks, so the same request
+// answered 404 "VM not found: <name>" -- including
+// stop, which Linux answers 200, and an unknown
+// action, which Linux answers 400. Both daemons
+// now decide through this gate (the Linux rule and
+// texts verbatim); existence is deliberately not
+// an input.
+struct VmActionGate {
+    bool proceed = false;
+    int code = 200;
+    const char* error = "";
+};
+
+inline VmActionGate vm_action_gate(
+    bool valid_name, const std::string& action) {
+    if (!valid_name)
+        return {false, 400, "invalid VM name"};
+    if (action != "start" && action != "stop" &&
+        action != "restart" && action != "desktop")
+        return {false, 400,
+                "action must be start, stop, restart, "
+                "or desktop"};
+    return {true, 200, ""};
+}
+
 }  // namespace lsm::runtime

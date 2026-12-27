@@ -3117,8 +3117,12 @@ struct Daemon{
    }
    if(method=="POST"&&path=="/api/vm/action"){
      build_cfg();std::string name=query_get(query,"name");if(name.empty())name=cfg.name;
-     if(!valid_vm_name(name)){code=400;return err_json("invalid VM name");}
      auto kv=parse_kv(body);std::string action=kv["action"];
+     // Shared with Windows (parity item 139);
+     // the gate order and bytes are unchanged,
+     // and existence is still not checked.
+     const auto gate=lsm::runtime::vm_action_gate(valid_vm_name(name),action);
+     if(!gate.proceed){code=gate.code;return err_json(gate.error);}
      std::string show=vm_show(name);bool running=show_running(show);
      bool headless=running&&show.find("running headless")!=std::string::npos;
      std::string out;int rc=0;
@@ -3167,7 +3171,7 @@ struct Daemon{
        if(running){rc=provisioner.reims("stop "+name,&out);}
        if(rc==0&&running&&!wait_vm_stopped(name)){code=409;return err_json("VM did not stop in time; restart was not completed.");}
        if(rc==0)rc=provisioner.reims("start "+name,&out);
-     }else{code=400;return err_json("action must be start, stop, restart, or desktop");}
+     }else{code=400;return err_json("action must be start, stop, restart, or desktop");} // unreachable: vm_action_gate decided above
      if(rc!=0){code=409;return err_json("VM "+action+" failed for "+name+": "+failure_detail(out,rc,"LSM runtime "+action));}
      if(name==cfg.name){
        if(action=="stop")compositor.clear_windows();
