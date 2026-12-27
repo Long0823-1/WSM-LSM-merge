@@ -717,7 +717,7 @@ static int run_vm_cli(int argc, char** argv) {
         if (!sent) return 1;
         std::cout << resp << "\n";
         if (resp.find("\"ok\":true") == std::string::npos) return 1;
-        std::cout << "Install started in the background. Progress: GET /api/setup/progress\n";
+        std::cout << lsm::runtime::install_started_message();
         return 0;
     }
     if (sub == "catalog") {
@@ -1322,7 +1322,7 @@ static int run_setup_cli(int argc, char** argv) {
     if (!sent) return 1;
     std::cout << body << "\n";
     if (body.find("\"ok\":true") == std::string::npos) return 1;
-    std::cout << "Setup started. Progress: lsm setup-progress --watch\n";
+    std::cout << lsm::runtime::setup_started_message();
     return 0;
 }
 static int run_setup_progress_cli(int argc, char** argv) {
@@ -1676,7 +1676,7 @@ static int run_guest_agent_cli(int argc, char** argv) {
             return 1;
         std::cout << resp << "\n";
         if (resp.find("\"ok\":true") == std::string::npos) return 1;
-        std::cout << "Repair started. Progress: GET /api/setup/progress\n";
+        std::cout << lsm::runtime::repair_running_message();
         return 0;
     }
     std::cerr << "usage: lsm guest-agent install|offline-repair [--user USER]|btm-profile [path]\n";

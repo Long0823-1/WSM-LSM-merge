@@ -326,7 +326,7 @@ int main(int argc,char** argv){
    std::fill(body.begin(),body.end(),'\0');body.clear();body.shrink_to_fit();
    std::cout<<resp<<"\n";
    if(resp.find("\"ok\":true")==std::string::npos)return 1;
-   std::cout<<"Setup started. Progress: lsm manager --setup\n";
+   std::cout<<lsm::runtime::setup_started_message();
    return 0;
  }
  if(cmd=="agent-iso"){
@@ -740,7 +740,7 @@ int main(int argc,char** argv){
      std::fill(body.begin(),body.end(),'\0');body.clear();body.shrink_to_fit();
      std::cout<<resp<<"\n";
      if(resp.find("\"ok\":true")==std::string::npos)return 1;
-     std::cout<<"Install started in the background. Progress: lsm setup-progress --watch\n";
+     std::cout<<lsm::runtime::install_started_message();
      return 0;
    }
    if(sub=="export"&&argc>=5){
@@ -1110,7 +1110,7 @@ int main(int argc,char** argv){
      std::string resp=http_request("POST","/api/guest/offline-repair",body);
      std::cout<<resp<<"\n";
      if(resp.find("\"ok\":true")==std::string::npos)return 1;
-     std::cout<<"Repair running; progress: lsm setup-progress --watch\n";
+     std::cout<<lsm::runtime::repair_running_message();
      return 0;
    }
    if(sub=="btm-profile"){

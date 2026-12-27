@@ -5336,5 +5336,56 @@ class WindowsNativeParityContract(unittest.TestCase):
 
 
 
+    def test_progress_guidance_lines(self):
+        # Parity item 150: the
+        # commands that start
+        # background work name the
+        # command that shows the
+        # progress on Linux (manager
+        # --setup after setup,
+        # setup-progress --watch
+        # after install/repair).
+        # Windows named
+        # setup-progress after setup
+        # and pointed install/repair
+        # at the raw
+        # "GET /api/setup/progress"
+        # endpoint. Both CLIs now
+        # print through the shared
+        # header.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "setup_progress_cli.hpp")
+        self.assertIn(
+            "Parity item 150", header)
+        for fn in (
+                "setup_started_message",
+                "install_started_message",
+                "repair_running_message"):
+            self.assertIn(fn, header)
+        linux_cli = read(
+            "src/lsm-runtime/src/"
+            "lsm_cli_linux.cpp")
+        for fn in (
+                "setup_started_message",
+                "install_started_message",
+                "repair_running_message"):
+            self.assertIn(fn, linux_cli)
+            self.assertIn(fn, self.cli)
+        self.assertNotIn(
+            "Progress: GET /api/setup/progress",
+            self.cli)
+        tests = read(
+            "tests/"
+            "lsm_setup_progress_cli_tests.cpp")
+        self.assertIn("item 150", tests)
+        self.assertIn(
+            "150. \u2705 Windows progress guidance\n"
+            "    lines follow the Linux contract",
+            self.parity)
+        self.assertIn(
+            "parity item 150", self.docs)
+
+
 if __name__ == "__main__":
     unittest.main()

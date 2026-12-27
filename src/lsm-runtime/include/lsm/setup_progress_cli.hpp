@@ -101,4 +101,36 @@ inline int setup_progress_cli_exit_code(const std::string& json,
     return -1;
 }
 
+// Parity item 150: the progress
+// guidance lines the commands that
+// start background work print after
+// the daemon accepts it. Linux names
+// the command that shows the progress
+// in all three places:
+//   Setup started. Progress: lsm manager --setup
+//   Install started in the background. Progress: lsm setup-progress --watch
+//   Repair running; progress: lsm setup-progress --watch
+// Windows pointed two of them at the
+// raw endpoint instead ("Progress:
+// GET /api/setup/progress", not a
+// command a user can run) and named
+// setup-progress for the first, so
+// the same command's guidance line
+// differed and two of them gave no
+// runnable next step. Both CLIs now
+// print the Linux lines through here.
+inline const char* setup_started_message() {
+    return "Setup started. Progress: lsm manager --setup\n";
+}
+
+inline const char* install_started_message() {
+    return "Install started in the background. "
+           "Progress: lsm setup-progress --watch\n";
+}
+
+inline const char* repair_running_message() {
+    return "Repair running; progress: "
+           "lsm setup-progress --watch\n";
+}
+
 }  // namespace lsm::runtime

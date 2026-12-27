@@ -4768,6 +4768,43 @@ Linux packaging scripts only.
     Real-hardware btm-profile path
     answers 🔬.
 
+150. ✅ Windows progress guidance
+    lines follow the Linux contract
+    (endpoint/CLI audit, continuing
+    items 42-149). The commands that
+    start background work name the
+    command that shows the progress
+    on Linux: `setup` answers
+    `Setup started. Progress: lsm manager --setup`,
+    `vm install` answers
+    `Install started in the background. Progress: lsm setup-progress --watch`,
+    and `guest-agent offline-repair`
+    answers
+    `Repair running; progress: lsm setup-progress --watch`.
+    Windows named `setup-progress`
+    after setup instead of the
+    Manager setup page, and pointed
+    install/repair at the raw
+    `GET /api/setup/progress`
+    endpoint -- not a command a user
+    can run -- so the same command's
+    guidance line differed and two
+    of them gave no runnable next
+    step. The shared header-only
+    `lsm/setup_progress_cli.hpp` now
+    carries all three lines
+    (`setup_started_message` /
+    `install_started_message` /
+    `repair_running_message`) and
+    both CLIs print through it.
+    Pinned by both-OS
+    `lsm_setup_progress_cli_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware progress guidance
+    lines 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

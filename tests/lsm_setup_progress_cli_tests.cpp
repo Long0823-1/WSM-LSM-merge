@@ -81,6 +81,24 @@ int main() {
     assert(setup_progress_cli_exit_code("{}", false) == 0);
     assert(setup_progress_cli_state(running) == "running");
 
+    // Parity item 150: the progress
+    // guidance lines, byte for byte as
+    // Linux prints them. Windows
+    // pointed install/repair at the raw
+    // "GET /api/setup/progress"
+    // endpoint and named setup-progress
+    // after setup instead of the
+    // Manager setup page.
+    assert(std::string(setup_started_message()) ==
+           "Setup started. Progress: "
+           "lsm manager --setup\n");
+    assert(std::string(install_started_message()) ==
+           "Install started in the background. "
+           "Progress: lsm setup-progress --watch\n");
+    assert(std::string(repair_running_message()) ==
+           "Repair running; progress: "
+           "lsm setup-progress --watch\n");
+
     std::cout << "lsm_setup_progress_cli_tests ok\n";
     return 0;
 }
