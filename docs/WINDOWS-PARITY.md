@@ -116,7 +116,7 @@ the LSM standard:
 | `guest-agent install`, `guest-agent offline-repair` | ✅ | ✅ 🔬 | install copies + registers over SSH when `WSM_GUEST_SSH_TARGET` is set (item 30), else stages the agent ISO; offline-repair runs first-boot repair via daemon — item 7 |
 | `app-shortcut`, `desktop-shortcut` | ✅ | ✅ 🔬 | CLI ported (item 23): VM-scoped `App (VM).lnk` from the resolved VM's library; Manager `WSM.lnk` (installer name), foreign file never overwritten |
 | `manager`, `daemon` | ✅ | ✅ 🔬 | CLI launchers ported — item 14 |
-| `qmp`, `qmp-status`, `qmp-type` | ✅ | ✅ 🔬 | raw QMP CLI (already existed; confirmed item 14); `qmp-type` joins all arguments and types them exactly as given, exit code = typing result — item 85 |
+| `qmp`, `qmp-status`, `qmp-type` | ✅ | ✅ 🔬 | raw QMP CLI (already existed; confirmed item 14); `qmp-type` joins all arguments and types them exactly as given, exit code = typing result — item 85; no text falls through to the generic usage print, exit 2 — item 190 |
 | `runtime <args…>` | ✅ | ✅ 🔬 | `lsm runtime` passthrough (reims alias) — item 14 |
 | `usb grant-permission` | ✅ | 🐧 | udev rule; Windows needs WinUSB/UsbDk driver, CLI errors explicitly |
 
@@ -6468,6 +6468,39 @@ Linux packaging scripts only.
     host `sh`/WSL2 added.
     Real-hardware `vm catalog`
     output 🔬.
+
+190. ✅ Windows `qmp-type` no-text
+    usage follows the Linux contract
+    (endpoint/CLI audit, continuing
+    items 42-189). On Linux
+    `lsm qmp-type` with no text falls
+    through the dispatch guard
+    (`argc>=3`) to the generic usage
+    print on stdout and exits 2,
+    like `lsm qmp` with no JSON;
+    there is no dedicated qmp-type
+    usage line. The Windows CLI
+    printed a dedicated
+    `usage: lsm qmp-type <text>`
+    line to stderr (also exit 2), so
+    the same missing-argument
+    command answered different
+    output on a different stream.
+    The shared header-only
+    `lsm/qmp_type_cli.hpp` now
+    carries `qmp_type_cli_has_text`
+    (the Linux guard, verbatim) and
+    both CLIs guard the dispatch
+    with it, so the no-text case
+    falls through to the generic
+    usage print on both OSes (the
+    item 85 usage pin is inverted).
+    Pinned by both-OS
+    `lsm_qmp_type_cli_tests` and a
+    contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added.
+    Real-hardware `qmp-type` 🔬.
 
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
