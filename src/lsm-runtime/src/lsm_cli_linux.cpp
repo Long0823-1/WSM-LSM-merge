@@ -6,6 +6,7 @@
 #include "lsm/paths.hpp"
 #include "lsm/qmp_type_cli.hpp"
 #include "lsm/cli_usage_answers.hpp"
+#include "lsm/cli_opt_scan.hpp"
 #include "lsm/qmp_unix.hpp"
 #include "lsm/services.hpp"
 #include "lsm/shell_integration.hpp"
@@ -521,9 +522,10 @@ int main(int argc,char** argv){
  if(cmd=="smbios"){
    using namespace lsm::runtime;
    std::string sub=argc>=3?argv[2]:"";
+   // Option scan shared with Windows (lsm/cli_opt_scan.hpp,
+   // parity item 145); start index unchanged.
    auto opt=[&](const char* name)->std::string{
-     for(int i=3;i+1<argc;++i)if(std::string(argv[i])==name)return argv[i+1];
-     return {};};
+     return cli_opt_from(argc,argv,3,name);};
    if(sub=="models"){
      for(auto&m:smbios_models())std::cout<<m.product<<"\t"<<m.description<<"\n";
      return 0;
@@ -568,8 +570,7 @@ int main(int argc,char** argv){
      SmbiosIdentity id;std::string err;
      if(!smbios_read_opencore_qcow2(argv[3],id,err)){
        std::cerr<<"Error: "<<err<<"\n";return 1;}
-     bool show=false;
-     for(int i=4;i<argc;++i)if(std::string(argv[i])=="--show-identifiers")show=true;
+     bool show=cli_flag_from(argc,argv,4,"--show-identifiers");
      (void)show;std::cout<<smbios_to_json(id)<<"\n";return 0;
    }
    if(sub=="esp-apply"&&argc>=4){
@@ -588,8 +589,7 @@ int main(int argc,char** argv){
      over("--uuid",id.system_uuid);
      over("--rom",id.rom);
      over("--board-product",id.board_product);
-     bool allow=false;
-     for(int i=4;i<argc;++i)if(std::string(argv[i])=="--allow-running-replace")allow=true;
+     bool allow=cli_flag_from(argc,argv,4,"--allow-running-replace");
      std::string backup;
      if(!smbios_apply_opencore_qcow2(argv[3],id,backup,err,allow)){
        std::cerr<<"Error: "<<err<<"\n";return 1;}
@@ -601,8 +601,7 @@ int main(int argc,char** argv){
      return 0;
    }
    if(sub=="esp-restore"&&argc>=5){
-     bool allow=false;
-     for(int i=5;i<argc;++i)if(std::string(argv[i])=="--allow-running-replace")allow=true;
+     bool allow=cli_flag_from(argc,argv,5,"--allow-running-replace");
      std::string pre,err;
      if(!smbios_restore_opencore_qcow2(argv[3],argv[4],pre,err,allow)){
        std::cerr<<"Error: "<<err<<"\n";return 1;}
@@ -621,8 +620,7 @@ int main(int argc,char** argv){
    }
    if(sub=="import"&&argc>=4){
      auto opt=[&](const char* n)->std::string{
-       for(int i=4;i+1<argc;++i)if(std::string(argv[i])==n)return argv[i+1];
-       return {};};
+       return cli_opt_from(argc,argv,4,n);};
      std::string root=lsm::core::resolve_lsm_root();
      std::string dest=opt("--dest");
      if(dest.empty())dest=lsm::core::resolve_vm_dir(root)+"/imported";
@@ -634,10 +632,7 @@ int main(int argc,char** argv){
      else if(mode_s=="wrap-gpt")mode=DiskImportMode::WrapGpt;
      else if(!mode_s.empty()&&mode_s!="auto"){
        std::cerr<<"Error: --mode must be auto|system|data|wrap-gpt\n";return 2;}
-     bool no_agent_iso=false;
-     for(int i=4;i<argc;++i){
-       if(std::string(argv[i])=="--no-agent-iso")no_agent_iso=true;
-     }
+     bool no_agent_iso=cli_flag_from(argc,argv,4,"--no-agent-iso");
      DiskImportResult res;std::string err;
      if(!disk_import(argv[3],dest,name,mode,res,err)){
        std::cerr<<"Error: "<<err<<"\n";return 1;}
@@ -667,7 +662,7 @@ int main(int argc,char** argv){
      return 0;
    }
    if(sub=="resize"&&argc>=5){
-     bool allow=false;for(int i=5;i<argc;++i)if(std::string(argv[i])=="--allow-shrink")allow=true;
+     bool allow=cli_flag_from(argc,argv,5,"--allow-shrink");
      uint64_t gib=std::strtoull(argv[4],nullptr,10);
      std::string note,err;
      if(!disk_resize(argv[3],gib*(1ull<<30),allow,note,err)){std::cerr<<"Error: "<<err<<"\n";return 1;}
@@ -1006,8 +1001,7 @@ int main(int argc,char** argv){
      if(!vm_import_inspect(argv[3],candidates,err)){std::cerr<<"Error: "<<err<<"\n";return 1;}
      if(sub=="inspect"){std::cout<<vm_import_candidates_json(candidates)<<"\n";return 0;}
      auto opt=[&](const char* n)->std::string{
-       for(int i=4;i+1<argc;++i)if(std::string(argv[i])==n)return argv[i+1];
-       return {};};
+       return cli_opt_from(argc,argv,4,n);};
      std::string source_name=opt("--source-vm");
      const VmImportCandidate* chosen=nullptr;
      for(auto&c:candidates)if(source_name.empty()||c.name==source_name){chosen=&c;break;}
@@ -1025,8 +1019,7 @@ int main(int argc,char** argv){
        if(!opt("--cpus").empty())o.cpus=std::stoi(opt("--cpus"));
        if(!opt("--memory-mib").empty())o.memory_mib=std::stoi(opt("--memory-mib"));
      }catch(...){std::cerr<<"Error: --cpus/--memory-mib must be numbers\n";return 2;}
-     bool no_agent_iso=false;
-     for(int i=4;i<argc;++i)if(std::string(argv[i])=="--no-agent-iso")no_agent_iso=true;
+     bool no_agent_iso=cli_flag_from(argc,argv,4,"--no-agent-iso");
      std::string root=lsm::core::resolve_lsm_root();
      VmImportResult res;
      if(!vm_import_copy(*chosen,root,o,res,err)){std::cerr<<"Error: "<<err<<"\n";return 1;}

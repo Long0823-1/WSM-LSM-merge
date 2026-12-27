@@ -5025,5 +5025,77 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 144", self.docs)
 
+    def test_cli_option_scan_start_follows_linux(self):
+        # Parity item 145: the
+        # Linux CLI scans each
+        # subcommand's options
+        # only after its
+        # positional arguments
+        # (smbios from argv[3],
+        # disk/vm import from
+        # argv[4], disk resize /
+        # smbios esp-restore
+        # flags from argv[5]), so
+        # a positional spelled
+        # like a flag (an image
+        # named --dest, a resize
+        # image named
+        # --allow-shrink) is
+        # never read as that
+        # option or flag. The
+        # Windows CLI scanned
+        # from argv[2] for every
+        # command. Both CLIs now
+        # scan through the shared
+        # cli_opt_from /
+        # cli_flag_from at the
+        # Linux start index.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "cli_opt_scan.hpp")
+        self.assertIn(
+            "Parity item 145", header)
+        self.assertIn(
+            "cli_opt_from", header)
+        self.assertIn(
+            "cli_flag_from", header)
+        self.assertIn(
+            "cli_opt(argc, argv, 4, \"--dest\")",
+            self.cli)
+        self.assertIn(
+            "cli_flag(argc, argv, 5, "
+            "\"--allow-shrink\")",
+            self.cli)
+        self.assertIn(
+            "cli_flag(argc, argv, 5, "
+            "\"--allow-running-replace\")",
+            self.cli)
+        self.assertNotIn(
+            "for (int i = 2; i + 1 < argc",
+            self.cli)
+        linux_cli = read(
+            "src/lsm-runtime/src/"
+            "lsm_cli_linux.cpp")
+        self.assertIn(
+            "cli_opt_from(argc,argv,3,name)",
+            linux_cli)
+        self.assertIn(
+            "cli_opt_from(argc,argv,4,n)",
+            linux_cli)
+        self.assertIn(
+            "cli_flag_from(argc,argv,5,"
+            "\"--allow-shrink\")",
+            linux_cli)
+        tests = read(
+            "tests/lsm_cli_opt_scan_tests.cpp")
+        self.assertIn("item 145", tests)
+        self.assertIn(
+            "145. \u2705 Windows CLI option\n"
+            "    scan start",
+            self.parity)
+        self.assertIn(
+            "parity item 145", self.docs)
+
+
 if __name__ == "__main__":
     unittest.main()
