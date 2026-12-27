@@ -6068,16 +6068,26 @@ int main(int argc, char** argv) {
             resp = http_response(code,
                                  out);
         } else if (method == "GET" && path == "/api/vm/settings") {
-            std::string name = query_get(query, "name");
-            if (name.empty()) name = query_get(query, "vm");
-            if (name.empty()) name = current_vm;
+            // Linux contract (parity item 171):
+            // ?name= alone names the VM; a
+            // ?vm= is not read, so it cannot
+            // retarget the settings read/write
+            // to another VM.
+            const std::string name =
+                lsm::runtime::vm_settings_query_name(
+                    query, current_vm);
             int code = 200;
             const std::string out = vm_settings_json(name, code);
             resp = http_response(code, out);
         } else if (method == "POST" && path == "/api/vm/settings") {
-            std::string name = query_get(query, "name");
-            if (name.empty()) name = query_get(query, "vm");
-            if (name.empty()) name = current_vm;
+            // Linux contract (parity item 171):
+            // ?name= alone names the VM; a
+            // ?vm= is not read, so it cannot
+            // retarget the settings read/write
+            // to another VM.
+            const std::string name =
+                lsm::runtime::vm_settings_query_name(
+                    query, current_vm);
             int code = 200;
             const std::string out = vm_settings_post(name, extract_http_body(req), code);
             resp = http_response(code,

@@ -2999,11 +2999,11 @@ struct Daemon{
      return lsm::runtime::vm_list_json(cfg.name,entries);
    }
    if(path=="/api/vm/settings"&&method=="GET"){
-     build_cfg();std::string name=query_get(query,"name");if(name.empty())name=cfg.name;
+     build_cfg();std::string name=lsm::runtime::vm_settings_query_name(query,cfg.name); // parity item 171
      return vm_settings_json(name,code);
    }
    if(path=="/api/vm/settings"&&method=="POST"){
-     build_cfg();std::string name=query_get(query,"name");if(name.empty())name=cfg.name;
+     build_cfg();std::string name=lsm::runtime::vm_settings_query_name(query,cfg.name); // parity item 171
      if(!valid_vm_name(name)){code=400;return err_json("invalid VM name");}
      fs::path dir=vm_dir_for(name);if(!fs::is_directory(dir)){code=404;return err_json("VM not found: "+name);}
      auto kv=parse_kv(body);

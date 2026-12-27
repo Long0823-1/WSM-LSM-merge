@@ -5694,6 +5694,38 @@ Linux packaging scripts only.
     Real-hardware USB legacy
     selector 🔬.
 
+171. ✅ Windows VM settings target
+    follows the Linux contract
+    (endpoint/CLI audit, continuing
+    items 42-170). On Linux
+    GET/POST /api/vm/settings read
+    the target VM from ?name= alone:
+    an absent or empty name is the
+    served VM and a ?vm= naming
+    another VM is not read at all
+    (the Manager posts ?name=, like
+    every other per-VM route). The
+    Windows daemon fell back to
+    ?vm= when name was absent or
+    empty, so the same request read
+    -- and a POST wrote -- another
+    VM's settings on Windows and
+    the served VM's on Linux. The
+    shared header-only
+    `lsm/vm_settings_answers.hpp`
+    now carries the Linux reading
+    (`vm_settings_query_name`) and
+    both daemons decide the target
+    through it; each keeps its own
+    settings mechanics and answers.
+    Pinned by both-OS
+    `lsm_vm_settings_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added.
+    Real-hardware VM settings
+    ?vm= target 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

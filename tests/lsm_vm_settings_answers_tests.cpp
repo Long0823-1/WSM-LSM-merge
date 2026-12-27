@@ -27,6 +27,8 @@ using lsm::runtime::VmSettingsAnswer;
 using lsm::runtime::vm_settings_json;
 using lsm::runtime::
     vm_settings_json_escape;
+using lsm::runtime::
+    vm_settings_query_name;
 
 void expect(const std::string& got,
             const std::string& want,
@@ -238,6 +240,28 @@ int main() {
         "\"guest_performance\":\"immediately\","
         "\"cpu_pinning\":\"immediately\"}}",
         "failed inspections");
+
+    // Parity item 171: ?name= alone
+    // names the settings VM; ?vm=
+    // is not read, and an absent or
+    // empty name is the served VM.
+    expect(vm_settings_query_name(
+               "name=alpha", "served"),
+           "alpha", "item 171 name");
+    expect(vm_settings_query_name(
+               "vm=other", "served"),
+           "served", "item 171 vm ignored");
+    expect(vm_settings_query_name(
+               "name=&vm=other", "served"),
+           "served",
+           "item 171 empty name, vm ignored");
+    expect(vm_settings_query_name(
+               "vm=other&name=alpha",
+               "served"),
+           "alpha", "item 171 name wins");
+    expect(vm_settings_query_name(
+               "", "served"),
+           "served", "item 171 no query");
 
     std::cout
         << "vm settings answers ok\n";
