@@ -10,6 +10,7 @@
 #include "lsm/shell_integration.hpp"
 #include "lsm/paths.hpp"
 #include "lsm/smbios.hpp"
+#include "lsm/smbios_apply_answers.hpp"
 #include "lsm/disk_import.hpp"
 #include "lsm/vm_catalog_cli.hpp"
 #include "lsm/vm_import.hpp"
@@ -227,6 +228,10 @@ static int run_smbios_cli(int argc, char** argv) {
         return smbios_generate(model, seed, id, err);
     };
     auto overrides = [&](SmbiosIdentity& id) {
+        // Parity item 169: generate
+        // ignores override flags, as
+        // on Linux.
+        if (!smbios_cli_accepts_overrides(sub)) return;
         auto over = [&](const char* name, std::string& dst) {
             std::string v = cli_opt(argc, argv, 3, name);
             if (!v.empty()) dst = v;
@@ -243,7 +248,6 @@ static int run_smbios_cli(int argc, char** argv) {
         SmbiosIdentity id;
         if (!generate(id, err)) { std::cerr << "Error: " << err << "\n"; return 1; }
         overrides(id);
-        if (!smbios_validate(id, err)) { std::cerr << "Error: " << err << "\n"; return 1; }
         std::cout << smbios_to_json(id) << "\n";
         return 0;
     }
