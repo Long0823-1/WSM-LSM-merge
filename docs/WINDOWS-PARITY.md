@@ -7074,6 +7074,46 @@ Linux packaging scripts only.
     Real-hardware junction VM-folder
     listing 🔬.
 
+
+205. ✅ Windows setup/install account fields
+    count by presence, not by value
+    (endpoint/CLI audit, continuing items
+    42-204). On Linux POST /api/setup/begin
+    and the Tahoe POST /api/vm/install always
+    parse the fresh-install settings, so a
+    body whose account fields are present
+    but empty ({"username":"","password":""},
+    or an empty locale field alone) fails
+    validation with a 400. Item 13 kept a
+    Windows-only fixed-account install for a
+    body with no account fields at all, but
+    the Windows daemon decided "has account
+    fields" by non-empty values, so
+    present-but-empty (or non-string) fields
+    read as absent and the same body started
+    the fixed `lsm` account install instead
+    of being refused -- an all-empty form, or
+    a script sending empty strings, installed
+    an account nobody chose. The shared
+    header-only
+    `lsm/fresh_install_account_fields.hpp`
+    now carries the presence rule (any of
+    the seven fields the settings parser
+    reads, whatever its value) and the
+    Windows daemon's two decisions use it;
+    only a body with none of them keeps the
+    fixed-account install. The Golden Gate
+    install already parsed unconditionally
+    on both OSes, and the CLI already counted
+    an account option by presence. Pinned by
+    both-OS
+    `lsm_fresh_install_account_fields_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged, no host
+    `sh`/WSL2 added. Real-hardware
+    present-but-empty setup/install refusal
+    🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
