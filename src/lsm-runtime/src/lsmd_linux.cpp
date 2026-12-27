@@ -1115,7 +1115,8 @@ struct Daemon{
        std::string icon=(fs::path(reg.icon_cache_dir())/(info.id+".png")).string();
        if(!info.icon_path.empty())lsm::runtime::convert_icns_to_ico(info.icon_path,icon);
        // No desktop shortcut on install/launch either: only the
-       // Manager's per-app "Create desktop shortcut" creates one.
+       // Manager's per-app "Create desktop shortcut" creates one
+       // (parity item 156, lsm/app_install_status.hpp).
      }
      std::lock_guard<std::mutex> lk(install.mu);
      if(install.job==job){install.running=false;install.done=true;install.ok=ok;install.percent=100;install.stage=ok?"Done":"Failed";install.error=err;if(ok)install.apps={info};}

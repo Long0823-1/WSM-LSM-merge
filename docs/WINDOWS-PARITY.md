@@ -5034,6 +5034,55 @@ Linux packaging scripts only.
     Real-hardware CLI import/open
     🔬.
 
+156. ✅ Windows Manager app
+    install creates no shortcut,
+    following the Linux contract
+    (endpoint/CLI audit,
+    continuing items 42-155).
+    The Linux install job
+    (`POST /api/apps/install`,
+    `/api/apps/import`,
+    `/api/apps/add-builtin`)
+    records the app and its icon
+    only: no desktop shortcut on
+    install or launch, only the
+    Manager's per-app "Create
+    desktop shortcut" creates
+    one. The Windows job also
+    wrote Start menu and Desktop
+    shortcuts for every installed
+    app -- and for every built-in
+    app the daemon's app scan
+    seeded through the same job --
+    under the stage "Adding to
+    Start menu and Desktop", so
+    the same Manager install left
+    shortcuts behind on Windows
+    only, against the rule that a
+    shortcut is created only by
+    the explicit per-app
+    operation. The shared
+    header-only
+    `lsm/app_install_status.hpp`
+    now also carries that decision
+    (`app_install_creates_shortcut`)
+    and the recording stage
+    (`app_install_library_stage`,
+    "Adding to library"); the
+    Windows job records the app
+    and icon only, and the
+    explicit per-app shortcut
+    operation and `lsm
+    app-shortcut` / `relink-shortcuts`
+    keep creating shortcuts on
+    request. Pinned by both-OS
+    `lsm_app_install_status_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware Manager app
+    install 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

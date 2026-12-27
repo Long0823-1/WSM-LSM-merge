@@ -1,7 +1,6 @@
 #include "lsm/app_installer.hpp"
 #include "lsm/app_install_status.hpp"
 #include "lsm/guest_app_path.hpp"
-#include "lsm/shell_integration.hpp"
 #include "lsm/guest_script_windows.hpp"
 #include "lsm/app_icon_cache.hpp"
 
@@ -314,8 +313,11 @@ void AppInstaller::run(uint64_t, std::string path, bool open_after, bool builtin
         return;
     }
 
-    // 4. Icons, registry, shortcuts.
-    set(85, "Adding to Start menu and Desktop");
+    // 4. Icons and registry. No shortcut here (parity
+    // item 156, lsm/app_install_status.hpp): like the
+    // Linux install job, only the explicit per-app
+    // operation creates one.
+    set(85, app_install_library_stage());
     std::vector<std::string> ids, names;
     for (auto& a : found) {
         std::string png = app_icon_cache_path(root_, a.id, ".png");
@@ -343,8 +345,6 @@ void AppInstaller::run(uint64_t, std::string path, bool open_after, bool builtin
             registry_.upsert(info);
             registry_.save();
         }
-        std::string lnk;
-        create_app_start_menu_shortcut(a.name, a.id, fs::exists(ico, ec) ? ico : std::string(), lnk, vm_name_);
         ids.push_back(a.id);
         names.push_back(a.name);
     }

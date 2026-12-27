@@ -7,7 +7,10 @@
 // same install job as install (add-builtin the same
 // job with the builtin flag), and an invalid VM
 // name is the Linux 400 checked before the
-// empty-body 400.
+// empty-body 400. Parity item 156: an install
+// job creates no shortcut (only the explicit
+// per-app operation does), and its recording
+// stage promises none.
 #include "lsm/app_install_status.hpp"
 
 #include <cassert>
@@ -68,6 +71,13 @@ int main() {
     assert(app_install_endpoint_builtin("/api/apps/add-builtin"));
     assert(std::string(app_install_invalid_vm_json()) ==
            "{\"ok\":false,\"error\":\"invalid VM name\"}");
+
+    // Item 156: install records the app only; the
+    // stage while recording names the library, not
+    // a Start menu/Desktop shortcut.
+    assert(!app_install_creates_shortcut());
+    assert(std::string(app_install_library_stage()) ==
+           "Adding to library");
 
     std::cout << "lsm_app_install_status_tests: ok\n";
     return 0;

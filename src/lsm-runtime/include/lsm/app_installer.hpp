@@ -7,7 +7,7 @@
 //   3. installs it *inside* macOS (lsm-install.sh: hdiutil/ditto/installer), which keeps code
 //      signatures, symlinks and extended attributes intact,
 //   4. fetches each installed app's icon as Finder renders it and converts it to .ico,
-//   5. records the app, puts it on the Start menu and Desktop, and opens it.
+//   5. records the app in the library (no shortcut; parity item 156) and opens it.
 // One job runs at a time; status() reports its stage for the UI and the Explorer handler.
 #include "lsm/app_registry.hpp"
 #include "lsm/runtime_host.hpp"
@@ -44,7 +44,7 @@ public:
     // Starts installing `path`. Returns the job id, or 0 when another install is running.
     uint64_t start(const std::string& path, bool open_after = true);
     // Adds an app that ships with macOS (e.g. "/Applications/Safari.app") to the library:
-    // nothing is copied, only its icon, Start menu entry and Desktop shortcut are made.
+    // nothing is copied and no shortcut is made (parity item 156); only its icon is fetched.
     uint64_t start_builtin(const std::string& guest_app_path, bool open_after = true);
     InstallStatus status() const;
     bool busy() const { return busy_.load(); }
@@ -56,7 +56,7 @@ private:
     void fail(const std::string& error);
 
     std::string root_;
-    std::string vm_name_;  // shortcuts created are scoped to this VM
+    std::string vm_name_;  // the VM whose library the job records into
     RuntimeHost& runtime_;
     WindowStreamer& streamer_;
     AppRegistry& registry_;
