@@ -101,4 +101,36 @@ inline VmActionGate vm_action_gate(
     return {true, 200, ""};
 }
 
+// Parity item 178: a queued SIP change lands
+// before the next start, for every VM. On Linux
+// POST /api/vm/action applies the queued change
+// before a stopped VM's start, desktop or
+// restart -- whichever VM it names -- and a
+// failure refuses the start as the 409 below
+// instead of booting with the old settings. The
+// Windows daemon applied it on the current VM's
+// start path (RuntimeHost) and in its periodic
+// tick, but its other-VM branch started the VM
+// directly, so a start issued before the tick
+// booted that VM without the queued change (and
+// never answered the 409). Both daemons now
+// decide through this rule (the Linux condition
+// and text verbatim); a running VM and the stop
+// action never apply here, exactly as on Linux.
+inline bool vm_action_applies_queued_sip(
+    bool running, const std::string& action) {
+    return !running &&
+           (action == "start" ||
+            action == "desktop" ||
+            action == "restart");
+}
+
+inline std::string vm_action_queued_sip_error(
+    const std::string& name,
+    const std::string& detail) {
+    return "Queued SIP settings could not be "
+           "applied before starting " +
+           name + ": " + detail;
+}
+
 }  // namespace lsm::runtime

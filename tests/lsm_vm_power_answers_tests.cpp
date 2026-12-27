@@ -88,6 +88,35 @@ int main() {
                "or desktop");
     }
 
+    // Parity item 178: a queued SIP change is
+    // applied before a stopped VM's start,
+    // desktop or restart -- whichever VM the
+    // action names -- and never for a running VM
+    // or the stop action, exactly as on Linux.
+    for (const char* action :
+         {"start", "desktop", "restart"}) {
+        assert(vm_action_applies_queued_sip(
+            false, action));
+        assert(!vm_action_applies_queued_sip(
+            true, action));
+    }
+    assert(!vm_action_applies_queued_sip(
+        false, "stop"));
+    assert(!vm_action_applies_queued_sip(
+        true, "stop"));
+    for (const char* action :
+         {"", "bogus", "Start", " start"}) {
+        assert(!vm_action_applies_queued_sip(
+            false, action));
+    }
+    // The refusal text is the Linux bytes
+    // verbatim.
+    assert(vm_action_queued_sip_error(
+               "Other", "disk gone") ==
+           "Queued SIP settings could not be "
+           "applied before starting Other: "
+           "disk gone");
+
     std::cout << "lsm_vm_power_answers_tests: ok\n";
     return 0;
 }

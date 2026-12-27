@@ -5967,6 +5967,55 @@ Linux packaging scripts only.
     Real-hardware setup/storage
     success storage object 🔬.
 
+178. ✅ Windows vm/action
+    queued SIP apply follows
+    the Linux contract
+    (endpoint/CLI audit,
+    continuing items 42-177).
+    On Linux POST
+    /api/vm/action applies a
+    queued SIP change before a
+    stopped VM's start,
+    desktop or restart --
+    whichever VM it names --
+    and a failure refuses the
+    start as 409 "Queued SIP
+    settings could not be
+    applied before starting
+    <name>: ..." instead of
+    booting with the old
+    settings. The Windows
+    daemon applied it on the
+    current VM's start path
+    and in its periodic tick,
+    but its other-VM branch
+    started the VM directly,
+    so a start issued before
+    the tick booted that VM
+    without the queued change
+    and never answered the
+    409. The shared
+    header-only
+    `lsm/vm_power_answers.hpp`
+    now carries the Linux rule
+    (`vm_action_applies_queued_sip`
+    and
+    `vm_action_queued_sip_error`,
+    condition and text
+    verbatim) and both daemons
+    decide through it; a
+    running VM and the stop
+    action never apply here,
+    and each OS keeps its own
+    start mechanics. Pinned by
+    both-OS
+    `lsm_vm_power_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware vm/action
+    queued SIP apply 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
