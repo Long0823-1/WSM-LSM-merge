@@ -3,8 +3,11 @@
 // OSes, and an unregistered app is the Linux 409 error
 // naming the VM. Parity item 130: an invalid VM name is
 // the Linux 400 refusal, decided before the Windows
-// other-VM restart_required 409. Linux JSON bytes are
-// pinned verbatim.
+// other-VM restart_required 409. Parity item 195: a
+// launch that cannot start macOS is the Linux 409
+// refusal (not installed yet / could not start),
+// not a queued 200 with the starting hint. Linux
+// JSON bytes are pinned verbatim.
 #include "lsm/app_launch_status.hpp"
 
 #include <cassert>
@@ -72,6 +75,22 @@ int main() {
     assert(kAppLaunchInvalidVmHttpCode == 400);
     assert(app_launch_invalid_vm_json() ==
            "{\"ok\":false,\"error\":\"invalid VM name\"}");
+
+    // Item 195 start failure: the Linux 409 and
+    // its two refusal texts verbatim, app named.
+    assert(kAppLaunchStartFailureHttpCode == 409);
+    assert(app_launch_not_installed_error("Safari") ==
+           "macOS is not installed yet. Finish setup "
+           "before opening Safari.");
+    assert(app_launch_start_error(
+               "Safari", "The macOS runtime didn't start.") ==
+           "Could not start macOS to open Safari: "
+           "The macOS runtime didn't start.");
+    assert(app_launch_error_json(
+               app_launch_not_installed_error("Safari")) ==
+           "{\"ok\":false,\"error\":\"macOS is not "
+           "installed yet. Finish setup before "
+           "opening Safari.\"}");
 
     std::cout << "lsm_app_launch_status_tests: ok\n";
     return 0;

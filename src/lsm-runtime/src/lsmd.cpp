@@ -6612,6 +6612,17 @@ int main(int argc, char** argv) {
                     lsm::runtime::app_launch_error_json(
                         lsm::runtime::app_launch_not_registered_error(
                             current_vm, app_id)));
+            } else if (runtime.status().state ==
+                       lsm::runtime::RtState::NotInstalled) {
+                // Linux contract (parity item 195): a
+                // launch before macOS is installed is
+                // the 409 naming the app, not a queued
+                // 200 behind a macOS that cannot start.
+                resp = http_response(
+                    lsm::runtime::kAppLaunchStartFailureHttpCode,
+                    lsm::runtime::app_launch_error_json(
+                        lsm::runtime::app_launch_not_installed_error(
+                            info.name)));
             } else {
                 std::string start_err;
                 // Opens the app inside the runtime; its windows then appear on the Windows desktop.
@@ -6619,42 +6630,58 @@ int main(int argc, char** argv) {
                 // in the background so this request returns at once.
                 auto t0 = GetTickCount64();
                 const bool was_running = runtime.status().state == lsm::runtime::RtState::Running;
-                runtime.ensure_running(start_err);
-                // Reconnect the window watcher only after a resume/boot. Doing it on every launch
-                // dropped and re-created every open window (flicker) and slowed the launch.
-                if (!was_running || !streamer.watching()) streamer.kick();
-                std::string launch_err;
-                bool sent = streamer.launch_app(info.id, launch_err);
-                if (!sent) {
-                    std::string id = info.id;
-                    std::thread([&streamer, id] {
-                        std::string e;
-                        for (int i = 0; i < 60 && !streamer.launch_app(id, e); ++i) Sleep(3000);
-                    }).detach();
+                if (!runtime.ensure_running(start_err)) {
+                    // Linux contract (parity item 195):
+                    // a macOS that could not start is
+                    // the 409 naming the app and the
+                    // start failure; the streamer is
+                    // not kicked and no launch is
+                    // queued behind it.
+                    resp = http_response(
+                        lsm::runtime::kAppLaunchStartFailureHttpCode,
+                        lsm::runtime::app_launch_error_json(
+                            lsm::runtime::app_launch_start_error(
+                                info.name,
+                                start_err.empty()
+                                    ? "The macOS runtime didn't start."
+                                    : start_err)));
+                } else {
+                    // Reconnect the window watcher only after a resume/boot. Doing it on every launch
+                    // dropped and re-created every open window (flicker) and slowed the launch.
+                    if (!was_running || !streamer.watching()) streamer.kick();
+                    std::string launch_err;
+                    bool sent = streamer.launch_app(info.id, launch_err);
+                    if (!sent) {
+                        std::string id = info.id;
+                        std::thread([&streamer, id] {
+                            std::string e;
+                            for (int i = 0; i < 60 && !streamer.launch_app(id, e); ++i) Sleep(3000);
+                        }).detach();
+                    }
+                    // Linux contract (parity item 87): the answer
+                    // names its VM, and a launch queued behind a
+                    // starting macOS carries the starting hint
+                    // the Manager toasts. Xcode with the default
+                    // 5 GB: macOS runs out of memory while it
+                    // indexes or builds and Xcode quits, so a
+                    // dispatched Xcode launch keeps pointing at
+                    // Settings > Resources.
+                    int cpus = 4; uint64_t mib = 5120;
+                    runtime.resources(cpus, mib);
+                    const std::string hint = lsm::runtime::app_launch_hint(
+                        sent, info.id, info.name, mib);
+                    resp = http_response(200,
+                        lsm::runtime::app_launch_success_json(
+                            current_vm, hint,
+                            std::string(",\"dispatched\":") +
+                                (sent ? "true" : "false") +
+                                ",\"ms\":" +
+                                std::to_string(GetTickCount64() - t0) +
+                                ",\"runtime_state\":\"" +
+                                std::string(lsm::runtime::rt_state_name(
+                                    runtime.status().state)) +
+                                "\""));
                 }
-                // Linux contract (parity item 87): the answer
-                // names its VM, and a launch queued behind a
-                // starting macOS carries the starting hint
-                // the Manager toasts. Xcode with the default
-                // 5 GB: macOS runs out of memory while it
-                // indexes or builds and Xcode quits, so a
-                // dispatched Xcode launch keeps pointing at
-                // Settings > Resources.
-                int cpus = 4; uint64_t mib = 5120;
-                runtime.resources(cpus, mib);
-                const std::string hint = lsm::runtime::app_launch_hint(
-                    sent, info.id, info.name, mib);
-                resp = http_response(200,
-                    lsm::runtime::app_launch_success_json(
-                        current_vm, hint,
-                        std::string(",\"dispatched\":") +
-                            (sent ? "true" : "false") +
-                            ",\"ms\":" +
-                            std::to_string(GetTickCount64() - t0) +
-                            ",\"runtime_state\":\"" +
-                            std::string(lsm::runtime::rt_state_name(
-                                runtime.status().state)) +
-                            "\""));
             }
         } else if (method == "POST" && path == "/api/apps/remove") {
             std::string vm_name = query_get(query, "vm");

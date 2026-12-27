@@ -126,4 +126,44 @@ inline std::string app_launch_error_json(const std::string& error) {
            app_launch_json_escape(error) + "\"}";
 }
 
+// Parity item 195: a launch that cannot start
+// macOS is refused, not queued. On Linux
+// launch_app() starts the VM when it is not
+// running and a failed start (not installed
+// yet, queued SIP settings that could not be
+// applied, the runtime start itself) returns
+// false, so the endpoint answers 409 with the
+// error instead of the starting hint. The
+// Windows daemon discarded ensure_running()'s
+// result and error, kicked the streamer,
+// queued the background launch retry and
+// answered 200 with the starting hint even
+// when macOS could not start at all, so the
+// Manager toasted "macOS is starting" for a
+// launch that would never open. Both daemons
+// now answer the start failure through here:
+// the Linux 409, its not-installed text and
+// its could-not-start text verbatim (the
+// detail after the colon is each OS's own
+// start failure, as on Linux).
+inline constexpr int kAppLaunchStartFailureHttpCode = 409;
+
+// The Linux not-installed launch refusal,
+// verbatim.
+inline std::string app_launch_not_installed_error(
+    const std::string& app_name) {
+    return "macOS is not installed yet. Finish "
+           "setup before opening " +
+           app_name + ".";
+}
+
+// The Linux start-failure launch refusal,
+// verbatim.
+inline std::string app_launch_start_error(
+    const std::string& app_name,
+    const std::string& detail) {
+    return "Could not start macOS to open " +
+           app_name + ": " + detail;
+}
+
 }  // namespace lsm::runtime

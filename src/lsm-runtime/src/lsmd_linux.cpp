@@ -1051,7 +1051,9 @@ struct Daemon{
    bool running=show_running(vm_show(cfg.name));
    if(!running){
      if(!fs::exists(cfg.system_disk)||!fs::exists(cfg.opencore_disk)){
-       err="macOS is not installed yet. Finish setup before opening "+info.name+".";
+       // Shared with Windows (parity item 195);
+       // the refusal bytes are unchanged.
+       err=lsm::runtime::app_launch_not_installed_error(info.name);
        return false;
      }
      std::string sip_err;
@@ -1067,7 +1069,7 @@ struct Daemon{
      std::string args="start "+cfg.name;
      int rc=provisioner.reims(args,&out);
      if(rc!=0){
-       err="Could not start macOS to open "+info.name+": "+failure_detail(out,rc,"LSM runtime start");
+       err=lsm::runtime::app_launch_start_error(info.name,failure_detail(out,rc,"LSM runtime start"));
        return false;
      }
      compositor.clear_windows();
@@ -3670,7 +3672,7 @@ struct Daemon{
      std::string err,hint;
      if(launch_app(name,body,err,hint))
        return lsm::runtime::app_launch_success_json(name,hint);
-     code=409;return err_json(err);
+     code=lsm::runtime::kAppLaunchStartFailureHttpCode;return err_json(err);
    }
    if(method=="POST"&&path=="/api/apps/sync-guest"){
      // Shared JSON/error text with the Windows daemon (byte-identical
