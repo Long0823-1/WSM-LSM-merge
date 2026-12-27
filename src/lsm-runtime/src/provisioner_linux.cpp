@@ -1506,10 +1506,8 @@ bool Provisioner::repair_first_boot(const std::string& vm,int ssh_port,std::stri
 }
 bool Provisioner::offline_agent_repair(const std::string& vm,int ssh_port,
                                        const std::string& user_hint,std::string& err){
- if(!user_hint.empty()&&(user_hint.size()>64||
-    user_hint.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")!=std::string::npos)){
-   err="macOS user name contains unsupported characters.";return false;
- }
+ {const auto user_gate=offline_repair_user_gate(user_hint); // parity item 181
+  if(!user_gate.proceed){err=user_gate.error;return false;}}
  if(running_.exchange(true)){err=offline_repair_gate(true,false).error;return false;} // parity item 157
  if(worker_.joinable())worker_.join();
  {std::lock_guard<std::mutex> lk(mu_);

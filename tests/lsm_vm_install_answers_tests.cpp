@@ -28,6 +28,9 @@
 // additional-VM refusal
 // order (name, existing,
 // license, account).
+// Parity item 181 adds the
+// offline-repair `user`
+// field validation.
 #include "lsm/vm_install_answers.hpp"
 
 #include <cassert>
@@ -46,6 +49,8 @@ using lsm::runtime::
     vm_install_gate;
 using lsm::runtime::
     offline_repair_gate;
+using lsm::runtime::
+    offline_repair_user_gate;
 using lsm::runtime::
     setup_begin_gate;
 using lsm::runtime::
@@ -218,6 +223,47 @@ int main() {
         assert(gate.proceed);
         expect(gate.error, "",
                "repair gate proceed");
+    }
+
+    // Parity item 181: the
+    // offline-repair `user`
+    // validation refuses a
+    // non-empty user over 64
+    // characters or carrying
+    // a character outside
+    // [A-Za-z0-9._-] in the
+    // Linux provisioner's
+    // wording verbatim; an
+    // empty user and a
+    // 64-character allowed
+    // user proceed. The order
+    // around it -- this gate
+    // before the item 157
+    // busy gate -- is pinned
+    // by the contract test.
+    for (const std::string& user :
+         {std::string("bad user"),
+          std::string("user@host"),
+          std::string("user/name"),
+          std::string(65, 'a')}) {
+        const auto gate =
+            offline_repair_user_gate(user);
+        assert(!gate.proceed);
+        expect(gate.error,
+               "macOS user name "
+               "contains unsupported "
+               "characters.",
+               "repair user gate refuse");
+    }
+    for (const std::string& user :
+         {std::string(""),
+          std::string("user.name-1_2"),
+          std::string(64, 'a')}) {
+        const auto gate =
+            offline_repair_user_gate(user);
+        assert(gate.proceed);
+        expect(gate.error, "",
+               "repair user gate proceed");
     }
 
     // Parity item 159: the
