@@ -68,6 +68,20 @@ int main() {
             "\"boot_args_set\":true,\"boot_args_confirmed\":true}",
             o, e));
         CHECK(csr_options_non_default(o));
+        // Parity item 192: a permanent "sip" choice is not the
+        // temporary default. Linux applies it unconditionally, so a
+        // relaxed imported/fresh OpenCore ends up SIP-enabled for
+        // good; the Windows gate must let it through too instead of
+        // silently keeping the relaxed value.
+        CHECK(parse_csr_options_json(
+            "{\"csr_profile\":\"sip\",\"csr_temporary\":false}",
+            o, e));
+        CHECK(o.value == 0 && !o.temporary &&
+              csr_options_non_default(o));
+        // No profile field at all, only the permanent flag: same.
+        CHECK(parse_csr_options_json(
+            "{\"csr_temporary\":false}", o, e));
+        CHECK(o.profile == "sip" && csr_options_non_default(o));
     }
 
     // Validation errors are the Linux strings, byte for byte; the

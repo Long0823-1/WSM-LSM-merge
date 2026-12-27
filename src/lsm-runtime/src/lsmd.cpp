@@ -3049,9 +3049,10 @@ int main(int argc, char** argv) {
     };
     // Apply the csr/boot-args chosen for an import to the imported
     // VM's OpenCore, at the same stage and with the same failure text
-    // as the Linux daemon. A default "sip" choice (or no csr fields)
-    // does not touch the ESP, preserving the historical Windows
-    // behaviour; see csr_options_non_default.
+    // as the Linux daemon. A default temporary "sip" choice (or no
+    // csr fields) does not touch the ESP, preserving the historical
+    // Windows behaviour; a permanent "sip" choice does apply (parity
+    // item 192); see csr_options_non_default.
     auto apply_import_csr = [&](const std::string& name,
                                 const lsm::runtime::CsrOptions& csr) {
         if (!lsm::runtime::csr_options_non_default(csr)) return true;

@@ -2609,8 +2609,9 @@ void Provisioner::run() {
     if (!step_create_runtime()) return;
     // OpenCore csr/boot-args options chosen in the Manager, applied
     // to this VM's OpenCore before the installer boots, as on Linux.
-    // A default "sip" choice (or no csr fields) does not touch the
-    // ESP, preserving the historical Windows behaviour; temporary
+    // A default temporary "sip" choice (or no csr fields) does not
+    // touch the ESP, preserving the historical Windows behaviour; a
+    // permanent "sip" choice does apply (parity item 192); temporary
     // choices are restored after setup (or on failure), keeping a
     // relaxed value requires the explicit csr_temporary=false.
     if (csr_options_non_default(csr_options_)) {

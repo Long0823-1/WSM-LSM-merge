@@ -2868,6 +2868,40 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn("parity item 191", self.docs)
 
+    def test_permanent_sip_csr_choice_like_linux(self):
+        # Parity item 192: Linux applies the chosen csr
+        # options unconditionally during setup,
+        # additional-VM install and import, so a
+        # permanent "sip" choice (csr_temporary=false)
+        # writes csr 0 for good and a relaxed imported
+        # OpenCore ends up SIP-enabled. The Windows
+        # gate csr_options_non_default never looked at
+        # temporary, so that explicit choice was
+        # silently dropped and the relaxed value
+        # stayed. The shared predicate now also holds
+        # for a permanent choice; the temporary
+        # default still does not touch the ESP.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "setup_options.hpp")
+        self.assertIn("parity item 192", header)
+        self.assertIn("!options.temporary", header)
+        self.assertIn(
+            "csr_options_non_default(csr)", self.daemon)
+        self.assertIn(
+            "csr_options_non_default(csr_options_)",
+            self.provisioner)
+        linux = read(
+            "src/lsm-runtime/src/lsmd_linux.cpp")
+        self.assertIn("apply_temporary_csr(", linux)
+        tests = read("tests/lsm_csr_setup_tests.cpp")
+        self.assertIn("item 192", tests)
+        self.assertIn(
+            "192. \u2705 Windows permanent \"sip\" csr\n"
+            "    choice during setup, additional-VM",
+            self.parity)
+        self.assertIn("parity item 192", self.docs)
+
     def test_provision_status_alias_follows_linux(self):
         # Parity item 97: on Linux
         # GET /api/provision/status is the alias of
