@@ -5083,6 +5083,56 @@ Linux packaging scripts only.
     Real-hardware Manager app
     install 🔬.
 
+157. ✅ Windows offline-repair
+    busy gate follows the Linux
+    contract (endpoint/CLI audit,
+    continuing items 42-156).
+    The Linux daemon has no busy
+    pre-check in front of
+    `POST /api/guest/offline-repair`:
+    the request reaches the
+    provisioner, which refuses a
+    setup or repair already
+    running with "macOS
+    setup/repair is already
+    running" (no trailing
+    period), and an import
+    running on its own does not
+    stop the repair from
+    starting. The Windows daemon
+    additionally refuses while
+    an import runs -- a
+    safety-side gate this item
+    keeps, not loosens -- but
+    answered both cases with one
+    combined wording ("macOS
+    setup or an import is
+    already running."), so the
+    same setup-busy request was
+    refused in different words
+    on Windows and neither case
+    said which job was running.
+    The shared header-only
+    `lsm/vm_install_answers.hpp`
+    now also carries the gate
+    (`offline_repair_gate`):
+    setup/repair busy keeps the
+    Linux wording verbatim (the
+    Linux provisioner answers
+    through it), and the
+    Windows-only import refusal
+    names the import ("An import
+    is already running.", the
+    wording both daemons already
+    use for a running import).
+    Pinned by both-OS
+    `lsm_vm_install_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware offline-repair
+    busy refusal 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

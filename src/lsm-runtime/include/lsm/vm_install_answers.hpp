@@ -181,4 +181,63 @@ inline VmInstallGate vm_install_gate(
     return {};
 }
 
+// Parity item 157: the busy
+// refusal in front of POST
+// /api/guest/offline-repair.
+// On Linux the daemon has no
+// busy pre-check: the request
+// reaches the provisioner,
+// which refuses a setup or
+// repair already running with
+// "macOS setup/repair is
+// already running" (no
+// trailing period), and an
+// import running on its own
+// does not stop the repair
+// from starting. The Windows
+// daemon additionally refuses
+// while an import runs -- a
+// safety-side gate this item
+// keeps, not loosens -- but
+// answered both cases with one
+// combined wording ("macOS
+// setup or an import is
+// already running."), so a
+// setup-busy refusal read
+// differently on Windows and
+// neither case said which job
+// was running. Both OSes now
+// decide the wording here:
+// setup/repair busy keeps the
+// Linux wording verbatim (the
+// Linux provisioner answers
+// through this gate), and the
+// Windows-only import refusal
+// names the import with the
+// wording both daemons already
+// use for a running import.
+// Each OS keeps its own repair
+// mechanics, error answers
+// and status codes (400 here
+// on both).
+struct OfflineRepairGate {
+    bool proceed = true;
+    std::string error;
+};
+
+inline OfflineRepairGate
+offline_repair_gate(
+    bool setup_busy,
+    bool import_running) {
+    if (setup_busy)
+        return {false,
+                "macOS setup/repair is "
+                "already running"};
+    if (import_running)
+        return {false,
+                "An import is already "
+                "running."};
+    return {};
+}
+
 }  // namespace lsm::runtime
