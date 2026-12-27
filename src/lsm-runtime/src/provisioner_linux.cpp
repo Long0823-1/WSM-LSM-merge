@@ -16,6 +16,7 @@
 #include "lsm/tcc_grant.hpp"
 #include "lsm/version.hpp"
 #include "lsm/vm_import.hpp"
+#include "lsm/vm_install_answers.hpp"
 #include <algorithm>
 #include <arpa/inet.h>
 #include <chrono>
@@ -1504,7 +1505,7 @@ bool Provisioner::offline_agent_repair(const std::string& vm,int ssh_port,
     user_hint.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")!=std::string::npos)){
    err="macOS user name contains unsupported characters.";return false;
  }
- if(running_.exchange(true)){err="macOS setup/repair is already running";return false;}
+ if(running_.exchange(true)){err=offline_repair_gate(true,false).error;return false;} // parity item 157
  if(worker_.joinable())worker_.join();
  {std::lock_guard<std::mutex> lk(mu_);
   snap_.started_epoch=static_cast<int64_t>(std::time(nullptr));

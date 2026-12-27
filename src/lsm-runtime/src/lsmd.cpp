@@ -4519,9 +4519,21 @@ int main(int argc, char** argv) {
                 "features still need the agent installed (lsm guest-agent install, "
                 "then install.command on the LSM_AGENT volume).\"}");
         } else if (method == "POST" && path == "/api/guest/offline-repair") {
-            if (provisioner.busy() || import_running()) {
+            // Linux contract (parity item 157):
+            // a setup/repair already running
+            // is refused in the Linux
+            // provisioner's wording; the
+            // Windows-only import refusal
+            // (kept, not loosened) names the
+            // import instead of one combined
+            // wording for both.
+            const auto gate =
+                lsm::runtime::offline_repair_gate(
+                    provisioner.busy(),
+                    import_running());
+            if (!gate.proceed) {
                 resp = http_response(400,
-                    err_json("macOS setup or an import is already running."));
+                    err_json(gate.error));
             } else {
                 long long ssh_port = 2222;
                 parse_ll(toml_value(current_vm, "ssh_port"), ssh_port);

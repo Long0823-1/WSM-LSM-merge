@@ -11,6 +11,8 @@
 // Parity item 154 adds the
 // vm/install gate in front of
 // the shared install check.
+// Parity item 157 adds the
+// offline-repair busy gate.
 #include "lsm/vm_install_answers.hpp"
 
 #include <cassert>
@@ -26,6 +28,8 @@ using lsm::runtime::
     daemon_license_accepted;
 using lsm::runtime::
     vm_install_gate;
+using lsm::runtime::
+    offline_repair_gate;
 using lsm::runtime::
     vm_install_json_escape;
 
@@ -151,6 +155,45 @@ int main() {
         assert(gate.proceed);
         expect(gate.error, "",
                "gate proceed");
+    }
+
+    // Parity item 157: the
+    // offline-repair busy gate
+    // refuses a setup/repair
+    // already running in the
+    // Linux provisioner's
+    // wording verbatim (setup
+    // wins when both run), and
+    // the Windows-only import
+    // refusal names the import;
+    // nothing running proceeds.
+    {
+        const auto gate =
+            offline_repair_gate(true,
+                                true);
+        assert(!gate.proceed);
+        expect(gate.error,
+               "macOS setup/repair is "
+               "already running",
+               "repair gate setup busy");
+    }
+    {
+        const auto gate =
+            offline_repair_gate(false,
+                                true);
+        assert(!gate.proceed);
+        expect(gate.error,
+               "An import is already "
+               "running.",
+               "repair gate import busy");
+    }
+    {
+        const auto gate =
+            offline_repair_gate(false,
+                                false);
+        assert(gate.proceed);
+        expect(gate.error, "",
+               "repair gate proceed");
     }
 
     std::cout

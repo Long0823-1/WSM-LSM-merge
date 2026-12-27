@@ -5726,5 +5726,61 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 156", self.docs)
 
 
+    def test_offline_repair_busy_gate(self):
+        # Parity item 157: the busy
+        # refusal in front of POST
+        # /api/guest/offline-repair
+        # names the job that is
+        # running. Linux has no
+        # daemon pre-check: its
+        # provisioner refuses a
+        # setup/repair already
+        # running as "macOS
+        # setup/repair is already
+        # running", and an import
+        # alone does not stop the
+        # repair. Windows keeps its
+        # safety-side import refusal
+        # but answered both cases
+        # with one combined wording.
+        # Both OSes now decide
+        # through the shared header.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "vm_install_answers.hpp")
+        self.assertIn(
+            "Parity item 157", header)
+        self.assertIn(
+            "offline_repair_gate", header)
+        for wording in (
+                "macOS setup/repair is ",
+                "An import is already "):
+            self.assertIn(wording, header)
+        linux_provisioner = read(
+            "src/lsm-runtime/src/"
+            "provisioner_linux.cpp")
+        self.assertIn(
+            "offline_repair_gate",
+            linux_provisioner)
+        self.assertIn(
+            "offline_repair_gate",
+            self.daemon)
+        self.assertNotIn(
+            "macOS setup or an import "
+            "is already running",
+            self.daemon)
+        tests = read(
+            "tests/"
+            "lsm_vm_install_"
+            "answers_tests.cpp")
+        self.assertIn("item 157", tests)
+        self.assertIn(
+            "157. \u2705 Windows offline-repair\n"
+            "    busy gate follows the Linux",
+            self.parity)
+        self.assertIn(
+            "parity item 157", self.docs)
+
+
 if __name__ == "__main__":
     unittest.main()
