@@ -20,11 +20,16 @@
 // (additional-install busy
 // first, first-boot repair
 // busy wording).
+// Parity item 161 adds the
+// additional-VM existing
+// check (vm.toml or
+// disk.qcow2).
 #include "lsm/vm_install_answers.hpp"
 
 #include <cassert>
 #include <iostream>
 #include <string>
+#include <utility>
 
 namespace {
 using lsm::runtime::
@@ -41,6 +46,8 @@ using lsm::runtime::
     setup_begin_gate;
 using lsm::runtime::
     setup_repair_gate;
+using lsm::runtime::
+    additional_vm_exists_gate;
 using lsm::runtime::
     vm_install_json_escape;
 
@@ -283,6 +290,42 @@ int main() {
         assert(gate.proceed);
         expect(gate.error, "",
                "repair gate proceed");
+    }
+
+    // Parity item 161: the
+    // additional-VM existing
+    // check counts either
+    // marker -- vm.toml alone,
+    // a leftover disk.qcow2
+    // alone, or both -- as an
+    // existing VM, refused in
+    // the Linux wording
+    // verbatim; neither marker
+    // (an empty leftover
+    // folder) proceeds.
+    for (const auto& markers :
+         {std::pair{true, false},
+          std::pair{false, true},
+          std::pair{true, true}}) {
+        const auto gate =
+            additional_vm_exists_gate(
+                "Tahoe-2", markers.first,
+                markers.second);
+        assert(!gate.proceed);
+        expect(gate.error,
+               "VM 'Tahoe-2' already "
+               "exists and was not "
+               "modified; choose "
+               "another VM name.",
+               "exists gate refusal");
+    }
+    {
+        const auto gate =
+            additional_vm_exists_gate(
+                "Tahoe-2", false, false);
+        assert(gate.proceed);
+        expect(gate.error, "",
+               "exists gate proceed");
     }
 
     std::cout

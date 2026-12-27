@@ -2413,14 +2413,19 @@ bool Provisioner::begin_additional(const std::string& vm_name, bool license_acce
         if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || c == '.'))
             safe = false;
     if (!safe) return refuse("invalid VM name", err);
-    if (fs::exists(root_ + "\\runtime\\reims-ctl\\vms\\" + vm_name + "\\vm.toml")) {
-        return refuse("VM '" + vm_name + "' already exists and was not modified; choose another VM name.", err);
-    }
+    // Linux contract (parity item 161): the target folder counts as
+    // an existing VM when either vm.toml or disk.qcow2 is present,
+    // so a leftover disk alone is refused and not modified.
+    const std::string vm_dir = root_ + "\\runtime\\reims-ctl\\vms\\" + vm_name;
+    const auto exists_gate = additional_vm_exists_gate(
+        vm_name, fs::exists(vm_dir + "\\vm.toml"),
+        fs::exists(vm_dir + "\\disk.qcow2"));
+    if (!exists_gate.proceed) return refuse(exists_gate.error, err);
     const std::string prev_vm = vm_, prev_dir = vm_dir_;
     const int prev_port = ssh_port_;
     vm_ = vm_name;
     ssh_port_ = ssh_port > 0 ? ssh_port : 2222;
-    vm_dir_ = root_ + "\\runtime\\reims-ctl\\vms\\" + vm_name;
+    vm_dir_ = vm_dir;
     if (!start_setup(license_accepted, has_settings, std::move(settings), csr,
                      true, err)) {
         vm_ = prev_vm;

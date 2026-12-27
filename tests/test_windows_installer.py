@@ -6017,5 +6017,91 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 160", self.docs)
 
 
+
+    def test_additional_vm_exists_gate(self):
+        # Parity item 161: the
+        # existing-VM check inside
+        # begin_additional counts
+        # either marker on Linux
+        # (vm.toml or disk.qcow2),
+        # so a leftover disk alone
+        # is refused unmodified;
+        # Windows checked vm.toml
+        # only, so that folder
+        # passed its second gate
+        # and setup proceeded onto
+        # the existing disk. An
+        # empty leftover folder
+        # still proceeds on both.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "vm_install_answers.hpp")
+        self.assertIn(
+            "Parity item 161", header)
+        self.assertIn(
+            "additional_vm_exists_gate",
+            header)
+        self.assertIn(
+            "vm_toml_exists || disk_exists",
+            header)
+        windows_provisioner = read(
+            "src/lsm-runtime/src/"
+            "provisioner.cpp")
+        additional = windows_provisioner[
+            windows_provisioner.index(
+                "Provisioner::begin_additional"):
+            windows_provisioner.index(
+                "void Provisioner::run()")]
+        self.assertIn(
+            "additional_vm_exists_gate",
+            additional)
+        self.assertIn(
+            'fs::exists(vm_dir + "\\\\vm.toml")',
+            additional)
+        self.assertIn(
+            'fs::exists(vm_dir + "\\\\disk.qcow2")',
+            additional)
+        self.assertLess(
+            additional.index(
+                '"invalid VM name"'),
+            additional.index(
+                "additional_vm_exists_gate"))
+        self.assertLess(
+            additional.index(
+                "additional_vm_exists_gate"),
+            additional.index("start_setup"))
+        linux_provisioner = read(
+            "src/lsm-runtime/src/"
+            "provisioner_linux.cpp")
+        linux_additional = linux_provisioner[
+            linux_provisioner.index(
+                "Provisioner::begin_additional"):
+            linux_provisioner.index(
+                "namespace {",
+                linux_provisioner.index(
+                    "Provisioner::begin_additional"))]
+        self.assertIn(
+            "additional_vm_exists_gate",
+            linux_additional)
+        self.assertIn(
+            'fs::exists(dir/"vm.toml")',
+            linux_additional)
+        self.assertIn(
+            'fs::exists(dir/"disk.qcow2")',
+            linux_additional)
+        tests = read(
+            "tests/"
+            "lsm_vm_install_"
+            "answers_tests.cpp")
+        self.assertIn("item 161", tests)
+        self.assertIn(
+            "161. \u2705 Windows additional-VM\n"
+            "    existing check follows the\n"
+            "    Linux contract",
+            self.parity)
+        self.assertIn(
+            "parity item 161", self.docs)
+
+
 if __name__ == "__main__":
     unittest.main()
