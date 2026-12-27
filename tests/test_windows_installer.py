@@ -5975,9 +5975,9 @@ class WindowsNativeParityContract(unittest.TestCase):
             windows_provisioner.index(
                 "void Provisioner::run()")]
         self.assertLess(
-            additional.index("busy()"),
+            additional.index("if (busy())"),
             additional.index(
-                "!license_accepted"))
+                "additional_vm_begin_gate"))
         self.assertLess(
             additional.index("busy()"),
             additional.index(
@@ -6052,8 +6052,12 @@ class WindowsNativeParityContract(unittest.TestCase):
                 "Provisioner::begin_additional"):
             windows_provisioner.index(
                 "void Provisioner::run()")]
+        # Item 162: Windows now
+        # answers through the
+        # begin gate, which wraps
+        # the exists gate.
         self.assertIn(
-            "additional_vm_exists_gate",
+            "additional_vm_begin_gate",
             additional)
         self.assertIn(
             'fs::exists(vm_dir + "\\\\vm.toml")',
@@ -6063,12 +6067,7 @@ class WindowsNativeParityContract(unittest.TestCase):
             additional)
         self.assertLess(
             additional.index(
-                '"invalid VM name"'),
-            additional.index(
-                "additional_vm_exists_gate"))
-        self.assertLess(
-            additional.index(
-                "additional_vm_exists_gate"),
+                "additional_vm_begin_gate"),
             additional.index("start_setup"))
         linux_provisioner = read(
             "src/lsm-runtime/src/"
@@ -6081,7 +6080,7 @@ class WindowsNativeParityContract(unittest.TestCase):
                 linux_provisioner.index(
                     "Provisioner::begin_additional"))]
         self.assertIn(
-            "additional_vm_exists_gate",
+            "additional_vm_begin_gate",
             linux_additional)
         self.assertIn(
             'fs::exists(dir/"vm.toml")',
@@ -6102,6 +6101,95 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 161", self.docs)
 
+
+    def test_additional_vm_begin_order(self):
+        # Parity item 162: after
+        # the busy refusal (item
+        # 160), Linux refuses the
+        # VM name and the
+        # existing VM (item 161)
+        # before the unaccepted
+        # license and the account
+        # validation (begin());
+        # Windows checked the
+        # license and account
+        # fields first, and its
+        # name rule let "."/".."
+        # through. The stricter
+        # Windows charset/length
+        # rule and the legacy
+        # fixed-account install
+        # are kept.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "vm_install_answers.hpp")
+        self.assertIn(
+            "Parity item 162", header)
+        gate = header[
+            header.index(
+                "additional_vm_begin_gate("):]
+        self.assertLess(
+            gate.index('"invalid VM name"'),
+            gate.index(
+                "additional_vm_exists_gate"))
+        self.assertLess(
+            gate.index(
+                "additional_vm_exists_gate"),
+            gate.index("!license_accepted"))
+        self.assertLess(
+            gate.index("!license_accepted"),
+            gate.index(
+                "!settings_error.empty()"))
+        windows_provisioner = read(
+            "src/lsm-runtime/src/"
+            "provisioner.cpp")
+        additional = windows_provisioner[
+            windows_provisioner.index(
+                "Provisioner::begin_additional"):
+            windows_provisioner.index(
+                "void Provisioner::run()")]
+        self.assertLess(
+            additional.index("busy()"),
+            additional.index(
+                "additional_vm_begin_gate"))
+        self.assertIn(
+            'vm_name != "."', additional)
+        self.assertIn(
+            'vm_name != ".."', additional)
+        self.assertIn(
+            "license_accepted,\n"
+            "        settings_error)",
+            additional)
+        self.assertNotIn(
+            "Apple's license must be",
+            additional)
+        linux_provisioner = read(
+            "src/lsm-runtime/src/"
+            "provisioner_linux.cpp")
+        linux_additional = linux_provisioner[
+            linux_provisioner.index(
+                "Provisioner::begin_additional"):
+            linux_provisioner.index(
+                "namespace {",
+                linux_provisioner.index(
+                    "Provisioner::begin_additional"))]
+        self.assertLess(
+            linux_additional.index(
+                "additional_vm_begin_gate"),
+            linux_additional.index(
+                "return begin("))
+        tests = read(
+            "tests/"
+            "lsm_vm_install_"
+            "answers_tests.cpp")
+        self.assertIn("item 162", tests)
+        self.assertIn(
+            "162. \u2705 Windows additional-VM\n"
+            "    refusal order follows the\n"
+            "    Linux contract",
+            self.parity)
+        self.assertIn(
+            "parity item 162", self.docs)
 
 if __name__ == "__main__":
     unittest.main()

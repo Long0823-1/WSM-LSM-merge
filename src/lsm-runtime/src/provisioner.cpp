@@ -2402,25 +2402,25 @@ bool Provisioner::begin_additional(const std::string& vm_name, bool license_acce
     // name and the existing-VM check, in the Linux provisioner's
     // wording through the shared gate.
     if (busy()) return refuse(setup_begin_gate(true, false).error, err);
-    if (!license_accepted)
-        return refuse("Apple's license must be accepted before macOS can be installed.", err);
-    if (has_settings && !validate_fresh_install_settings(settings, err)) {
-        settings.wipe_password();
-        return false;
-    }
-    bool safe = !vm_name.empty() && vm_name.size() <= 63;
+    bool safe = !vm_name.empty() && vm_name.size() <= 63 &&
+                vm_name != "." && vm_name != "..";
     for (char c : vm_name)
         if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || c == '.'))
             safe = false;
-    if (!safe) return refuse("invalid VM name", err);
-    // Linux contract (parity item 161): the target folder counts as
-    // an existing VM when either vm.toml or disk.qcow2 is present,
-    // so a leftover disk alone is refused and not modified.
+    // Linux contract (parity items 161/162): the VM name and the
+    // existing-VM check (vm.toml or disk.qcow2) refuse before the
+    // unaccepted license and the account validation, in that
+    // order, through the shared gate. The stricter Windows
+    // charset/length name rule above is kept, not loosened.
     const std::string vm_dir = root_ + "\\runtime\\reims-ctl\\vms\\" + vm_name;
-    const auto exists_gate = additional_vm_exists_gate(
-        vm_name, fs::exists(vm_dir + "\\vm.toml"),
-        fs::exists(vm_dir + "\\disk.qcow2"));
-    if (!exists_gate.proceed) return refuse(exists_gate.error, err);
+    std::string settings_error;
+    if (has_settings)
+        validate_fresh_install_settings(settings, settings_error);
+    const auto begin_gate = additional_vm_begin_gate(
+        vm_name, safe, fs::exists(vm_dir + "\\vm.toml"),
+        fs::exists(vm_dir + "\\disk.qcow2"), license_accepted,
+        settings_error);
+    if (!begin_gate.proceed) return refuse(begin_gate.error, err);
     const std::string prev_vm = vm_, prev_dir = vm_dir_;
     const int prev_port = ssh_port_;
     vm_ = vm_name;
