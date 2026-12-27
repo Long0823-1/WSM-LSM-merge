@@ -192,6 +192,106 @@ int main() {
                0, (vm_dir / "missing").string()) == 0);
     fs::remove_all(vm_dir, ec);
 
+    // Parity item 188: the fresh-install
+    // progress values are the Linux
+    // contract -- state spellings, no
+    // fabricated percent, bytes measured
+    // at read time (.part first, else the
+    // allocated disk from stage 4), and
+    // the stage-2 installer total.
+    assert(std::string(
+               setup_progress_state_name(0)) ==
+           "idle");
+    assert(std::string(
+               setup_progress_state_name(5)) ==
+           "preparing-disk");
+    assert(std::string(
+               setup_progress_state_name(8)) ==
+           "first-boot");
+    assert(std::string(
+               setup_progress_state_name(11)) ==
+           "failed");
+    assert(std::string(
+               setup_progress_state_name(99)) ==
+           "idle");
+    assert(setup_progress_state_percent(true) ==
+           100);
+    assert(setup_progress_state_percent(false) ==
+           -1);
+    assert(setup_progress_answer_percent(-1, 41) ==
+           41);
+    assert(setup_progress_answer_percent(-1, -1) ==
+           -1);
+    assert(setup_progress_answer_percent(100, 41) ==
+           100);
+    const fs::path root188 =
+        fs::temp_directory_path() /
+        "lsm-setup-progress-item188";
+    fs::remove_all(root188, ec);
+    fs::create_directories(root188 / "installers");
+    fs::create_directories(root188 / "vm");
+    {
+        std::ofstream f(root188 / "installers" /
+                            "macos.img.part",
+                        std::ios::binary);
+        f << std::string(200000, 'x');
+        std::ofstream g(root188 / "installers" /
+                            "small.part",
+                        std::ios::binary);
+        g << std::string(1000, 'y');
+        std::ofstream h(root188 / "installers" /
+                            "done.img",
+                        std::ios::binary);
+        h << std::string(300000, 'z');
+        std::ofstream d(root188 / "vm" /
+                            "disk.qcow2",
+                        std::ios::binary);
+        d << std::string(150000, 'd');
+    }
+    const std::string inst188 =
+        (root188 / "installers").string();
+    const std::string vm188 =
+        (root188 / "vm").string();
+    // The largest .part wins at any stage;
+    // a finished image is not progress.
+    const uint64_t part_bytes =
+        setup_progress_measured_bytes(
+            inst188, vm188, 2);
+    assert(part_bytes >= 200000);
+    assert(part_bytes < 300000);
+    assert(setup_progress_measured_bytes(
+               inst188, vm188, 5) == part_bytes);
+    // No .part: the allocated disk from
+    // stage 4, nothing before it.
+    fs::remove(root188 / "installers" /
+               "macos.img.part", ec);
+    fs::remove(root188 / "installers" /
+               "small.part", ec);
+    assert(setup_progress_measured_bytes(
+               inst188, vm188, 3) == 0);
+    const uint64_t disk_bytes =
+        setup_progress_measured_bytes(
+            inst188, vm188, 4);
+    assert(disk_bytes >= 150000);
+    assert(disk_bytes < 220000);
+    assert(setup_progress_measured_bytes(
+               (root188 / "missing").string(),
+               (root188 / "missing").string(),
+               5) == 0);
+    // The stage-2 total only while a
+    // download is growing; a recorded
+    // total always wins.
+    assert(setup_progress_bytes_total(
+               0, 2, part_bytes) ==
+           19700000000ull);
+    assert(setup_progress_bytes_total(0, 2, 0) ==
+           0);
+    assert(setup_progress_bytes_total(
+               0, 5, disk_bytes) == 0);
+    assert(setup_progress_bytes_total(
+               123, 2, part_bytes) == 123);
+    fs::remove_all(root188, ec);
+
     std::cout
         << "lsm_setup_progress_answers_tests ok\n";
     return 0;

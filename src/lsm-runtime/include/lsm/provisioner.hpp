@@ -33,7 +33,7 @@ enum class ProvState {
 
 struct ProvSnapshot {
     ProvState state = ProvState::Idle;
-    double percent = 0;  // legacy field; -1 = indeterminate (no fabricated %)
+    double percent = -1;  // legacy field; -1 = indeterminate (no fabricated %)
     std::string title, detail, error;
     // Stage progress: 1 preflight, 2 download, 3 vm-create,
     // 4 installer-prep, 5 macos-install, 6 offline-provisioning,

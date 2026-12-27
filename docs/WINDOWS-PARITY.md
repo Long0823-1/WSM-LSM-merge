@@ -6386,6 +6386,59 @@ Linux packaging scripts only.
     attach/detach raw selector
     and list layout 🔬.
 
+188. ✅ Windows setup progress
+    values follow the Linux contract
+    (endpoint/CLI audit, continuing
+    items 42-187). On Linux
+    `GET /api/setup/progress` spells
+    the state `preparing-disk` /
+    `first-boot` (unknown reads
+    `idle`), fabricates no percent (a
+    state change reports -1 unless
+    Ready's measured 100, a failure
+    -1/-1, and the answer percent is
+    the measured stage percent when
+    one exists), and measures the
+    bytes at read time: the allocated
+    size of the largest in-progress
+    installer (`.part` under
+    `runtime/reims-ctl/installers`),
+    else from stage 4 the allocated
+    `disk.qcow2`, with the Tahoe
+    offline installer size as the
+    only stage-2 total while a
+    `.part` grows. The Windows
+    provisioner answered `disk` /
+    `first_boot` / `unknown`, stored
+    the caller's guessed percent
+    (42/46/50/58... plus time and
+    disk-growth ramps, kept after a
+    failure), scanned no `.part`,
+    reported the disk's logical size
+    and had no stage-2 total, so a
+    download showed `bytes_done` 0
+    beside a guessed percent. The
+    shared header-only
+    `lsm/setup_progress_answers.hpp`
+    now carries the Linux readings
+    (`setup_progress_state_name`,
+    `setup_progress_state_percent`,
+    `setup_progress_answer_percent`,
+    `setup_progress_measured_bytes`,
+    `setup_progress_bytes_total`) and
+    both provisioners decide through
+    them; the provision log tags
+    follow the Linux spellings and
+    the legacy-resume reader accepts
+    both. Pinned by both-OS
+    `lsm_setup_progress_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added.
+    Real-hardware setup progress
+    bytes/percent/state during a
+    fresh install 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

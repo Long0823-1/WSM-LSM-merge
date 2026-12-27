@@ -124,21 +124,15 @@ void stage_for(ProvState s, const std::string& title,
 }  // namespace
 
 const char* prov_state_name(ProvState s) {
-    switch (s) {
-        case ProvState::Idle: return "idle";
-        case ProvState::Preparing: return "preparing";
-        case ProvState::Downloading: return "downloading";
-        case ProvState::CreatingRuntime: return "creating";
-        case ProvState::BootingRecovery: return "booting";
-        case ProvState::PreparingDisk: return "disk";
-        case ProvState::CopyingInstaller: return "copying";
-        case ProvState::Installing: return "installing";
-        case ProvState::FirstBoot: return "first_boot";
-        case ProvState::Finishing: return "finishing";
-        case ProvState::Ready: return "ready";
-        case ProvState::Failed: return "failed";
-    }
-    return "unknown";
+    // Linux contract (parity item 188): the
+    // shared spellings ("preparing-disk" /
+    // "first-boot", unknown reads "idle")
+    // instead of "disk" / "first_boot" /
+    // "unknown". The provision log tags
+    // follow; setup_resume accepts both
+    // spellings for older logs.
+    return setup_progress_state_name(
+        static_cast<int>(s));
 }
 
 Provisioner::Provisioner(std::string root) : root_(std::move(root)) {
@@ -173,7 +167,7 @@ void Provisioner::set_vm_name(std::string vm) {
             snap_.state = ProvState::Ready; snap_.percent = 100;
             snap_.title = "macOS is ready";
         } else {
-            snap_.state = ProvState::Idle; snap_.percent = 0; snap_.title.clear();
+            snap_.state = ProvState::Idle; snap_.percent = -1; snap_.title.clear();
         }
     }
 }
@@ -202,7 +196,16 @@ void Provisioner::set(ProvState s, double pct, const std::string& title, const s
         snap_.stage_started_epoch = static_cast<int64_t>(std::time(nullptr));
         snap_.bytes_done = 0; snap_.bytes_total = 0;
     }
-    snap_.state = s; snap_.percent = pct; snap_.title = title; snap_.detail = detail;
+    snap_.state = s; snap_.title = title; snap_.detail = detail;
+    // Linux contract (parity item 188): no
+    // fabricated percentages -- only Ready
+    // is a measured 100%, the caller's
+    // guessed percent is ignored.
+    snap_.percent = setup_progress_state_percent(
+        s == ProvState::Ready);
+    snap_.stage_percent = setup_progress_state_percent(
+        s == ProvState::Ready);
+    (void)pct;
     if (s != ProvState::Failed) { snap_.error.clear(); snap_.resumable = false; }
     const bool qemu_stage = index >= 4 && index < 10;
     snap_.qemu_visible = qemu_stage && s != ProvState::Failed && s != ProvState::Ready;
@@ -298,6 +301,10 @@ void Provisioner::fail(const std::string& why) {
     {
         std::lock_guard<std::mutex> l(mu_);
         snap_.state = ProvState::Failed; snap_.error = why;
+        // Linux contract (parity item 188): a
+        // failure reports -1/-1, not the last
+        // guessed percent.
+        snap_.percent = -1; snap_.stage_percent = -1;
         snap_.input_locked = false; snap_.qemu_visible = false;
         snap_.resumable = true;
     }
@@ -321,16 +328,27 @@ std::string Provisioner::to_json() const {
         s.stage = "done"; s.stage_index = 10; s.stage_percent = 100;
         s.percent = 100; s.input_locked = false; s.qemu_visible = false;
     }
-    uint64_t bytes = s.bytes_done;
-    if (bytes == 0 && s.stage_index >= 4) {
-        std::error_code ec;
-        const auto disk = fs::path(vm_dir_) / "disk.qcow2";
-        if (fs::exists(disk, ec)) bytes = fs::file_size(disk, ec);
-        if (ec) bytes = 0;
-    }
+    // Linux contract (parity item 188): the
+    // bytes are measured at read time --
+    // the largest in-progress installer
+    // (.part), else from stage 4 the
+    // allocated disk.qcow2 -- with the
+    // stage-2 installer total, and the
+    // answer percent is the measured stage
+    // percent when one exists.
+    const uint64_t bytes =
+        setup_progress_measured_bytes(
+            (fs::path(root_) / "runtime" /
+             "reims-ctl" / "installers").string(),
+            vm_dir_, s.stage_index);
+    const uint64_t bytes_total =
+        setup_progress_bytes_total(
+            s.bytes_total, s.stage_index, bytes);
     if (s.stage_percent < 0)
         s.stage_percent = measured_stage_percent(
-            s.stage_index, bytes, s.bytes_total);
+            s.stage_index, bytes, bytes_total);
+    s.percent = setup_progress_answer_percent(
+        s.percent, s.stage_percent);
     const int64_t now = static_cast<int64_t>(std::time(nullptr));
     const int64_t elapsed = s.started_epoch
         ? std::max<int64_t>(0, now - s.started_epoch) : 0;
@@ -356,7 +374,7 @@ std::string Provisioner::to_json() const {
     a.stage_total = kInstallStageTotal;
     a.stage_percent = s.stage_percent;
     a.bytes_done = bytes;
-    a.bytes_total = s.bytes_total;
+    a.bytes_total = bytes_total;
     a.detail = s.detail;
     a.resume_hint = s.resume_hint;
     a.input_locked = s.input_locked;
@@ -910,7 +928,7 @@ bool Provisioner::step_install() {
         fail("LSM couldn't send the installer copy command. Save a diagnostic report."); return false;
     }
     if (verdict(7200, "installer copy", [this](int t) {
-            std::lock_guard<std::mutex> l(mu_); snap_.percent = 50 + std::min(7.0, t / 60.0);
+            std::lock_guard<std::mutex> l(mu_);
             snap_.detail = "Preparing the local installer; " + std::to_string(t / 60) + " min elapsed. Your downloaded installer is kept.";
         }) != Verdict::Green) {
         fail("The macOS installer couldn't be copied to the disk."); return false;
@@ -1029,16 +1047,10 @@ bool Provisioner::step_wait_first_boot() {
             fail("The macOS installer reported an error before first boot. Save a diagnostic report.");
             return false;
         }
-        uint64_t now = disk_bytes();
-        const uint64_t grown_bytes = now > start ? now - start : 0;
-        // From startosinstall to first boot the disk grows ~38 GB on Tahoe (~19 GB preparing, ~19 GB
-        // installing; measured on the D: test runs, with and without the staged copy). The old
-        // 14 GB divisor reached 92 % after a third of the install and then sat there for an hour.
-        double grown = static_cast<double>(grown_bytes) / (36.0 * 1024 * 1024 * 1024);
-        {
-            std::lock_guard<std::mutex> l(mu_);
-            snap_.percent = std::max(snap_.percent, std::min(92.0, 58 + grown * 34));
-        }
+        // No percent is derived from disk growth
+        // (parity item 188): progress reports the
+        // measured bytes alone, as on Linux.
+        (void)start;
         // A quiet qcow2 may still be actively written within already allocated blocks. Recovery
         // Terminal remaining on screen means startosinstall has not reached first boot yet.
         // File size and a lit screen do not prove installation has completed. Wake a sleeping

@@ -2682,6 +2682,72 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn("parity item 187", self.docs)
 
+    def test_setup_progress_values_follow_linux(self):
+        # Parity item 188: the fresh-install
+        # progress values are the Linux
+        # contract -- state spellings
+        # (preparing-disk / first-boot), no
+        # fabricated percent (only Ready's
+        # 100, failure -1/-1, the answer
+        # percent is the measured stage
+        # percent), bytes measured at read
+        # time (largest .part, else the
+        # allocated disk from stage 4) and
+        # the stage-2 installer total.
+        # Windows answered disk / first_boot,
+        # stored guessed percents with
+        # ramps, scanned no .part and
+        # reported the disk's logical size.
+        self.assertIn(
+            "setup_progress_state_name(",
+            self.provisioner)
+        self.assertIn(
+            "setup_progress_state_percent(",
+            self.provisioner)
+        self.assertIn(
+            "setup_progress_measured_bytes(",
+            self.provisioner)
+        self.assertIn(
+            "setup_progress_bytes_total(",
+            self.provisioner)
+        self.assertIn(
+            "setup_progress_answer_percent(",
+            self.provisioner)
+        self.assertNotIn(
+            "snap_.percent = pct",
+            self.provisioner)
+        self.assertNotIn(
+            "snap_.percent = 50 +",
+            self.provisioner)
+        self.assertNotIn(
+            "58 + grown * 34",
+            self.provisioner)
+        linux_prov = read(
+            "src/lsm-runtime/src/"
+            "provisioner_linux.cpp")
+        self.assertIn(
+            "setup_progress_measured_bytes(",
+            linux_prov)
+        self.assertIn(
+            "setup_progress_state_name(",
+            linux_prov)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "setup_progress_answers.hpp")
+        self.assertIn("Parity item 188", header)
+        self.assertIn(
+            '"preparing-disk"', header)
+        self.assertIn("19700000000ull", header)
+        tests = read(
+            "tests/"
+            "lsm_setup_progress_answers_tests.cpp")
+        self.assertIn("item 188", tests)
+        self.assertIn(
+            "188. \u2705 Windows setup progress\n"
+            "    values follow the Linux contract",
+            self.parity)
+        self.assertIn("parity item 188", self.docs)
+
     def test_provision_status_alias_follows_linux(self):
         # Parity item 97: on Linux
         # GET /api/provision/status is the alias of

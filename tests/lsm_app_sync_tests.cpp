@@ -138,6 +138,11 @@ int main() {
     CHECK(!legacy_install_needs_resume("[booting] Starting the macOS installer\n"));
     CHECK(!legacy_install_needs_resume(legacy_launch + "[failed] The macOS installer reported an error before first boot.\n"));
     CHECK(!legacy_install_needs_resume(legacy_launch + "[first_boot] Setting up macOS\n"));
+    // Parity item 188: the provision log tags
+    // follow the Linux state spellings; both
+    // spellings clear a legacy launch.
+    CHECK(!legacy_install_needs_resume(legacy_launch + "[first-boot] Setting up macOS\n"));
+    CHECK(!legacy_install_needs_resume(legacy_launch + "[preparing-disk] Preparing the disk\n"));
     CHECK(!legacy_install_needs_resume(legacy_launch + "[downloading] Downloading macOS\n"));
     CHECK(recovery_script_cksum("123456789") == 930766865u);
     CHECK(recovery_script_cksum("") == 4294967295u);
