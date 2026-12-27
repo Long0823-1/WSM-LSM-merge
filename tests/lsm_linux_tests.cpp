@@ -47,6 +47,8 @@ int main(){
  auto root=fs::temp_directory_path()/("lsm-linux-test-"+std::to_string(getpid()));
  fs::create_directories(root);setenv("LSM_ROOT",root.string().c_str(),1);
  CHECK(lsm::core::resolve_lsm_root()==root.string());
+ CHECK(lsm::core::normalize_windows_product_name("Windows 10 Home","26300")=="Windows 11 Home");
+ CHECK(lsm::core::normalize_windows_product_name("Windows 10 Pro","19045")=="Windows 10 Pro");
  // Isolation overrides (second instance beside the default VM).
  setenv("LSM_VM_NAME","lsm-verify",1);setenv("LSM_SSH_PORT","12222",1);
  setenv("LSM_AGENT_PORT","14445",1);setenv("LSM_MANAGER_PORT","27421",1);

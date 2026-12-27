@@ -42,6 +42,16 @@ int main() {
     hdr.payload_size = lsm::proto::LSM_MAX_PAYLOAD_SIZE + 1;
     LSM_CHECK(!lsm::proto::validate_header(hdr));
 
+    std::cout << "[test] 1b. Windows product name normalization...\n";
+    LSM_CHECK(lsm::core::normalize_windows_product_name("Windows 10 Home", "26300") ==
+              "Windows 11 Home");
+    LSM_CHECK(lsm::core::normalize_windows_product_name("Windows 10 Pro", "19045") ==
+              "Windows 10 Pro");
+    LSM_CHECK(lsm::core::normalize_windows_product_name("Windows 11 Pro", "26100") ==
+              "Windows 11 Pro");
+    LSM_CHECK(lsm::core::normalize_windows_product_name("Windows 10 Home", "unknown") ==
+              "Windows 10 Home");
+
     // Hardware checks: CI runners have no discrete GPU/Vulkan (and may
     // lack WHPX), so absence is a skip there. On a real LSM host set
     // LSM_REQUIRE_HARDWARE_TESTS=1 to make absence a failure.
