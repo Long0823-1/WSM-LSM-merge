@@ -2575,6 +2575,60 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn("parity item 185", self.docs)
 
+    def test_setup_begin_disk_gate_follows_linux(self):
+        # Parity item 186: Linux setup/begin
+        # with account settings refuses an
+        # existing disk that is not a fresh
+        # install (an imported disk)
+        # unmodified, and answers a fresh
+        # install already ready without a
+        # job, after the license and account
+        # validation and before the busy
+        # refusal. The Windows provisioner
+        # had no gate and rewrote the state
+        # to origin "fresh" while starting
+        # a setup job on the imported disk.
+        self.assertIn("setup_begin_disk_gate(",
+                      self.provisioner)
+        # The gate runs before the busy
+        # claim and before the state is
+        # rewritten to "fresh" in
+        # start_setup.
+        start = self.provisioner.index(
+            "bool Provisioner::start_setup")
+        gate = self.provisioner.index(
+            "setup_begin_disk_gate(", start)
+        busy = self.provisioner.index(
+            "running_.exchange(true)", start)
+        rewrite = self.provisioner.index(
+            'state.origin = "fresh";', start)
+        self.assertLess(gate, busy)
+        self.assertLess(gate, rewrite)
+        linux = read(
+            "src/lsm-runtime/src/"
+            "provisioner_linux.cpp")
+        self.assertIn("setup_begin_disk_gate(",
+                      linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "vm_install_answers.hpp")
+        self.assertIn("Parity item 186", header)
+        self.assertIn("setup_begin_disk_gate",
+                      header)
+        self.assertIn(
+            '"exists and is not a LSM "',
+            header)
+        tests = read(
+            "tests/"
+            "lsm_vm_install_answers_tests.cpp")
+        self.assertIn("item 186", tests)
+        self.assertIn(
+            "186. \u2705 Windows setup/begin "
+            "existing-disk gate\n"
+            "    follows the Linux contract",
+            self.parity)
+        self.assertIn("parity item 186", self.docs)
+
     def test_provision_status_alias_follows_linux(self):
         # Parity item 97: on Linux
         # GET /api/provision/status is the alias of
