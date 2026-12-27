@@ -4829,5 +4829,53 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 140", self.docs)
 
+    def test_usb_body_follows_linux(self):
+        # Parity item 141: Linux
+        # POST /api/usb/attach|detach
+        # reads the selector with
+        # usb_trim(): trailing
+        # space/tab/CR/LF drop,
+        # only leading space/tab,
+        # so a leading newline
+        # names no device (404).
+        # The Windows daemon
+        # trimmed leading CR/LF
+        # too. Both daemons now
+        # read the body through
+        # the shared reader.
+        win = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "usb_daemon_answers.hpp")
+        self.assertIn(
+            "Parity item 141", header)
+        self.assertEqual(
+            win.count("usb_body_selector("), 2)
+        self.assertEqual(
+            linux.count("usb_body_selector("), 1)
+        usb = win.split(
+            'path == "/api/usb/grant-permission"',
+            1)[1]
+        usb = usb.split(
+            'path == "/api/smbios/models"',
+            1)[0]
+        self.assertNotIn(
+            "find_first_not_of", usb)
+        tests = read(
+            "tests/"
+            "lsm_usb_daemon_answers_"
+            "tests.cpp")
+        self.assertIn("item 141", tests)
+        self.assertIn(
+            "141. \u2705 Windows USB\n"
+            "    attach/detach body",
+            self.parity)
+        self.assertIn(
+            "parity item 141", self.docs)
+
 if __name__ == "__main__":
     unittest.main()

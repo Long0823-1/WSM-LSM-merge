@@ -66,6 +66,24 @@ int main() {
            "{\"ok\":false,\"error\":"
            "\"say \\\"hi\\\"\\\\\\n\"}");
 
+    // Parity item 141: the body reading is the
+    // Linux usb_trim(): trailing space/tab/CR/LF
+    // drop, only leading space/tab. A leading
+    // newline/CR stays and names no device.
+    assert(usb_body_selector("05ac:1234") ==
+           "05ac:1234");
+    assert(usb_body_selector(" 05ac:1234 \r\n\t") ==
+           "05ac:1234");
+    assert(usb_body_selector("\t05ac:1234\n") ==
+           "05ac:1234");
+    assert(usb_body_selector("\n05ac:1234") ==
+           "\n05ac:1234");
+    assert(usb_body_selector("\r\n05ac:1234") ==
+           "\r\n05ac:1234");
+    assert(usb_body_selector("\n") == "");
+    assert(usb_body_selector(" \t\r\n") == "");
+    assert(usb_body_selector("") == "");
+
     std::cout << "lsm_usb_daemon_answers_tests: ok\n";
     return 0;
 }

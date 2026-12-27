@@ -602,7 +602,7 @@ struct Daemon{
  // key, "vvvv:pppp", "bus:address", or the legacy
  // "<bus> <address> <product> [vendor]" form.
  bool usb_resolve(const std::string& body,lsm::runtime::UsbHostDevice& out,std::string& err){
-   std::string want=lsm::runtime::usb_trim(body);
+   std::string want=lsm::runtime::usb_body_selector(body); // parity item 141
    auto devices=lsm::runtime::enumerate_usb_devices();
    for(auto&d:devices)if(d.key==want||lsm::runtime::usb_key_matches_device(want,d)){out=d;return true;}
    // Selected-but-absent device (detach): synthesize from the key.

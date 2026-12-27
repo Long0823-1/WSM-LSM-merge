@@ -39,6 +39,31 @@ inline std::string usb_daemon_json_escape(
     return o;
 }
 
+// Parity item 141: the attach/detach body
+// reading follows the Linux contract. The
+// Linux daemon reads the selector with
+// usb_trim(): trailing space/tab/CR/LF are
+// dropped, but only leading space/tab -- a
+// body starting with a newline ("\n05ac:1234")
+// names no device and answers the 404
+// not-found refusal. The Windows daemon
+// trimmed leading CR/LF too, so the same
+// body attached/detached there. This is the
+// Linux reading verbatim; both daemons use
+// it for the attach/detach body.
+inline std::string usb_body_selector(
+    std::string s) {
+    while (!s.empty() &&
+           (s.back() == '\n' || s.back() == '\r' ||
+            s.back() == ' ' || s.back() == '\t'))
+        s.pop_back();
+    size_t b = 0;
+    while (b < s.size() &&
+           (s[b] == ' ' || s[b] == '\t'))
+        ++b;
+    return s.substr(b);
+}
+
 // A selector naming no device, or more than one,
 // is a 404 on Linux, never a 400.
 inline constexpr int kUsbResolveFailureHttpCode = 404;
