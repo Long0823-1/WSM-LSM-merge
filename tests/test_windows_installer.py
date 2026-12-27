@@ -6645,5 +6645,48 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 170", self.docs)
 
 
+    def test_vm_settings_target_name_only(self):
+        # Parity item 171: GET/POST
+        # /api/vm/settings read the
+        # target VM from ?name= alone
+        # (absent/empty = served VM);
+        # ?vm= is not read. Windows
+        # fell back to ?vm=, so the
+        # same request read/wrote
+        # another VM's settings.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "vm_settings_answers.hpp")
+        self.assertIn(
+            "Parity item 171", header)
+        self.assertIn(
+            "vm_settings_query_name(",
+            header)
+        windows_daemon = read(
+            "src/lsm-runtime/src/"
+            "lsmd.cpp")
+        self.assertEqual(
+            windows_daemon.count(
+                "vm_settings_query_name("),
+            2)
+        linux_daemon = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertEqual(
+            linux_daemon.count(
+                "vm_settings_query_name("),
+            2)
+        tests = read(
+            "tests/"
+            "lsm_vm_settings_answers_tests.cpp")
+        self.assertIn("item 171", tests)
+        self.assertIn(
+            "171. \u2705 Windows VM settings target\n"
+            "    follows the Linux contract",
+            self.parity)
+        self.assertIn(
+            "parity item 171", self.docs)
+
+
 if __name__ == "__main__":
     unittest.main()

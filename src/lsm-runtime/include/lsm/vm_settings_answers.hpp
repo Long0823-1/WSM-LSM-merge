@@ -48,12 +48,41 @@
 // performance, screen
 // recording, session status)
 // stay unescaped here.
+#include "lsm/daemon_query.hpp"
+
 #include <cstdint>
 #include <sstream>
 #include <string>
 #include <vector>
 
 namespace lsm::runtime {
+
+// Parity item 171: which VM the
+// settings routes act on. On
+// Linux GET/POST /api/vm/settings
+// read the target from ?name=
+// alone -- an absent or empty
+// name is the served VM, and a
+// ?vm= naming another VM is not
+// read at all (the Manager posts
+// ?name=). The Windows daemon
+// fell back to ?vm= when name was
+// absent or empty, so the same
+// request read -- and a POST
+// wrote -- another VM's settings
+// on Windows and the served VM's
+// on Linux. Both daemons now
+// decide the target here (the
+// Linux reading verbatim); each
+// keeps its own settings
+// mechanics and answers.
+inline std::string vm_settings_query_name(
+    const std::string& query,
+    const std::string& current_vm) {
+    const std::string name =
+        daemon_query_get(query, "name");
+    return name.empty() ? current_vm : name;
+}
 
 // The Linux daemon's esc(),
 // verbatim.
