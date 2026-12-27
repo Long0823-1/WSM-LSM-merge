@@ -1120,16 +1120,13 @@ int main(int argc,char** argv){
                           :fs::path("com.lsm.btm-notifications.mobileconfig");
      if(argc>4){std::cerr<<"usage: lsm guest-agent btm-profile [path]\n";return 2;}
      if(fs::exists(out)){
-       std::cerr<<"Error: "<<out<<" already exists; not overwriting.\n";return 1;}
+       std::cerr<<lsm::runtime::btm_profile_exists_error(out.string());return 1;}
      std::ofstream f(out,std::ios::trunc);
-     if(!f){std::cerr<<"Error: cannot write "<<out<<"\n";return 1;}
+     if(!f){std::cerr<<lsm::runtime::btm_profile_cannot_write_error(out.string());return 1;}
      f<<lsm::runtime::btm_notifications_profile();
      f.close();
-     if(!f){std::cerr<<"Error: cannot write "<<out<<"\n";return 1;}
-     std::cout<<"Wrote "<<out<<"\n"
-       <<"Copy it into macOS and double-click it to install "
-         "(macOS asks for the admin password). LSM does not stage "
-         "or install it automatically.\n";
+     if(!f){std::cerr<<lsm::runtime::btm_profile_cannot_write_error(out.string());return 1;}
+     std::cout<<lsm::runtime::btm_profile_wrote_message(out.string(),"LSM");
      return 0;
    }
    if(sub!="install"){

@@ -66,4 +66,55 @@ inline const std::string& btm_notifications_profile() {
     return profile;
 }
 
+// Parity item 149: the btm-profile
+// command's path in its answers.
+// Linux streams the std::filesystem
+// path itself, which prints quoted
+// (std::quoted on the string: double
+// quotes around it, '"' and '\'
+// escaped), so it answers
+//   Wrote "com.lsm.btm-notifications.mobileconfig"
+// and the same quoting in both error
+// lines. The Windows command printed
+// out.string() bare, so a script
+// reading the written path (or the
+// refusal) saw a different line for
+// the same command. Both commands
+// now format through here; the brand
+// word stays each OS's own (LSM /
+// WSM).
+inline std::string btm_profile_path_display(
+        const std::string& path) {
+    std::string out = "\"";
+    for (char c : path) {
+        if (c == '"' || c == '\\') out += '\\';
+        out += c;
+    }
+    out += '"';
+    return out;
+}
+
+inline std::string btm_profile_exists_error(
+        const std::string& path) {
+    return "Error: " +
+        btm_profile_path_display(path) +
+        " already exists; not overwriting.\n";
+}
+
+inline std::string btm_profile_cannot_write_error(
+        const std::string& path) {
+    return "Error: cannot write " +
+        btm_profile_path_display(path) + "\n";
+}
+
+inline std::string btm_profile_wrote_message(
+        const std::string& path,
+        const std::string& brand) {
+    return "Wrote " +
+        btm_profile_path_display(path) + "\n"
+        "Copy it into macOS and double-click it to install "
+        "(macOS asks for the admin password). " + brand +
+        " does not stage or install it automatically.\n";
+}
+
 } // namespace lsm::runtime

@@ -1625,18 +1625,15 @@ static int run_guest_agent_cli(int argc, char** argv) {
         }
         std::error_code ec;
         if (std::filesystem::exists(out, ec)) {
-            std::cerr << "Error: " << out.string() << " already exists; not overwriting.\n";
+            std::cerr << lsm::runtime::btm_profile_exists_error(out.string());
             return 1;
         }
         std::ofstream f(out, std::ios::trunc);
-        if (!f) { std::cerr << "Error: cannot write " << out.string() << "\n"; return 1; }
+        if (!f) { std::cerr << lsm::runtime::btm_profile_cannot_write_error(out.string()); return 1; }
         f << lsm::runtime::btm_notifications_profile();
         f.close();
-        if (!f) { std::cerr << "Error: cannot write " << out.string() << "\n"; return 1; }
-        std::cout << "Wrote " << out.string() << "\n"
-                  << "Copy it into macOS and double-click it to install "
-                     "(macOS asks for the admin password). WSM does not stage "
-                     "or install it automatically.\n";
+        if (!f) { std::cerr << lsm::runtime::btm_profile_cannot_write_error(out.string()); return 1; }
+        std::cout << lsm::runtime::btm_profile_wrote_message(out.string(), "WSM");
         return 0;
     }
     if (sub == "install") {
