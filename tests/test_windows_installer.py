@@ -8286,5 +8286,72 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 181", self.docs)
 
 
+
+    def test_cli_reims_ctl_lookup_searches_home_and_path(self):
+        # Parity item 202: the Linux CLI
+        # searches the root locations, then
+        # $HOME/.cargo/bin and
+        # $HOME/.local/bin, then PATH (bare
+        # name via execvp); the Windows CLI
+        # searched the root alone (bin
+        # before runtime/reims-ctl/bin), so
+        # a cargo-installed reims-ctl.exe
+        # was "not found under <root>".
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "reims_ctl_lookup.hpp")
+        self.assertIn("Parity item 202", header)
+        for fn in (
+                "reims_ctl_candidates",
+                "reims_ctl_path_candidates",
+                "find_reims_ctl_in",
+                "reims_ctl_not_found_error"):
+            self.assertIn(fn, header)
+        # Both CLIs run the shared search;
+        # the Windows root-only list and
+        # its old refusal are gone.
+        self.assertIn(
+            '#include "lsm/reims_ctl_lookup.hpp"',
+            self.cli)
+        self.assertIn(
+            "lsm::runtime::reims_ctl_candidates(",
+            self.cli)
+        self.assertIn(
+            "lsm::runtime::"
+            "reims_ctl_path_candidates(",
+            self.cli)
+        self.assertIn(
+            "lsm::runtime::"
+            "reims_ctl_not_found_error(root)",
+            self.cli)
+        self.assertNotIn(
+            '"Error: reims-ctl.exe not found '
+            'under "',
+            self.cli)
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsm_cli_linux.cpp")
+        self.assertIn(
+            '#include "lsm/reims_ctl_lookup.hpp"',
+            linux)
+        self.assertIn(
+            "lsm::runtime::reims_ctl_candidates(",
+            linux)
+        # The Linux bare-name PATH fallback
+        # stays.
+        self.assertIn(
+            'found.empty()?"reims-ctl":found',
+            linux)
+        tests = read(
+            "tests/"
+            "lsm_reims_ctl_lookup_tests.cpp")
+        self.assertIn("item 202", tests)
+        self.assertIn(
+            "202. \u2705 Windows CLI reims-ctl lookup searches\n"
+            "    home and PATH",
+            self.parity)
+        self.assertIn(
+            "parity item 202", self.docs)
+
 if __name__ == "__main__":
     unittest.main()
