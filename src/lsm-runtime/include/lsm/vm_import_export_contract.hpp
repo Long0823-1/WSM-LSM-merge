@@ -97,6 +97,67 @@ inline VmDeleteGate vm_delete_gate(const std::string& name,
   return gate;
 }
 
+// Parity item 198: deleting a running
+// other VM stops it the Linux way. On
+// Linux POST /api/vm/delete for a VM
+// other than the served one issues the
+// graceful stop, waits up to 100 s for
+// it to actually stop (only when the
+// stop command itself succeeded; a
+// failed stop goes straight to the
+// force stop), then force-stops and
+// waits up to 30 s more; the VM is
+// deleted only once it has stopped. A
+// VM still running after that is a 409
+// -- "Could not stop VM '<name>' before
+// deletion: <detail>" when the graceful
+// stop command failed, "VM '<name>' did
+// not stop in time; it was not deleted."
+// when it merely outlasted the waits.
+// The Windows daemon waited at most
+// 30 s, never force-stopped and
+// discarded the stop result, so a
+// slow-stopping VM was refused deletion
+// after 30 s with the timeout text
+// even when the stop had failed
+// outright. Both daemons now decide
+// through this rule (the Linux waits,
+// condition and texts verbatim); the
+// served VM's own shutdown mechanics
+// stay per-OS, as before.
+inline constexpr int kVmDeleteStopWaitSeconds = 100;
+inline constexpr int kVmDeleteForceStopWaitSeconds = 30;
+
+// The graceful wait runs only when the
+// stop command succeeded.
+inline bool vm_delete_waits_for_graceful_stop(
+    int stop_rc) {
+  return stop_rc == 0;
+}
+
+// Whatever is still running after the
+// graceful phase is force-stopped.
+inline bool vm_delete_force_stop_needed(bool stopped) {
+  return !stopped;
+}
+
+// The Linux still-running refusal,
+// verbatim (409, the err_json() bytes).
+// `detail` is the caller's stop-failure
+// detail (Linux failure_detail(); the
+// Windows daemon passes its own
+// WSM-branded equivalent), used only
+// when the graceful stop failed.
+inline std::string vm_delete_stop_failure_error(
+    const std::string& name, int stop_rc,
+    const std::string& detail) {
+  if (stop_rc != 0)
+    return "Could not stop VM '" + name +
+           "' before deletion: " + detail;
+  return "VM '" + name +
+         "' did not stop in time; it was not deleted.";
+}
+
 // VM-folder import defaults, the Linux start_vm_import resolution:
 // an explicit request value wins, then the source VM's recorded
 // value, then the daemon's current setting. Empty display_mode in

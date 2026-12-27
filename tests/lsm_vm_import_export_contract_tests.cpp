@@ -127,6 +127,25 @@ int main() {
   ig = igate(true, true, true, false, false);
   CHECK(ig.proceed && ig.error.empty());
 
+  // Parity item 198: deleting a running other VM stops
+  // it the Linux way -- graceful stop, up to 100 s wait
+  // only when the stop command succeeded, then a force
+  // stop and up to 30 s more; still running after that
+  // names the failed stop, or the timeout when the stop
+  // merely outlasted the waits.
+  CHECK(kVmDeleteStopWaitSeconds == 100);
+  CHECK(kVmDeleteForceStopWaitSeconds == 30);
+  CHECK(vm_delete_waits_for_graceful_stop(0));
+  CHECK(!vm_delete_waits_for_graceful_stop(1));
+  CHECK(!vm_delete_waits_for_graceful_stop(-1));
+  CHECK(vm_delete_force_stop_needed(false));
+  CHECK(!vm_delete_force_stop_needed(true));
+  CHECK(vm_delete_stop_failure_error("vm-a", 1, "boom") ==
+        "Could not stop VM 'vm-a' before deletion: boom");
+  CHECK(vm_delete_stop_failure_error("vm-a", 0, "boom") ==
+        "VM 'vm-a' did not stop in time; it was not "
+        "deleted.");
+
   if (failures) {
     std::cerr << failures << " failure(s)\n";
     return 1;

@@ -5020,6 +5020,8 @@ int main(int argc, char** argv) {
                         : err_json(gate.error));
             } else {
                 bool stopped = true;
+                int delete_stop_rc = 0;
+                std::string delete_stop_detail;
                 if (running) {
                     if (name == current_vm) {
                         if (streamer.watching())
@@ -5027,14 +5029,63 @@ int main(int argc, char** argv) {
                         std::string e;
                         stopped = runtime.shutdown(e);
                     } else {
+                        // Parity item 198: an other-VM
+                        // delete stops the Linux way --
+                        // graceful stop, up to 100 s
+                        // wait when the stop command
+                        // succeeded, then a force stop
+                        // and up to 30 s more -- instead
+                        // of a single 30 s wait with the
+                        // stop result discarded.
                         std::string out;
-                        provisioner.reims("stop " + name, &out);
-                        for (int i = 0; i < 30 && vm_running(name); ++i) Sleep(1000);
-                        stopped = !vm_running(name);
+                        delete_stop_rc =
+                            provisioner.reims("stop " + name, &out);
+                        stopped = false;
+                        if (lsm::runtime::
+                                vm_delete_waits_for_graceful_stop(
+                                    delete_stop_rc)) {
+                            for (int i = 0;
+                                 i < lsm::runtime::
+                                         kVmDeleteStopWaitSeconds &&
+                                 vm_running(name);
+                                 ++i)
+                                Sleep(1000);
+                            stopped = !vm_running(name);
+                        }
+                        if (lsm::runtime::
+                                vm_delete_force_stop_needed(
+                                    stopped)) {
+                            provisioner.reims(
+                                "stop " + name + " --force", &out);
+                            for (int i = 0;
+                                 i < lsm::runtime::
+                                         kVmDeleteForceStopWaitSeconds &&
+                                 vm_running(name);
+                                 ++i)
+                                Sleep(1000);
+                            stopped = !vm_running(name);
+                        }
+                        delete_stop_detail = out;
+                        while (!delete_stop_detail.empty() &&
+                               (delete_stop_detail.back() == '\n' ||
+                                delete_stop_detail.back() == '\r' ||
+                                delete_stop_detail.back() == ' '))
+                            delete_stop_detail.pop_back();
+                        if (delete_stop_detail.empty())
+                            delete_stop_detail =
+                                "WSM runtime stop exited with code " +
+                                std::to_string(delete_stop_rc) +
+                                " and produced no output. Check "
+                                "that the WSM/QEMU runtime assets "
+                                "are installed in the current WSM "
+                                "root, then try again.";
                     }
                     if (!stopped)
                         resp = http_response(409, err_json(
-                            "VM '" + name + "' did not stop in time; it was not deleted."));
+                            lsm::runtime::
+                                vm_delete_stop_failure_error(
+                                    name, delete_stop_rc,
+                                    delete_stop_detail)));
                 }
                 if (stopped) {
                     lsm::runtime::VmDeleteInfo info; std::string err;
