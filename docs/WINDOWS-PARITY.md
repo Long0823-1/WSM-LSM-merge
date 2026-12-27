@@ -4732,6 +4732,42 @@ Linux packaging scripts only.
     Real-hardware per-VM settings
     `rootless_backend` value 🔬.
 
+149. ✅ Windows `guest-agent
+    btm-profile` path answers follow
+    the Linux contract (endpoint/CLI
+    audit, continuing items 42-148).
+    Linux streams the
+    `std::filesystem` path itself,
+    which prints quoted
+    (`std::quoted`: double quotes
+    around it, `"` and `\` escaped),
+    so it answers
+    `Wrote "com.lsm.btm-notifications.mobileconfig"`
+    and the same quoting in the
+    already-exists and cannot-write
+    error lines. The Windows command
+    printed the path bare
+    (`out.string()`), so a script
+    reading the written path or the
+    refusal saw a different line for
+    the same command. The shared
+    header-only `lsm/btm_profile.hpp`
+    now formats all three lines
+    (`btm_profile_path_display` /
+    `btm_profile_exists_error` /
+    `btm_profile_cannot_write_error` /
+    `btm_profile_wrote_message`) and
+    both CLIs print through it; the
+    brand word stays each OS's own
+    (LSM / WSM) and the profile text
+    is unchanged. Pinned by both-OS
+    `lsm_btm_profile_tests` and a
+    contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware btm-profile path
+    answers 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

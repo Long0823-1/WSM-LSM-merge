@@ -5287,5 +5287,54 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 148", self.docs)
 
 
+    def test_btm_profile_path_answers_quoted(self):
+        # Parity item 149: Linux
+        # streams the std::filesystem
+        # path itself, which prints
+        # quoted (std::quoted), so
+        # btm-profile answers
+        # 'Wrote "com.lsm...mobileconfig"'
+        # with the same quoting in
+        # both error lines. The
+        # Windows command printed the
+        # path bare. Both CLIs now
+        # format through the shared
+        # header; the brand word
+        # stays each OS's own.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "btm_profile.hpp")
+        self.assertIn(
+            "Parity item 149", header)
+        for fn in (
+                "btm_profile_path_display",
+                "btm_profile_exists_error",
+                "btm_profile_cannot_write_error",
+                "btm_profile_wrote_message"):
+            self.assertIn(fn, header)
+        linux_cli = read(
+            "src/lsm-runtime/src/"
+            "lsm_cli_linux.cpp")
+        for fn in (
+                "btm_profile_exists_error",
+                "btm_profile_cannot_write_error",
+                "btm_profile_wrote_message"):
+            self.assertIn(fn, linux_cli)
+        self.assertNotIn(
+            '<< "Wrote " << out.string()',
+            self.cli)
+        tests = read(
+            "tests/"
+            "lsm_btm_profile_tests.cpp")
+        self.assertIn("item 149", tests)
+        self.assertIn(
+            "149. \u2705 Windows `guest-agent\n"
+            "    btm-profile` path answers",
+            self.parity)
+        self.assertIn(
+            "parity item 149", self.docs)
+
+
+
 if __name__ == "__main__":
     unittest.main()
