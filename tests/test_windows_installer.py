@@ -5782,5 +5782,57 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 157", self.docs)
 
 
+    def test_setup_import_gate(self):
+        # Parity item 158: the gate
+        # in front of POST
+        # /api/setup/import (and
+        # /api/vm/import) validates
+        # the request first on both
+        # routes -- VM name, then
+        # CPU/memory range, then
+        # display mode -- and only
+        # then refuses for a setup
+        # or an import already
+        # running, in the Linux
+        # order and wording. The
+        # Windows daemon refused a
+        # busy setup/import before
+        # any validation. Both
+        # OSes now decide through
+        # the shared header.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "vm_import_export_contract.hpp")
+        self.assertIn(
+            "Parity item 158", header)
+        self.assertIn(
+            "vm_import_gate", header)
+        for wording in (
+                "CPU or memory value is out of range.",
+                "Display mode must be window or desktop.",
+                "macOS setup is already running.",
+                "An import is already running."):
+            self.assertIn(wording, header)
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertIn(
+            "vm_import_gate", linux)
+        self.assertIn(
+            "vm_import_gate", self.daemon)
+        tests = read(
+            "tests/"
+            "lsm_vm_import_export_"
+            "contract_tests.cpp")
+        self.assertIn("item 158", tests)
+        self.assertIn(
+            "158. \u2705 Windows setup/import\n"
+            "    gate follows the Linux",
+            self.parity)
+        self.assertIn(
+            "parity item 158", self.docs)
+
+
+
 if __name__ == "__main__":
     unittest.main()

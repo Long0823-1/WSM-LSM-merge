@@ -5133,6 +5133,54 @@ Linux packaging scripts only.
     Real-hardware offline-repair
     busy refusal 🔬.
 
+158. ✅ Windows setup/import
+    gate follows the Linux
+    contract (endpoint/CLI audit,
+    continuing items 42-157).
+    On Linux `POST
+    /api/setup/import` (and its
+    `/api/vm/import` alias)
+    validates the request first
+    on both routes -- VM name,
+    then CPU/memory range, then
+    display mode -- and only
+    then refuses for a setup or
+    an import already running,
+    in that order and wording;
+    the disk-image route parses
+    the csr options and the path
+    first, the VM-folder route
+    inspects the source and
+    parses the csr options
+    first. The Windows daemon
+    refused a busy setup/import
+    before any of that (and
+    checked display mode before
+    the CPU/memory range), so
+    the same import request was
+    refused for a different
+    reason, in different words,
+    on Windows. The shared
+    header-only
+    `lsm/vm_import_export_contract.hpp`
+    now also carries the gate
+    (`vm_import_gate`, the Linux
+    order and wording verbatim)
+    and both daemons decide
+    through it, each evaluating
+    the busy inputs only once
+    validation passes and
+    joining the previous import
+    thread only once the gate
+    has passed, as on Linux.
+    Pinned by both-OS
+    `lsm_vm_import_export_contract_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware setup/import
+    busy refusal 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

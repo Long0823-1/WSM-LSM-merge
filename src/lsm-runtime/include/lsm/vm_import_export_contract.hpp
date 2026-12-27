@@ -114,4 +114,42 @@ inline bool vm_import_agent_iso(bool specified, bool requested,
   return specified ? requested : candidate_mounted;
 }
 
+// Parity item 158: the gate in front of POST /api/setup/import (and
+// its /api/vm/import alias), shared by the disk-image and VM-folder
+// routes. On Linux the request is validated first -- VM name, then
+// CPU/memory range, then display mode -- and only then refused for a
+// setup or an import already running, in that order and wording (the
+// route-specific checks keep their Linux places around it: the disk
+// route parses the csr options and the path first, the VM-folder
+// route inspects the source and parses the csr options first). The
+// Windows daemon refused a busy setup/import before any of that and
+// checked display mode before the CPU/memory range, so the same
+// import request was refused for a different reason, in different
+// words, on Windows. Both daemons now decide the gate here (the
+// Linux order and wording verbatim; each caller still evaluates the
+// busy inputs only once validation passes, as Linux did, and keeps
+// its own import mechanics and status codes).
+struct VmImportGate {
+  bool proceed = true;
+  std::string error;
+};
+
+inline VmImportGate vm_import_gate(bool valid_name,
+                                   bool resources_in_range,
+                                   bool display_valid,
+                                   bool setup_busy,
+                                   bool import_running) {
+  if (!valid_name)
+    return {false, vm_import_invalid_name_error()};
+  if (!resources_in_range)
+    return {false, "CPU or memory value is out of range."};
+  if (!display_valid)
+    return {false, "Display mode must be window or desktop."};
+  if (setup_busy)
+    return {false, "macOS setup is already running."};
+  if (import_running)
+    return {false, "An import is already running."};
+  return {};
+}
+
 }  // namespace lsm::runtime
