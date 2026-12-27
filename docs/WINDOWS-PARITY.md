@@ -6958,6 +6958,42 @@ Linux packaging scripts only.
     host `sh`/WSL2 added. Real-hardware
     app-shortcut/relink icon 🔬.
 
+202. ✅ Windows CLI reims-ctl lookup searches
+    home and PATH (endpoint/CLI audit,
+    continuing items 42-201). The Linux CLI
+    searches for reims-ctl in the root's
+    `cache/cargo/bin`, `runtime/reims-ctl/bin`
+    and `bin`, then `$HOME/.cargo/bin` and
+    `$HOME/.local/bin`, and finally falls back
+    to the bare name so execvp searches PATH,
+    so a reims-ctl installed by cargo or by
+    hand outside the LSM root is still found.
+    The Windows CLI searched only the three
+    root locations (with `bin` before
+    `runtime/reims-ctl/bin`, the reverse of
+    Linux), so `lsm runtime ...` -- and the
+    offline `lsm vm delete` stop sharing the
+    passthrough -- failed with "reims-ctl.exe
+    not found under <root>" when reims-ctl.exe
+    lives in `%USERPROFILE%\.cargo\bin` or on
+    PATH, exactly where a cargo install puts
+    it. The shared header-only
+    `lsm/reims_ctl_lookup.hpp` now carries the
+    Linux candidate list verbatim
+    (`reims_ctl_candidates`), the PATH walk
+    (`reims_ctl_path_candidates`: empty entry
+    is the current directory, quoted Windows
+    entries tolerated) and the not-found
+    refusal naming every searched place with
+    the WSM Setup remedy kept. Both CLIs run
+    the shared search; Linux keeps its bare-
+    name PATH fallback. Pinned by both-OS
+    `lsm_reims_ctl_lookup_tests` and a
+    contract test. Linux behaviour/strings
+    unchanged, no host `sh`/WSL2 added. Real-
+    hardware `lsm runtime` with reims-ctl only
+    in the home folder / on PATH 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

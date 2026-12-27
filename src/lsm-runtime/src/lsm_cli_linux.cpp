@@ -5,6 +5,7 @@
 #include "lsm/host_probe.hpp"
 #include "lsm/paths.hpp"
 #include "lsm/qmp_type_cli.hpp"
+#include "lsm/reims_ctl_lookup.hpp"
 #include "lsm/cli_usage_answers.hpp"
 #include "lsm/cli_opt_scan.hpp"
 #include "lsm/cli_result_lines.hpp"
@@ -99,13 +100,14 @@ int spawn_capture(const std::vector<std::string>& argv,std::string& out,bool ech
  ::close(pipefd[0]);int st=0;::waitpid(pid,&st,0);return WIFEXITED(st)?WEXITSTATUS(st):1;
 }
 std::string find_reims_ctl(const std::string& root){
- std::vector<fs::path> cand={fs::path(root)/"cache"/"cargo"/"bin"/"reims-ctl",
-   fs::path(root)/"runtime"/"reims-ctl"/"bin"/"reims-ctl",fs::path(root)/"bin"/"reims-ctl"};
- if(const char*home=std::getenv("HOME");home&&*home){
-   cand.push_back(fs::path(home)/".cargo"/"bin"/"reims-ctl");
-   cand.push_back(fs::path(home)/".local"/"bin"/"reims-ctl");}
- for(auto&c:cand)if(::access(c.c_str(),X_OK)==0)return c.string();
- return "reims-ctl";
+ // Parity item 202: the candidate list is the shared
+ // Linux search (root, then home); the bare-name
+ // fallback lets execvp search PATH, as before.
+ const char*home=std::getenv("HOME");
+ std::string found=lsm::runtime::find_reims_ctl_in(
+   lsm::runtime::reims_ctl_candidates(root,home?home:"","reims-ctl"),
+   [](const fs::path&c){return ::access(c.c_str(),X_OK)==0;});
+ return found.empty()?"reims-ctl":found;
 }
 int run_reims(const std::string& root,const std::vector<std::string>& args,std::string* out=nullptr){
  // Same normal-start auto-boot guard as the daemon: never leave a

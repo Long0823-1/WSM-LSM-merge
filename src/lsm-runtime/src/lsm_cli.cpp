@@ -40,6 +40,7 @@
 #include "lsm/picker_autoboot.hpp"
 #include "lsm/qmp_type_cli.hpp"
 #include "lsm/qmp_reset_hold_cli.hpp"
+#include "lsm/reims_ctl_lookup.hpp"
 #include "lsm/cli_usage_answers.hpp"
 #include "lsm/cli_opt_scan.hpp"
 #include "lsm/served_vm.hpp"
@@ -1531,19 +1532,31 @@ static int run_daemon_cli(int argc, char** argv) {
 static int run_reims_ctl_cli(const std::string& root,
                              const std::vector<std::string>& args) {
     namespace fs = std::filesystem;
-    const std::vector<fs::path> cand = {
-        fs::path(root) / "cache" / "cargo" / "bin" / "reims-ctl.exe",
-        fs::path(root) / "bin" / "reims-ctl.exe",
-        fs::path(root) / "runtime" / "reims-ctl" / "bin" / "reims-ctl.exe",
-    };
-    std::string ctl;
-    for (auto& c : cand) {
+    // Parity item 202: search where the Linux CLI
+    // searches -- the root locations in Linux order,
+    // then the home folder's .cargo/bin and .local/bin,
+    // then PATH -- instead of the root alone, so a
+    // cargo-installed reims-ctl.exe is found.
+    const char* home_env = std::getenv("USERPROFILE");
+    if (!home_env || !*home_env) home_env = std::getenv("HOME");
+    const auto is_file = [](const fs::path& c) {
         std::error_code ec;
-        if (fs::is_regular_file(c, ec)) { ctl = c.string(); break; }
+        return fs::is_regular_file(c, ec);
+    };
+    std::string ctl = lsm::runtime::find_reims_ctl_in(
+        lsm::runtime::reims_ctl_candidates(
+            root, home_env ? home_env : "", "reims-ctl.exe"),
+        is_file);
+    if (ctl.empty()) {
+        if (const char* path_env = std::getenv("PATH");
+            path_env && *path_env)
+            ctl = lsm::runtime::find_reims_ctl_in(
+                lsm::runtime::reims_ctl_path_candidates(
+                    path_env, "reims-ctl.exe", ';'),
+                is_file);
     }
     if (ctl.empty()) {
-        std::cerr << "Error: reims-ctl.exe not found under " << root
-                  << "; run WSM Setup (environment setup) first.\n";
+        std::cerr << lsm::runtime::reims_ctl_not_found_error(root);
         return 1;
     }
     _putenv_s("XDG_DATA_HOME", (root + "\\runtime").c_str());
