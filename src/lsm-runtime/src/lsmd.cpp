@@ -4751,7 +4751,26 @@ int main(int argc, char** argv) {
                 // Other VM: reims-ctl start/stop; desktop window raising
                 // is current-VM only on Windows (one VM served at a time).
                 const bool running = vm_running(name);
-                if (action == "desktop" && running) {
+                // Parity item 178: a queued SIP change
+                // lands before this VM starts, as on
+                // Linux (and as RuntimeHost already
+                // does for the current VM); a failure
+                // refuses the start with the Linux 409
+                // instead of booting with the old
+                // settings ahead of the periodic tick.
+                std::string sip_err;
+                bool sip_applied = false;
+                if (lsm::runtime::
+                        vm_action_applies_queued_sip(
+                            running, action) &&
+                    !lsm::runtime::apply_pending_csr(
+                        lsm_root, name, sip_err,
+                        sip_applied)) {
+                    resp = http_response(409,
+                        err_json(lsm::runtime::
+                            vm_action_queued_sip_error(
+                                name, sip_err)));
+                } else if (action == "desktop" && running) {
                     resp = http_response(409,
                         "{\"ok\":false,\"restart_required\":true,\"error\":\"Select "
                         "this VM and restart WSM to open its desktop; the Windows "

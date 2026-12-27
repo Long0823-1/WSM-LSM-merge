@@ -3250,10 +3250,12 @@ struct Daemon{
      std::string show=vm_show(name);bool running=show_running(show);
      bool headless=running&&show.find("running headless")!=std::string::npos;
      std::string out;int rc=0;
-     if(!running&&(action=="start"||action=="desktop"||action=="restart")){
+     // Shared with Windows (parity item 178); the
+     // condition and bytes are unchanged.
+     if(lsm::runtime::vm_action_applies_queued_sip(running,action)){
        std::string sip_err;
        if(!apply_pending_sip(name,sip_err)){
-         code=409;return err_json("Queued SIP settings could not be applied before starting "+name+": "+sip_err);
+         code=409;return err_json(lsm::runtime::vm_action_queued_sip_error(name,sip_err));
        }
      }
      if(action=="start"){

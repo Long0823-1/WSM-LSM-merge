@@ -6975,6 +6975,64 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 177", self.docs)
 
+    def test_vm_action_queued_sip(self):
+        # Parity item 178: a
+        # queued SIP change is
+        # applied before a
+        # stopped VM's start,
+        # desktop or restart
+        # through POST
+        # /api/vm/action,
+        # whichever VM it names,
+        # like Linux, instead of
+        # the Windows other-VM
+        # branch booting ahead of
+        # the periodic tick with
+        # the old settings.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "vm_power_answers.hpp")
+        self.assertIn(
+            "Parity item 178", header)
+        self.assertIn(
+            "vm_action_applies_"
+            "queued_sip(",
+            header)
+        self.assertIn(
+            "vm_action_queued_"
+            "sip_error(",
+            header)
+        self.assertIn(
+            "vm_action_applies_"
+            "queued_sip(",
+            self.daemon)
+        self.assertEqual(
+            self.daemon.count(
+                "vm_action_applies_"
+                "queued_sip("),
+            1)
+        self.assertIn(
+            "apply_pending_csr(",
+            self.daemon)
+        linux_daemon = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertIn(
+            "vm_action_applies_"
+            "queued_sip(running,action)",
+            linux_daemon)
+        tests = read(
+            "tests/"
+            "lsm_vm_power_"
+            "answers_tests.cpp")
+        self.assertIn("item 178", tests)
+        self.assertIn(
+            "178. \u2705 Windows vm/action\n"
+            "    queued SIP apply follows",
+            self.parity)
+        self.assertIn(
+            "parity item 178", self.docs)
+
 
 if __name__ == "__main__":
     unittest.main()
