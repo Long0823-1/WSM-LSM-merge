@@ -2818,6 +2818,56 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn("parity item 190", self.docs)
 
+    def test_setup_progress_failure_restore_like_linux(self):
+        # Parity item 191: a failed setup answers the
+        # Linux failure snapshot (title "macOS setup
+        # failed", error as detail, resume_hint for
+        # the stage that failed, persisted with the
+        # job), and a daemon restart or VM re-point
+        # recomputes the initial snapshot from disk
+        # so a fresh install not at phase "ready"
+        # restores failed/resumable with its recorded
+        # error, stage, hint and start epochs.
+        # Windows set no failure title/detail/hint,
+        # persisted no hint, and restored only
+        # ready/idle, so a failed fresh install came
+        # back idle after a restart.
+        self.assertIn(
+            "void Provisioner::refresh_initial_snapshot()",
+            self.provisioner)
+        self.assertIn(
+            "setup_initial_snapshot(", self.provisioner)
+        self.assertIn(
+            "setup_progress_failure(", self.provisioner)
+        self.assertIn(
+            "state.resume_hint = ready ? \"\" : "
+            "snap.resume_hint;",
+            self.provisioner)
+        self.assertIn("lsm-installing", self.provisioner)
+        linux = read(
+            "src/lsm-runtime/src/"
+            "provisioner_linux.cpp")
+        self.assertIn("setup_initial_snapshot(", linux)
+        self.assertIn("setup_progress_failure(", linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "setup_progress_answers.hpp")
+        self.assertIn("Parity item 191", header)
+        self.assertIn("setup_initial_snapshot", header)
+        self.assertIn("setup_progress_failure", header)
+        self.assertIn(
+            "macOS setup needs your settings again",
+            header)
+        tests = read(
+            "tests/"
+            "lsm_setup_progress_answers_tests.cpp")
+        self.assertIn("item 191", tests)
+        self.assertIn(
+            "191. \u2705 Windows setup progress\n"
+            "    failure snapshot, resume_hint",
+            self.parity)
+        self.assertIn("parity item 191", self.docs)
+
     def test_provision_status_alias_follows_linux(self):
         # Parity item 97: on Linux
         # GET /api/provision/status is the alias of

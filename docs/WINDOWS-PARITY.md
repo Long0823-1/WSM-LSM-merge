@@ -6502,6 +6502,60 @@ Linux packaging scripts only.
     host `sh`/WSL2 added.
     Real-hardware `qmp-type` 🔬.
 
+191. ✅ Windows setup progress
+    failure snapshot, resume_hint
+    and restart restore follow the
+    Linux contract (continuing items
+    42-190). On Linux a failed setup
+    answers title "macOS setup
+    failed" with the error as its
+    detail and a resume_hint for the
+    OS kind and stage that failed,
+    persisted with the job; a daemon
+    restart (or re-pointing at
+    another VM) recomputes the
+    initial snapshot from disk, so a
+    VM with disk.qcow2 and
+    opencore.qcow2 whose fresh
+    install is not phase "ready"
+    restores as failed and resumable
+    -- "macOS setup needs your
+    settings again", the recorded
+    error, stage, resume_hint and
+    start epochs, taking its place
+    in the newer-of import/
+    provisioner choice -- else a
+    present disk is ready, else idle
+    "macOS setup required". The
+    Windows provisioner set no
+    failure title, detail or
+    resume_hint, persisted no hint,
+    and restored only ready/idle
+    from its runtime-ready proof, so
+    a failed fresh install came back
+    idle after a restart and the
+    Manager reopened the wizard at
+    the start. The shared header-only
+    `lsm/setup_progress_answers.hpp`
+    now carries
+    `setup_progress_failure` and
+    `setup_initial_snapshot` (the
+    Linux decision and strings,
+    verbatim) and both provisioners
+    use them; Windows keeps its own
+    ready proof (the disk pair
+    without its lsm-installing
+    marker, or runtime_ready_for_vm)
+    so an interrupted legacy install
+    is not suddenly ready. Pinned by
+    both-OS
+    `lsm_setup_progress_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added.
+    Real-hardware failed-setup
+    restore 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
