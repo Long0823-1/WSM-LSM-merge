@@ -1,5 +1,7 @@
 // Parity item 58: the Windows app icon cache is shared by bundle
-// id across VMs, so removal is reference-guarded.
+// id across VMs, so removal is reference-guarded. Parity item
+// 174: GET /api/apps/icon falls back to the cached <id>.png
+// whenever the registry route yields no PNG.
 #include "lsm/app_icon_cache.hpp"
 
 #include <cassert>
@@ -46,6 +48,28 @@ int main() {
     assert(app_icon_cache_orphan_ids(gone, {"com.apple.Safari",
                                             "com.example.App",
                                             "com.example.Other"})
+               .empty());
+
+    // item 174: an empty registry route (unregistered id, or a
+    // registered app with no .ico / usable icon_path) falls back
+    // to the shared cached PNG, like the Linux daemon; a PNG the
+    // registry route already produced is never replaced.
+    assert(app_icon_cache_fallback_path("C:\\WSM", "com.apple.Safari",
+                                        true) ==
+           "C:\\WSM\\runtime\\apps\\icons\\com.apple.Safari.png");
+    assert(app_icon_cache_fallback_path("C:\\WSM", "com.apple.Safari",
+                                        false)
+               .empty());
+    // An empty/invalid id keeps the previous 404: the fallback
+    // path is empty and must not be read through.
+    assert(app_icon_cache_fallback_path("C:\\WSM", "", true).empty());
+    assert(app_icon_cache_fallback_path("C:\\WSM", "..\\..\\evil", true)
+               .empty());
+    assert(app_icon_cache_fallback_path("C:\\WSM", "a/b", true).empty());
+    assert(app_icon_cache_fallback_path("C:\\WSM", "a:b", true).empty());
+    assert(app_icon_cache_fallback_path("C:\\WSM", ".", true).empty());
+    assert(app_icon_cache_fallback_path("C:\\WSM", "..", true).empty());
+    assert(app_icon_cache_fallback_path("", "com.apple.Safari", true)
                .empty());
 
     std::cout << "lsm_app_icon_cache_tests ok\n";

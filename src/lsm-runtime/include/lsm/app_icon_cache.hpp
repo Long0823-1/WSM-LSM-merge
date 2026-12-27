@@ -35,6 +35,28 @@ inline std::string app_icon_cache_path(const std::string& root,
     return app_icon_cache_dir(root) + "\\" + bundle_id + extension;
 }
 
+// Parity item 174: GET /api/apps/icon answers from the cached
+// <id>.png whenever the registry route yields no PNG. The Linux
+// daemon's icon_png() ends at read_file(cache) unconditionally:
+// an id missing from the served VM's registry, or a registered
+// app whose icon_path is empty/gone, still gets the cached PNG
+// (200), and only a missing/empty cache file is the 404. The
+// Windows daemon only consulted the registry (extracting the PNG
+// payload from the cached .ico), so an unregistered id 404'd
+// despite the shared cache PNG the app installer wrote, and a
+// registered app with no .ico and no usable icon_path did too.
+// The fallback path to read, or empty when the registry route
+// already produced a PNG; registry membership is deliberately
+// not an input, matching Linux. The traversal guard above keeps
+// an empty/invalid id (\/: or . / ..) at the previous 404:
+// callers must not read through an empty result.
+inline std::string app_icon_cache_fallback_path(
+    const std::string& root, const std::string& bundle_id,
+    bool registry_png_empty) {
+    if (!registry_png_empty) return {};
+    return app_icon_cache_path(root, bundle_id, ".png");
+}
+
 inline bool app_icon_cache_removable(bool listed_in_other_vm) {
     return !listed_in_other_vm;
 }

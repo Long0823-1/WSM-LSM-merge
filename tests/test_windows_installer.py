@@ -6782,6 +6782,53 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 173", self.docs)
 
+    def test_apps_icon_cache_fallback(self):
+        # Parity item 174: GET
+        # /api/apps/icon answers from
+        # the cached <id>.png whenever
+        # the registry route yields no
+        # PNG, an unregistered id
+        # included, like Linux; an
+        # empty/invalid id stays 404.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_icon_cache.hpp")
+        self.assertIn(
+            "Parity item 174", header)
+        self.assertIn(
+            "app_icon_cache_fallback_path(",
+            header)
+        windows_daemon = read(
+            "src/lsm-runtime/src/"
+            "lsmd.cpp")
+        self.assertEqual(
+            windows_daemon.count(
+                "app_icon_cache_fallback_path("),
+            1)
+        self.assertIn(
+            "lsm_root, id, png.empty())",
+            windows_daemon)
+        self.assertIn(
+            "read_file_text(fallback)",
+            windows_daemon)
+        linux_daemon = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertEqual(
+            linux_daemon.count(
+                "return read_file(out);"),
+            1)
+        tests = read(
+            "tests/"
+            "lsm_app_icon_cache_tests.cpp")
+        self.assertIn("item 174", tests)
+        self.assertIn(
+            "174. \u2705 Windows apps/icon cache\n"
+            "    fallback follows the Linux",
+            self.parity)
+        self.assertIn(
+            "parity item 174", self.docs)
+
 
 if __name__ == "__main__":
     unittest.main()
