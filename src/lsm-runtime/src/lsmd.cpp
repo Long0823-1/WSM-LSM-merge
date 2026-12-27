@@ -34,6 +34,7 @@
 #include "lsm/window_list_answers.hpp"
 #include "lsm/stream_status_answers.hpp"
 #include "lsm/vm_list_answers.hpp"
+#include "lsm/vm_folder_listing.hpp"
 #include "lsm/vm_settings_answers.hpp"
 #include "lsm/vm_export_delete_answers.hpp"
 #include "lsm/vm_sip_answers.hpp"
@@ -1269,6 +1270,20 @@ int main(int argc, char** argv) {
     auto vm_dir_for = [&](const std::string& name) {
         return lsm_root + "\\runtime\\reims-ctl\\vms\\" + name;
     };
+    // Linux contract (parity item 204, shared
+    // header): the VM-folder listing behind the
+    // install catalog/check, SSH port allocation,
+    // assembly other-VM resources, the CSR tick
+    // and the delete remaining-VMs answer counts
+    // a linked folder (junction/symlink) only
+    // when its target holds vm.toml, as the Linux
+    // daemon's vm_names() does.
+    auto vm_names = [&]() {
+        return lsm::runtime::vm_folder_names(
+            std::filesystem::path(lsm_root) / "runtime" /
+                "reims-ctl" / "vms",
+            valid_vm_name);
+    };
     // Shared with Linux (parity item 107):
     // only '%XX' with two hex digits
     // decodes, the key matches literally.
@@ -2382,15 +2397,7 @@ int main(int argc, char** argv) {
     // tick stays out of their way.
     auto csr_restore_tick = [&]() {
         if (provisioner.busy() || import_running()) return;
-        std::vector<std::string> names;
-        std::error_code ec;
-        for (const auto& e : std::filesystem::directory_iterator(
-                 lsm_root + "\\runtime\\reims-ctl\\vms", ec)) {
-            std::error_code entry_ec;
-            if (!e.is_directory(entry_ec)) continue;
-            const std::string name = e.path().filename().string();
-            if (valid_vm_name(name)) names.push_back(name);
-        }
+        std::vector<std::string> names = vm_names();
         lsm::runtime::TemporaryCsrState legacy;
         if (lsm::runtime::load_temporary_csr_state(lsm_root, legacy) &&
             std::find(names.begin(), names.end(), legacy.vm_name) == names.end())
@@ -2501,11 +2508,7 @@ int main(int argc, char** argv) {
     };
     auto allocate_ssh_port = [&](const std::string& exclude_vm) {
         std::set<int> used;
-        std::error_code ec;
-        const std::string vms = lsm_root + "\\runtime\\reims-ctl\\vms";
-        for (const auto& e : std::filesystem::directory_iterator(vms, ec)) {
-            if (!e.is_directory(ec)) continue;
-            const std::string name = e.path().filename().string();
+        for (const std::string& name : vm_names()) {
             if (name == exclude_vm) continue;
             long long port = 0;
             if (parse_ll(toml_value(name, "ssh_port"), port) && port > 0)
@@ -2640,14 +2643,7 @@ int main(int argc, char** argv) {
         if (!lsm::runtime::inspect_storage_path(lsm_root, info, serr)) {
             error = "Storage location cannot be used: " + serr; return false;
         }
-        std::vector<std::string> existing;
-        std::error_code ec;
-        for (const auto& e : std::filesystem::directory_iterator(
-                 lsm_root + "\\runtime\\reims-ctl\\vms", ec)) {
-            if (!e.is_directory(ec)) continue;
-            const std::string name = e.path().filename().string();
-            if (valid_vm_name(name)) existing.push_back(name);
-        }
+        const std::vector<std::string> existing = vm_names();
         // Resume: assembly finished but account creation (or a later
         // step) failed, leaving assembled disk + work disk and no
         // opencore.qcow2 yet (Linux rule, shared header).
@@ -2773,23 +2769,11 @@ int main(int argc, char** argv) {
                         ? memory.ullTotalPhys / (1024 * 1024) : 0;
                 std::vector<lsm::runtime::OtherVmInstallResourcesInput>
                     other_vms;
-                {
-                    std::error_code ec;
-                    const std::string vms =
-                        lsm_root + "\\runtime\\reims-ctl\\vms";
-                    for (auto& e :
-                         std::filesystem::directory_iterator(vms, ec)) {
-                        std::error_code entry_ec;
-                        if (!e.is_directory(entry_ec)) continue;
-                        const std::string other =
-                            e.path().filename().string();
-                        if (!valid_vm_name(other)) continue;
-                        other_vms.push_back(
-                            {other, vm_running(other),
-                             toml_value(other, "cpus"),
-                             toml_value(other, "memory_mib")});
-                    }
-                }
+                for (const std::string& other : vm_names())
+                    other_vms.push_back(
+                        {other, vm_running(other),
+                         toml_value(other, "cpus"),
+                         toml_value(other, "memory_mib")});
                 const auto other_res =
                     lsm::runtime::other_vm_install_resources(name,
                                                              other_vms);
@@ -4514,15 +4498,7 @@ int main(int argc, char** argv) {
                 }
             }
         } else if (method == "GET" && path == "/api/vm/install/catalog") {
-            std::vector<std::string> existing;
-            std::error_code ec;
-            for (const auto& e : std::filesystem::directory_iterator(
-                     lsm_root + "\\runtime\\reims-ctl\\vms", ec)) {
-                if (!e.is_directory(ec)) continue;
-                const std::string name = e.path().filename().string();
-                if (valid_vm_name(name)) existing.push_back(name);
-            }
-            std::sort(existing.begin(), existing.end());
+            const std::vector<std::string> existing = vm_names();
             lsm::runtime::StorageInfo info; std::string serr;
             lsm::runtime::inspect_storage_path(lsm_root, info, serr);
             // Linux contract (parity item 115): same
@@ -4602,14 +4578,8 @@ int main(int argc, char** argv) {
                 } else {
                     // Tahoe, and planned kinds reaching
                     // the shared check's refusal.
-                    std::vector<std::string> existing;
-                    std::error_code ec;
-                    for (const auto& e : std::filesystem::directory_iterator(
-                             lsm_root + "\\runtime\\reims-ctl\\vms", ec)) {
-                        if (!e.is_directory(ec)) continue;
-                        const std::string name = e.path().filename().string();
-                        if (valid_vm_name(name)) existing.push_back(name);
-                    }
+                    const std::vector<std::string> existing =
+                        vm_names();
                     const auto check = lsm::runtime::check_vm_install(
                         kind, requested, existing, info.free_bytes);
                     if (!check.ok) {
@@ -5096,15 +5066,8 @@ int main(int argc, char** argv) {
                     if (!lsm::runtime::vm_delete(lsm_root, name, confirm, info, err)) {
                         resp = http_response(409, err_json(err));
                     } else {
-                        std::vector<std::string> remaining;
-                        std::error_code ec;
-                        for (const auto& e : std::filesystem::directory_iterator(
-                                 lsm_root + "\\runtime\\reims-ctl\\vms", ec)) {
-                            if (!e.is_directory(ec)) continue;
-                            const std::string n = e.path().filename().string();
-                            if (valid_vm_name(n)) remaining.push_back(n);
-                        }
-                        std::sort(remaining.begin(), remaining.end());
+                        const std::vector<std::string> remaining =
+                            vm_names();
                         // Parity item 65: deleting the served VM
                         // stops serving its shared folders now
                         // instead of at the next restart (the
