@@ -7079,5 +7079,40 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 179", self.docs)
 
+    def test_vm_select_rejection_code_follows_linux(self):
+        # Parity item 180: a
+        # vm/select rejection is
+        # the Linux 400, a missing
+        # VM included, not 404.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "vm_select_answers.hpp")
+        self.assertIn(
+            "Parity item 180", header)
+        self.assertIn(
+            "vm_select_rejection(", header)
+        self.assertIn(
+            "lsm::runtime::"
+            "vm_select_rejection(",
+            self.daemon)
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertIn(
+            "lsm::runtime::"
+            "vm_select_rejection(",
+            linux)
+        tests = read(
+            "tests/"
+            "lsm_vm_select_answers_tests.cpp")
+        self.assertIn("item 180", tests)
+        self.assertIn(
+            "180. \u2705 Windows vm/select\n"
+            "    rejection code follows the",
+            self.parity)
+        self.assertIn(
+            "parity item 180", self.docs)
+
+
 if __name__ == "__main__":
     unittest.main()

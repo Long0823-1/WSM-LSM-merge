@@ -1970,11 +1970,21 @@ int main(int argc, char** argv) {
     // as empty instead of stealing the next
     // string in the body.
     auto vm_select_json = [&](const std::string& name, int& code) {
-        if (!valid_vm_name(name)) { code = 400; return err_json("invalid VM name"); }
+        // Linux contract (parity item 180,
+        // shared header): a rejection is
+        // 400, a missing VM included, not
+        // the 404 Windows answered.
+        const bool valid = valid_vm_name(name);
         std::error_code ec;
-        if (!std::filesystem::is_directory(vm_dir_for(name), ec)) {
-            code = 404;
-            return err_json("VM not found: " + name);
+        const auto rejection =
+            lsm::runtime::vm_select_rejection(
+                valid,
+                valid && std::filesystem::is_directory(
+                             vm_dir_for(name), ec),
+                name);
+        if (rejection.code) {
+            code = rejection.code;
+            return err_json(rejection.error);
         }
         if (!save_selected_vm(name)) {
             code = 500;

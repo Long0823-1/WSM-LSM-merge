@@ -14,6 +14,7 @@
 
 namespace {
 using lsm::runtime::vm_select_current_json;
+using lsm::runtime::vm_select_rejection;
 using lsm::runtime::vm_select_json_escape;
 using lsm::runtime::
     vm_select_restart_required_json;
@@ -63,6 +64,28 @@ int main() {
            "\"selected\":\"Sequoia\t1\","
            "\"restart_required\":true}",
            "select restart required");
+
+    // Parity item 180: a
+    // rejection is the Linux
+    // 400, a missing VM
+    // included; the name is
+    // judged before the folder.
+    {
+        const auto invalid =
+            vm_select_rejection(false, false, "../x");
+        assert(invalid.code == 400);
+        expect(invalid.error, "invalid VM name",
+               "select invalid");
+        const auto missing =
+            vm_select_rejection(true, false, "Sequoia");
+        assert(missing.code == 400);
+        expect(missing.error, "VM not found: Sequoia",
+               "select missing");
+        const auto ok =
+            vm_select_rejection(true, true, "Tahoe");
+        assert(ok.code == 0);
+        expect(ok.error, "", "select ok");
+    }
 
     std::cout
         << "lsm_vm_select_answers_tests ok\n";

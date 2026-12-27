@@ -6063,6 +6063,47 @@ Linux packaging scripts only.
     Real-hardware agent-iso
     runtime-assets repair 🔬.
 
+180. ✅ Windows vm/select
+    rejection code follows the
+    Linux contract
+    (endpoint/CLI audit,
+    continuing items 42-179).
+    On Linux
+    `POST /api/vm/select`
+    answers every rejection
+    400: an invalid name is
+    "invalid VM name" and a
+    name with no VM folder is
+    "VM not found: <name>".
+    The Windows daemon
+    answered the missing VM
+    404, so the same request
+    read back a different
+    status on Windows. The
+    shared header-only
+    `lsm/vm_select_answers.hpp`
+    now carries the Linux
+    rejection decision
+    (`vm_select_rejection`,
+    name judged before the
+    folder, code and error
+    text verbatim) and both
+    daemons decide through
+    it; Windows keeps its 409
+    `restart_required` answer
+    for selecting another VM
+    and its save-failure 500,
+    which have no Linux
+    counterpart. Pinned by
+    both-OS
+    `lsm_vm_select_answers_tests`
+    and a contract test. Linux
+    behaviour/strings
+    unchanged, no host
+    `sh`/WSL2 added.
+    Real-hardware vm/select
+    rejection 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
