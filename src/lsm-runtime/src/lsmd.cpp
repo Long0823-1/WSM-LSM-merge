@@ -5205,12 +5205,26 @@ int main(int argc, char** argv) {
             }
         } else if (method == "POST" && path == "/api/setup/storage") {
             std::string error;
-            if (provisioner.busy() || import_running() || runtime.status().pid || lsm::runtime::setup_lock_active(lsm_root)) {
-                error = "Stop setup before changing its storage location.";
-            } else {
+            {
+                // Linux contract (parity item 153):
+                // the path comes first -- the picker
+                // opens when no path is given and a
+                // cancel answers cancelled -- and
+                // only then does the shared gate
+                // refuse, naming setup, the import
+                // or macOS in that order. The
+                // Windows setup lock stays folded
+                // into the setup input.
                 std::string selected = lsm::runtime::daemon_json_string(extract_http_body(req), "path");
                 if (selected.empty()) selected = pick_storage_folder();
-                if (selected.empty()) {
+                const auto gate = lsm::runtime::setup_storage_gate(
+                    provisioner.busy() ||
+                        lsm::runtime::setup_lock_active(lsm_root),
+                    import_running(),
+                    runtime.status().pid != 0);
+                if (!selected.empty() && !gate.proceed) {
+                    error = gate.error;
+                } else if (selected.empty()) {
                     // Linux contract (parity item 102):
                     // the cancelled answer carries its
                     // error, with Windows picker wording.

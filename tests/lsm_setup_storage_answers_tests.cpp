@@ -33,6 +33,8 @@ using lsm::runtime::
 using lsm::runtime::
     setup_storage_validate_failed_json;
 using lsm::runtime::
+    setup_storage_gate;
+using lsm::runtime::
     setup_storage_validate_ok_json;
 
 void expect(const std::string& got,
@@ -136,6 +138,51 @@ int main() {
         "\"storage_path\":"
         "\"D:\\\\root\\r\\n\t\x01\"}",
         "import inspect disk image");
+
+    // Parity item 153: the storage
+    // change gate refuses in the
+    // Linux order (setup, then the
+    // import, then macOS), each
+    // naming what to stop; the
+    // path/picker come before the
+    // gate in both daemons.
+    {
+        const auto gate =
+            setup_storage_gate(
+                false, false, false);
+        assert(gate.proceed);
+        assert(gate.error.empty());
+    }
+    expect(setup_storage_gate(
+               true, true, true)
+               .error,
+           "Stop setup before "
+           "changing its storage "
+           "location.",
+           "gate setup first");
+    expect(setup_storage_gate(
+               false, true, true)
+               .error,
+           "Stop the import before "
+           "changing its storage "
+           "location.",
+           "gate import second");
+    expect(setup_storage_gate(
+               false, false, true)
+               .error,
+           "Stop macOS before "
+           "changing its storage "
+           "location.",
+           "gate macos third");
+    assert(!setup_storage_gate(
+                true, false, false)
+                .proceed);
+    assert(!setup_storage_gate(
+                false, true, false)
+                .proceed);
+    assert(!setup_storage_gate(
+                false, false, true)
+                .proceed);
 
     std::cout
         << "lsm_setup_storage_"

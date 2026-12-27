@@ -171,4 +171,57 @@ setup_import_inspect_disk_image_json(
            "\"}";
 }
 
+// Parity item 153: the storage
+// change gate, in the Linux
+// order and wording. The Linux
+// daemon reads the path first
+// (the picker opens when no
+// path is given, and a cancel
+// answers cancelled) and only
+// then refuses the change:
+// setup running, then an
+// import running, then macOS
+// running, each naming what
+// to stop. The Windows daemon
+// checked one combined busy
+// condition before the picker
+// and answered every refusal
+// with the setup wording, so
+// an import or a running macOS
+// read as setup, and a
+// path-less request never
+// reached the picker. Both
+// daemons now decide here;
+// Windows keeps its extra
+// setup-lock input folded
+// into the setup input, and
+// each keeps its own picker
+// and switch mechanics.
+struct SetupStorageGate {
+    bool proceed = true;
+    std::string error;
+};
+
+inline SetupStorageGate
+setup_storage_gate(bool setup_busy,
+                   bool import_running,
+                   bool macos_running) {
+    if (setup_busy)
+        return {false,
+                "Stop setup before "
+                "changing its storage "
+                "location."};
+    if (import_running)
+        return {false,
+                "Stop the import before "
+                "changing its storage "
+                "location."};
+    if (macos_running)
+        return {false,
+                "Stop macOS before "
+                "changing its storage "
+                "location."};
+    return {};
+}
+
 }  // namespace lsm::runtime
