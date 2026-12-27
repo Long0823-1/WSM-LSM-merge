@@ -86,6 +86,28 @@ int main() {
   CHECK(vm_import_agent_iso(false, true, false) == false);
   CHECK(vm_import_agent_iso(false, false, true) == true);
 
+  // Import gate, Linux decision order (parity item 158):
+  // validation (name, CPU/memory range, display mode) before
+  // a busy setup/import refusal.
+  auto igate = [](bool valid, bool range, bool display, bool busy,
+                  bool importing) {
+    return vm_import_gate(valid, range, display, busy, importing);
+  };
+  auto ig = igate(false, false, false, true, true);
+  CHECK(!ig.proceed && ig.error == vm_import_invalid_name_error());
+  ig = igate(true, false, false, true, true);
+  CHECK(!ig.proceed &&
+        ig.error == "CPU or memory value is out of range.");
+  ig = igate(true, true, false, true, true);
+  CHECK(!ig.proceed &&
+        ig.error == "Display mode must be window or desktop.");
+  ig = igate(true, true, true, true, true);
+  CHECK(!ig.proceed && ig.error == "macOS setup is already running.");
+  ig = igate(true, true, true, false, true);
+  CHECK(!ig.proceed && ig.error == "An import is already running.");
+  ig = igate(true, true, true, false, false);
+  CHECK(ig.proceed && ig.error.empty());
+
   if (failures) {
     std::cerr << failures << " failure(s)\n";
     return 1;

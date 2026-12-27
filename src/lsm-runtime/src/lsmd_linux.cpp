@@ -57,6 +57,7 @@
 #include "lsm/shell_integration.hpp"
 #include "lsm/disk_import.hpp"
 #include "lsm/vm_import.hpp"
+#include "lsm/vm_import_export_contract.hpp"
 #include "lsm/vm_install.hpp"
 #include "lsm/goldengate_install.hpp"
 #include "lsm/guest_session_policy.hpp"
@@ -2151,12 +2152,23 @@ struct Daemon{
    bool agent_iso=json_bool(body,"agent_iso",cand.agent_iso_mounted);
    lsm::runtime::CsrOptions csr;
    if(!lsm::runtime::parse_csr_options_json(body,csr,error))return false;
-   if(!valid_vm_name(name)){error="VM name may use letters, digits, '.', '-' and '_' (max 63).";return false;}
-   if(cpus<1||cpus>64||memory<1024||memory>262144){error="CPU or memory value is out of range.";return false;}
-   if(display!="window"&&display!="desktop"){error="Display mode must be window or desktop.";return false;}
-   if(provisioner.busy()){error="macOS setup is already running.";return false;}
-   {std::lock_guard<std::mutex> lk(import_job.mu);
-    if(import_job.running){error="An import is already running.";return false;}}
+   // Shared with Windows (parity item 158); the validation/busy
+   // order and wording are unchanged, and the busy inputs are
+   // still read only once validation passes.
+   const bool import_valid_name=valid_vm_name(name);
+   const bool import_resources_ok=cpus>=1&&cpus<=64&&memory>=1024&&memory<=262144;
+   const bool import_display_ok=display=="window"||display=="desktop";
+   const bool import_setup_busy=import_valid_name&&import_resources_ok&&
+       import_display_ok&&provisioner.busy();
+   bool import_busy=false;
+   if(import_valid_name&&import_resources_ok&&import_display_ok&&
+      !import_setup_busy){
+     std::lock_guard<std::mutex> lk(import_job.mu);
+     import_busy=import_job.running;}
+   const auto import_gate=lsm::runtime::vm_import_gate(
+       import_valid_name,import_resources_ok,import_display_ok,
+       import_setup_busy,import_busy);
+   if(!import_gate.proceed){error=import_gate.error;return false;}
    if(fs::exists(vm_dir_for(name)/"vm.toml")){
      error="VM '"+name+"' already exists and was not modified; choose another VM name.";return false;}
    if(show_running(vm_show(name))){error="Stop VM '"+name+"' before importing into it.";return false;}
@@ -2564,16 +2576,25 @@ struct Daemon{
    bool agent_iso=json_bool(body,"agent_iso",true);
    lsm::runtime::CsrOptions csr;
    if(!lsm::runtime::parse_csr_options_json(body,csr,error))return false;
-   if(path.empty()){error="Choose a disk image to import.";return false;}
+   if(path.empty()){error=lsm::runtime::vm_import_no_path_error();return false;}
    if(name.empty())name=cfg.name;
-   if(!valid_vm_name(name)){error="VM name may use letters, digits, '.', '-' and '_' (max 63).";return false;}
-   if(cpus<1||cpus>64||memory<1024||memory>262144){error="CPU or memory value is out of range.";return false;}
-   if(display!="window"&&display!="desktop"){error="Display mode must be window or desktop.";return false;}
-   if(provisioner.busy()){error="macOS setup is already running.";return false;}
-   {
+   // Shared with Windows (parity item 158); the validation/busy
+   // order and wording are unchanged, and the busy inputs are
+   // still read only once validation passes.
+   const bool import_valid_name=valid_vm_name(name);
+   const bool import_resources_ok=cpus>=1&&cpus<=64&&memory>=1024&&memory<=262144;
+   const bool import_display_ok=display=="window"||display=="desktop";
+   const bool import_setup_busy=import_valid_name&&import_resources_ok&&
+       import_display_ok&&provisioner.busy();
+   bool import_busy=false;
+   if(import_valid_name&&import_resources_ok&&import_display_ok&&
+      !import_setup_busy){
      std::lock_guard<std::mutex> lk(import_job.mu);
-     if(import_job.running){error="An import is already running.";return false;}
-   }
+     import_busy=import_job.running;}
+   const auto import_gate=lsm::runtime::vm_import_gate(
+       import_valid_name,import_resources_ok,import_display_ok,
+       import_setup_busy,import_busy);
+   if(!import_gate.proceed){error=import_gate.error;return false;}
    lsm::runtime::DiskImageInfo info;
    if(!lsm::runtime::disk_inspect(path,info,error))return false;
    fs::path vm_dir=vm_dir_for(name);

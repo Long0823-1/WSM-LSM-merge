@@ -3053,18 +3053,16 @@ int main(int argc, char** argv) {
         std::lock_guard<std::mutex> start_lk(import_start_mu);
         const std::string source_kind = lsm::runtime::daemon_json_string(body, "source_kind");
         const std::string path = lsm::runtime::daemon_json_string(body, "path");
+        // Linux contract (parity item 158): the request is
+        // validated before a busy setup/import refuses it, in
+        // the Linux order (shared vm_import_gate below). The
+        // csr options keep their Linux places too: parsed
+        // first on the disk-image route, after the source
+        // inspection on the VM-folder route. Linux dispatch:
+        // an explicit VM-folder source is inspected as-is
+        // (empty path answers "Not a folder: "), anything
+        // else is the disk-image route and needs a path.
         lsm::runtime::CsrOptions csr;
-        if (!lsm::runtime::parse_csr_options_json(body, csr, error))
-            return false;
-        // Linux dispatch: an explicit VM-folder source is inspected
-        // as-is (empty path answers "Not a folder: "), anything else
-        // is the disk-image route and needs a path.
-        if (path.empty() && source_kind != "vm") {
-            error = lsm::runtime::vm_import_no_path_error();
-            return false;
-        }
-        if (provisioner.busy()) { error = "macOS setup is already running."; return false; }
-        if (import_running()) { error = "An import is already running."; return false; }
         std::error_code ec;
         const bool vm_source = source_kind == "vm" ||
             std::filesystem::is_directory(std::filesystem::u8path(path), ec);
@@ -3078,7 +3076,33 @@ int main(int argc, char** argv) {
             body.find("\"agent_iso\"") != std::string::npos;
         const bool requested_agent_iso =
             lsm::runtime::daemon_json_bool(body, "agent_iso", true);
-        if (import_thread.joinable()) import_thread.join();
+        // The shared gate (parity item 158): name, CPU/memory
+        // range and display mode are validated before a busy
+        // setup/import refuses the request, and the busy
+        // inputs are read only once validation passes, as on
+        // Linux.
+        auto import_gate = [&](const std::string& gate_name,
+                               long long gate_cpus,
+                               long long gate_memory,
+                               const std::string& gate_display) {
+            const bool valid_name = valid_vm_name(gate_name);
+            const bool resources_ok = gate_cpus >= 1 &&
+                gate_cpus <= 64 && gate_memory >= 1024 &&
+                gate_memory <= 262144;
+            const bool display_ok = gate_display == "window" ||
+                                    gate_display == "desktop";
+            const bool setup_busy = valid_name && resources_ok &&
+                display_ok && provisioner.busy();
+            const bool import_busy = valid_name && resources_ok &&
+                display_ok && !setup_busy && import_running();
+            return lsm::runtime::vm_import_gate(
+                valid_name, resources_ok, display_ok, setup_busy,
+                import_busy);
+        };
+        // The previous import thread is joined only once the
+        // gate has passed (below, before each begin_job), as
+        // on Linux: joining here would block on a running
+        // import instead of refusing the request.
         auto begin_job = [&](const std::string& kind, const std::string& title) {
             {
                 std::lock_guard<std::mutex> lk(import_job.mu);
@@ -3134,24 +3158,17 @@ int main(int argc, char** argv) {
             const bool agent_iso = lsm::runtime::vm_import_agent_iso(
                 agent_iso_specified, requested_agent_iso,
                 cand.agent_iso_mounted);
-            if (!valid_vm_name(name)) {
-                error = lsm::runtime::vm_import_invalid_name_error();
+            if (!lsm::runtime::parse_csr_options_json(body, csr, error))
                 return false;
-            }
-            if (display != "window" && display != "desktop") {
-                error = "Display mode must be window or desktop.";
-                return false;
-            }
-            if (cpus < 1 || cpus > 64 || memory < 1024 || memory > 262144) {
-                error = "CPU or memory value is out of range.";
-                return false;
-            }
+            const auto gate = import_gate(name, cpus, memory, display);
+            if (!gate.proceed) { error = gate.error; return false; }
             if (std::filesystem::exists(vm_dir_for(name) + "\\vm.toml")) {
                 error = "VM '" + name + "' already exists and was not modified; choose another VM name.";
                 return false;
             }
             if (vm_running(name)) { error = "Stop VM '" + name + "' before importing into it."; return false; }
             if (!import_capacity_ok(cand.total_bytes, error)) return false;
+            if (import_thread.joinable()) import_thread.join();
             begin_job("vm", "Checking the LSM VM");
             import_thread = std::thread([&, cand, name, cpus, memory, display, agent_iso, csr] {
                 import_set(4, "installer-prep", "Copying the VM",
@@ -3178,24 +3195,20 @@ int main(int argc, char** argv) {
             return true;
         }
         // Disk image source.
+        if (!lsm::runtime::parse_csr_options_json(body, csr, error))
+            return false;
+        if (path.empty()) {
+            error = lsm::runtime::vm_import_no_path_error();
+            return false;
+        }
         if (name.empty()) name = current_vm;
         const long long cpus = lsm::runtime::daemon_json_ll(body, "cpus", 4);
         const long long memory = lsm::runtime::daemon_json_ll(body, "memory_mib", 8192);
         const std::string display = lsm::runtime::vm_import_display_mode(
             requested_display, "", display_mode_setting());
         const bool agent_iso = requested_agent_iso;
-        if (!valid_vm_name(name)) {
-            error = lsm::runtime::vm_import_invalid_name_error();
-            return false;
-        }
-        if (display != "window" && display != "desktop") {
-            error = "Display mode must be window or desktop.";
-            return false;
-        }
-        if (cpus < 1 || cpus > 64 || memory < 1024 || memory > 262144) {
-            error = "CPU or memory value is out of range.";
-            return false;
-        }
+        const auto gate = import_gate(name, cpus, memory, display);
+        if (!gate.proceed) { error = gate.error; return false; }
         lsm::runtime::DiskImageInfo info;
         if (!lsm::runtime::disk_inspect(path, info, error)) return false;
         const std::string vm_dir = vm_dir_for(name);
@@ -3213,6 +3226,7 @@ int main(int argc, char** argv) {
             if (info.gzip_compressed) required = std::max(required, info.uncompressed_bytes);
             if (!import_capacity_ok(required, error)) return false;
         }
+        if (import_thread.joinable()) import_thread.join();
         begin_job("disk", "Checking the disk image");
         import_thread = std::thread([&, path, name, cpus, memory, display, agent_iso, csr, info] {
             const std::string vm_dir = vm_dir_for(name);
