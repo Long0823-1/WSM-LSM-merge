@@ -4539,6 +4539,65 @@ Linux packaging scripts only.
     Real-hardware VM settings
     integer values 🔬.
 
+145. ✅ Windows CLI option
+    scan start follows the
+    Linux contract
+    (endpoint/CLI audit,
+    continuing items 42-144).
+    The Linux CLI scans each
+    subcommand's options only
+    after its positional
+    arguments: `smbios`
+    options from argv[3],
+    `disk import` / `vm import`
+    options and flags from
+    argv[4] (after the image /
+    source positional),
+    `disk resize` and
+    `smbios esp-restore` flags
+    from argv[5] (after
+    image+size / image+backup).
+    A positional spelled like
+    a flag -- an image file
+    literally named `--dest`,
+    a resize image named
+    `--allow-shrink`, an
+    esp-restore backup named
+    `--allow-running-replace`
+    -- is therefore never read
+    as that option or flag on
+    Linux. The Windows CLI
+    scanned from argv[2] for
+    every command, so the same
+    command line imported into
+    the folder after the image
+    name, allowed the shrink,
+    or allowed replacing a
+    running VM's ESP there.
+    The shared header-only
+    `lsm/cli_opt_scan.hpp` now
+    carries the scan
+    (`cli_opt_from` /
+    `cli_flag_from`, the Linux
+    reading verbatim) and both
+    CLIs scan through it at
+    the Linux start index for
+    each command (the
+    Windows-only `share`
+    command likewise scans
+    after its subcommand /
+    folder positional);
+    handlers, answers and
+    exit codes are unchanged.
+    Pinned by both-OS
+    `lsm_cli_opt_scan_tests`
+    and a contract test. Linux
+    behaviour/strings
+    unchanged, no host
+    `sh`/WSL2 added.
+    Real-hardware CLI option
+    scan start 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

@@ -34,6 +34,7 @@
 #include "lsm/picker_autoboot.hpp"
 #include "lsm/qmp_type_cli.hpp"
 #include "lsm/cli_usage_answers.hpp"
+#include "lsm/cli_opt_scan.hpp"
 #include "lsm/served_vm.hpp"
 #include "lsm/version.hpp"
 #include <cstdint>
@@ -125,15 +126,19 @@ static void print_usage() {
 // path. The Linux POSIX script under WSL2 remains only as a fallback for
 // installs that predate the .ps1; new installs never need WSL2 for this.
 // Guest-side scripts inside the ISO stay sh: they run inside macOS.
-static std::string cli_opt(int argc, char** argv, const char* name) {
-    for (int i = 2; i + 1 < argc; ++i)
-        if (std::string(argv[i]) == name) return argv[i + 1];
-    return {};
+// Parity item 145: scan for options/flags only after the
+// command's positional arguments, at the same start index
+// Linux uses (shared lsm/cli_opt_scan.hpp), so a positional
+// spelled like a flag (an image named `--dest`, a resize
+// image named `--allow-shrink`) is never read as that
+// option or flag.
+static std::string cli_opt(int argc, char** argv, int first,
+                           const char* name) {
+    return lsm::runtime::cli_opt_from(argc, argv, first, name);
 }
-static bool cli_flag(int argc, char** argv, const char* name) {
-    for (int i = 2; i < argc; ++i)
-        if (std::string(argv[i]) == name) return true;
-    return false;
+static bool cli_flag(int argc, char** argv, int first,
+                     const char* name) {
+    return lsm::runtime::cli_flag_from(argc, argv, first, name);
 }
 // Fresh-install account options, same names/strings as the Linux CLI:
 // the password is prompted on the terminal (echo off), never accepted
@@ -209,9 +214,9 @@ static int run_smbios_cli(int argc, char** argv) {
         return 0;
     }
     auto generate = [&](SmbiosIdentity& id, std::string& err) {
-        std::string model = cli_opt(argc, argv, "--model");
+        std::string model = cli_opt(argc, argv, 3, "--model");
         if (model.empty()) model = "iMac20,1";
-        std::string seed_s = cli_opt(argc, argv, "--seed");
+        std::string seed_s = cli_opt(argc, argv, 3, "--seed");
         uint64_t seed = 0;
         if (!seed_s.empty()) {
             char* end = nullptr;
@@ -222,7 +227,7 @@ static int run_smbios_cli(int argc, char** argv) {
     };
     auto overrides = [&](SmbiosIdentity& id) {
         auto over = [&](const char* name, std::string& dst) {
-            std::string v = cli_opt(argc, argv, name);
+            std::string v = cli_opt(argc, argv, 3, name);
             if (!v.empty()) dst = v;
         };
         over("--product", id.system_product_name);
@@ -266,13 +271,13 @@ static int run_smbios_cli(int argc, char** argv) {
     }
     if (sub == "esp-apply" && argc >= 4) {
         SmbiosIdentity id;
-        if (!cli_opt(argc, argv, "--model").empty() && !generate(id, err)) {
+        if (!cli_opt(argc, argv, 3, "--model").empty() && !generate(id, err)) {
             std::cerr << "Error: " << err << "\n"; return 1;
         }
         overrides(id);
         std::string backup;
         if (!smbios_apply_opencore_qcow2(argv[3], id, backup, err,
-                                         cli_flag(argc, argv, "--allow-running-replace"))) {
+                                         cli_flag(argc, argv, 4, "--allow-running-replace"))) {
             std::cerr << "Error: " << err << "\n"; return 1;
         }
         SmbiosIdentity back;
@@ -284,7 +289,7 @@ static int run_smbios_cli(int argc, char** argv) {
     if (sub == "esp-restore" && argc >= 5) {
         std::string pre;
         if (!smbios_restore_opencore_qcow2(argv[3], argv[4], pre, err,
-                                           cli_flag(argc, argv, "--allow-running-replace"))) {
+                                           cli_flag(argc, argv, 5, "--allow-running-replace"))) {
             std::cerr << "Error: " << err << "\n"; return 1;
         }
         std::cout << "Restored. Pre-restore backup: " << pre << "\n";
@@ -311,12 +316,12 @@ static int run_disk_cli(int argc, char** argv) {
     }
     if (sub == "import" && argc >= 4) {
         std::string root = lsm::core::resolve_lsm_root();
-        std::string dest = cli_opt(argc, argv, "--dest");
+        std::string dest = cli_opt(argc, argv, 4, "--dest");
         if (dest.empty())
             dest = (std::filesystem::path(lsm::core::resolve_vm_dir(root)) / "imported").string();
-        std::string name = cli_opt(argc, argv, "--name");
+        std::string name = cli_opt(argc, argv, 4, "--name");
         if (name.empty()) name = "imported";
-        std::string mode_s = cli_opt(argc, argv, "--mode");
+        std::string mode_s = cli_opt(argc, argv, 4, "--mode");
         DiskImportMode mode = DiskImportMode::Auto;
         if (mode_s == "system") mode = DiskImportMode::System;
         else if (mode_s == "data") mode = DiskImportMode::Data;
@@ -345,7 +350,7 @@ static int run_disk_cli(int argc, char** argv) {
         // failure warns with the retry command; the import
         // already succeeded, so the exit code stays 0.
         const bool no_agent_iso =
-            cli_flag(argc, argv, "--no-agent-iso");
+            cli_flag(argc, argv, 4, "--no-agent-iso");
         if (!disk_import_agent_iso_should_mount(res.mode_used,
                                                 no_agent_iso)) {
             std::cout << disk_import_agent_iso_skipped_message(
@@ -370,7 +375,7 @@ static int run_disk_cli(int argc, char** argv) {
         }
         std::string note;
         if (!disk_resize(argv[3], gib * (1ull << 30),
-                         cli_flag(argc, argv, "--allow-shrink"), note, err)) {
+                         cli_flag(argc, argv, 5, "--allow-shrink"), note, err)) {
             std::cerr << "Error: " << err << "\n"; return 1;
         }
         std::cout << "Resized to " << gib << " GiB. " << note << "\n";
@@ -405,7 +410,7 @@ static int run_vm_cli(int argc, char** argv) {
             std::cout << vm_import_candidates_json(candidates) << "\n";
             return 0;
         }
-        std::string source_name = cli_opt(argc, argv, "--source-vm");
+        std::string source_name = cli_opt(argc, argv, 4, "--source-vm");
         const VmImportCandidate* chosen = nullptr;
         for (auto& c : candidates)
             if (source_name.empty() || c.name == source_name) {
@@ -422,9 +427,9 @@ static int run_vm_cli(int argc, char** argv) {
             return 2;
         }
         VmImportOptions o;
-        o.dest_name = cli_opt(argc, argv, "--name");
+        o.dest_name = cli_opt(argc, argv, 4, "--name");
         if (o.dest_name.empty()) o.dest_name = chosen->name;
-        o.display_mode = cli_opt(argc, argv, "--display-mode");
+        o.display_mode = cli_opt(argc, argv, 4, "--display-mode");
         // Same validated resolver as Linux (parity item 45): an
         // invalid WSM_SSH_PORT/LSM_SSH_PORT falls back to 2222
         // instead of writing the raw atoi result (0, 22, 99999...)
@@ -434,10 +439,10 @@ static int run_vm_cli(int argc, char** argv) {
             std::cout << line << "\n";
         };
         try {
-            if (!cli_opt(argc, argv, "--cpus").empty())
-                o.cpus = std::stoi(cli_opt(argc, argv, "--cpus"));
-            if (!cli_opt(argc, argv, "--memory-mib").empty())
-                o.memory_mib = std::stoi(cli_opt(argc, argv, "--memory-mib"));
+            if (!cli_opt(argc, argv, 4, "--cpus").empty())
+                o.cpus = std::stoi(cli_opt(argc, argv, 4, "--cpus"));
+            if (!cli_opt(argc, argv, 4, "--memory-mib").empty())
+                o.memory_mib = std::stoi(cli_opt(argc, argv, 4, "--memory-mib"));
         } catch (...) {
             std::cerr << "Error: --cpus/--memory-mib must be numbers\n";
             return 2;
@@ -458,7 +463,7 @@ static int run_vm_cli(int argc, char** argv) {
         // daemon's served VM: the imported VM is not served
         // yet). A mount failure warns; exit code stays 0.
         const bool no_agent_iso =
-            cli_flag(argc, argv, "--no-agent-iso");
+            cli_flag(argc, argv, 4, "--no-agent-iso");
         if (!vm_import_agent_iso_should_mount(no_agent_iso)) {
             std::cout << vm_import_agent_iso_skipped_message(
                 no_agent_iso);
@@ -1058,7 +1063,8 @@ static int run_share_cli(int argc, char** argv) {
     using namespace lsm::runtime;
     std::string sub = argc >= 3 ? argv[2] : "list";
     std::string root = lsm::core::resolve_lsm_root();
-    std::string vm = cli_opt(argc, argv, "--vm");
+    std::string vm = cli_opt(argc, argv,
+        (sub == "add" || sub == "remove") ? 4 : 3, "--vm");
     if (vm.empty()) vm = lsm::core::resolve_vm_name();
     auto folders = load_shared_folders(root, vm);
     auto print_all = [&] {
@@ -1085,7 +1091,7 @@ static int run_share_cli(int argc, char** argv) {
     if (sub == "add" && argc >= 4) {
         SharedFolder added;
         if (!add_shared_folder(folders, root, argv[3],
-                               cli_flag(argc, argv, "--read-only"), added, err) ||
+                               cli_flag(argc, argv, 4, "--read-only"), added, err) ||
             !save_shared_folders(root, vm, folders, err)) {
             std::cerr << "Error: " << err << "\n"; return 1;
         }
