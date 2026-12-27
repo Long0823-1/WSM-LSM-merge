@@ -4401,6 +4401,53 @@ Linux packaging scripts only.
     Real-hardware USB
     attach/detach body 🔬.
 
+142. ✅ Windows USB devices
+    route dispatch follows
+    the Linux contract
+    (endpoint/CLI audit,
+    continuing items 42-141).
+    On Linux /api/usb/devices
+    is matched on the path
+    alone -- any method reads
+    the device list (OPTIONS
+    is answered 204 before
+    routing on both daemons)
+    -- and attach/detach are
+    separate POST routes. The
+    Windows daemon shared one
+    branch for the three paths
+    but gated the list on GET,
+    so every other method on
+    /api/usb/devices fell
+    through to the detach
+    handling: POST with an
+    empty body answered the
+    404 not-found refusal
+    instead of the list, and
+    PUT with a selected device
+    key detached and forgot
+    that selection. Both
+    daemons now dispatch
+    through the shared
+    header-only
+    `lsm/usb_daemon_answers.hpp`
+    (the Linux dispatch
+    verbatim); each keeps its
+    own enumeration, attach/
+    detach mechanics, answers
+    and status codes,
+    including the Windows 503
+    when enumeration is
+    unavailable. Pinned by
+    both-OS
+    `lsm_usb_daemon_answers_tests`
+    and a contract test. Linux
+    behaviour/strings
+    unchanged, no host
+    `sh`/WSL2 added.
+    Real-hardware USB devices
+    route dispatch 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

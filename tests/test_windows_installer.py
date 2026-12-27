@@ -4877,5 +4877,57 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 141", self.docs)
 
+    def test_usb_devices_dispatch_follows_linux(self):
+        # Parity item 142: Linux
+        # /api/usb/devices reads
+        # the list with any
+        # method; attach/detach
+        # are POST-only. The
+        # Windows daemon gated
+        # the list on GET, so
+        # another method on
+        # /api/usb/devices fell
+        # through to detach.
+        # Both daemons now
+        # dispatch through the
+        # shared classifier.
+        win = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "usb_daemon_answers.hpp")
+        self.assertIn(
+            "Parity item 142", header)
+        self.assertIn(
+            "usb_route_action(", header)
+        self.assertEqual(
+            win.count("usb_route_action("), 2)
+        self.assertEqual(
+            linux.count("usb_route_action("), 1)
+        usb = win.split(
+            'path == "/api/usb/grant-permission"',
+            1)[1]
+        usb = usb.split(
+            'path == "/api/smbios/models"',
+            1)[0]
+        self.assertNotIn(
+            'method == "GET"', usb)
+        self.assertIn(
+            "UsbRouteAction::List", usb)
+        tests = read(
+            "tests/"
+            "lsm_usb_daemon_answers_"
+            "tests.cpp")
+        self.assertIn("item 142", tests)
+        self.assertIn(
+            "142. \u2705 Windows USB devices\n"
+            "    route dispatch",
+            self.parity)
+        self.assertIn(
+            "parity item 142", self.docs)
+
 if __name__ == "__main__":
     unittest.main()

@@ -64,6 +64,37 @@ inline std::string usb_body_selector(
     return s.substr(b);
 }
 
+// Parity item 142: the USB route dispatch
+// follows the Linux contract. On Linux
+// /api/usb/devices is matched on the path
+// alone (any method reads the device list;
+// OPTIONS is answered 204 before routing on
+// both daemons) and attach/detach are
+// separate POST routes. The Windows daemon
+// shared one branch for the three paths but
+// gated the list on GET, so every other
+// method on /api/usb/devices fell through to
+// the detach handling: POST with an empty
+// body answered the 404 not-found refusal
+// instead of the list, and PUT with a
+// selected device key detached and forgot
+// that selection. This is the Linux
+// dispatch verbatim; both daemons use it.
+enum class UsbRouteAction { None, List, Attach, Detach };
+inline UsbRouteAction usb_route_action(
+    const std::string& path,
+    const std::string& method) {
+    if (path == "/api/usb/devices")
+        return UsbRouteAction::List;
+    if (method == "POST" &&
+        path == "/api/usb/attach")
+        return UsbRouteAction::Attach;
+    if (method == "POST" &&
+        path == "/api/usb/detach")
+        return UsbRouteAction::Detach;
+    return UsbRouteAction::None;
+}
+
 // A selector naming no device, or more than one,
 // is a 404 on Linux, never a 400.
 inline constexpr int kUsbResolveFailureHttpCode = 404;
