@@ -3006,6 +3006,90 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn("parity item 194", self.docs)
 
+    def test_app_launch_start_failure_like_linux(self):
+        # Parity item 195: Linux answers
+        # POST /api/apps/launch with a 409
+        # naming the app when macOS cannot
+        # start (not installed yet / start
+        # failure), never the starting hint.
+        # The Windows daemon discarded
+        # ensure_running()'s result, queued
+        # the retry and answered 200 with
+        # the starting hint anyway. Both
+        # daemons now answer through the
+        # shared refusal.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_launch_status.hpp")
+        self.assertIn("Parity item 195", header)
+        for fn in ("app_launch_not_installed_error",
+                   "app_launch_start_error",
+                   "kAppLaunchStartFailureHttpCode"):
+            self.assertIn(fn, header)
+        self.assertIn(
+            '"macOS is not installed yet. Finish "',
+            header)
+        self.assertIn(
+            '"Could not start macOS to open "',
+            header)
+        # Windows daemon: not-installed and
+        # the checked start are decided
+        # before the streamer launch / 200.
+        launch_at = self.daemon.index(
+            'path == "/api/apps/launch"')
+        remove_at = self.daemon.index(
+            'path == "/api/apps/remove"',
+            launch_at)
+        launch = self.daemon[launch_at:remove_at]
+        self.assertIn(
+            "RtState::NotInstalled", launch)
+        self.assertIn(
+            "if (!runtime.ensure_running(start_err))",
+            launch)
+        self.assertNotIn(
+            "\n                runtime.ensure_running(start_err);",
+            launch)
+        self.assertLess(
+            launch.index(
+                "app_launch_not_installed_error("),
+            launch.index("streamer.launch_app("))
+        self.assertLess(
+            launch.index(
+                "app_launch_start_error("),
+            launch.index("streamer.launch_app("))
+        self.assertLess(
+            launch.index(
+                "if (!runtime.ensure_running(start_err))"),
+            launch.index("streamer.kick()"))
+        # Linux daemon answers through the
+        # same refusal, bytes unchanged.
+        linux = read(
+            "src/lsm-runtime/src/lsmd_linux.cpp")
+        self.assertIn(
+            "app_launch_not_installed_error(info.name)",
+            linux)
+        self.assertIn(
+            "app_launch_start_error(info.name,",
+            linux)
+        self.assertIn(
+            "kAppLaunchStartFailureHttpCode",
+            linux)
+        self.assertNotIn(
+            '"macOS is not installed yet. Finish '
+            'setup before opening "',
+            linux)
+        self.assertNotIn(
+            '"Could not start macOS to open "',
+            linux)
+        tests = read(
+            "tests/lsm_app_launch_status_tests.cpp")
+        self.assertIn("item 195", tests)
+        self.assertIn(
+            "195. \u2705 Windows `POST /api/apps/launch`\n"
+            "    refuses a macOS that cannot start,",
+            self.parity)
+        self.assertIn("parity item 195", self.docs)
+
     def test_provision_status_alias_follows_linux(self):
         # Parity item 97: on Linux
         # GET /api/provision/status is the alias of

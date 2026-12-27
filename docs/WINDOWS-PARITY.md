@@ -6683,6 +6683,49 @@ Linux packaging scripts only.
     Real-hardware update-install
     refusal 🔬.
 
+195. ✅ Windows `POST /api/apps/launch`
+    refuses a macOS that cannot start,
+    like Linux (endpoint/CLI audit,
+    continuing items 42-194). On Linux
+    the launch starts the VM when it is
+    not running and a failed start --
+    macOS not installed yet, queued SIP
+    settings that could not be applied,
+    or the runtime start itself -- is a
+    409 naming the app ("macOS is not
+    installed yet. Finish setup before
+    opening <app>.", "Could not start
+    macOS to open <app>: <detail>"),
+    never the queued-launch starting
+    hint. The Windows daemon discarded
+    `ensure_running()`'s result and
+    error, kicked the streamer, queued
+    the background launch retry and
+    answered 200 with the starting hint
+    even when macOS could not start at
+    all, so the Manager toasted "macOS
+    is starting" for a launch that
+    would never open. The shared
+    header-only
+    `lsm/app_launch_status.hpp` now
+    carries the refusal (the Linux 409,
+    `app_launch_not_installed_error`,
+    `app_launch_start_error`, both texts
+    verbatim) and both daemons answer
+    through it; Windows decides
+    not-installed before the start and
+    only kicks the streamer / queues the
+    retry after a start that succeeded
+    (a running or starting macOS still
+    queues behind the starting hint, as
+    on Linux). Pinned by both-OS
+    `lsm_app_launch_status_tests` and a
+    contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added.
+    Real-hardware app-launch start
+    failure 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
