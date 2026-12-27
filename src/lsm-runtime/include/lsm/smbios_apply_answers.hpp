@@ -49,6 +49,32 @@
 // the non-ESP apply route keeps
 // the Windows vm= targeting from
 // item 105).
+//
+// Parity item 164: the apply
+// read-back. On Linux
+// `POST /api/smbios/apply` ignores
+// the result of reading the
+// config back after a successful
+// apply and answers the 200
+// success JSON (backup plus
+// whatever identity read back)
+// either way, while
+// `POST /api/smbios/esp-apply`
+// answers a failed read-back 500.
+// The Windows daemon answered a
+// failed read-back 500 on both
+// routes, so the same externally
+// disturbed config was a success
+// on Linux and a 500 on Windows
+// (the apply itself already
+// re-reads and verifies, so a
+// second read-back can only fail
+// from outside). Both daemons now
+// decide through the shared rule
+// here (Linux bytes unchanged;
+// the Windows confirm, vm=
+// targeting and busy handling are
+// kept, not loosened).
 #include <cctype>
 #include <cstdint>
 #include <map>
@@ -177,6 +203,18 @@ smbios_esp_apply_target(
             t.vm = vm->second;
     }
     return t;
+}
+
+// The Linux read-back rule,
+// verbatim (parity item 164):
+// only the ESP route answers a
+// failed read-back 500; the
+// non-ESP apply answers its 200
+// success JSON either way.
+inline bool
+smbios_apply_read_back_answers_500(
+    bool esp, bool read_back_ok) {
+    return esp && !read_back_ok;
 }
 
 }  // namespace lsm::runtime

@@ -3890,7 +3890,11 @@ struct Daemon{
      if(!lsm::runtime::smbios_apply_identity(kv,id,err)){code=400;return err_json(err);}
      std::string backup;
      if(!lsm::runtime::smbios_apply_config(cfg,id,backup,err)){code=409;return err_json(err);}
-     lsm::runtime::SmbiosIdentity back;lsm::runtime::smbios_read_config(cfg,back,err);
+     // Shared with Windows (parity item 164);
+     // the non-ESP read-back result is
+     // ignored and bytes are unchanged.
+     lsm::runtime::SmbiosIdentity back;
+     if(lsm::runtime::smbios_apply_read_back_answers_500(false,lsm::runtime::smbios_read_config(cfg,back,err))){code=500;return err_json(err);}
      return lsm::runtime::smbios_apply_success_json(backup,lsm::runtime::smbios_to_json(back));
    }
 
@@ -3924,7 +3928,9 @@ struct Daemon{
      bool allow=kv["allow_running_replace"]=="true";
      if(!lsm::runtime::smbios_apply_opencore_qcow2(img,id,backup,err,allow)){code=409;return err_json(err);}
      lsm::runtime::SmbiosIdentity back;
-     if(!lsm::runtime::smbios_read_opencore_qcow2(img,back,err)){code=500;return err_json(err);}
+     // Shared with Windows (parity item 164);
+     // the ESP read-back failure stays 500.
+     if(lsm::runtime::smbios_apply_read_back_answers_500(true,lsm::runtime::smbios_read_opencore_qcow2(img,back,err))){code=500;return err_json(err);}
      return lsm::runtime::smbios_apply_success_json(backup,lsm::runtime::smbios_to_json(back));
    }
    if(lsm::runtime::runtime_command_endpoint(path)){  // /api/reims/* is a compat alias

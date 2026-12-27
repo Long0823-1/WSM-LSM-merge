@@ -128,6 +128,21 @@ int main() {
             std::string(64, 'a')));
     }
 
+    // Parity item 164: only the
+    // ESP route answers a failed
+    // read-back 500; the non-ESP
+    // apply answers its 200
+    // success JSON either way,
+    // as on Linux.
+    assert(smbios_apply_read_back_answers_500(
+        true, false));
+    assert(!smbios_apply_read_back_answers_500(
+        false, false));
+    assert(!smbios_apply_read_back_answers_500(
+        true, true));
+    assert(!smbios_apply_read_back_answers_500(
+        false, true));
+
     std::cout << "smbios apply answers ok\n";
     return 0;
 }
