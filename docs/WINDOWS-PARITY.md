@@ -4805,6 +4805,48 @@ Linux packaging scripts only.
     Real-hardware progress guidance
     lines 🔬.
 
+151. ✅ Windows CLI result lines
+    follow the Linux contract
+    (endpoint/CLI audit, continuing
+    items 42-150). Four commands
+    answer with a result line (and,
+    for bench, an exit code) on
+    Linux: `apps-sync` ends
+    `Synced N macOS apps for <vm>. No shortcuts created; use 'lsm app-shortcut <bundle-id>' or the Manager context menu for one app.`,
+    an offline `vm delete` ends
+    `Deleted VM '<name>' (<size> GiB). This cannot be undone.`,
+    a failed `qmp-status` answers
+    `QMP query failed: <resp>`, and
+    `bench` exits 1 when no frame
+    was presented. Windows dropped
+    the apps-sync guidance and the
+    deleted size, said
+    `QMP AF_UNIX query failed:`
+    instead, and exited 0 from bench
+    even when nothing was
+    presented, so the same
+    command's result line -- and
+    bench's success claim --
+    differed. The shared
+    header-only
+    `lsm/cli_result_lines.hpp` now
+    carries all four
+    (`apps_sync_success_message` /
+    `vm_delete_success_message` /
+    `qmp_status_failure_message` /
+    `bench_exit_code`, the Windows
+    full-frame/dirty-rect passes
+    either presenting nothing
+    failing the command) and both
+    CLIs answer through it. Pinned
+    by both-OS
+    `lsm_cli_result_lines_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware CLI result lines
+    🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

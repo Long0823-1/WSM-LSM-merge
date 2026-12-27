@@ -5386,6 +5386,59 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 150", self.docs)
 
+    def test_cli_result_lines(self):
+        # Parity item 151: the CLI
+        # result lines follow the
+        # Linux contract -- the
+        # apps-sync success line with
+        # its next-step guidance, the
+        # offline vm delete success
+        # line with the GiB size, the
+        # qmp-status failure line, and
+        # bench exiting 1 when no
+        # frame was presented.
+        # Windows dropped the
+        # guidance and the size, said
+        # "QMP AF_UNIX query failed:"
+        # and exited 0 from bench
+        # regardless. Both CLIs now
+        # answer through the shared
+        # header.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "cli_result_lines.hpp")
+        self.assertIn(
+            "Parity item 151", header)
+        for fn in (
+                "apps_sync_success_message",
+                "qmp_status_failure_message",
+                "vm_delete_success_message",
+                "bench_exit_code"):
+            self.assertIn(fn, header)
+        linux_cli = read(
+            "src/lsm-runtime/src/"
+            "lsm_cli_linux.cpp")
+        for fn in (
+                "apps_sync_success_message",
+                "qmp_status_failure_message",
+                "vm_delete_success_message",
+                "bench_exit_code"):
+            self.assertIn(fn, linux_cli)
+            self.assertIn(fn, self.cli)
+        self.assertNotIn(
+            "QMP AF_UNIX query failed",
+            self.cli)
+        tests = read(
+            "tests/"
+            "lsm_cli_result_lines_tests.cpp")
+        self.assertIn("item 151", tests)
+        self.assertIn(
+            "151. \u2705 Windows CLI result lines\n"
+            "    follow the Linux contract",
+            self.parity)
+        self.assertIn(
+            "parity item 151", self.docs)
+
 
 if __name__ == "__main__":
     unittest.main()
