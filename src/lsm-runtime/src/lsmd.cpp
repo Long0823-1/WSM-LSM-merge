@@ -1291,15 +1291,6 @@ int main(int argc, char** argv) {
     auto parse_ll = [&](const std::string& text, long long& out) {
         return lsm::runtime::daemon_parse_ll(text, out);
     };
-    auto parse_double = [&](const std::string& text, double& out) {
-        std::string v = trim_copy(text);
-        if (v.empty()) return false;
-        char* end = nullptr;
-        double parsed = std::strtod(v.c_str(), &end);
-        if (!end || *end) return false;
-        out = parsed;
-        return true;
-    };
     auto vm_setting = [&](const std::string& name, const std::string& key) {
         std::ifstream f(vm_dir_for(name) + "\\lsm-settings.conf");
         for (std::string line; std::getline(f, line);) {
@@ -2033,9 +2024,16 @@ int main(int argc, char** argv) {
                 return err_json(decision.error);
             }
         }
-        if (has("rootless_scale") && get("rootless_scale") != "auto") {
-            double v = 0;
-            if (!parse_double(get("rootless_scale"), v) || v < 0.5 || v > 3) {
+        if (has("rootless_scale")) {
+            // The Linux form reading (parity item 166, shared
+            // header): atof() of the exact form value, so a
+            // numeric prefix with trailing junk ("1.5x") is
+            // accepted and stored verbatim, as on Linux and
+            // as the display-scale endpoint already reads it
+            // (item 147), instead of the whole trimmed value
+            // having to parse as one number.
+            if (!lsm::runtime::vm_settings_rootless_scale_valid(
+                    get("rootless_scale"))) {
                 code = 400; return err_json("rootless scale must be auto or 0.5-3");
             }
         }

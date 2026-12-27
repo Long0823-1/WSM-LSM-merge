@@ -5519,6 +5519,47 @@ Linux packaging scripts only.
     host `sh`/WSL2 added. Real-hardware
     desktop-open restart 🔬.
 
+166. ✅ Windows vm/settings form
+    rootless_scale reading follows
+    the Linux contract (endpoint/CLI
+    audit, continuing items 42-165).
+    Linux checks the per-VM settings
+    form's rootless_scale value with
+    atof() directly -- "auto", or a
+    value whose atof() reading is
+    not below 0.5 and not above 3 --
+    so a numeric prefix with
+    trailing junk ("1.5x", "1,5")
+    posted to POST /api/vm/settings
+    is accepted and stored verbatim,
+    exactly as the display-scale
+    endpoint already reads it (item
+    147). The Windows daemon instead
+    required the whole trimmed form
+    value to parse as one number, so
+    the same form was refused 400
+    "rootless scale must be auto or
+    0.5-3" there. The shared
+    header-only
+    `lsm/display_scale_answers.hpp`
+    now also carries the form check
+    (`vm_settings_rootless_scale_valid`,
+    the Linux check verbatim -- a
+    NaN reading is neither below
+    0.5 nor above 3, so the form
+    accepts "nan" as Linux does,
+    unlike the endpoint check), and
+    both daemons decide through it;
+    the Windows validate-before-apply
+    order and every other field gate
+    are kept. Pinned by both-OS
+    `lsm_display_scale_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added.
+    Real-hardware vm/settings
+    rootless_scale form 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

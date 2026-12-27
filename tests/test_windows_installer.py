@@ -6389,6 +6389,57 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 165", self.docs)
 
+    def test_vm_settings_rootless_scale_atof(self):
+        # Parity item 166: Linux
+        # checks the per-VM settings
+        # form's rootless_scale with
+        # atof() directly, so a
+        # numeric prefix with
+        # trailing junk ("1.5x") is
+        # accepted and stored
+        # verbatim; Windows required
+        # the whole trimmed value to
+        # parse as one number and
+        # refused the same form 400.
+        # Both daemons now decide
+        # through the shared header.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "display_scale_answers.hpp")
+        self.assertIn(
+            "Parity item 166", header)
+        self.assertIn(
+            "vm_settings_rootless_"
+            "scale_valid(", header)
+        windows_daemon = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        self.assertEqual(
+            windows_daemon.count(
+                "vm_settings_rootless_"
+                "scale_valid("), 1)
+        self.assertNotIn(
+            "parse_double", windows_daemon)
+        linux_daemon = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertEqual(
+            linux_daemon.count(
+                "vm_settings_rootless_"
+                "scale_valid("), 1)
+        tests = read(
+            "tests/"
+            "lsm_display_scale_"
+            "answers_tests.cpp")
+        self.assertIn("item 166", tests)
+        self.assertIn(
+            "166. \u2705 Windows vm/settings form\n"
+            "    rootless_scale reading follows\n"
+            "    the Linux contract",
+            self.parity)
+        self.assertIn(
+            "parity item 166", self.docs)
+
+
 
 
 if __name__ == "__main__":
