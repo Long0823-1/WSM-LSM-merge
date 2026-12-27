@@ -1228,8 +1228,12 @@ struct Daemon{
  }
  bool select_vm(const std::string& name,std::string& error){
    build_cfg();
-   if(!valid_vm_name(name)){error="invalid VM name";return false;}
-   if(!fs::is_directory(vm_dir_for(name))){error="VM not found: "+name;return false;}
+   // Shared with Windows (parity item 180):
+   // a rejection is the Linux 400, a missing
+   // VM included.
+   {bool valid=valid_vm_name(name);
+    auto rejection=lsm::runtime::vm_select_rejection(valid,valid&&fs::is_directory(vm_dir_for(name)),name);
+    if(rejection.code){error=rejection.error;return false;}}
    // Assign the legacy library to the outgoing current VM first.
    lsm::runtime::migrate_legacy_app_registry(root,cfg.name);
    if(name==cfg.name)return true;

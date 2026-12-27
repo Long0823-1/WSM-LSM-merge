@@ -28,6 +28,23 @@
 // stays excluded), with its
 // own error wording passed
 // in.
+//
+// Parity item 180: a select
+// rejection (invalid name or
+// no such VM) is the Linux
+// 400 on both OSes. The
+// Windows daemon answered a
+// missing VM 404, so the same
+// POST /api/vm/select read
+// back a different status on
+// Windows. Both daemons now
+// decide the rejection here
+// (the Linux code and error
+// text verbatim); Windows
+// keeps its 409
+// restart_required and its
+// save-failure 500, which
+// have no Linux counterpart.
 #include <string>
 
 namespace lsm::runtime {
@@ -75,6 +92,27 @@ vm_select_restart_required_json(
            "\",\"selected\":\"" +
            vm_select_json_escape(selected) +
            "\",\"restart_required\":true}";
+}
+
+// POST /api/vm/select
+// rejection, in the Linux
+// order: the name first, then
+// the VM folder. code 0 means
+// the selection may proceed.
+struct VmSelectRejection {
+    int code = 0;
+    std::string error;
+};
+
+inline VmSelectRejection
+vm_select_rejection(bool valid_name,
+                    bool vm_exists,
+                    const std::string& name) {
+    if (!valid_name)
+        return {400, "invalid VM name"};
+    if (!vm_exists)
+        return {400, "VM not found: " + name};
+    return {};
 }
 
 }  // namespace lsm::runtime
