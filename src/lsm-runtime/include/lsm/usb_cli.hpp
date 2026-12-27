@@ -1,11 +1,9 @@
 #pragma once
 // Portable helpers for `lsm usb …` (shared by the Linux and Windows
-// CLIs): parse the daemon's /api/usb/devices JSON and resolve a user
-// selector to exactly one device. The daemon bodies differ per OS
-// (Linux takes the selector/key, Windows takes
-// "bus address product vendor"), so resolution lives here and each
-// CLI sends its own daemon's form. No OS headers: unit-testable on
-// both platforms.
+// CLIs): parse and format the daemon's /api/usb/devices JSON for
+// `list`, and decide the attach/detach shape. The selector itself
+// is resolved by the daemon on both OSes (parity item 187). No OS
+// headers: unit-testable on both platforms.
 #include <cctype>
 #include <cstdio>
 #include <sstream>
@@ -119,85 +117,43 @@ inline std::string usb_cli_selector_usage(const std::string& sub) {
            " <key|vvvv:pppp|bus:address>\n";
 }
 
-// Resolve a selector to exactly one device. Accepted forms (same as
-// the Linux CLI/daemon): the persistent key from `lsm usb list`,
-// "vvvv:pppp" (hex vendor:product), "bus:address" (decimal), or
-// "bus address product [vendor]" (decimal, the Windows daemon form).
-// Parity item 143: the selector is read with the Linux daemon's
-// usb_trim() (usb_body_selector, item 141), as the Linux CLI's raw
-// argv reaches it: trailing space/tab/CR/LF drop, only leading
-// space/tab. The Windows CLI resolved locally with a generic
-// all-whitespace trim, so a selector starting with a newline (or
-// ending in a vertical tab/form feed) attached/detached there
-// while Linux answered not-found.
-inline bool usb_cli_resolve(const std::vector<UsbCliDevice>& devices,
-                            const std::string& selector,
-                            UsbCliDevice& out, std::string& err) {
-    std::string want = usb_body_selector(selector);
-    if (want.empty()) { err = "empty USB selector (see 'lsm usb list')"; return false; }
-    for (auto& d : devices)
-        if (!d.key.empty() && d.key == want) { out = d; return true; }
-    std::vector<const UsbCliDevice*> matches;
-    for (auto& d : devices) {
-        std::string vp = usb_cli_hex4(d.vendor) + ":" + usb_cli_hex4(d.product);
-        std::string ba = std::to_string(d.bus) + ":" + std::to_string(d.address);
-        if (want == vp || want == ba) matches.push_back(&d);
-    }
-    if (matches.size() == 1) { out = *matches[0]; return true; }
-    if (matches.size() > 1) {
-        err = "More than one USB device matches '" + want +
-              "'; use bus:address from 'lsm usb list'.";
-        return false;
-    }
-    // Parity item 170: the legacy numeric
-    // reading is the Linux daemon's
-    // (usb_legacy_selector_parse): tokens after
-    // the vendor are ignored and a
-    // missing/non-numeric vendor defaults to
-    // Apple. The range checks and the exact
-    // bus/address/product/vendor match stay.
-    UsbLegacySelector legacy;
-    if (usb_legacy_selector_parse(want, legacy) &&
-        legacy.bus <= 255 && legacy.address <= 255 &&
-        legacy.product <= 65535 && legacy.vendor <= 65535) {
-        for (auto& d : devices)
-            if (d.bus == legacy.bus && d.address == legacy.address &&
-                d.product == legacy.product &&
-                d.vendor == legacy.vendor) { out = d; return true; }
-    }
-    err = "USB device not found: " + want + " (see 'lsm usb list')";
-    return false;
+// Parity item 187: attach/detach post the selector raw to
+// /api/usb/<sub> and answer the daemon JSON alone, exit 0 only
+// on "ok":true -- the Linux CLI. Only `list` fetches
+// /api/usb/devices. The Windows CLI fetched the list and
+// resolved the selector locally first, so resolution failures
+// answered a local stderr line (with different wording, and
+// absent selected rows resolved by vendor:product / 0:0),
+// success gained a human line after the JSON, and a detach
+// the daemon could serve without enumeration (a remembered
+// key, or a remembered vp/ECID variant it matches itself)
+// never reached it when enumeration was unavailable.
+inline bool usb_cli_fetches_device_list(const std::string& sub) {
+    return sub == "list";
+}
+inline int usb_cli_response_exit_code(const std::string& resp) {
+    return resp.find("\"ok\":true") != std::string::npos ? 0 : 1;
 }
 
-// One `lsm usb list` entry, same layout as the Linux CLI.
+// One `lsm usb list` entry, the Linux CLI layout verbatim
+// (parity item 187): manufacturer then name, "(unnamed
+// device)" when the name is empty, and the key line alone --
+// no selector line. The Windows format added a
+// "selector: bus:addr or vvvv:pppp" line and dropped the
+// unnamed marker beside a manufacturer.
 inline std::string usb_cli_format(const UsbCliDevice& d) {
-    std::string label = d.manufacturer.empty() ? d.name
-                        : d.name.empty()     ? d.manufacturer
-                                             : d.manufacturer + " " + d.name;
-    if (label.empty()) label = "(unnamed device)";
+    std::string label = (d.manufacturer.empty() ? "" : d.manufacturer + " ") +
+                        (d.name.empty() ? "(unnamed device)" : d.name);
     std::string out = d.attached ? "[connected] " : d.selected ? "[selected]  " : "            ";
     out += usb_cli_hex4(d.vendor) + ":" + usb_cli_hex4(d.product) + "  " + label +
            "  bus " + std::to_string(d.bus) + " addr " + std::to_string(d.address);
     if (!d.kind.empty()) out += "  " + d.kind;
     if (!d.present) out += "  (not plugged in)";
     else if (!d.writable) out += "  (no permission)";
-    out += "\n            selector: " + std::to_string(d.bus) + ":" +
-           std::to_string(d.address) + "  or  " + usb_cli_hex4(d.vendor) + ":" +
-           usb_cli_hex4(d.product);
-    if (!d.key.empty()) out += "\n            key: " + d.key;
+    out += "\n            key: " + d.key;
     if (!d.error.empty()) out += "\n            error: " + d.error;
     out += "\n";
     return out;
-}
-
-// Body for the Windows daemon's POST /api/usb/attach|detach: the
-// remembered-selection key when the daemon reported one (it also
-// names a selected device that is not plugged in right now), else
-// the legacy numeric form.
-inline std::string usb_cli_windows_body(const UsbCliDevice& d) {
-    if (!d.key.empty()) return d.key;
-    return std::to_string(d.bus) + " " + std::to_string(d.address) + " " +
-           std::to_string(d.product) + " " + std::to_string(d.vendor);
 }
 
 // Parity item 82: the Windows daemon records the last USB attach

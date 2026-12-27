@@ -2629,6 +2629,59 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn("parity item 186", self.docs)
 
+    def test_usb_cli_raw_selector_follows_linux(self):
+        # Parity item 187: Linux usb
+        # attach/detach post the
+        # selector raw and answer
+        # the daemon JSON alone;
+        # only list fetches the
+        # device list, whose entry
+        # has no selector line.
+        # The Windows CLI fetched
+        # and resolved locally, so
+        # errors were local stderr
+        # lines, success gained a
+        # human line, and a detach
+        # servable without
+        # enumeration never reached
+        # the daemon.
+        self.assertIn(
+            "usb_cli_fetches_device_list(sub)",
+            self.cli)
+        self.assertIn(
+            'daemon_http("POST", "/api/usb/"'
+            ' + sub, argv[3], resp)',
+            self.cli)
+        self.assertIn(
+            "usb_cli_response_exit_code(resp)",
+            self.cli)
+        self.assertNotIn(
+            "usb_cli_resolve", self.cli)
+        self.assertNotIn(
+            "Returned to Windows and forgotten.",
+            self.cli)
+        linux_cli = read(
+            "src/lsm-runtime/src/"
+            "lsm_cli_linux.cpp")
+        self.assertIn(
+            "usb_cli_response_exit_code(resp)",
+            linux_cli)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "usb_cli.hpp")
+        self.assertIn("Parity item 187", header)
+        self.assertIn(
+            "usb_cli_fetches_device_list", header)
+        self.assertNotIn('"selector: "', header)
+        tests = read(
+            "tests/lsm_usb_cli_tests.cpp")
+        self.assertIn("item 187", tests)
+        self.assertIn(
+            "187. \u2705 Windows usb CLI\n"
+            "    raw selector follows the Linux contract",
+            self.parity)
+        self.assertIn("parity item 187", self.docs)
+
     def test_provision_status_alias_follows_linux(self):
         # Parity item 97: on Linux
         # GET /api/provision/status is the alias of
@@ -5175,16 +5228,25 @@ class WindowsNativeParityContract(unittest.TestCase):
         header = read(
             "src/lsm-runtime/include/lsm/"
             "usb_cli.hpp")
-        self.assertIn(
-            "Parity item 143", header)
-        self.assertIn(
-            "usb_body_selector(selector)",
-            header)
+        # Parity item 187 superseded
+        # the local resolution: the
+        # selector now reaches the
+        # daemon raw, whose
+        # usb_body_selector applies
+        # the same item 141/143 trim.
+        self.assertNotIn(
+            "usb_cli_resolve", header)
         self.assertNotIn(
             "usb_cli_detail::trim", header)
         self.assertIn(
-            "usb_cli_resolve(devices, argv[3]",
+            'daemon_http("POST", "/api/usb/"'
+            ' + sub, argv[3], resp)',
             self.cli)
+        daemon_header = read(
+            "src/lsm-runtime/include/lsm/"
+            "usb_daemon_answers.hpp")
+        self.assertIn(
+            "usb_body_selector", daemon_header)
         linux_cli = read(
             "src/lsm-runtime/src/"
             "lsm_cli_linux.cpp")
@@ -5192,8 +5254,9 @@ class WindowsNativeParityContract(unittest.TestCase):
             'http_request("POST","/api/usb/"'
             '+sub,argv[3])', linux_cli)
         tests = read(
-            "tests/lsm_usb_cli_tests.cpp")
-        self.assertIn("item 143", tests)
+            "tests/lsm_usb_daemon_answers_"
+            "tests.cpp")
+        self.assertIn("usb_body_selector", tests)
         self.assertIn(
             "143. \u2705 Windows USB CLI\n"
             "    selector trim",
@@ -6842,13 +6905,17 @@ class WindowsNativeParityContract(unittest.TestCase):
             linux_daemon.count(
                 "usb_legacy_selector_parse("),
             1)
+        # Parity item 187: the CLI no
+        # longer parses the selector;
+        # the raw body reaches the
+        # daemon's legacy reading.
         cli_header = read(
             "src/lsm-runtime/include/lsm/"
             "usb_cli.hpp")
         self.assertEqual(
             cli_header.count(
                 "usb_legacy_selector_parse("),
-            1)
+            0)
         tests = read(
             "tests/"
             "lsm_usb_daemon_answers_tests.cpp")
@@ -6856,7 +6923,7 @@ class WindowsNativeParityContract(unittest.TestCase):
         cli_tests = read(
             "tests/"
             "lsm_usb_cli_tests.cpp")
-        self.assertIn("item 170", cli_tests)
+        self.assertIn("item 187", cli_tests)
         self.assertIn(
             "170. \u2705 Windows USB legacy numeric\n"
             "    selector follows the Linux\n"

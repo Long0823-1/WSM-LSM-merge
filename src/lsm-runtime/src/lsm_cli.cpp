@@ -1595,6 +1595,18 @@ static int run_usb_cli(int argc, char** argv) {
         std::cerr << usb_cli_selector_usage(sub);
         return 2;
     }
+    // Parity item 187: only `list` fetches the device list.
+    // Attach/detach post the selector raw, as on Linux; the
+    // daemon resolves it (key, vendor:product, bus:address,
+    // legacy numeric, remembered variants) and its JSON is
+    // the whole answer.
+    if (!usb_cli_fetches_device_list(sub)) {
+        std::string resp;
+        if (!daemon_http("POST", "/api/usb/" + sub, argv[3], resp))
+            return 1;
+        std::cout << resp << "\n";
+        return usb_cli_response_exit_code(resp);
+    }
     std::string json;
     if (!daemon_http("GET", "/api/usb/devices", "", json)) return 1;
     std::vector<UsbCliDevice> devices;
@@ -1602,32 +1614,10 @@ static int run_usb_cli(int argc, char** argv) {
         std::cout << json << "\n";
         return 1;
     }
-    if (sub == "list") {
-        if (devices.empty())
-            std::cout << "No USB devices found (hubs are not listed).\n";
-        for (auto& d : devices) std::cout << usb_cli_format(d);
-        std::cout << usb_cli_list_footer(json);
-        return 0;
-    }
-    UsbCliDevice dev;
-    std::string err;
-    if (!usb_cli_resolve(devices, argv[3], dev, err)) {
-        std::cerr << "Error: " << err << "\n";
-        return 1;
-    }
-    std::string resp;
-    if (!daemon_http("POST", "/api/usb/" + sub, usb_cli_windows_body(dev), resp))
-        return 1;
-    std::cout << resp << "\n";
-    if (resp.find("\"ok\":true") == std::string::npos) return 1;
-    if (sub == "attach" && resp.find("\"pending\":true") != std::string::npos)
-        std::cout << "Selected. It will be connected to macOS when the VM starts; "
-                     "the selection is remembered across VM restarts.\n";
-    else
-        std::cout << (sub == "attach"
-            ? "Connected to macOS. Windows cannot use it meanwhile; the selection "
-              "is remembered and reconnects when macOS starts or it is replugged.\n"
-            : "Returned to Windows and forgotten.\n");
+    if (devices.empty())
+        std::cout << "No USB devices found (hubs are not listed).\n";
+    for (auto& d : devices) std::cout << usb_cli_format(d);
+    std::cout << usb_cli_list_footer(json);
     return 0;
 }
 // Defined with the guest-session CLI below; shared ssh/scp spawning

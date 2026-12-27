@@ -6334,6 +6334,58 @@ Linux packaging scripts only.
     existing-disk refusal and ready
     answer 🔬.
 
+187. ✅ Windows usb CLI
+    raw selector follows the Linux contract
+    (endpoint/CLI audit, continuing
+    items 42-186). On Linux
+    `lsm usb attach|detach` posts
+    the selector raw to
+    `/api/usb/<sub>` and answers
+    the daemon JSON alone, exit 0
+    only on `"ok":true`; only
+    `list` fetches
+    `/api/usb/devices`, and its
+    entry carries the key line
+    alone (manufacturer then
+    name, `(unnamed device)` for
+    an empty name). The Windows
+    CLI fetched the list and
+    resolved the selector locally
+    first, so resolution failures
+    answered a local stderr line
+    with different wording,
+    absent selected rows resolved
+    by vendor:product / `0:0`,
+    success gained a human line
+    after the JSON, and a detach
+    the daemon could serve
+    without enumeration (a
+    remembered key, or a
+    remembered vp/ECID variant it
+    matches itself) never reached
+    it when enumeration was
+    unavailable; its list entry
+    also added a selector line
+    and dropped the unnamed
+    marker beside a manufacturer.
+    The shared header-only
+    `lsm/usb_cli.hpp` now carries
+    the Linux shape
+    (`usb_cli_fetches_device_list`,
+    `usb_cli_response_exit_code`,
+    the list layout) and both
+    CLIs decide through it; the
+    daemon-side resolution,
+    ambiguity and range checks
+    are unchanged. Pinned by
+    both-OS `lsm_usb_cli_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware usb
+    attach/detach raw selector
+    and list layout 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

@@ -1365,7 +1365,7 @@ int main(int argc,char** argv){
    if(lsm::runtime::usb_cli_missing_selector(sub,argc>=4)){std::cerr<<lsm::runtime::usb_cli_selector_usage(sub);return 2;}
    std::string resp=http_request("POST","/api/usb/"+sub,argv[3]);
    std::cout<<resp<<"\n";
-   return resp.find("\"ok\":true")!=std::string::npos?0:1;
+   return lsm::runtime::usb_cli_response_exit_code(resp);
  }
 
  if(cmd=="display-mode"){
