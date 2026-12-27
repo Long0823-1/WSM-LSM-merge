@@ -888,14 +888,15 @@ bool Provisioner::begin(bool license_accepted,FreshInstallSettings settings,CsrO
  if(!license_accepted){settings.wipe_password();err="Apple's license must be accepted before macOS can be installed.";return false;}
  if(!validate_fresh_install_settings(settings,err)){settings.wipe_password();return false;}
  FreshInstallState st;bool have=load_fresh_install_state(root_,vm_,st);
- bool disk=fs::exists(fs::path(vm_dir_)/"disk.qcow2")&&fs::exists(fs::path(vm_dir_)/"opencore.qcow2");
- if(disk&&(!have||st.origin!="fresh")){
-   settings.wipe_password();
-   err="A macOS disk already exists and is not a LSM fresh install. It was not modified; imported disks use the manual guest-session steps.";
-   return false;
- }
- if(disk&&have&&st.phase=="ready"){
+ const auto disk_gate=setup_begin_disk_gate( // parity item 186
+   fs::exists(fs::path(vm_dir_)/"disk.qcow2"),
+   fs::exists(fs::path(vm_dir_)/"opencore.qcow2"),
+   have,st.origin,st.phase);
+ if(disk_gate.already_ready){
    settings.wipe_password();set(ProvState::Ready,100,"macOS is ready");return true;
+ }
+ if(!disk_gate.proceed){
+   settings.wipe_password();err=disk_gate.error;return false;
  }
  if(running_.exchange(true)){settings.wipe_password();err=setup_begin_gate(true,false).error;return false;} // parity item 159
  if(worker_.joinable())worker_.join();

@@ -31,6 +31,9 @@
 // Parity item 181 adds the
 // offline-repair `user`
 // field validation.
+// Parity item 186 adds the
+// setup/begin existing-disk
+// gate.
 #include "lsm/vm_install_answers.hpp"
 
 #include <cassert>
@@ -53,6 +56,8 @@ using lsm::runtime::
     offline_repair_user_gate;
 using lsm::runtime::
     setup_begin_gate;
+using lsm::runtime::
+    setup_begin_disk_gate;
 using lsm::runtime::
     setup_repair_gate;
 using lsm::runtime::
@@ -307,6 +312,81 @@ int main() {
         assert(gate.proceed);
         expect(gate.error, "",
                "begin gate proceed");
+    }
+
+    // Parity item 186: the
+    // existing-disk gate. Both
+    // qcow2 images with no
+    // fresh-install state, or
+    // an origin other than
+    // "fresh", refuse unmodified
+    // in the Linux wording
+    // verbatim; a fresh install
+    // at phase "ready" answers
+    // already-ready; a fresh
+    // install short of ready
+    // resumes, and a missing
+    // image (either one) is no
+    // existing disk at all. The
+    // order around it --
+    // license, account
+    // validation, this gate,
+    // then busy -- is pinned by
+    // the contract test.
+    for (const auto& state :
+         {std::pair{false, ""},
+          std::pair{true, "imported"}}) {
+        const auto gate =
+            setup_begin_disk_gate(
+                true, true, state.first,
+                state.second, "");
+        assert(!gate.proceed);
+        assert(!gate.already_ready);
+        expect(gate.error,
+               "A macOS disk already "
+               "exists and is not a LSM "
+               "fresh install. It was "
+               "not modified; imported "
+               "disks use the manual "
+               "guest-session steps.",
+               "disk gate imported");
+    }
+    {
+        const auto gate =
+            setup_begin_disk_gate(
+                true, true, true,
+                "fresh", "ready");
+        assert(!gate.proceed);
+        assert(gate.already_ready);
+        expect(gate.error, "",
+               "disk gate ready");
+    }
+    for (const auto& images :
+         {std::pair{true, true},
+          std::pair{true, false},
+          std::pair{false, true},
+          std::pair{false, false}}) {
+        const auto gate =
+            setup_begin_disk_gate(
+                images.first,
+                images.second, true,
+                "fresh", "prepared");
+        assert(gate.proceed);
+        assert(!gate.already_ready);
+        expect(gate.error, "",
+               "disk gate resume");
+    }
+    {
+        // No state but also no
+        // opencore image: not an
+        // existing disk, proceeds
+        // like a new install.
+        const auto gate =
+            setup_begin_disk_gate(
+                true, false, false,
+                "", "");
+        assert(gate.proceed);
+        assert(!gate.already_ready);
     }
 
     // Parity item 160: the

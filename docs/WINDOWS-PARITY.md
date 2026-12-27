@@ -6291,6 +6291,49 @@ Linux packaging scripts only.
     host `sh`/WSL2 added.
     Real-hardware vm usage line 🔬.
 
+186. ✅ Windows setup/begin existing-disk gate
+    follows the Linux contract
+    (endpoint/CLI audit, continuing
+    items 42-185). On Linux
+    `POST /api/setup/begin` with
+    account settings, after the
+    license and the account
+    validation and before the busy
+    refusal, refuses a served VM
+    whose `disk.qcow2` and
+    `opencore.qcow2` both exist but
+    which is not a fresh install
+    (no fresh-install state, or an
+    origin other than `fresh` -- an
+    imported disk) unmodified, and
+    answers a fresh install already
+    at phase `ready` as ready
+    without a job; a fresh install
+    short of ready resumes. The
+    Windows provisioner had no such
+    gate, so the same request on an
+    imported disk started a setup
+    job and rewrote the state to
+    origin `fresh`, and a ready
+    fresh install was set up again.
+    The shared header-only
+    `lsm/vm_install_answers.hpp`
+    now carries the Linux rule and
+    wording (`setup_begin_disk_gate`)
+    and both provisioners decide
+    through it, keeping the legacy
+    fixed-account begin and the
+    additional-VM existing check on
+    their own gates. Pinned by
+    both-OS
+    `lsm_vm_install_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added.
+    Real-hardware setup/begin
+    existing-disk refusal and ready
+    answer 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

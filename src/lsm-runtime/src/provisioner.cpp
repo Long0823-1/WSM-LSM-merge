@@ -2303,6 +2303,34 @@ bool Provisioner::start_setup(bool license_accepted, bool has_settings,
         settings.wipe_password();
         return false;
     }
+    if (has_settings) {
+        // Linux contract (parity item 186): an existing disk
+        // that is not a fresh install (an imported disk) is
+        // refused unmodified, and a fresh install already
+        // ready answers ready, both before the busy refusal
+        // and before the state is rewritten to "fresh"
+        // below. An additional-VM install reaches here only
+        // with no disk.qcow2 (its existing-VM gate), so the
+        // gate proceeds there; the legacy fixed-account
+        // begin carries no settings and keeps its own path.
+        FreshInstallState state;
+        const bool have =
+            load_fresh_install_state(root_, vm_, state);
+        const auto disk_gate = setup_begin_disk_gate(
+            fs::exists(vm_dir_ + "\\disk.qcow2"),
+            fs::exists(vm_dir_ + "\\opencore.qcow2"),
+            have, state.origin, state.phase);
+        if (disk_gate.already_ready) {
+            settings.wipe_password();
+            set(ProvState::Ready, 100, "macOS is ready");
+            return true;
+        }
+        if (!disk_gate.proceed) {
+            settings.wipe_password();
+            err = disk_gate.error;
+            return false;
+        }
+    }
     if (running_.exchange(true)) {
         settings.wipe_password();
         // Linux contract (parity item 159): the setup-busy

@@ -369,6 +369,70 @@ setup_begin_gate(
     return {};
 }
 
+// Parity item 186: the
+// existing-disk gate inside
+// setup/begin with account
+// settings. On Linux, after
+// the license and the account
+// validation and before the
+// busy refusal, a served VM
+// whose disk.qcow2 and
+// opencore.qcow2 both exist
+// but which is not a fresh
+// install (no fresh-install
+// state, or an origin other
+// than "fresh" -- an imported
+// disk) is refused unmodified
+// in the wording below, and a
+// fresh install already at
+// phase "ready" answers
+// ready without starting a
+// job; a fresh install short
+// of ready resumes. The
+// Windows provisioner had no
+// such gate: the same request
+// on an imported disk started
+// a setup job and rewrote the
+// state to origin "fresh",
+// and a ready fresh install
+// was set up again. Both
+// provisioners now decide
+// here (the Linux rule and
+// wording verbatim); the
+// legacy fixed-account begin
+// (no account settings) and
+// the additional-VM existing
+// check keep their own gates.
+struct SetupBeginDiskGate {
+    bool proceed = true;
+    bool already_ready = false;
+    std::string error;
+};
+
+inline SetupBeginDiskGate
+setup_begin_disk_gate(
+    bool disk_exists,
+    bool opencore_exists,
+    bool have_state,
+    const std::string& origin,
+    const std::string& phase) {
+    const bool disk =
+        disk_exists && opencore_exists;
+    if (disk &&
+        (!have_state || origin != "fresh"))
+        return {false, false,
+                "A macOS disk already "
+                "exists and is not a LSM "
+                "fresh install. It was "
+                "not modified; imported "
+                "disks use the manual "
+                "guest-session steps."};
+    if (disk && have_state &&
+        phase == "ready")
+        return {false, true, ""};
+    return {};
+}
+
 // Parity item 160: the busy
 // refusals inside the
 // provisioner itself. For an
