@@ -912,13 +912,17 @@ bool Provisioner::begin_additional(const std::string& vm_name,bool license_accep
                                    FreshInstallSettings settings,CsrOptions csr,
                                    int ssh_port,std::string& err){
  if(busy()){settings.wipe_password();err=setup_begin_gate(true,false).error;return false;} // parity item 159
- if(vm_name.empty()||vm_name.find('/')!=std::string::npos||vm_name=="."||vm_name==".."){
-   settings.wipe_password();err="invalid VM name";return false;}
  fs::path dir=fs::path(root_)/"runtime"/"reims-ctl"/"vms"/vm_name;
- auto exists_gate=additional_vm_exists_gate(vm_name,fs::exists(dir/"vm.toml"),fs::exists(dir/"disk.qcow2")); // parity item 161
- if(!exists_gate.proceed){
+ // Parity item 162: name, then existing VM, then (in begin()
+ // below, unchanged) license, then account validation. The
+ // license/settings gate inputs are satisfied here so begin()
+ // refuses them next, in the same order as before.
+ auto begin_gate=additional_vm_begin_gate(vm_name,
+   !(vm_name.empty()||vm_name.find('/')!=std::string::npos||vm_name=="."||vm_name==".."),
+   fs::exists(dir/"vm.toml"),fs::exists(dir/"disk.qcow2"),true,"");
+ if(!begin_gate.proceed){
    settings.wipe_password();
-   err=exists_gate.error;
+   err=begin_gate.error;
    return false;}
  // Point the provisioner at the new VM. build_cfg() in lsmd calls
  // set_vm_name(current) on every request, but that is a no-op while

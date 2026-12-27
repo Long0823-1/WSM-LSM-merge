@@ -5326,6 +5326,55 @@ Linux packaging scripts only.
     hardware additional-VM existing
     refusal 🔬.
 
+162. ✅ Windows additional-VM
+    refusal order follows the
+    Linux contract
+    (endpoint/CLI audit, continuing
+    items 42-161). Inside the
+    provisioner, after the busy
+    refusal of item 160, the Linux
+    additional-VM install refuses
+    the VM name and the
+    existing-VM check (item 161)
+    before the unaccepted license
+    and the account validation,
+    which `begin()` evaluates only
+    once the provisioner points at
+    the new VM. The Windows
+    provisioner checked the
+    license and the account fields
+    first, so a request whose
+    target folder appeared after
+    the daemon's name check was
+    refused for a different reason
+    on Windows when the license
+    was also unaccepted or the
+    account fields also invalid;
+    its name rule also let `.` and
+    `..` through, which Linux
+    refuses. The shared
+    header-only
+    `lsm/vm_install_answers.hpp` now
+    also carries the refusal order
+    (`additional_vm_begin_gate`, the
+    Linux order and wording
+    verbatim, the account error
+    passing through unchanged) and
+    both provisioners answer
+    through it; the stricter
+    Windows charset/length name
+    rule and the legacy
+    fixed-account install are kept,
+    not loosened. Each OS keeps
+    its own install mechanics.
+    Pinned by both-OS
+    `lsm_vm_install_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added. Real-
+    hardware additional-VM refusal
+    order 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

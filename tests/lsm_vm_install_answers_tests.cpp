@@ -24,6 +24,10 @@
 // additional-VM existing
 // check (vm.toml or
 // disk.qcow2).
+// Parity item 162 adds the
+// additional-VM refusal
+// order (name, existing,
+// license, account).
 #include "lsm/vm_install_answers.hpp"
 
 #include <cassert>
@@ -48,6 +52,8 @@ using lsm::runtime::
     setup_repair_gate;
 using lsm::runtime::
     additional_vm_exists_gate;
+using lsm::runtime::
+    additional_vm_begin_gate;
 using lsm::runtime::
     vm_install_json_escape;
 
@@ -326,6 +332,77 @@ int main() {
         assert(gate.proceed);
         expect(gate.error, "",
                "exists gate proceed");
+    }
+
+    // Parity item 162: the
+    // additional-VM refusals
+    // decide in the Linux
+    // order -- name, then
+    // existing VM, then the
+    // unaccepted license, then
+    // the account validation
+    // error verbatim; all
+    // satisfied proceeds.
+    {
+        const auto gate =
+            additional_vm_begin_gate(
+                "Tahoe-2", false, true,
+                true, false,
+                "account error");
+        assert(!gate.proceed);
+        expect(gate.error,
+               "invalid VM name",
+               "begin order name first");
+    }
+    {
+        const auto gate =
+            additional_vm_begin_gate(
+                "Tahoe-2", true, false,
+                true, false,
+                "account error");
+        assert(!gate.proceed);
+        expect(gate.error,
+               "VM 'Tahoe-2' already "
+               "exists and was not "
+               "modified; choose "
+               "another VM name.",
+               "begin order exists "
+               "before license");
+    }
+    {
+        const auto gate =
+            additional_vm_begin_gate(
+                "Tahoe-2", true, false,
+                false, false,
+                "account error");
+        assert(!gate.proceed);
+        expect(gate.error,
+               "Apple's license must be "
+               "accepted before macOS "
+               "can be installed.",
+               "begin order license "
+               "before account");
+    }
+    {
+        const auto gate =
+            additional_vm_begin_gate(
+                "Tahoe-2", true, false,
+                false, true,
+                "account error");
+        assert(!gate.proceed);
+        expect(gate.error,
+               "account error",
+               "begin order account "
+               "last");
+    }
+    {
+        const auto gate =
+            additional_vm_begin_gate(
+                "Tahoe-2", true, false,
+                false, true, "");
+        assert(gate.proceed);
+        expect(gate.error, "",
+               "begin order proceed");
     }
 
     std::cout

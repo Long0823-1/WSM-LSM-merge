@@ -432,4 +432,86 @@ additional_vm_exists_gate(
     return {};
 }
 
+// Parity item 162: the order
+// of the refusals inside the
+// additional-VM install
+// (begin_additional), after
+// the busy refusal of item
+// 160. On Linux the VM name
+// and the existing-VM check
+// (item 161) refuse before
+// the unaccepted license and
+// the account validation,
+// which begin() evaluates
+// only once the provisioner
+// points at the new VM; the
+// Windows provisioner
+// checked the license and
+// the account fields first,
+// so a request whose target
+// folder appeared after the
+// daemon's name check (or
+// whose name the daemon let
+// through) was refused for
+// a different reason on
+// Windows when the license
+// was also unaccepted or
+// the account fields also
+// invalid. Both provisioners
+// now decide the order here
+// (the Linux order and
+// wording verbatim; the
+// account validation error
+// passes through unchanged).
+// Each OS keeps its own
+// name rule (the Windows
+// charset/length rule is
+// stricter and stays, not
+// loosened), its own
+// account requirement (the
+// Windows legacy
+// fixed-account install
+// still passes no settings
+// error), install mechanics,
+// error answers and status
+// codes (400 here on both).
+// On Linux the license and
+// settings inputs are the
+// begin() step that follows
+// this gate in the same
+// order, so begin_additional
+// passes them as satisfied
+// here and begin() refuses
+// them next, unchanged.
+struct AdditionalVmBeginGate {
+    bool proceed = true;
+    std::string error;
+};
+
+inline AdditionalVmBeginGate
+additional_vm_begin_gate(
+    const std::string& vm_name,
+    bool name_valid,
+    bool vm_toml_exists,
+    bool disk_exists,
+    bool license_accepted,
+    const std::string& settings_error) {
+    if (!name_valid)
+        return {false, "invalid VM name"};
+    const auto exists =
+        additional_vm_exists_gate(
+            vm_name, vm_toml_exists,
+            disk_exists);
+    if (!exists.proceed)
+        return {false, exists.error};
+    if (!license_accepted)
+        return {false,
+                "Apple's license must be "
+                "accepted before macOS "
+                "can be installed."};
+    if (!settings_error.empty())
+        return {false, settings_error};
+    return {};
+}
+
 }  // namespace lsm::runtime
