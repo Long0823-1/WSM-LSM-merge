@@ -6830,6 +6830,39 @@ Linux packaging scripts only.
     `sh`/WSL2 added. Real-hardware
     other-VM delete stop timeout 🔬.
 
+199. ✅ Windows `lsm share --vm` passes the
+    Linux name/existence gate (endpoint/CLI
+    audit, continuing items 42-198). On Linux
+    the shared-folder contract is the daemon
+    endpoint (`/api/vm/shared-folders*`): the
+    named VM must pass the standard VM-name
+    rule (400 "invalid VM name") and its VM
+    folder must exist (404 "VM not found:
+    <name>"), in that order, before any config
+    is read or written. The Windows CLI read
+    and wrote
+    `runtime\config\shared-folders-<vm>.conf`
+    for whatever `--vm` said, so a traversal
+    name (`--vm ..\..\foo`) wrote outside the
+    config folder and a nonexistent VM
+    silently accumulated an orphan config no
+    guest would ever mount. The shared
+    header-only `lsm/share_cli.hpp` now carries
+    the rule (`shared_folder_vm_gate` and the
+    daemon/CLI answers, the Linux decision and
+    texts verbatim); the daemon helper and the
+    Windows CLI both decide through it. The CLI
+    applies it to an explicit `--vm` only --
+    the resolved default is already validated
+    and keeps its pre-install empty answer --
+    answering `Error: invalid VM name: <name>`
+    (exit 2, as `lsm vm sip`) or `Error: VM not
+    found: <name>` (exit 1). Pinned by both-OS
+    `lsm_shared_folders_tests` and a contract
+    test. Linux behaviour/strings unchanged, no
+    host `sh`/WSL2 added. Real-hardware
+    `lsm share --vm` refusal 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

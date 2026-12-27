@@ -3330,6 +3330,79 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn("parity item 198", self.docs)
 
+    def test_share_cli_vm_gate_follows_linux(self):
+        # Parity item 199: the Linux
+        # shared-folder contract is the
+        # daemon endpoint -- the named VM
+        # passes the standard VM-name rule
+        # (400 "invalid VM name") and its
+        # folder exists (404 "VM not
+        # found: <name>"), in that order,
+        # before any config read/write.
+        # The Windows CLI wrote
+        # shared-folders-<vm>.conf for
+        # whatever --vm said, so a
+        # traversal name escaped
+        # runtime\config and a nonexistent
+        # VM collected an orphan config.
+        # Both now decide through the
+        # shared gate; the CLI applies it
+        # to an explicit --vm only.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "share_cli.hpp")
+        self.assertIn("Parity item 199", header)
+        for fn in (
+                "SharedFolderVmGate",
+                "shared_folder_vm_gate",
+                "shared_folder_vm_gate_http_code",
+                "shared_folder_vm_gate_error",
+                "share_cli_vm_exit_code",
+                "share_cli_vm_error"):
+            self.assertIn(fn, header)
+        self.assertIn(
+            '"Error: invalid VM name: " + name', header)
+        self.assertIn(
+            '"Error: VM not found: " + name', header)
+        # Windows CLI: the gate runs on an
+        # explicit --vm before the config
+        # load, existence is the VM folder
+        # under runtime\reims-ctl\vms.
+        share_at = self.cli.index(
+            "static int run_share_cli")
+        share = self.cli[share_at:share_at + 3000]
+        self.assertIn("explicit_vm", share)
+        self.assertIn("shared_folder_vm_gate(", share)
+        self.assertIn("share_cli_vm_error(gate, vm)", share)
+        self.assertIn(
+            "share_cli_vm_exit_code(gate)", share)
+        self.assertLess(
+            share.index("shared_folder_vm_gate("),
+            share.index("load_shared_folders(root, vm)"))
+        # The daemon helper (Linux bytes
+        # unchanged) decides through the
+        # same gate, its old inline name
+        # rule gone.
+        helper = read(
+            "src/lsm-runtime/src/"
+            "shared_folders_linux.cpp")
+        self.assertIn("shared_folder_vm_gate(", helper)
+        self.assertIn(
+            "shared_folder_vm_gate_http_code(gate)",
+            helper)
+        self.assertIn(
+            "shared_folder_vm_gate_error(gate, name)",
+            helper)
+        self.assertNotIn("bool valid_vm_name(", helper)
+        tests = read(
+            "tests/lsm_shared_folders_tests.cpp")
+        self.assertIn("item 199", tests)
+        self.assertIn(
+            "199. \u2705 Windows `lsm share --vm` passes the\n"
+            "    Linux name/existence gate",
+            self.parity)
+        self.assertIn("parity item 199", self.docs)
+
     def test_provision_status_alias_follows_linux(self):
         # Parity item 97: on Linux
         # GET /api/provision/status is the alias of
