@@ -3090,6 +3090,89 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn("parity item 195", self.docs)
 
+    def test_other_vm_restart_waits_for_stop_like_linux(self):
+        # Parity item 196: Linux restart
+        # stops a running VM, waits up to
+        # 100 s for it to actually stop,
+        # and only then starts it; still
+        # running after the wait is a 409
+        # and no start is issued. The
+        # Windows other-VM branch waited
+        # 30 s and started unconditionally,
+        # so it could answer 200 for a
+        # restart that never happened. Both
+        # daemons now decide through the
+        # shared rule.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "vm_power_answers.hpp")
+        self.assertIn("Parity item 196", header)
+        for fn in (
+                "kVmActionRestartStopWaitSeconds",
+                "vm_action_restart_stop_timeout",
+                "kVmActionRestartStopTimeoutError"):
+            self.assertIn(fn, header)
+        self.assertIn(
+            '"VM did not stop in time; restart was "',
+            header)
+        # Windows daemon: the other-VM
+        # restart waits the shared 100 s,
+        # decides the timeout, and only
+        # starts when there is none.
+        action_at = self.daemon.index(
+            'path == "/api/vm/action"')
+        export_at = self.daemon.index(
+            'path == "/api/vm/export-info"',
+            action_at)
+        action = self.daemon[action_at:export_at]
+        self.assertIn(
+            "kVmActionRestartStopWaitSeconds",
+            action)
+        self.assertIn(
+            "vm_action_restart_stop_timeout(",
+            action)
+        self.assertIn(
+            "kVmActionRestartStopTimeoutError",
+            action)
+        self.assertNotIn(
+            "for (int i = 0; i < 30 && "
+            "vm_running(name); ++i) Sleep(1000);\n"
+            "                        rc = "
+            'provisioner.reims("start "',
+            action)
+        self.assertLess(
+            action.index(
+                "vm_action_restart_stop_timeout("),
+            action.index(
+                "if (!restart_stop_timeout)"))
+        # Linux daemon decides through the
+        # same rule, bytes unchanged.
+        linux = read(
+            "src/lsm-runtime/src/lsmd_linux.cpp")
+        self.assertIn(
+            "vm_action_restart_stop_timeout(",
+            linux)
+        self.assertIn(
+            "kVmActionRestartStopWaitSeconds",
+            linux)
+        self.assertIn(
+            "kVmActionRestartStopTimeoutError",
+            linux)
+        self.assertNotIn(
+            '"VM did not stop in time; restart '
+            'was not completed."',
+            linux)
+        tests = read(
+            "tests/lsm_vm_power_answers_tests.cpp")
+        self.assertIn("item 196", tests)
+        self.assertIn(
+            "196. \u2705 Windows other-VM restart "
+            "never starts\n"
+            "    a VM that has not stopped, "
+            "like Linux",
+            self.parity)
+        self.assertIn("parity item 196", self.docs)
+
     def test_provision_status_alias_follows_linux(self):
         # Parity item 97: on Linux
         # GET /api/provision/status is the alias of

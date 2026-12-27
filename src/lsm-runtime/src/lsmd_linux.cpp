@@ -3301,7 +3301,9 @@ struct Daemon{
        rc=provisioner.reims("stop "+name,&out);
      }else if(action=="restart"){
        if(running){rc=provisioner.reims("stop "+name,&out);}
-       if(rc==0&&running&&!wait_vm_stopped(name)){code=409;return err_json("VM did not stop in time; restart was not completed.");}
+       // Shared with Windows (parity item 196); the
+       // wait, condition and bytes are unchanged.
+       if(lsm::runtime::vm_action_restart_stop_timeout(rc==0,running,rc!=0||!running||wait_vm_stopped(name,lsm::runtime::kVmActionRestartStopWaitSeconds))){code=409;return err_json(lsm::runtime::kVmActionRestartStopTimeoutError);}
        if(rc==0)rc=provisioner.reims("start "+name,&out);
      }else{code=400;return err_json("action must be start, stop, restart, or desktop");} // unreachable: vm_action_gate decided above
      if(rc!=0){code=409;return err_json("VM "+action+" failed for "+name+": "+failure_detail(out,rc,"LSM runtime "+action));}

@@ -117,6 +117,38 @@ int main() {
            "applied before starting Other: "
            "disk gone");
 
+    // Parity item 196: a restart waits the
+    // Linux 100 s for the stop and never starts
+    // a VM that is still running; only a
+    // successful stop of a running VM that did
+    // not stop in time is the timeout refusal.
+    assert(kVmActionRestartStopWaitSeconds == 100);
+    assert(vm_action_restart_stop_timeout(
+        true, true, false));
+    assert(!vm_action_restart_stop_timeout(
+        true, true, true));
+    assert(!vm_action_restart_stop_timeout(
+        true, false, false));
+    assert(!vm_action_restart_stop_timeout(
+        true, false, true));
+    assert(!vm_action_restart_stop_timeout(
+        false, true, false));
+    assert(!vm_action_restart_stop_timeout(
+        false, true, true));
+    assert(!vm_action_restart_stop_timeout(
+        false, false, false));
+    // The refusal text is the Linux bytes
+    // verbatim.
+    assert(std::string(
+               kVmActionRestartStopTimeoutError) ==
+           "VM did not stop in time; restart was "
+           "not completed.");
+    assert(vm_power_error_json(
+               kVmActionRestartStopTimeoutError) ==
+           "{\"ok\":false,\"error\":\"VM did not "
+           "stop in time; restart was not "
+           "completed.\"}");
+
     std::cout << "lsm_vm_power_answers_tests: ok\n";
     return 0;
 }

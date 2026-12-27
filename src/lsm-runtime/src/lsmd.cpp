@@ -4827,11 +4827,39 @@ int main(int argc, char** argv) {
                     std::string out; int rc = 0;
                     if (action == "stop" || (action == "restart" && running))
                         rc = provisioner.reims("stop " + name, &out);
+                    // Parity item 196: a restart
+                    // waits the Linux 100 s for
+                    // the stop to complete and
+                    // never starts a VM that is
+                    // still running (the 409
+                    // below), instead of waiting
+                    // 30 s and starting anyway.
+                    bool restart_stop_timeout = false;
                     if (rc == 0 && action != "stop") {
-                        for (int i = 0; i < 30 && vm_running(name); ++i) Sleep(1000);
-                        rc = provisioner.reims("start " + name, &out);
+                        if (action == "restart" && running) {
+                            for (int i = 0;
+                                 i < lsm::runtime::
+                                         kVmActionRestartStopWaitSeconds &&
+                                 vm_running(name);
+                                 ++i)
+                                Sleep(1000);
+                            restart_stop_timeout =
+                                lsm::runtime::
+                                    vm_action_restart_stop_timeout(
+                                        rc == 0, running,
+                                        !vm_running(name));
+                        }
+                        if (!restart_stop_timeout)
+                            rc = provisioner.reims(
+                                "start " + name, &out);
                     }
-                    resp = rc == 0
+                    resp = restart_stop_timeout
+                        ? http_response(
+                              lsm::runtime::
+                                  kVmPowerFailureHttpCode,
+                              err_json(lsm::runtime::
+                                           kVmActionRestartStopTimeoutError))
+                        : rc == 0
                         ? http_response(200,
                               "{\"ok\":true,\"action\":\"" + action + "\"}")
                         : http_response(409,
