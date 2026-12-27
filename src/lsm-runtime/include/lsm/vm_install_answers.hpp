@@ -375,4 +375,61 @@ setup_repair_gate(bool setup_busy) {
     return {};
 }
 
+// Parity item 161: the
+// existing-VM check inside
+// the additional-VM install
+// (begin_additional). On
+// Linux the target folder
+// counts as an existing VM
+// when either marker is
+// present -- vm.toml or
+// disk.qcow2 -- so a folder
+// left behind with only the
+// disk (vm.toml removed, an
+// interrupted cleanup) is
+// still refused and the disk
+// is not modified. The
+// Windows provisioner
+// checked vm.toml only, so
+// that same leftover folder
+// passed its second gate
+// (the daemon's name check
+// normally refuses the
+// folder first; this gate is
+// what stands when the
+// folder appears after that
+// check or the listing
+// fails) and setup proceeded
+// onto the existing disk.
+// Both provisioners now
+// decide here (the Linux
+// rule and wording verbatim);
+// an empty leftover folder
+// with neither marker still
+// proceeds on both OSes, as
+// on Linux, and each OS
+// keeps its own install
+// mechanics, error answers
+// and status codes (400 here
+// on both).
+struct AdditionalVmExistsGate {
+    bool proceed = true;
+    std::string error;
+};
+
+inline AdditionalVmExistsGate
+additional_vm_exists_gate(
+    const std::string& vm_name,
+    bool vm_toml_exists,
+    bool disk_exists) {
+    if (vm_toml_exists || disk_exists)
+        return {false,
+                "VM '" + vm_name +
+                    "' already exists and "
+                    "was not modified; "
+                    "choose another VM "
+                    "name."};
+    return {};
+}
+
 }  // namespace lsm::runtime

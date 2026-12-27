@@ -5282,6 +5282,50 @@ Linux packaging scripts only.
     hardware provisioner busy
     refusal 🔬.
 
+161. ✅ Windows additional-VM
+    existing check follows the
+    Linux contract
+    (endpoint/CLI audit, continuing
+    items 42-160). Inside the
+    provisioner, the Linux
+    additional-VM install counts
+    the target folder as an
+    existing VM when either marker
+    is present -- `vm.toml` or
+    `disk.qcow2` -- so a folder
+    left behind with only the disk
+    (`vm.toml` removed, an
+    interrupted cleanup) is refused
+    and the disk is not modified.
+    The Windows provisioner checked
+    `vm.toml` only, so that same
+    leftover folder passed its
+    second gate (the daemon's name
+    check normally refuses the
+    folder first; this gate is what
+    stands when the folder appears
+    after that check or the listing
+    fails) and setup proceeded onto
+    the existing disk. The shared
+    header-only
+    `lsm/vm_install_answers.hpp` now
+    also carries the existing check
+    (`additional_vm_exists_gate`,
+    the Linux rule and wording
+    verbatim) and both provisioners
+    answer through it; an empty
+    leftover folder with neither
+    marker still proceeds on both
+    OSes, as on Linux. Each OS
+    keeps its own install mechanics.
+    Pinned by both-OS
+    `lsm_vm_install_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added. Real-
+    hardware additional-VM existing
+    refusal 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
