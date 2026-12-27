@@ -93,6 +93,7 @@
 #include "lsm/compositor_test_answers.hpp"
 #include "lsm/smbios_apply_answers.hpp"
 #include "lsm/daemon_json_string.hpp"
+#include "lsm/fresh_install_account_fields.hpp"
 #include "lsm/daemon_json_value.hpp"
 #include "lsm/daemon_kv.hpp"
 #include "lsm/daemon_query.hpp"
@@ -4519,13 +4520,11 @@ int main(int argc, char** argv) {
                 lsm::runtime::daemon_license_accepted(body);
             // Account/locale fields, when present, are applied exactly
             // as Linux; absent fields keep the fixed-account install.
-            const bool has_account = !lsm::runtime::daemon_json_string(body, "username").empty() ||
-                                     !lsm::runtime::daemon_json_string(body, "password").empty() ||
-                                     !lsm::runtime::daemon_json_string(body, "display_name").empty() ||
-                                     !lsm::runtime::daemon_json_string(body, "language").empty() ||
-                                     !lsm::runtime::daemon_json_string(body, "region").empty() ||
-                                     !lsm::runtime::daemon_json_string(body, "keyboard").empty() ||
-                                     !lsm::runtime::daemon_json_string(body, "timezone").empty();
+            // Presence, not a non-empty value, decides (parity item
+            // 205): present-but-empty fields parse and refuse as on
+            // Linux instead of installing the fixed account.
+            const bool has_account =
+                lsm::runtime::fresh_install_account_fields_present(body);
             // Body may hold a transient password; destroy this copy on
             // every path out of the handler (the parsed settings copy
             // is owned by the provisioner and wiped after payload use).
@@ -5608,13 +5607,11 @@ int main(int argc, char** argv) {
             // in memory by the provisioner until the offline payload is
             // written, then wiped; the body copy is destroyed below).
             // No account fields keeps the historical fixed-account setup.
-            const bool has_account = !lsm::runtime::daemon_json_string(body, "username").empty() ||
-                                     !lsm::runtime::daemon_json_string(body, "password").empty() ||
-                                     !lsm::runtime::daemon_json_string(body, "display_name").empty() ||
-                                     !lsm::runtime::daemon_json_string(body, "language").empty() ||
-                                     !lsm::runtime::daemon_json_string(body, "region").empty() ||
-                                     !lsm::runtime::daemon_json_string(body, "keyboard").empty() ||
-                                     !lsm::runtime::daemon_json_string(body, "timezone").empty();
+            // Presence, not a non-empty value, decides (parity item
+            // 205): present-but-empty fields parse and refuse as on
+            // Linux instead of installing the fixed account.
+            const bool has_account =
+                lsm::runtime::fresh_install_account_fields_present(body);
             if (has_account &&
                 !lsm::runtime::parse_fresh_install_settings_json(body, settings, err)) {
                 // err set by parser

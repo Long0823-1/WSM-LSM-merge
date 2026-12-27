@@ -8460,5 +8460,56 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 204", self.docs)
 
+
+    def test_setup_install_account_fields_count_by_presence(self):
+        # Parity item 205: present-but-empty
+        # account/locale fields in a setup/begin
+        # or Tahoe vm/install body parse and
+        # refuse as on Linux; only a body with
+        # none of the seven fields keeps the
+        # fixed-account install (item 13). The
+        # Windows daemon read the fields by
+        # non-empty value, so an all-empty form
+        # started the fixed account install.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "fresh_install_account_fields.hpp")
+        self.assertIn("Parity item 205", header)
+        for fn in ("daemon_json_field_present",
+                   "fresh_install_account_fields_present"):
+            self.assertIn(fn, header)
+        for key in ("username", "password",
+                    "display_name", "language",
+                    "region", "keyboard",
+                    "timezone"):
+            self.assertIn('"%s"' % key, header)
+        # Both Windows decisions use the shared
+        # presence rule; the non-empty-value
+        # reading is gone.
+        self.assertIn(
+            '#include "lsm/'
+            'fresh_install_account_fields.hpp"',
+            self.daemon)
+        self.assertEqual(
+            self.daemon.count(
+                "fresh_install_account_fields_"
+                "present(body)"),
+            2)
+        self.assertNotIn(
+            'daemon_json_string(body, "username")',
+            self.daemon)
+        tests = read(
+            "tests/"
+            "lsm_fresh_install_account_fields_"
+            "tests.cpp")
+        self.assertIn("item 205", tests)
+        self.assertIn(
+            "205. \u2705 Windows setup/install "
+            "account fields\n"
+            "    count by presence, not by value",
+            self.parity)
+        self.assertIn(
+            "parity item 205", self.docs)
+
 if __name__ == "__main__":
     unittest.main()
