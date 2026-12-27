@@ -5372,14 +5372,22 @@ int main(int argc, char** argv) {
                         !std::filesystem::is_directory(dest / "runtime"))
                         dest /= "LSM-Runtime";
                     if (lsm::runtime::select_runtime_storage(lsm_root, dest, error)) {
-                        lsm::runtime::StorageInfo info; std::string serr;
-                        lsm::runtime::inspect_storage_path(lsm_root, info, serr);
+                        // Linux contract (parity item 177):
+                        // the storage object describes
+                        // the new location answered as
+                        // storage_path, not the old root.
                         const auto dest_utf8 = dest.u8string();
+                        const std::string dest_path(
+                            reinterpret_cast<const char*>(dest_utf8.data()),
+                            dest_utf8.size());
+                        lsm::runtime::StorageInfo info; std::string serr;
+                        lsm::runtime::inspect_storage_path(
+                            lsm::runtime::setup_storage_changed_inspect_path(
+                                dest_path),
+                            info, serr);
                         resp = http_response(200,
                             lsm::runtime::setup_storage_changed_json(
-                                std::string(
-                                    reinterpret_cast<const char*>(dest_utf8.data()),
-                                    dest_utf8.size()),
+                                dest_path,
                                 lsm::runtime::storage_info_json(info)));
                     }
                 }

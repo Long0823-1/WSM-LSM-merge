@@ -6928,5 +6928,53 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 176", self.docs)
 
 
+    def test_setup_storage_changed_inspect(self):
+        # Parity item 177: a
+        # successful POST
+        # /api/setup/storage
+        # answers a storage
+        # object describing the
+        # new location named by
+        # storage_path, like
+        # Linux, not the old
+        # root being left.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "setup_storage_answers.hpp")
+        self.assertIn(
+            "Parity item 177", header)
+        self.assertIn(
+            "setup_storage_changed_"
+            "inspect_path(",
+            header)
+        self.assertIn(
+            "setup_storage_changed_"
+            "inspect_path(",
+            self.daemon)
+        self.assertEqual(
+            self.daemon.count(
+                "setup_storage_changed_"
+                "inspect_path("),
+            1)
+        linux_daemon = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertIn(
+            "setup_storage_changed_"
+            "inspect_path(new_root)",
+            linux_daemon)
+        tests = read(
+            "tests/"
+            "lsm_setup_storage_"
+            "answers_tests.cpp")
+        self.assertIn("item 177", tests)
+        self.assertIn(
+            "177. \u2705 Windows setup/storage\n"
+            "    success storage object",
+            self.parity)
+        self.assertIn(
+            "parity item 177", self.docs)
+
+
 if __name__ == "__main__":
     unittest.main()
