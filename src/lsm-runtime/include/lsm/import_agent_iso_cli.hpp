@@ -15,6 +15,18 @@
 // extracted verbatim; only the SSH-target environment name in
 // the disk-import next-steps line is a parameter (LSM_* on
 // Linux, WSM_* primary on Windows).
+//
+// Parity item 179: `lsm agent-iso` itself. Linux repairs the
+// reims runtime assets (ensure_reims_runtime_assets: carry
+// from a sibling/complete root, fetch/build as a last resort)
+// before running agent-iso.sh for every valid subcommand,
+// status included, and a repair failure is "Error: <error>"
+// exit 1 before the script is even looked up. Windows ran
+// agent-iso.ps1 directly, so a root missing runtime
+// components (e.g. an isolated/fresh root beside a complete
+// one) failed in the script instead of self-repairing. The
+// decision/error line below are the Linux CLI's, verbatim;
+// each OS keeps its own script and repair mechanics.
 #include <string>
 
 namespace lsm::runtime {
@@ -76,6 +88,23 @@ inline std::string disk_import_agent_iso_next_message(
            "=user@127.0.0.1), or double-click install.command "
            "on the LSM_AGENT volume. macOS does not auto-run "
            "the ISO, so one of those two actions is required.\n";
+}
+
+inline bool agent_iso_cli_valid_subcommand(
+    const std::string& sub) {
+    return sub == "build" || sub == "mount" ||
+           sub == "unmount" || sub == "status";
+}
+
+// Every valid subcommand repairs first, status included.
+inline bool agent_iso_cli_repairs_runtime_assets(
+    const std::string& sub) {
+    return agent_iso_cli_valid_subcommand(sub);
+}
+
+inline std::string agent_iso_cli_repair_error_line(
+    const std::string& error) {
+    return "Error: " + error + "\n";
 }
 
 }  // namespace lsm::runtime

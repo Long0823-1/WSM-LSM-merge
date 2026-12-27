@@ -1017,7 +1017,7 @@ static bool wsl_path(const std::string& win_path, std::string& out) {
 }
 static int run_agent_iso_cli(int argc, char** argv) {
     std::string sub = argc >= 3 ? argv[2] : "status";
-    if (sub != "build" && sub != "mount" && sub != "unmount" && sub != "status") {
+    if (!lsm::runtime::agent_iso_cli_valid_subcommand(sub)) {
         std::cerr << "usage: lsm agent-iso build|mount|unmount|status\n";
         return 2;
     }
@@ -1044,6 +1044,27 @@ static int run_agent_iso_for_vm(const std::string& sub,
                                 const std::string& target_vm) {
     namespace fs = std::filesystem;
     std::string root = lsm::core::resolve_lsm_root();
+    // Parity item 179: like Linux, repair the reims runtime
+    // assets before running the agent-iso script (every valid
+    // subcommand, status included); a repair failure is the
+    // Linux "Error: <error>" exit 1 before script lookup, so
+    // a root missing components self-repairs from a complete
+    // sibling root instead of failing inside agent-iso.ps1.
+    if (lsm::runtime::agent_iso_cli_repairs_runtime_assets(sub)) {
+        lsm::runtime::RuntimeAssetsStatus status;
+        std::string repair_error;
+        if (!lsm::runtime::ensure_reims_runtime_assets(
+                root, "",
+                [](const std::string& line) {
+                    std::cout << line << "\n";
+                },
+                status, repair_error)) {
+            std::cerr << lsm::runtime::
+                             agent_iso_cli_repair_error_line(
+                                 repair_error);
+            return 1;
+        }
+    }
     char exe_buf[MAX_PATH] = {};
     GetModuleFileNameA(nullptr, exe_buf, MAX_PATH);
     fs::path exe_dir = fs::path(exe_buf).parent_path();
