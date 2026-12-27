@@ -6484,6 +6484,62 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 167", self.docs)
 
 
+    def test_vm_sip_cli_daemon_delegation(self):
+        # Parity item 168: with the
+        # daemon up, Linux vm sip
+        # delegates (show JSON,
+        # apply/restore queue for the
+        # next start even without
+        # --queue); Windows always ran
+        # offline.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "vm_sip_cli.hpp")
+        self.assertIn(
+            "Parity item 168", header)
+        for fn in ("vm_sip_cli_daemon_path(",
+                   "vm_sip_cli_daemon_body(",
+                   "vm_sip_cli_daemon_exit_code("):
+            self.assertIn(fn, header)
+        windows_cli = read(
+            "src/lsm-runtime/src/"
+            "lsm_cli.cpp")
+        # show and apply/restore both
+        # delegate before the offline
+        # running-VM refusal.
+        self.assertEqual(
+            windows_cli.count(
+                "vm_sip_cli_daemon_path("),
+            2)
+        delegate = windows_cli.rindex(
+            "vm_sip_cli_daemon_body(")
+        refusal = windows_cli.index(
+            "is running; stop it first")
+        self.assertLess(delegate, refusal)
+        linux_cli = read(
+            "src/lsm-runtime/src/"
+            "lsm_cli_linux.cpp")
+        self.assertEqual(
+            linux_cli.count(
+                "vm_sip_cli_daemon_path("),
+            2)
+        self.assertEqual(
+            linux_cli.count(
+                "vm_sip_cli_daemon_body("),
+            1)
+        tests = read(
+            "tests/"
+            "lsm_vm_catalog_cli_tests.cpp")
+        self.assertIn("item 168", tests)
+        self.assertIn(
+            "168. \u2705 Windows vm sip CLI\n"
+            "    daemon delegation follows\n"
+            "    the Linux contract",
+            self.parity)
+        self.assertIn(
+            "parity item 168", self.docs)
+
+
 
 
 if __name__ == "__main__":

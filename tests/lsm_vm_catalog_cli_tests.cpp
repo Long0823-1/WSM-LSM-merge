@@ -69,6 +69,37 @@ int main() {
     CHECK(!vm_sip_cli_valid_name("a\\b"));
     CHECK(!vm_sip_cli_valid_name("a..b"));
 
+    // Parity item 168: with the daemon up, vm sip delegates to
+    // it (show JSON; apply/restore queue for the next start
+    // even without --queue); offline only with no daemon.
+    CHECK(vm_sip_cli_daemon_up("{\"ok\":true}"));
+    CHECK(!vm_sip_cli_daemon_up(""));
+    CHECK(!vm_sip_cli_daemon_up("not json"));
+    CHECK(vm_sip_cli_daemon_path("show", "Tahoe") ==
+          "/api/vm/sip?name=Tahoe");
+    CHECK(vm_sip_cli_daemon_path("apply", "Tahoe") ==
+          "/api/vm/sip?name=Tahoe");
+    CHECK(vm_sip_cli_daemon_path("restore", "Tahoe") ==
+          "/api/vm/sip/restore?name=Tahoe");
+    CHECK(vm_sip_cli_daemon_body("restore", "", "", false, "", false,
+                                 false) ==
+          "{\"apply_when\":\"next_start\"}");
+    CHECK(vm_sip_cli_daemon_body("apply", "custom", "0x867", true,
+                                 "-v \"x\"", true, true) ==
+          "{\"csr_profile\":\"custom\",\"csr_custom\":\"0x867\","
+          "\"csr_temporary\":true,\"boot_args\":\"-v \\\"x\\\"\","
+          "\"boot_args_set\":true,\"boot_args_confirmed\":true,"
+          "\"apply_when\":\"next_start\"}");
+    CHECK(vm_sip_cli_daemon_body("apply", "sip", "", false, "", false,
+                                 false) ==
+          "{\"csr_profile\":\"sip\",\"csr_custom\":\"\","
+          "\"csr_temporary\":false,\"boot_args\":\"\","
+          "\"boot_args_set\":false,\"boot_args_confirmed\":false,"
+          "\"apply_when\":\"next_start\"}");
+    CHECK(vm_sip_cli_daemon_exit_code("{\"ok\":true}") == 0);
+    CHECK(vm_sip_cli_daemon_exit_code("{\"ok\":false}") == 1);
+    CHECK(vm_sip_cli_daemon_exit_code("") == 1);
+
     // SIP apply/restore state layer (setup_options_sip.cpp, shared by
     // both platforms): profile parsing matches the Linux CLI exactly.
     {
