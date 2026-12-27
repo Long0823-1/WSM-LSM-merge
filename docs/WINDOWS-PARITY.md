@@ -6786,6 +6786,50 @@ Linux packaging scripts only.
     Real-hardware Golden Gate assembly sizing
     beside a running VM 🔬.
 
+198. ✅ Windows other-VM delete stops
+    the VM the Linux way before deleting
+    (endpoint/CLI audit, continuing items
+    42-197). On Linux `POST /api/vm/delete`
+    for a running VM other than the served
+    one issues the graceful stop, waits up
+    to 100 s for it to actually stop (only
+    when the stop command itself succeeded;
+    a failed stop goes straight to the
+    force stop), then force-stops and waits
+    up to 30 s more, and deletes only once
+    the VM has stopped; a VM still running
+    after that is a 409 ("Could not stop
+    VM '<name>' before deletion: <detail>"
+    when the graceful stop failed, "VM
+    '<name>' did not stop in time; it was
+    not deleted." when it merely outlasted
+    the waits). The Windows daemon waited
+    at most 30 s, never force-stopped and
+    discarded the stop result, so a
+    slow-stopping VM was refused deletion
+    after 30 s with the timeout text even
+    when the stop had failed outright. The
+    shared header-only
+    `lsm/vm_import_export_contract.hpp` now
+    carries the rule
+    (`kVmDeleteStopWaitSeconds`,
+    `kVmDeleteForceStopWaitSeconds`,
+    `vm_delete_waits_for_graceful_stop`,
+    `vm_delete_force_stop_needed`,
+    `vm_delete_stop_failure_error`, the
+    Linux waits, condition and texts
+    verbatim) and both daemons decide
+    through it; the served VM's own
+    shutdown mechanics stay per-OS, as
+    before, and the Windows stop-failure
+    detail is WSM-branded. Pinned by
+    both-OS
+    `lsm_vm_import_export_contract_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged, no host
+    `sh`/WSL2 added. Real-hardware
+    other-VM delete stop timeout 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

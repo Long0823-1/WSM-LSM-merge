@@ -3240,6 +3240,96 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn("parity item 197", self.docs)
 
+    def test_other_vm_delete_stop_follows_linux(self):
+        # Parity item 198: Linux deletes a
+        # running other VM only after a
+        # graceful stop (up to 100 s wait
+        # when the stop command succeeded),
+        # then a force stop and up to 30 s
+        # more; still running is a 409
+        # naming the failed stop, or the
+        # timeout. The Windows daemon
+        # waited 30 s, never force-stopped
+        # and discarded the stop result.
+        # Both daemons now decide through
+        # the shared rule.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "vm_import_export_contract.hpp")
+        self.assertIn("Parity item 198", header)
+        for fn in (
+                "kVmDeleteStopWaitSeconds",
+                "kVmDeleteForceStopWaitSeconds",
+                "vm_delete_waits_for_graceful_stop",
+                "vm_delete_force_stop_needed",
+                "vm_delete_stop_failure_error"):
+            self.assertIn(fn, header)
+        self.assertIn(
+            "\"Could not stop VM '\" + name +",
+            header)
+        self.assertIn(
+            "\"' did not stop in time; it was not deleted.\"",
+            header)
+        # Windows daemon: the other-VM
+        # delete waits the shared 100 s,
+        # force-stops, waits the shared
+        # 30 s, and answers through the
+        # shared refusal.
+        delete_at = self.daemon.index(
+            'path == "/api/vm/delete"')
+        delete = self.daemon[delete_at:delete_at + 9000]
+        self.assertIn("kVmDeleteStopWaitSeconds", delete)
+        self.assertIn(
+            "kVmDeleteForceStopWaitSeconds", delete)
+        self.assertIn(
+            "vm_delete_waits_for_graceful_stop(", delete)
+        self.assertIn(
+            "vm_delete_force_stop_needed(", delete)
+        self.assertIn(
+            'provisioner.reims(\n'
+            '                                "stop " + name + " --force"',
+            delete)
+        self.assertIn(
+            "vm_delete_stop_failure_error(", delete)
+        self.assertNotIn(
+            "for (int i = 0; i < 30 && vm_running(name); "
+            "++i) Sleep(1000);",
+            delete)
+        self.assertLess(
+            delete.index("kVmDeleteStopWaitSeconds"),
+            delete.index("vm_delete_force_stop_needed("))
+        self.assertLess(
+            delete.index("vm_delete_force_stop_needed("),
+            delete.index(
+                "kVmDeleteForceStopWaitSeconds"))
+        # Linux daemon decides through the
+        # same rule, bytes unchanged.
+        linux = read(
+            "src/lsm-runtime/src/lsmd_linux.cpp")
+        self.assertIn(
+            "vm_delete_waits_for_graceful_stop(", linux)
+        self.assertIn("kVmDeleteStopWaitSeconds", linux)
+        self.assertIn(
+            "kVmDeleteForceStopWaitSeconds", linux)
+        self.assertIn(
+            "vm_delete_stop_failure_error(", linux)
+        self.assertNotIn(
+            "\"Could not stop VM '\"+name+\"' before "
+            'deletion: "',
+            linux)
+        self.assertNotIn(
+            "\"VM '\"+name+\"' did not stop in time; it "
+            'was not deleted."',
+            linux)
+        tests = read(
+            "tests/lsm_vm_import_export_contract_tests.cpp")
+        self.assertIn("item 198", tests)
+        self.assertIn(
+            "198. \u2705 Windows other-VM delete stops\n"
+            "    the VM the Linux way before deleting",
+            self.parity)
+        self.assertIn("parity item 198", self.docs)
+
     def test_provision_status_alias_follows_linux(self):
         # Parity item 97: on Linux
         # GET /api/provision/status is the alias of

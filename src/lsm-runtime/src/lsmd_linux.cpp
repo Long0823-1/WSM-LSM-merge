@@ -1866,22 +1866,23 @@ struct Daemon{
      bool stopped=false;
      if(was_current)stopped=stop_current_vm(100);
      else{
+       // Shared with Windows (parity item 198); the
+       // waits, condition and bytes are unchanged.
        std::string out;
        int rc=provisioner.reims("stop "+name,&out);
-       stopped=rc==0&&wait_vm_stopped(name,100);
-       if(!stopped){
+       stopped=lsm::runtime::vm_delete_waits_for_graceful_stop(rc)&&wait_vm_stopped(name,lsm::runtime::kVmDeleteStopWaitSeconds);
+       if(lsm::runtime::vm_delete_force_stop_needed(stopped)){
          provisioner.reims("stop "+name+" --force",&out);
-         stopped=wait_vm_stopped(name,30);
+         stopped=wait_vm_stopped(name,lsm::runtime::kVmDeleteForceStopWaitSeconds);
        }
        if(!stopped&&rc!=0){
          code=409;
-         return err_json("Could not stop VM '"+name+"' before deletion: "+
-                         failure_detail(out,rc,"LSM runtime stop"));
+         return err_json(lsm::runtime::vm_delete_stop_failure_error(name,rc,failure_detail(out,rc,"LSM runtime stop")));
        }
      }
      if(!stopped){
        code=409;
-       return err_json("VM '"+name+"' did not stop in time; it was not deleted.");
+       return err_json(lsm::runtime::vm_delete_stop_failure_error(name,0,""));
      }
    }
    if(!lsm::runtime::vm_delete(root,name,confirm_name,info,err)){
