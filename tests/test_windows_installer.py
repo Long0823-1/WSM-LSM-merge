@@ -6191,5 +6191,74 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 162", self.docs)
 
+    def test_app_install_body_literal(self):
+        # Parity item 163: the
+        # Linux install-job body
+        # is the path literally
+        # (only "" is the 400);
+        # Windows trimmed the
+        # add-builtin body and
+        # the install job trimmed
+        # space/quote/CR/LF, so
+        # the same body installed
+        # on Windows and failed
+        # on Linux. The Windows
+        # busy refusal and
+        # guest-path vetting are
+        # kept.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_install_status.hpp")
+        self.assertIn(
+            "Parity item 163", header)
+        self.assertIn(
+            "app_install_body_path(", header)
+        self.assertIn(
+            "app_install_body_missing(",
+            header)
+        windows_daemon = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        self.assertEqual(
+            windows_daemon.count(
+                "app_install_body_path("), 2)
+        self.assertEqual(
+            windows_daemon.count(
+                "app_install_body_missing("), 2)
+        self.assertNotIn(
+            "app.back() == '\\r'",
+            windows_daemon)
+        installer = read(
+            "src/lsm-runtime/src/"
+            "app_installer.cpp")
+        self.assertIn(
+            "app_install_body_path(raw)",
+            installer)
+        self.assertNotIn(
+            "path.pop_back()", installer)
+        self.assertIn(
+            "is_guest_app_path(a)", installer)
+        linux_daemon = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertIn(
+            "app_install_body_missing(body)",
+            linux_daemon)
+        self.assertIn(
+            "app_install_body_path(body)",
+            linux_daemon)
+        tests = read(
+            "tests/"
+            "lsm_app_install_"
+            "status_tests.cpp")
+        self.assertIn("item 163", tests)
+        self.assertIn(
+            "163. \u2705 Windows app-install\n"
+            "    body follows the\n"
+            "    Linux contract",
+            self.parity)
+        self.assertIn(
+            "parity item 163", self.docs)
+
+
 if __name__ == "__main__":
     unittest.main()

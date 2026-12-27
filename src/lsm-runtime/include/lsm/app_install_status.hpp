@@ -49,6 +49,26 @@
 // explicit per-app operation. The decision and
 // the recording stage live here so both OSes pin
 // them; Linux behaviour/strings are unchanged.
+//
+// Parity item 163: the install-job body is the
+// path literally. The Linux daemon checks only
+// emptiness and hands the body to the job as
+// posted, so a body carrying a trailing newline,
+// spaces or quotes names that literal (missing)
+// file and the job fails, and a whitespace-only
+// body starts a job instead of answering the
+// empty-body 400. The Windows daemon trimmed
+// trailing CR/LF/space off the add-builtin body
+// (a whitespace-only body was the 400, a
+// newline-terminated guest path installed), and
+// the Windows install job trimmed leading/
+// trailing space/quote and trailing CR/LF off
+// the install/import body, so the same body
+// installed on Windows and failed on Linux.
+// The body reading lives here so both OSes pin
+// it; Linux behaviour/strings are unchanged,
+// and the Windows busy refusal and guest-path
+// vetting are kept, not loosened.
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -136,6 +156,18 @@ inline bool app_install_endpoint_builtin(
 // checked before the empty-body answer.
 inline const char* app_install_invalid_vm_json() {
     return "{\"ok\":false,\"error\":\"invalid VM name\"}";
+}
+
+// The Linux install-job body reading, verbatim:
+// the body is the path literally, and only a
+// truly empty body is missing.
+inline std::string app_install_body_path(
+    const std::string& body) {
+    return body;
+}
+inline bool app_install_body_missing(
+    const std::string& body) {
+    return app_install_body_path(body).empty();
 }
 
 // The Linux install job's shortcut decision,

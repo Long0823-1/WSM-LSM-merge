@@ -135,9 +135,10 @@ AppInstaller::~AppInstaller() {
 
 uint64_t AppInstaller::start(const std::string& raw, bool open_after) {
     if (busy_.exchange(true)) return 0;
-    std::string path = raw;
-    while (!path.empty() && (path.back() == '\r' || path.back() == '\n' || path.back() == ' ' || path.back() == '"')) path.pop_back();
-    while (!path.empty() && (path.front() == '"' || path.front() == ' ')) path.erase(0, 1);
+    // Linux contract (parity item 163): the
+    // body is the path literally; no leading/
+    // trailing space, quote or CR/LF is trimmed.
+    const std::string path = app_install_body_path(raw);
     uint64_t job = next_job_.fetch_add(1);
     {
         std::lock_guard<std::mutex> lk(mu_);

@@ -3634,8 +3634,10 @@ struct Daemon{
      // item 91; shared classification, bytes unchanged).
      std::string name=apps_vm();
      if(!valid_vm_name(name)){code=400;return err_json("invalid VM name");}
-     if(body.empty()){code=400;return err_json("path is required");}
-     install_async(name,body,lsm::runtime::app_install_endpoint_builtin(path));
+     // Shared with Windows (parity item 163);
+     // the body is the path literally, as before.
+     if(lsm::runtime::app_install_body_missing(body)){code=400;return err_json("path is required");}
+     install_async(name,lsm::runtime::app_install_body_path(body),lsm::runtime::app_install_endpoint_builtin(path));
      std::lock_guard<std::mutex> lk(install.mu);
      return lsm::runtime::app_install_start_json(install.job,name);
    }

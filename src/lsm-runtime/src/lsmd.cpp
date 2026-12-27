@@ -6501,8 +6501,15 @@ int main(int argc, char** argv) {
                     continue;
                 }
             }
-            std::string file = extract_http_body(req);
-            if (file.empty()) {
+            // Linux contract (parity item 163):
+            // the body is the path literally,
+            // trailing newline/spaces/quotes
+            // included, not trimmed into a
+            // different file.
+            const std::string file =
+                lsm::runtime::app_install_body_path(
+                    extract_http_body(req));
+            if (lsm::runtime::app_install_body_missing(file)) {
                 // Linux contract (parity item 86): an empty
                 // body is a 400, not a job that then fails.
                 resp = http_response(400,
@@ -6537,9 +6544,15 @@ int main(int argc, char** argv) {
                 }
             }
             // Body: path of an app that ships with macOS, e.g. /Applications/Safari.app.
-            std::string app = extract_http_body(req);
-            while (!app.empty() && (app.back() == '\r' || app.back() == '\n' || app.back() == ' ')) app.pop_back();
-            if (app.empty()) {
+            // Linux contract (parity item 163):
+            // the body is the guest path
+            // literally; a trailing newline
+            // names no vetted guest path
+            // instead of being trimmed off.
+            const std::string app =
+                lsm::runtime::app_install_body_path(
+                    extract_http_body(req));
+            if (lsm::runtime::app_install_body_missing(app)) {
                 resp = http_response(400,
                     lsm::runtime::app_install_path_required_json());
                 send(client, resp.c_str(), static_cast<int>(resp.size()), 0);

@@ -5375,6 +5375,57 @@ Linux packaging scripts only.
     hardware additional-VM refusal
     order 🔬.
 
+163. ✅ Windows app-install
+    body follows the
+    Linux contract
+    (endpoint/CLI audit, continuing
+    items 42-162). The Linux
+    install job
+    (`POST /api/apps/install`,
+    `/api/apps/import` and
+    `/api/apps/add-builtin`, items
+    86/91) takes the request body
+    as the path literally: only a
+    truly empty body is the 400
+    "path is required", and a body
+    carrying a trailing newline,
+    spaces or quotes names that
+    literal (missing) file, so the
+    job fails; a whitespace-only
+    body starts a job. The Windows
+    daemon trimmed trailing
+    CR/LF/space off the
+    add-builtin body, so a
+    whitespace-only body was the
+    400 and a newline-terminated
+    guest path installed, and the
+    Windows install job trimmed
+    leading/trailing space/quote
+    and trailing CR/LF off the
+    install/import body, so the
+    same body installed on Windows
+    and failed on Linux. The
+    shared header-only
+    `lsm/app_install_status.hpp`
+    now also carries the body
+    reading
+    (`app_install_body_path` /
+    `app_install_body_missing`,
+    the Linux rule verbatim) and
+    both daemons and the Windows
+    install job answer through
+    it; the Windows busy refusal
+    and guest-path vetting are
+    kept, not loosened, and the
+    Manager's raw-path posts are
+    unchanged. Pinned by both-OS
+    `lsm_app_install_status_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware app-install
+    body 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

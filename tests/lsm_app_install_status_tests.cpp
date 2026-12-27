@@ -10,7 +10,9 @@
 // empty-body 400. Parity item 156: an install
 // job creates no shortcut (only the explicit
 // per-app operation does), and its recording
-// stage promises none.
+// stage promises none. Parity item 163: the
+// install-job body is the path literally (only
+// a truly empty body is missing).
 #include "lsm/app_install_status.hpp"
 
 #include <cassert>
@@ -78,6 +80,22 @@ int main() {
     assert(!app_install_creates_shortcut());
     assert(std::string(app_install_library_stage()) ==
            "Adding to library");
+
+    // Item 163: the body is the path literally;
+    // trailing newline/spaces/quotes and leading
+    // space/quote stay, and only "" is missing.
+    assert(app_install_body_path("/tmp/X.app") == "/tmp/X.app");
+    assert(app_install_body_path("/tmp/X.app\n") == "/tmp/X.app\n");
+    assert(app_install_body_path("/tmp/X.app \r\n") ==
+           "/tmp/X.app \r\n");
+    assert(app_install_body_path("\"/tmp/X.app\"") ==
+           "\"/tmp/X.app\"");
+    assert(app_install_body_path(" /Applications/Safari.app") ==
+           " /Applications/Safari.app");
+    assert(app_install_body_missing(""));
+    assert(!app_install_body_missing(" "));
+    assert(!app_install_body_missing("\n"));
+    assert(!app_install_body_missing("/Applications/Safari.app\n"));
 
     std::cout << "lsm_app_install_status_tests: ok\n";
     return 0;
