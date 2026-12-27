@@ -5842,6 +5842,44 @@ Linux packaging scripts only.
     Real-hardware apps/icon cache
     fallback 🔬.
 
+
+175. ✅ Windows `lsm manager`
+    launch/exit follows the Linux
+    contract (endpoint/CLI audit,
+    continuing items 42-174). On
+    Linux `lsm manager [--setup]`
+    forks, setsid()s and execs
+    LsmManager detached, exiting 0
+    as soon as the fork succeeds
+    (1 when the app is missing or
+    the fork fails); it never waits
+    for the window to close and
+    never reports the Manager's
+    own exit code. The Windows CLI
+    waited on LsmManager.exe and
+    returned its exit code, so the
+    same command blocked a script
+    until the Manager closed. The
+    shared header-only
+    `lsm/manager_cli_answers.hpp`
+    now carries the Linux decision
+    (`manager_cli_setup_requested`,
+    first-argument `--setup` only,
+    and `manager_cli_exit_code`)
+    and both CLIs answer through
+    it; Windows starts the Manager
+    detached (DETACHED_PROCESS)
+    and keeps its extra argument
+    forwarding (e.g.
+    --setup-account, a Windows
+    addition). Pinned by both-OS
+    `lsm_manager_cli_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added.
+    Real-hardware `lsm manager`
+    detached launch/exit 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

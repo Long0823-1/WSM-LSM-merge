@@ -6830,5 +6830,53 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 174", self.docs)
 
 
+    def test_manager_cli_detached_exit(self):
+        # Parity item 175: `lsm manager`
+        # starts the Manager detached
+        # and exits 0 at once (1 when it
+        # cannot start), like Linux,
+        # instead of waiting for the
+        # window to close and returning
+        # the Manager's exit code.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "manager_cli_answers.hpp")
+        self.assertIn(
+            "Parity item 175", header)
+        self.assertIn(
+            "manager_cli_setup_requested(",
+            header)
+        self.assertIn(
+            "manager_cli_exit_code(", header)
+        windows_cli = read(
+            "src/lsm-runtime/src/"
+            "lsm_cli.cpp")
+        self.assertEqual(
+            windows_cli.count(
+                "manager_cli_exit_code("), 1)
+        self.assertIn(
+            "DETACHED_PROCESS", windows_cli)
+        linux_cli = read(
+            "src/lsm-runtime/src/"
+            "lsm_cli_linux.cpp")
+        self.assertEqual(
+            linux_cli.count(
+                "manager_cli_exit_code("), 1)
+        self.assertEqual(
+            linux_cli.count(
+                "manager_cli_setup_requested("),
+            2)
+        tests = read(
+            "tests/"
+            "lsm_manager_cli_answers_tests.cpp")
+        self.assertIn("item 175", tests)
+        self.assertIn(
+            "175. \u2705 Windows `lsm manager`\n"
+            "    launch/exit follows the Linux",
+            self.parity)
+        self.assertIn(
+            "parity item 175", self.docs)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -21,6 +21,7 @@
 #include "lsm/guest_session_policy.hpp"
 #include "lsm/guest_app_sync.hpp"
 #include "lsm/import_agent_iso_cli.hpp"
+#include "lsm/manager_cli_answers.hpp"
 #include "lsm/graphical_session_linux.hpp"
 #include "lsm/setup_options.hpp"
 #include "lsm/setup_progress_cli.hpp"
@@ -270,7 +271,7 @@ int manager(bool setup){
    std::vector<std::string> a={app.string()};if(setup)a.push_back("--setup");
    std::vector<char*> av;for(auto&x:a)av.push_back(const_cast<char*>(x.c_str()));av.push_back(nullptr);
    ::execv(av[0],av.data());::_exit(127);}
- return pid>0?0:1;
+ return lsm::runtime::manager_cli_exit_code(pid>0);
 }
 }
 int main(int argc,char** argv){
@@ -281,7 +282,7 @@ int main(int argc,char** argv){
    std::string resp=http_request("POST","/api/apps/launch",argv[1]);std::cout<<resp<<"\n";
    return resp.find("\"ok\":true")!=std::string::npos?0:1;
  }
- if(prog=="LsmManager"||prog=="lsm-manager"||prog=="WsmManager"||prog=="wsm-manager")return manager(argc>1&&std::string(argv[1])=="--setup");
+ if(prog=="LsmManager"||prog=="lsm-manager"||prog=="WsmManager"||prog=="wsm-manager")return manager(lsm::runtime::manager_cli_setup_requested(argc>1?argv[1]:nullptr));
  if(argc<2){usage();return 0;}
  std::string cmd=argv[1];
 
@@ -442,7 +443,7 @@ int main(int argc,char** argv){
      std::cerr<<"Desktop shortcut failed: "<<err<<"\n";return 1;}
    std::cout<<"Desktop shortcut: "<<path<<"\n";return 0;
  }
- if(cmd=="manager")return manager(argc>2&&std::string(argv[2])=="--setup");
+ if(cmd=="manager")return manager(lsm::runtime::manager_cli_setup_requested(argc>2?argv[2]:nullptr));
  if(cmd=="daemon"){
    fs::path lsmd=exe_dir()/(fs::exists(exe_dir()/"lsmd")?"lsmd":"lsmd");std::vector<std::string> a={lsmd.string()};
    for(int i=2;i<argc;++i)a.emplace_back(argv[i]);return spawn_wait(a);
