@@ -7,6 +7,7 @@
 #include "lsm/window_list_answers.hpp"
 #include "lsm/stream_status_answers.hpp"
 #include "lsm/vm_list_answers.hpp"
+#include "lsm/vm_folder_listing.hpp"
 #include "lsm/vm_settings_answers.hpp"
 #include "lsm/vm_export_delete_answers.hpp"
 #include "lsm/vm_sip_answers.hpp"
@@ -1823,18 +1824,13 @@ struct Daemon{
  }
 
  std::vector<std::string> vm_names(){
-   std::vector<std::string> names;std::error_code ec;
-   fs::path vms=fs::path(root)/"runtime"/"reims-ctl"/"vms";
-   for(auto& e:fs::directory_iterator(vms,ec)){
-     if(!e.is_directory(ec))continue;
-     // A VM folder may live on a large secondary mount, linked back
-     // here (Golden Gate capacity placement); require its vm.toml.
-     if(e.is_symlink(ec)&&!fs::exists(e.path()/"vm.toml"))continue;
-     std::string name=e.path().filename().string();
-     if(valid_vm_name(name))names.push_back(name);
-   }
-   std::sort(names.begin(),names.end());
-   return names;
+   // Shared with Windows (parity item 204): a VM folder may live
+   // on a large secondary mount, linked back here (Golden Gate
+   // capacity placement); a linked folder counts only with its
+   // vm.toml. The listing rule is unchanged.
+   return lsm::runtime::vm_folder_names(
+       fs::path(root)/"runtime"/"reims-ctl"/"vms",
+       [](const std::string& name){return valid_vm_name(name);});
  }
  std::string delete_vm(const std::string& name,const std::string& confirm_name,
                        bool stop_if_running,int& code){

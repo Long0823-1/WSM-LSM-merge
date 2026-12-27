@@ -8413,5 +8413,52 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 203", self.docs)
 
+    def test_daemon_vm_folder_listing_requires_vm_toml_behind_link(self):
+        # Parity item 204: the Linux daemon's
+        # vm_names() listing counts a linked VM
+        # folder only when its target holds
+        # vm.toml; the Windows daemon's duplicated
+        # enumerations had no link check, so a
+        # junction/symlink to a non-VM folder
+        # counted as an existing VM.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "vm_folder_listing.hpp")
+        self.assertIn("Parity item 204", header)
+        for fn in ("vm_folder_listed",
+                   "vm_folder_names",
+                   "FILE_ATTRIBUTE_REPARSE_POINT"):
+            self.assertIn(fn, header)
+        # Both daemons use the shared listing.
+        self.assertIn(
+            '#include "lsm/vm_folder_listing.hpp"',
+            self.daemon)
+        self.assertIn(
+            "lsm::runtime::vm_folder_names(",
+            self.daemon)
+        # Every vm_names() equivalent on Windows:
+        # CSR tick, SSH port allocation, Golden
+        # Gate install check, assembly other-VM
+        # resources, catalog, Tahoe install
+        # check, delete remaining-VMs.
+        self.assertEqual(
+            self.daemon.count("vm_names()"), 8)
+        linux = read("src/lsm-runtime/src/lsmd_linux.cpp")
+        self.assertIn(
+            '#include "lsm/vm_folder_listing.hpp"',
+            linux)
+        self.assertIn(
+            "lsm::runtime::vm_folder_names(", linux)
+        tests = read(
+            "tests/"
+            "lsm_vm_folder_listing_tests.cpp")
+        self.assertIn("item 204", tests)
+        self.assertIn(
+            "204. \u2705 Windows daemon VM-folder listing\n"
+            "    requires vm.toml behind a link",
+            self.parity)
+        self.assertIn(
+            "parity item 204", self.docs)
+
 if __name__ == "__main__":
     unittest.main()

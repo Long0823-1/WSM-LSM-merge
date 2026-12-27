@@ -7035,6 +7035,45 @@ Linux packaging scripts only.
     Real-hardware relink/qmp-dump/
     snap-manager failure exits 🔬.
 
+204. ✅ Windows daemon VM-folder listing
+    requires vm.toml behind a link
+    (endpoint/CLI audit, continuing items
+    42-203). The Linux daemon's vm_names()
+    listing -- behind the install catalog
+    and existing-VM check, the SSH port
+    allocation, the Golden Gate assembly
+    other-VM resources, the temporary-CSR
+    tick and the remaining-VMs answer
+    after a delete -- counts a linked VM
+    folder only when the link target holds
+    vm.toml: a VM folder may live on a
+    large secondary mount, linked back
+    into runtime/reims-ctl/vms, and a
+    stray link to some other folder is
+    not a VM. The Windows daemon
+    duplicated that enumeration at every
+    one of those sites with no link check,
+    so a junction/symlink to a folder
+    without vm.toml counted as an existing
+    VM there, blocking an install under
+    that name, listing in the catalog and
+    surviving as a "remaining" VM after a
+    delete. The shared header-only
+    `lsm/vm_folder_listing.hpp` now
+    carries the listing (the Linux rule
+    verbatim; on Windows a link is a
+    symlink or any reparse point, since a
+    junction is the usual way to link a VM
+    folder there) and both daemons use
+    it. The /api/vms answer keeps its own
+    enumeration on both OSes, exactly as
+    Linux has it. Pinned by both-OS
+    `lsm_vm_folder_listing_tests` and a
+    contract test. Linux behaviour/strings
+    unchanged, no host `sh`/WSL2 added.
+    Real-hardware junction VM-folder
+    listing 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
