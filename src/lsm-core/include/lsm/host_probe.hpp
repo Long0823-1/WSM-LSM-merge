@@ -49,6 +49,22 @@ struct HostSystemReport {
     uint64_t storage_free_bytes = 0;
 };
 
+// Windows 11 keeps "Windows 10 ..." in the registry ProductName value;
+// the build number is the reliable discriminator (22000+ is Windows 11).
+inline std::string normalize_windows_product_name(std::string product,
+                                                  const std::string& build) {
+    long build_number = 0;
+    for (char c : build) {
+        if (c < '0' || c > '9') break;
+        build_number = build_number * 10 + (c - '0');
+    }
+    const std::string prefix = "Windows 10";
+    if (build_number >= 22000 && product.rfind(prefix, 0) == 0) {
+        product.replace(0, prefix.size(), "Windows 11");
+    }
+    return product;
+}
+
 WhpxCapabilities probe_whpx(bool verify_partition_lifecycle = true);
 KvmCapabilities probe_kvm();
 GpuAdapterInfo probe_primary_gpu();

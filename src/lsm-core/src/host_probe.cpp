@@ -129,7 +129,7 @@ std::string read_os_version() {
         }
         RegCloseKey(hKey);
     }
-    return product + " (Build " + build + ")";
+    return normalize_windows_product_name(product, build) + " (Build " + build + ")";
 }
 
 } // namespace
