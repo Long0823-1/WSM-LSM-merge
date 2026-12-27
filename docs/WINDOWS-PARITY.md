@@ -4360,6 +4360,47 @@ Linux packaging scripts only.
     Real-hardware apps
     shortcut body 🔬.
 
+141. ✅ Windows USB
+    attach/detach body follows
+    the Linux contract
+    (endpoint/CLI audit,
+    continuing items 42-140).
+    On Linux POST
+    /api/usb/attach and
+    /api/usb/detach read the
+    selector body with
+    usb_trim(): trailing
+    space/tab/CR/LF are
+    dropped, but only leading
+    space/tab -- a body
+    starting with a newline
+    ("\n05ac:1234") names no
+    device and answers the 404
+    not-found refusal. The
+    Windows daemon trimmed
+    leading CR/LF too (both
+    the main handler and the
+    no-enumeration detach
+    path), so the same body
+    attached or detached
+    there. Both daemons now
+    read the body through the
+    shared header-only
+    `lsm/usb_daemon_answers.hpp`
+    (the Linux reading
+    verbatim); each keeps its
+    own enumeration, attach/
+    detach mechanics, answers
+    and status codes. Pinned
+    by both-OS
+    `lsm_usb_daemon_answers_tests`
+    and a contract test. Linux
+    behaviour/strings
+    unchanged, no host
+    `sh`/WSL2 added.
+    Real-hardware USB
+    attach/detach body 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

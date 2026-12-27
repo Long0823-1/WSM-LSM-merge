@@ -4033,11 +4033,13 @@ int main(int argc, char** argv) {
                 // enumeration: a runtime without libusb must still
                 // let the user remove it (Linux detach of an absent
                 // device works the same way).
-                std::string body = extract_http_body(req);
-                const size_t body_begin = body.find_first_not_of(" \t\r\n");
-                const size_t body_end = body.find_last_not_of(" \t\r\n");
-                body = body_begin == std::string::npos
-                           ? "" : body.substr(body_begin, body_end - body_begin + 1);
+                // Linux contract (parity item 141):
+                // trailing space/tab/CR/LF drop,
+                // only leading space/tab -- a
+                // leading newline names no device.
+                const std::string body =
+                    lsm::runtime::usb_body_selector(
+                        extract_http_body(req));
                 if (method == "POST" && path == "/api/usb/detach" &&
                     usb_selected.count(body)) {
                     usb_selected.erase(body);
@@ -4120,11 +4122,13 @@ int main(int argc, char** argv) {
                 // Body: the selection key (Manager / CLI: serial, ECID
                 // or legacy vp form) or the legacy
                 // "<bus> <address> <product> [vendor]" form (CLI).
-                std::string body = extract_http_body(req);
-                const size_t body_begin = body.find_first_not_of(" \t\r\n");
-                const size_t body_end = body.find_last_not_of(" \t\r\n");
-                body = body_begin == std::string::npos
-                           ? "" : body.substr(body_begin, body_end - body_begin + 1);
+                // Linux contract (parity item 141):
+                // trailing space/tab/CR/LF drop,
+                // only leading space/tab -- a
+                // leading newline names no device.
+                const std::string body =
+                    lsm::runtime::usb_body_selector(
+                        extract_http_body(req));
                 const bool attach = path == "/api/usb/attach";
                 std::vector<size_t> matches;
                 for (size_t i = 0; i < devices.size(); ++i)
