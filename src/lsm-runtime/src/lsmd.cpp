@@ -2757,7 +2757,8 @@ int main(int argc, char** argv) {
         import_thread = std::thread([&, command, name, disk, vm_dir, fresh] {
             import_set(5, "macos-install", "Installing macOS Golden Gate",
                        "Assembly runs in the background; existing VMs keep running");
-            // Assembly sizing from host resources, like Linux (the
+            // Assembly sizing from host resources minus other
+            // running VMs, like Linux (parity item 197; the
             // ps1 reads WSM_GG_CPUS/WSM_GG_MEMORY_MIB, LSM_ alias,
             // for vm.toml; set both spellings so a stale user value
             // in either cannot override the computed sizing).
@@ -2766,8 +2767,31 @@ int main(int argc, char** argv) {
                 const uint64_t host_mib =
                     GlobalMemoryStatusEx(&memory)
                         ? memory.ullTotalPhys / (1024 * 1024) : 0;
+                std::vector<lsm::runtime::OtherVmInstallResourcesInput>
+                    other_vms;
+                {
+                    std::error_code ec;
+                    const std::string vms =
+                        lsm_root + "\\runtime\\reims-ctl\\vms";
+                    for (auto& e :
+                         std::filesystem::directory_iterator(vms, ec)) {
+                        std::error_code entry_ec;
+                        if (!e.is_directory(entry_ec)) continue;
+                        const std::string other =
+                            e.path().filename().string();
+                        if (!valid_vm_name(other)) continue;
+                        other_vms.push_back(
+                            {other, vm_running(other),
+                             toml_value(other, "cpus"),
+                             toml_value(other, "memory_mib")});
+                    }
+                }
+                const auto other_res =
+                    lsm::runtime::other_vm_install_resources(name,
+                                                             other_vms);
                 const auto res = lsm::runtime::choose_install_resources(
-                    std::thread::hardware_concurrency(), host_mib, 0, 0);
+                    std::thread::hardware_concurrency(), host_mib,
+                    other_res.cpus, other_res.memory_mib);
                 SetEnvironmentVariableA(
                     "WSM_GG_CPUS", std::to_string(res.cpus).c_str());
                 SetEnvironmentVariableA(
@@ -2781,7 +2805,10 @@ int main(int argc, char** argv) {
                 append_install_log(
                     name, "goldengate assembly resources: " +
                           std::to_string(res.cpus) + " vCPU, " +
-                          std::to_string(res.memory_mib) + " MiB");
+                          std::to_string(res.memory_mib) +
+                          " MiB (other VMs " +
+                          std::to_string(other_res.cpus) + " vCPU/" +
+                          std::to_string(other_res.memory_mib) + " MiB)");
             }
             std::string out;
             const int rc = run_powershell_stream(

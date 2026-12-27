@@ -6,6 +6,7 @@
 // from elapsed time or a script's guessed percent.
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace lsm::runtime {
 
@@ -71,6 +72,36 @@ InstallResources choose_install_resources(unsigned host_threads,
                                           uint64_t host_memory_mib,
                                           int other_vm_cpus,
                                           uint64_t other_vm_memory_mib);
+
+// Parity item 197: the other-VM totals subtracted above are the
+// running VMs other than the assembly target, read from each
+// VM's vm.toml cpus/memory_mib values (Linux rule verbatim: the
+// target itself and stopped VMs never count, and a value that
+// does not parse as a number contributes nothing, each field on
+// its own). Both daemons gather the per-VM name/running/values
+// and sum through here, so a Tahoe running beside the assembly
+// is subtracted on Windows too instead of a fixed 0/0.
+struct OtherVmInstallResourcesInput {
+    std::string name;
+    bool running = false;
+    std::string cpus;
+    std::string memory_mib;
+};
+struct OtherVmInstallResources {
+    int cpus = 0;
+    uint64_t memory_mib = 0;
+};
+inline OtherVmInstallResources other_vm_install_resources(
+    const std::string& target_vm,
+    const std::vector<OtherVmInstallResourcesInput>& vms) {
+    OtherVmInstallResources out;
+    for (const auto& vm : vms) {
+        if (vm.name == target_vm || !vm.running) continue;
+        try { out.cpus += std::stoi(vm.cpus); } catch (...) {}
+        try { out.memory_mib += std::stoull(vm.memory_mib); } catch (...) {}
+    }
+    return out;
+}
 
 // Golden Gate installer-kit freshness, from the sidecar manifest
 // "<installer>.kit.json" written when the image was packed (see

@@ -6757,6 +6757,35 @@ Linux packaging scripts only.
     `sh`/WSL2 added. Real-hardware other-VM
     restart stop timeout 🔬.
 
+197. ✅ Windows Golden Gate assembly sizing
+    subtracts the other running VMs, like Linux
+    (endpoint/CLI audit, continuing items
+    42-196). On Linux the Golden Gate assembly
+    QEMU is sized from host resources minus the
+    other running VMs (a Tahoe beside the
+    assembly keeps its vm.toml cpus/memory_mib;
+    the target itself and stopped VMs never
+    count, and an unparseable value contributes
+    nothing, each field on its own), with the
+    host reserve and caps in the shared
+    `choose_install_resources`. The Windows
+    daemon passed a fixed 0/0 for the other-VM
+    totals, so the assembly was sized as if the
+    host were empty and could starve the VM
+    running beside it. The shared
+    `lsm/install_progress.hpp` now carries the
+    rule (`other_vm_install_resources`, the
+    Linux condition verbatim) and both daemons
+    gather each VM's running state and vm.toml
+    values and sum through it; the assembly log
+    line carries the subtracted totals on both
+    OSes. Pinned by both-OS
+    `lsm_install_resources_tests` and a
+    contract test. Linux behaviour/strings
+    unchanged, no host `sh`/WSL2 added.
+    Real-hardware Golden Gate assembly sizing
+    beside a running VM 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

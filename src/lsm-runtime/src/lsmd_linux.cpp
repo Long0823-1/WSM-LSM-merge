@@ -2394,13 +2394,19 @@ struct Daemon{
    if(!cmd.empty()){
      // Assembly sizing from host resources minus other running VMs
      // (Tahoe keeps running beside the assembly).
-     int other_cpus=0;uint64_t other_mem=0;
+     // Shared with Windows (parity item 197): the
+     // running other VMs' vm.toml totals are summed
+     // by other_vm_install_resources; the values
+     // gathered and the log line are unchanged.
+     std::vector<lsm::runtime::OtherVmInstallResourcesInput> other_vms;
      for(auto&other:vm_names()){
-       if(other==check.vm_name||!show_running(vm_show(other)))continue;
        std::string toml=read_file(vm_dir_for(other)/"vm.toml");
-       try{other_cpus+=std::stoi(toml_value(toml,"cpus"));}catch(...){}
-       try{other_mem+=std::stoull(toml_value(toml,"memory_mib"));}catch(...){}
+       other_vms.push_back({other,show_running(vm_show(other)),
+           toml_value(toml,"cpus"),toml_value(toml,"memory_mib")});
      }
+     auto other_res=lsm::runtime::other_vm_install_resources(
+         check.vm_name,other_vms);
+     int other_cpus=other_res.cpus;uint64_t other_mem=other_res.memory_mib;
      uint64_t host_mem=0;
      {std::ifstream f("/proc/meminfo");std::string k,unit;uint64_t kb=0;
       while(f>>k>>kb>>unit)if(k=="MemTotal:"){host_mem=kb/1024;break;}}
