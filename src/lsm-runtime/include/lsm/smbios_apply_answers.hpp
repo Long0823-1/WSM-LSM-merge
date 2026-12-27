@@ -75,6 +75,24 @@
 // the Windows confirm, vm=
 // targeting and busy handling are
 // kept, not loosened).
+//
+// Parity item 169: the CLI
+// override flags. On Linux only
+// `lsm smbios set|apply|esp-apply`
+// read --product/--serial/--mlb/
+// --uuid/--rom/--board-product;
+// `generate` ignores them (and
+// does not validate), printing
+// the generated identity as-is.
+// The Windows CLI applied and
+// validated them on `generate`
+// too, so the same command
+// printed an overridden identity
+// -- or failed validation -- on
+// Windows and the generated one
+// on Linux. Both CLIs now decide
+// through the shared rule here
+// (Linux behaviour unchanged).
 #include <cctype>
 #include <cstdint>
 #include <map>
@@ -211,6 +229,18 @@ smbios_esp_apply_target(
 // failed read-back 500; the
 // non-ESP apply answers its 200
 // success JSON either way.
+// The Linux CLI override rule,
+// verbatim (parity item 169):
+// only set/apply/esp-apply read
+// the override flags; generate
+// (and every other subcommand)
+// ignores them.
+inline bool smbios_cli_accepts_overrides(
+    const std::string& sub) {
+    return sub == "set" || sub == "apply" ||
+           sub == "esp-apply";
+}
+
 inline bool
 smbios_apply_read_back_answers_500(
     bool esp, bool read_back_ok) {

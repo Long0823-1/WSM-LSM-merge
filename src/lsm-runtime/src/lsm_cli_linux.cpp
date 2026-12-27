@@ -25,6 +25,7 @@
 #include "lsm/setup_options.hpp"
 #include "lsm/setup_progress_cli.hpp"
 #include "lsm/smbios.hpp"
+#include "lsm/smbios_apply_answers.hpp"
 #include "lsm/tcc_grant.hpp"
 #include "lsm/usb_cli.hpp"
 #include "lsm/usb_devices_linux.hpp"
@@ -554,6 +555,10 @@ int main(int argc,char** argv){
          std::cerr<<"Error: "<<err<<"\n";return 1;}
      }
      auto over=[&](const char* name,std::string& dst){
+       // Shared with Windows (parity
+       // item 169); generate never
+       // reads overrides.
+       if(!smbios_cli_accepts_overrides(sub))return;
        std::string v=opt(name);if(!v.empty())dst=v;};
      over("--product",id.system_product_name);
      over("--serial",id.system_serial_number);
@@ -584,6 +589,10 @@ int main(int argc,char** argv){
          std::cerr<<"Error: "<<err<<"\n";return 1;}
      }
      auto over=[&](const char* name,std::string& dst){
+       // Shared with Windows (parity
+       // item 169); generate never
+       // reads overrides.
+       if(!smbios_cli_accepts_overrides(sub))return;
        std::string v=opt(name);if(!v.empty())dst=v;};
      over("--product",id.system_product_name);
      over("--serial",id.system_serial_number);

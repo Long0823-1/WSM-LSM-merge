@@ -143,6 +143,25 @@ int main() {
     assert(!smbios_apply_read_back_answers_500(
         false, true));
 
+    // Parity item 169: only
+    // set/apply/esp-apply read the
+    // CLI override flags; generate
+    // ignores them, as on Linux.
+    assert(smbios_cli_accepts_overrides("set"));
+    assert(smbios_cli_accepts_overrides("apply"));
+    assert(smbios_cli_accepts_overrides(
+        "esp-apply"));
+    assert(!smbios_cli_accepts_overrides(
+        "generate"));
+    assert(!smbios_cli_accepts_overrides(
+        "models"));
+    assert(!smbios_cli_accepts_overrides("show"));
+    assert(!smbios_cli_accepts_overrides(
+        "esp-show"));
+    assert(!smbios_cli_accepts_overrides(
+        "esp-restore"));
+    assert(!smbios_cli_accepts_overrides(""));
+
     std::cout << "smbios apply answers ok\n";
     return 0;
 }

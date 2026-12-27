@@ -5623,6 +5623,37 @@ Linux packaging scripts only.
     Real-hardware vm sip daemon
     delegation 🔬.
 
+169. ✅ Windows smbios generate
+    override flags follow the
+    Linux contract (endpoint/CLI
+    audit, continuing items 42-168).
+    On Linux only `lsm smbios
+    set|apply|esp-apply` read the
+    --product/--serial/--mlb/
+    --uuid/--rom/--board-product
+    overrides; `generate` ignores
+    them and does not validate,
+    printing the generated identity
+    as-is. The Windows CLI applied
+    and validated them on
+    `generate` too, so the same
+    command printed an overridden
+    identity -- or failed
+    validation -- on Windows and
+    the generated one on Linux. The
+    shared header-only
+    `lsm/smbios_apply_answers.hpp`
+    now carries the Linux rule
+    (`smbios_cli_accepts_overrides`)
+    and both CLIs decide through
+    it. Pinned by both-OS
+    `lsm_smbios_apply_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added.
+    Real-hardware smbios generate
+    overrides 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

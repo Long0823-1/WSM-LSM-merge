@@ -6541,6 +6541,50 @@ class WindowsNativeParityContract(unittest.TestCase):
 
 
 
+    def test_smbios_generate_override_flags(self):
+        # Parity item 169: only
+        # set/apply/esp-apply read
+        # the CLI override flags;
+        # generate ignores them and
+        # does not validate, as on
+        # Linux. Windows applied and
+        # validated them on generate.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "smbios_apply_answers.hpp")
+        self.assertIn(
+            "Parity item 169", header)
+        self.assertIn(
+            "smbios_cli_accepts_overrides(",
+            header)
+        windows_cli = read(
+            "src/lsm-runtime/src/"
+            "lsm_cli.cpp")
+        self.assertEqual(
+            windows_cli.count(
+                "smbios_cli_accepts_overrides("),
+            1)
+        self.assertNotIn(
+            "smbios_validate(", windows_cli)
+        linux_cli = read(
+            "src/lsm-runtime/src/"
+            "lsm_cli_linux.cpp")
+        self.assertEqual(
+            linux_cli.count(
+                "smbios_cli_accepts_overrides("),
+            2)
+        tests = read(
+            "tests/"
+            "lsm_smbios_apply_answers_tests.cpp")
+        self.assertIn("item 169", tests)
+        self.assertIn(
+            "169. \u2705 Windows smbios generate\n"
+            "    override flags follow the\n"
+            "    Linux contract",
+            self.parity)
+        self.assertIn(
+            "parity item 169", self.docs)
+
 
 if __name__ == "__main__":
     unittest.main()
