@@ -4781,5 +4781,53 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 139", self.docs)
 
+    def test_apps_shortcut_body_follows_linux(self):
+        # Parity item 140: Linux
+        # POST /api/apps/shortcut
+        # reads the body as the
+        # app id literally, so a
+        # trailing newline names
+        # no registered app (404).
+        # The Windows daemon
+        # trimmed the shortcut
+        # body only. Both daemons
+        # now read the shortcut/
+        # remove id through the
+        # shared reader.
+        win = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "apps_shortcut_remove_answers.hpp")
+        self.assertIn(
+            "Parity item 140", header)
+        self.assertEqual(
+            win.count("apps_body_app_id("), 2)
+        self.assertEqual(
+            linux.count("apps_body_app_id("), 2)
+        # The Windows shortcut
+        # handler no longer trims
+        # the body.
+        shortcut = win.split(
+            'path == "/api/apps/shortcut"', 1)[1]
+        shortcut = shortcut.split(
+            'path == "/api/apps/launch"', 1)[0]
+        self.assertNotIn(
+            "trim_copy", shortcut)
+        tests = read(
+            "tests/"
+            "lsm_apps_shortcut_remove_"
+            "answers_tests.cpp")
+        self.assertIn("item 140", tests)
+        self.assertIn(
+            "140. \u2705 Windows apps\n"
+            "    shortcut body",
+            self.parity)
+        self.assertIn(
+            "parity item 140", self.docs)
+
 if __name__ == "__main__":
     unittest.main()

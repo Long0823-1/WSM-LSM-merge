@@ -3563,7 +3563,9 @@ struct Daemon{
      if(!valid_vm_name(name)){code=400;return lsm::runtime::apps_invalid_vm_name_json();}
      auto reg=apps_for(name);
      lsm::runtime::AppBundleInfo info;bool found=false;
-     {std::lock_guard<std::recursive_mutex> lk(mu);reg.load();found=reg.find(body,info);}
+     // Shared with Windows (parity item 140); the
+     // body is the app id literally, as before.
+     {std::lock_guard<std::recursive_mutex> lk(mu);reg.load();found=reg.find(lsm::runtime::apps_body_app_id(body),info);}
      if(!found){code=404;return lsm::runtime::apps_shortcut_not_registered_json(name);}
      std::string icon=info.icon_path;
      if(icon.empty()||!fs::exists(icon)){
@@ -3579,8 +3581,11 @@ struct Daemon{
      std::string name=apps_vm();
      if(!valid_vm_name(name)){code=400;return lsm::runtime::apps_invalid_vm_name_json();}
      bool ok=false;
-     {std::lock_guard<std::recursive_mutex> lk(mu);auto reg=apps_for(name);reg.load();ok=reg.remove_app(body);}
-     if(ok)lsm::runtime::remove_app_shortcuts("",body,name);
+     // Shared with Windows (parity item 140); the
+     // body is the app id literally, as before.
+     std::string app_id=lsm::runtime::apps_body_app_id(body);
+     {std::lock_guard<std::recursive_mutex> lk(mu);auto reg=apps_for(name);reg.load();ok=reg.remove_app(app_id);}
+     if(ok)lsm::runtime::remove_app_shortcuts("",app_id,name);
      return lsm::runtime::apps_remove_json(ok,name);
    }
    if(method=="POST"&&path=="/api/dialog/pick-app"){
