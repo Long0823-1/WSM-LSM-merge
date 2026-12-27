@@ -462,10 +462,11 @@ int main(int argc,char** argv){
    for(int i=2;i<argc;++i){std::string resp;bool ok=qmp.execute(argv[i],resp,5000);std::cout<<resp<<"\n";if(!ok)rc=1;}
    return rc;
  }
- if(cmd=="qmp-type"&&argc>=3){
-   // Text join shared with Windows (lsm/qmp_type_cli.hpp,
-   // parity item 85); output and exit codes are the
-   // historical Linux ones.
+ if(cmd=="qmp-type"&&lsm::runtime::qmp_type_cli_has_text(argc)){
+   // Text join and dispatch guard shared with Windows
+   // (lsm/qmp_type_cli.hpp, parity items 85/190); output
+   // and exit codes are the historical Linux ones (no text
+   // falls through to the generic usage print, exit 2).
    lsm::core::QmpUnixClient qmp;
    std::vector<std::string> args;
    for(int i=2;i<argc;++i)args.emplace_back(argv[i]);

@@ -2326,16 +2326,15 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    if (cmd == "qmp-type") {
+    if (cmd == "qmp-type" &&
+        lsm::runtime::qmp_type_cli_has_text(argc)) {
         // Linux contract (parity item 85): every argument is
         // joined with single spaces and typed exactly as given
         // -- no Ctrl+C prefix, no appended newline -- and the
         // exit code is the typing result, never a success claim
-        // for text that was not typed.
-        if (argc < 3) {
-            std::cerr << lsm::runtime::qmp_type_cli_usage();
-            return 2;
-        }
+        // for text that was not typed. With no text the guard
+        // falls through to the generic usage print and exit 2,
+        // like Linux (parity item 190).
         std::vector<std::string> args;
         for (int i = 2; i < argc; ++i) args.emplace_back(argv[i]);
         lsm::core::QmpUnixClient qmp;

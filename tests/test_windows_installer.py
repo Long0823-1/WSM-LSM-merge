@@ -1993,7 +1993,10 @@ class WindowsNativeParityContract(unittest.TestCase):
         # QMP was unreachable; usage omitted the qmp commands.
         self.assertIn("lsm::runtime::qmp_type_cli_text(args)",
                       self.cli)
-        self.assertIn("qmp_type_cli_usage", self.cli)
+        # Item 190 inverted the usage pin: no dedicated
+        # qmp-type usage line (Linux falls through to the
+        # generic usage print, exit 2).
+        self.assertNotIn("qmp_type_cli_usage", self.cli)
         self.assertIn("qmp_type_cli_failure_message", self.cli)
         self.assertNotIn("Cleared prompt and typed command",
                          self.cli)
@@ -2780,6 +2783,40 @@ class WindowsNativeParityContract(unittest.TestCase):
             "    output follows the Linux contract",
             self.parity)
         self.assertIn("parity item 189", self.docs)
+
+    def test_qmp_type_no_text_falls_through_like_linux(self):
+        # Parity item 190: `lsm qmp-type` with no text falls
+        # through the Linux dispatch guard (argc>=3) to the
+        # generic usage print on stdout, exit 2 -- there is
+        # no dedicated qmp-type usage line. Windows printed
+        # `usage: lsm qmp-type <text>` to stderr (also exit
+        # 2), so the same missing-argument command answered
+        # different output on a different stream.
+        self.assertIn(
+            "qmp_type_cli_has_text(argc)", self.cli)
+        self.assertNotIn("qmp_type_cli_usage", self.cli)
+        linux_cli = read(
+            "src/lsm-runtime/src/"
+            "lsm_cli_linux.cpp")
+        self.assertIn(
+            "qmp_type_cli_has_text(argc)", linux_cli)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "qmp_type_cli.hpp")
+        self.assertIn("Parity item 190", header)
+        self.assertIn(
+            "qmp_type_cli_has_text", header)
+        self.assertNotIn(
+            "qmp_type_cli_usage", header)
+        tests = read(
+            "tests/"
+            "lsm_qmp_type_cli_tests.cpp")
+        self.assertIn("item 190", tests)
+        self.assertIn(
+            "190. \u2705 Windows `qmp-type` no-text\n"
+            "    usage follows the Linux contract",
+            self.parity)
+        self.assertIn("parity item 190", self.docs)
 
     def test_provision_status_alias_follows_linux(self):
         # Parity item 97: on Linux
