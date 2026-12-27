@@ -38,6 +38,8 @@
 #include "lsm/daemon_json_value.hpp"
 #include "lsm/daemon_kv.hpp"
 #include "lsm/display_mode_answers.hpp"
+#include "lsm/display_backend.hpp"
+#include "lsm/display_scale_answers.hpp"
 #include "lsm/daemon_query.hpp"
 #include "lsm/daemon_http_request.hpp"
 #include "lsm/daemon_http_response.hpp"
@@ -3620,9 +3622,8 @@ struct Daemon{
    }
    if(path=="/api/settings/display-backend"&&lsm::runtime::daemon_route_read_fallback(path)){
      if(method=="POST"){
-       std::string backend=body;
-       while(!backend.empty()&&(backend.back()=='\n'||backend.back()=='\r'||backend.back()==' '))backend.pop_back();
-       if(backend!="auto"&&backend!="x11"&&backend!="wayland"){
+       std::string backend=lsm::runtime::display_backend_from_body(body);
+       if(!lsm::runtime::display_backend_valid(backend)){
          code=400;return err_json("rootless backend must be auto, x11 or wayland");
        }
        settings.rootless_backend=backend;save_settings();
@@ -3640,10 +3641,8 @@ struct Daemon{
    }
    if(path=="/api/settings/display-scale"&&lsm::runtime::daemon_route_read_fallback(path)){
      if(method=="POST"){
-       std::string scale=body;
-       while(!scale.empty()&&(scale.back()=='\n'||scale.back()=='\r'||scale.back()==' '))scale.pop_back();
-       double v=std::atof(scale.c_str());
-       if(scale!="auto"&&(v<0.5||v>3)){code=400;return err_json("rootless scale must be auto or 0.5-3");}
+       std::string scale=lsm::runtime::display_scale_from_body(body);
+       if(!lsm::runtime::display_scale_valid(scale)){code=400;return err_json("rootless scale must be auto or 0.5-3");}
        settings.rootless_scale=scale;save_settings();
        compositor.set_scale_pref(scale);compositor.refresh_windows();
        return ok_json(true,",\"rootless_scale\":\""+scale+

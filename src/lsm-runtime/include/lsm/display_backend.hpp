@@ -11,6 +11,17 @@
 // CLI apply it, Linux behaviour and strings are unchanged.
 // WindowMode itself stays the LSM implementation standard; only
 // the host compositor backend differs (DirectComposition).
+//
+// Parity item 147: the endpoint body is read the Linux way,
+// literally -- the bare backend ("auto\n" from the CLI), trailing
+// newline / carriage return / space dropped, and anything else
+// refused 400, including the per-VM settings form's
+// "rootless_backend=auto" key=value spelling, which belongs to
+// /api/vm/settings. This header previously stripped that prefix
+// on Windows, so the same body was accepted (or 409 for
+// x11/wayland) there and refused 400 on Linux; both daemons now
+// read through display_backend_from_body below. Linux behaviour
+// and strings are unchanged.
 #include <string>
 
 namespace lsm::runtime {
@@ -26,12 +37,10 @@ inline bool display_backend_valid(const std::string& backend) {
            backend == "wayland";
 }
 
-// Normalise a POST body the way the sibling display-mode/scale
-// endpoints do: the Linux CLI posts the bare value, the per-VM
-// settings form posts key=value.
+// The Linux body reading verbatim (parity item 147): trailing
+// '\n', '\r' and ' ' drop, nothing else is stripped -- no
+// key=value prefix, no leading whitespace.
 inline std::string display_backend_from_body(std::string body) {
-    const std::string prefix = "rootless_backend=";
-    if (body.rfind(prefix, 0) == 0) body = body.substr(prefix.size());
     while (!body.empty() &&
            (body.back() == '\n' || body.back() == '\r' ||
             body.back() == ' '))

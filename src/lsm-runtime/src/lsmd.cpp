@@ -62,6 +62,7 @@
 #include "lsm/import_job_state.hpp"
 #include "lsm/display_backend.hpp"
 #include "lsm/display_mode_answers.hpp"
+#include "lsm/display_scale_answers.hpp"
 #include "lsm/runtime_storage.hpp"
 #include "lsm/runtime_idle.hpp"
 #include "lsm/updater.hpp"
@@ -5757,13 +5758,14 @@ int main(int argc, char** argv) {
                 ",\"effective_scale\":" + format_scale(compositor.effective_scale()) +
                 ",\"guest_density\":" + format_scale(compositor.guest_density()) + "}");
         } else if (method == "POST" && path == "/api/settings/display-scale") {
-            std::string scale = extract_http_body(req);
-            const std::string prefix = "rootless_scale=";
-            if (scale.rfind(prefix, 0) == 0) scale = scale.substr(prefix.size());
-            while (!scale.empty() && (scale.back() == '\n' || scale.back() == '\r' || scale.back() == ' '))
-                scale.pop_back();
-            const double v = std::atof(scale.c_str());
-            if (scale != "auto" && (v < 0.5 || v > 3)) {
+            // The Linux body reading (parity item 147): the
+            // bare scale only. The per-VM settings form's
+            // "rootless_scale=1.5" spelling belongs to
+            // /api/vm/settings and is refused here, like Linux.
+            const std::string scale =
+                lsm::runtime::display_scale_from_body(
+                    extract_http_body(req));
+            if (!lsm::runtime::display_scale_valid(scale)) {
                 resp = http_response(400,
                     err_json("rootless scale must be auto or 0.5-3"));
             } else {
