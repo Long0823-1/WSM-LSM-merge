@@ -1139,7 +1139,7 @@ int main(int argc,char** argv){
      return 0;
    }
    if(sub!="install"){
-     std::cerr<<"usage: lsm guest-agent install|offline-repair|btm-profile\n";return 2;}
+     std::cerr<<lsm::runtime::guest_agent_usage_line();return 2;}
    const char* target=(std::getenv("LSM_GUEST_SSH_TARGET")?std::getenv("LSM_GUEST_SSH_TARGET"):std::getenv("WSM_GUEST_SSH_TARGET"));
    if(!target||!*target){
      std::cerr<<"Error: LSM_GUEST_SSH_TARGET is not set. Fresh installs install the guest agent automatically; for an imported disk, enable Remote Login, "
