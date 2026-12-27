@@ -75,4 +75,42 @@ daemon_parse_kv_raw(const std::string& body) {
     return kv;
 }
 
+// Parity item 144: the integer
+// values of a key=value body
+// (the VM settings cpus /
+// memory_mib / hdd_gib) are
+// read with the Linux
+// parse_ll, verbatim:
+// std::stoll must consume the
+// whole value. Leading
+// whitespace and a sign are
+// part of that reading, but
+// a trailing space or tab
+// ("cpus=4 ") is not an
+// integer and an overflowing
+// value fails instead of
+// saturating. The Windows
+// daemon trimmed the value
+// first and used strtoll, so
+// the same body was accepted
+// there and refused with
+// the 400 integer error on
+// Linux (and an overflowing
+// value took the range error
+// instead). Both daemons now
+// read the integers here;
+// each keeps its own
+// handlers, answers, range
+// checks and status codes.
+inline bool daemon_parse_ll(
+    const std::string& s, long long& out) {
+    try {
+        size_t used = 0;
+        out = std::stoll(s, &used);
+        return used == s.size();
+    } catch (...) {
+        return false;
+    }
+}
+
 }  // namespace lsm::runtime

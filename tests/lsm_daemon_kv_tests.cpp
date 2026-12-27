@@ -20,6 +20,7 @@
 namespace {
 using lsm::runtime::daemon_parse_kv;
 using lsm::runtime::daemon_parse_kv_raw;
+using lsm::runtime::daemon_parse_ll;
 
 void expect(
     const std::map<std::string, std::string>& kv,
@@ -102,6 +103,45 @@ int main() {
     assert(daemon_parse_kv_raw("").empty());
     kv = daemon_parse_kv("action=stop");
     expect(kv, "action", "stop", "no newline");
+
+    // Parity item 144: the VM
+    // settings integer values
+    // (cpus/memory_mib/hdd_gib)
+    // are read whole, with no
+    // trimming: a trailing
+    // space or tab is not an
+    // integer (the old Windows
+    // reader trimmed and
+    // accepted the same body),
+    // and an overflowing value
+    // fails instead of
+    // saturating into the range
+    // error. Leading
+    // whitespace and a sign are
+    // part of the Linux
+    // std::stoll reading.
+    long long v = 0;
+    assert(daemon_parse_ll("4", v) && v == 4);
+    assert(daemon_parse_ll(" 4", v) && v == 4);
+    assert(daemon_parse_ll("+4", v) && v == 4);
+    assert(daemon_parse_ll("-4", v) && v == -4);
+    assert(!daemon_parse_ll("4 ", v));
+    assert(!daemon_parse_ll("4\t", v));
+    assert(!daemon_parse_ll("4\r", v));
+    assert(!daemon_parse_ll("4x", v));
+    assert(!daemon_parse_ll("", v));
+    assert(!daemon_parse_ll(" ", v));
+    assert(!daemon_parse_ll(
+        "99999999999999999999", v));
+    // Through the body reader:
+    // "cpus=4 " keeps its
+    // trailing space (item 134)
+    // and is refused here.
+    kv = daemon_parse_kv("cpus=4 \n");
+    expect(kv, "cpus", "4 ", "integer space kept");
+    assert(!daemon_parse_ll(kv["cpus"], v));
+    kv = daemon_parse_kv("cpus=4\n");
+    assert(daemon_parse_ll(kv["cpus"], v) && v == 4);
 
     std::cout << "lsm_daemon_kv_tests ok\n";
     return 0;

@@ -4977,5 +4977,53 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 143", self.docs)
 
+    def test_vm_settings_integers_follow_linux(self):
+        # Parity item 144: the
+        # Linux daemon reads the
+        # VM settings integer
+        # values (cpus /
+        # memory_mib / hdd_gib)
+        # whole, so a trailing
+        # space is the 400
+        # integer refusal and an
+        # overflowing value
+        # fails instead of
+        # saturating. The
+        # Windows daemon trimmed
+        # the value first, so
+        # the same body was
+        # accepted there. Both
+        # daemons now read the
+        # integers through the
+        # shared daemon_parse_ll.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "daemon_kv.hpp")
+        self.assertIn(
+            "Parity item 144", header)
+        self.assertIn(
+            "daemon_parse_ll", header)
+        self.assertIn(
+            "std::stoll(s, &used)",
+            header)
+        self.assertIn(
+            "daemon_parse_ll(text, out)",
+            self.daemon)
+        linux_daemon = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertIn(
+            "daemon_parse_ll(s,out)",
+            linux_daemon)
+        tests = read(
+            "tests/lsm_daemon_kv_tests.cpp")
+        self.assertIn("item 144", tests)
+        self.assertIn(
+            "144. \u2705 Windows VM settings\n"
+            "    integer values",
+            self.parity)
+        self.assertIn(
+            "parity item 144", self.docs)
+
 if __name__ == "__main__":
     unittest.main()

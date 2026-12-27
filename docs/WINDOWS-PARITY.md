@@ -4493,6 +4493,52 @@ Linux packaging scripts only.
     Real-hardware USB CLI
     selector trim 🔬.
 
+144. ✅ Windows VM settings
+    integer values follow
+    the Linux contract
+    (endpoint/CLI audit,
+    continuing items 42-143).
+    The Linux daemon reads
+    the `POST /api/vm/settings`
+    integer values (`cpus`,
+    `memory_mib`, `hdd_gib`)
+    whole with its parse_ll:
+    std::stoll must consume
+    the entire value, so a
+    trailing space or tab
+    ("cpus=4 ", kept by the
+    item 134 body reader) is
+    the 400 "CPU and memory
+    values must be integers"
+    refusal and an
+    overflowing value fails
+    the same way. The Windows
+    daemon trimmed the value
+    first and used strtoll,
+    so that same body was
+    accepted there, and an
+    overflowing value
+    saturated into the range
+    error instead. The shared
+    header-only
+    `lsm/daemon_kv.hpp` now
+    carries `daemon_parse_ll`
+    (the Linux reading
+    verbatim) and both
+    daemons read the integers
+    through it; handlers,
+    answers, range checks and
+    status codes are
+    unchanged. Pinned by
+    both-OS
+    `lsm_daemon_kv_tests` and
+    a contract test. Linux
+    behaviour/strings
+    unchanged, no host
+    `sh`/WSL2 added.
+    Real-hardware VM settings
+    integer values 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
