@@ -2902,6 +2902,48 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn("parity item 192", self.docs)
 
+    def test_disk_resize_size_reading_like_linux(self):
+        # Parity item 193: Linux reads the
+        # `lsm disk resize <image> <gib>` size with a
+        # plain strtoull and hands it to the shared
+        # disk_resize, so a leading number is the size
+        # ("64abc" resizes to 64 GiB) and a size with
+        # no leading number reads 0 and is refused by
+        # disk_resize after the image inspect
+        # ("Error: new size must be > 0", exit 1). The
+        # Windows CLI pre-validated the whole argument
+        # and refused anything but a bare positive
+        # number ("Error: size must be a positive
+        # number of GiB", exit 2) before touching the
+        # image. Both CLIs now read the size through
+        # the shared header; the disk_resize guards
+        # are unchanged.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "disk_resize_cli.hpp")
+        self.assertIn("Parity item 193", header)
+        self.assertIn("std::strtoull(text, nullptr, 10)",
+                      header)
+        self.assertIn("disk_resize_cli_gib(argv[4])",
+                      self.cli)
+        self.assertNotIn(
+            "size must be a positive number of GiB",
+            self.cli)
+        linux = read(
+            "src/lsm-runtime/src/lsm_cli_linux.cpp")
+        self.assertIn("disk_resize_cli_gib(argv[4])",
+                      linux)
+        tests = read("tests/lsm_disk_resize_cli_tests.cpp")
+        self.assertIn("item 193", tests)
+        cmake = read("tests/CMakeLists.txt")
+        self.assertEqual(
+            cmake.count("lsm_disk_resize_cli_tests"), 10)
+        self.assertIn(
+            "193. \u2705 Windows `disk resize` size\n"
+            "    reading follows the Linux contract",
+            self.parity)
+        self.assertIn("parity item 193", self.docs)
+
     def test_provision_status_alias_follows_linux(self):
         # Parity item 97: on Linux
         # GET /api/provision/status is the alias of
