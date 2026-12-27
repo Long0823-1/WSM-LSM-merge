@@ -3070,10 +3070,6 @@ int main(int argc, char** argv) {
         // the daemon setting (disk route: request, then setting).
         const std::string requested_display =
             lsm::runtime::daemon_json_string(body, "display_mode");
-        const bool agent_iso_specified =
-            body.find("\"agent_iso\"") != std::string::npos;
-        const bool requested_agent_iso =
-            lsm::runtime::daemon_json_bool(body, "agent_iso", true);
         // The shared gate (parity item 158): name, CPU/memory
         // range and display mode are validated before a busy
         // setup/import refuses the request, and the busy
@@ -3153,9 +3149,16 @@ int main(int argc, char** argv) {
             const long long memory = lsm::runtime::daemon_json_ll(body, "memory_mib", cand.memory_mib > 0 ? cand.memory_mib : 8192);
             const std::string display = lsm::runtime::vm_import_display_mode(
                 requested_display, cand.display_mode, display_mode_setting());
-            const bool agent_iso = lsm::runtime::vm_import_agent_iso(
-                agent_iso_specified, requested_agent_iso,
-                cand.agent_iso_mounted);
+            // Linux contract (parity item 172):
+            // an unrecognised agent_iso value
+            // (absent, null, a number, four or
+            // more spaces before false) keeps
+            // the source VM's mounted state,
+            // instead of the mere presence of
+            // the field forcing a mount.
+            const bool agent_iso =
+                lsm::runtime::vm_import_agent_iso_from_body(
+                    body, cand.agent_iso_mounted);
             if (!lsm::runtime::parse_csr_options_json(body, csr, error))
                 return false;
             const auto gate = import_gate(name, cpus, memory, display);
@@ -3204,7 +3207,8 @@ int main(int argc, char** argv) {
         const long long memory = lsm::runtime::daemon_json_ll(body, "memory_mib", 8192);
         const std::string display = lsm::runtime::vm_import_display_mode(
             requested_display, "", display_mode_setting());
-        const bool agent_iso = requested_agent_iso;
+        const bool agent_iso =
+            lsm::runtime::vm_import_agent_iso_from_body(body, true);
         const auto gate = import_gate(name, cpus, memory, display);
         if (!gate.proceed) { error = gate.error; return false; }
         lsm::runtime::DiskImageInfo info;

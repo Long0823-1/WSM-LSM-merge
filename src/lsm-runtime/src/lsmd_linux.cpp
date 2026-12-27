@@ -2150,7 +2150,7 @@ struct Daemon{
    long long memory=json_ll(body,"memory_mib",cand.memory_mib>0?cand.memory_mib:settings.ram_mb);
    std::string display=json_string(body,"display_mode");
    if(display.empty())display=!cand.display_mode.empty()?cand.display_mode:settings.display_mode;
-   bool agent_iso=json_bool(body,"agent_iso",cand.agent_iso_mounted);
+   bool agent_iso=lsm::runtime::vm_import_agent_iso_from_body(body,cand.agent_iso_mounted); // parity item 172
    lsm::runtime::CsrOptions csr;
    if(!lsm::runtime::parse_csr_options_json(body,csr,error))return false;
    // Shared with Windows (parity item 158); the validation/busy
@@ -2574,7 +2574,7 @@ struct Daemon{
    long long memory=json_ll(body,"memory_mib",settings.ram_mb);
    std::string display=json_string(body,"display_mode");
    if(display.empty())display=settings.display_mode;
-   bool agent_iso=json_bool(body,"agent_iso",true);
+   bool agent_iso=lsm::runtime::vm_import_agent_iso_from_body(body,true); // parity item 172
    lsm::runtime::CsrOptions csr;
    if(!lsm::runtime::parse_csr_options_json(body,csr,error))return false;
    if(path.empty()){error=lsm::runtime::vm_import_no_path_error();return false;}

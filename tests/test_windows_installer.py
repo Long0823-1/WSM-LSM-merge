@@ -6688,5 +6688,55 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 171", self.docs)
 
 
+    def test_setup_import_agent_iso_reading(self):
+        # Parity item 172: POST
+        # /api/setup/import reads
+        # agent_iso against the route
+        # fallback (source mounted
+        # state / true); an absent,
+        # null or otherwise
+        # unrecognised value keeps the
+        # fallback. Windows treated
+        # the field's mere presence as
+        # specified against a fixed
+        # true, mounting an agent ISO
+        # the source VM did not have.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "vm_import_export_contract.hpp")
+        self.assertIn(
+            "Parity item 172", header)
+        self.assertIn(
+            "vm_import_agent_iso_from_body(",
+            header)
+        windows_daemon = read(
+            "src/lsm-runtime/src/"
+            "lsmd.cpp")
+        self.assertEqual(
+            windows_daemon.count(
+                "vm_import_agent_iso_from_body("),
+            2)
+        self.assertNotIn(
+            "agent_iso_specified",
+            windows_daemon)
+        linux_daemon = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertEqual(
+            linux_daemon.count(
+                "vm_import_agent_iso_from_body("),
+            2)
+        tests = read(
+            "tests/"
+            "lsm_vm_import_export_contract_tests.cpp")
+        self.assertIn("item 172", tests)
+        self.assertIn(
+            "172. \u2705 Windows setup/import agent_iso\n"
+            "    reading follows the Linux",
+            self.parity)
+        self.assertIn(
+            "parity item 172", self.docs)
+
+
 if __name__ == "__main__":
     unittest.main()

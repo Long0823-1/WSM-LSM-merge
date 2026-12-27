@@ -5726,6 +5726,45 @@ Linux packaging scripts only.
     Real-hardware VM settings
     ?vm= target 🔬.
 
+172. ✅ Windows setup/import agent_iso
+    reading follows the Linux
+    contract (endpoint/CLI audit,
+    continuing items 42-171). On
+    Linux POST /api/setup/import
+    (and its /api/vm/import alias)
+    reads agent_iso with the daemon
+    JSON boolean reader against a
+    route fallback -- the source
+    VM's recorded mounted state on
+    the VM-folder route, true on
+    the disk-image route -- so an
+    absent field, null, a number,
+    or four or more spaces before
+    false keeps that fallback. The
+    Windows daemon treated the mere
+    presence of "agent_iso" in the
+    body as specified and read it
+    against a fixed true fallback,
+    so a VM-folder import whose
+    source had no agent ISO mounted
+    mounted one on Windows and not
+    on Linux for e.g.
+    "agent_iso":null. The shared
+    header-only
+    `lsm/vm_import_export_contract.hpp`
+    now carries the Linux reading
+    (`vm_import_agent_iso_from_body`)
+    and both daemons read the field
+    through it on both routes; each
+    keeps its own import mechanics.
+    Pinned by both-OS
+    `lsm_vm_import_export_contract_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added.
+    Real-hardware setup/import
+    agent_iso reading 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
