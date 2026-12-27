@@ -5833,6 +5833,100 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 158", self.docs)
 
 
+    def test_setup_begin_gate(self):
+        # Parity item 159: the busy
+        # refusal in front of POST
+        # /api/setup/begin (and its
+        # /api/provision/start
+        # alias) follows the Linux
+        # order. Linux parses the
+        # account/locale settings,
+        # then the csr options, and
+        # only then does its
+        # provisioner refuse an
+        # unaccepted license and a
+        # setup already running
+        # ("macOS setup is already
+        # running", no period); an
+        # import alone does not
+        # stop setup. Windows
+        # refused a running import
+        # before any parsing and
+        # answered setup-busy as
+        # "Setup is already
+        # running.". The import
+        # refusal is kept (safety
+        # side, not loosened) but
+        # evaluated after parsing
+        # and license acceptance;
+        # both OSes decide the
+        # wording through the
+        # shared header.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "vm_install_answers.hpp")
+        self.assertIn(
+            "Parity item 159", header)
+        self.assertIn(
+            "setup_begin_gate", header)
+        for wording in (
+                "macOS setup is already ",
+                "An import is already "):
+            self.assertIn(wording, header)
+        segment = self.daemon[
+            self.daemon.index(
+                '"/api/setup/begin"'):
+            self.daemon.index(
+                '"/api/setup/repair"')]
+        self.assertLess(
+            segment.index(
+                "parse_fresh_install_"
+                "settings_json"),
+            segment.index(
+                "parse_csr_options_json"))
+        self.assertLess(
+            segment.index(
+                "parse_csr_options_json"),
+            segment.index(
+                "setup_begin_gate"))
+        self.assertLess(
+            segment.index(
+                "setup_begin_gate"),
+            segment.index(
+                "provisioner.begin"))
+        self.assertIn(
+            "accepted && import_running()",
+            segment)
+        self.assertNotIn(
+            'import_running() ? '
+            '"An import is already '
+            'running."',
+            self.daemon)
+        linux_provisioner = read(
+            "src/lsm-runtime/src/"
+            "provisioner_linux.cpp")
+        self.assertIn(
+            "setup_begin_gate",
+            linux_provisioner)
+        windows_provisioner = read(
+            "src/lsm-runtime/src/"
+            "provisioner.cpp")
+        self.assertIn(
+            "setup_begin_gate",
+            windows_provisioner)
+        tests = read(
+            "tests/"
+            "lsm_vm_install_"
+            "answers_tests.cpp")
+        self.assertIn("item 159", tests)
+        self.assertIn(
+            "159. \u2705 Windows setup/begin busy gate\n"
+            "    follows the Linux contract",
+            self.parity)
+        self.assertIn(
+            "parity item 159", self.docs)
+
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -5338,7 +5338,7 @@ int main(int argc, char** argv) {
             std::string body = extract_http_body(req);
             bool accepted =
                 lsm::runtime::daemon_license_accepted(body);
-            std::string err = import_running() ? "An import is already running." : "";
+            std::string err;
             lsm::runtime::FreshInstallSettings settings;
             lsm::runtime::CsrOptions csr;
             // Any account/locale field means the user chose an account:
@@ -5353,18 +5353,34 @@ int main(int argc, char** argv) {
                                      !lsm::runtime::daemon_json_string(body, "region").empty() ||
                                      !lsm::runtime::daemon_json_string(body, "keyboard").empty() ||
                                      !lsm::runtime::daemon_json_string(body, "timezone").empty();
-            if (err.empty() && has_account &&
+            if (has_account &&
                 !lsm::runtime::parse_fresh_install_settings_json(body, settings, err)) {
                 // err set by parser
-            } else if (err.empty() &&
-                       !lsm::runtime::parse_csr_options_json(body, csr, err)) {
+            } else if (!lsm::runtime::parse_csr_options_json(body, csr, err)) {
                 settings.wipe_password();
-            } else if (err.empty()) {
-                const bool ok = has_account
-                    ? provisioner.begin(accepted, std::move(settings), csr, err)
-                    : provisioner.begin(accepted, csr, err);
-                resp = ok ? http_response(200, "{\"ok\":true}")
-                          : http_response(400, err_json(err));
+            } else {
+                // Linux contract (parity item 159): the request
+                // parses first and the provisioner then refuses
+                // an unaccepted license before a setup already
+                // running, so the Windows-only import refusal
+                // (kept, not loosened) is evaluated only here --
+                // after parsing, and only once the license is
+                // accepted, letting begin() answer the license
+                // refusal itself otherwise. The setup-busy
+                // wording is the provisioner's, through the
+                // same shared gate.
+                const auto gate = lsm::runtime::setup_begin_gate(
+                    false, accepted && import_running());
+                if (!gate.proceed) {
+                    err = gate.error;
+                    settings.wipe_password();
+                } else {
+                    const bool ok = has_account
+                        ? provisioner.begin(accepted, std::move(settings), csr, err)
+                        : provisioner.begin(accepted, csr, err);
+                    resp = ok ? http_response(200, "{\"ok\":true}")
+                              : http_response(400, err_json(err));
+                }
             }
             if (resp.empty())
                 resp = http_response(400, err_json(err));

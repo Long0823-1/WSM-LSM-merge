@@ -30,6 +30,7 @@
 #include "lsm/setup_progress_answers.hpp"
 #include "lsm/diagnostic_output.hpp"
 #include "lsm/smbios.hpp"
+#include "lsm/vm_install_answers.hpp"
 
 #include <ctime>
 
@@ -2295,7 +2296,10 @@ bool Provisioner::start_setup(bool license_accepted, bool has_settings,
     }
     if (running_.exchange(true)) {
         settings.wipe_password();
-        err = "Setup is already running.";
+        // Linux contract (parity item 159): the setup-busy
+        // wording is the Linux provisioner's, through the
+        // shared gate.
+        err = setup_begin_gate(true, false).error;
         return false;
     }
     // Only now take ownership: a refused start must not clobber the

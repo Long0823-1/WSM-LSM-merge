@@ -5181,6 +5181,54 @@ Linux packaging scripts only.
     Real-hardware setup/import
     busy refusal 🔬.
 
+159. ✅ Windows setup/begin busy gate
+    follows the Linux contract
+    (endpoint/CLI audit, continuing
+    items 42-158). On Linux `POST
+    /api/setup/begin` (and its
+    `/api/provision/start` alias)
+    parses the request first -- the
+    account and locale settings, then
+    the csr options -- and only then
+    does the provisioner refuse, in
+    its own order: the unaccepted
+    license, then a setup already
+    running as "macOS setup is already
+    running" (no trailing period); an
+    import running on its own does not
+    stop setup from starting. The
+    Windows daemon refused a running
+    import before any parsing, so the
+    same malformed setup request was
+    refused for a different reason on
+    Windows, and its provisioner
+    answered a setup already running
+    as "Setup is already running.".
+    The shared header-only
+    `lsm/vm_install_answers.hpp` now
+    also carries the gate
+    (`setup_begin_gate`, the Linux
+    wording verbatim) and both
+    provisioners answer setup-busy
+    through it; the Windows-only
+    import refusal -- a safety-side
+    gate this item keeps, not loosens
+    -- names the import with the
+    wording both daemons already use
+    for a running import and is
+    evaluated only after the request
+    parses and the license is
+    accepted, as the Linux order puts
+    those first (the parsed password
+    is wiped on that refusal). Pinned
+    by both-OS
+    `lsm_vm_install_answers_tests` and
+    a contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added. Real-
+    hardware setup/begin busy refusal
+    🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
