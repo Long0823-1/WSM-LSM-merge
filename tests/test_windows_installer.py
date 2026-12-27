@@ -5927,6 +5927,95 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 159", self.docs)
 
 
+    def test_provisioner_busy_gates(self):
+        # Parity item 160: the busy
+        # refusals inside the
+        # provisioner follow the
+        # Linux order and wording.
+        # Additional-VM install:
+        # Linux refuses a setup
+        # already running before
+        # the license, account
+        # validation, VM name and
+        # existing-VM checks;
+        # Windows checked all of
+        # those first. First-boot
+        # repair: Linux answers a
+        # setup already running as
+        # "setup already running"
+        # (no period); Windows
+        # checked its SSH-tools
+        # prerequisite first and
+        # answered "Setup is
+        # already running.". The
+        # SSH-tools prerequisite is
+        # kept (not loosened),
+        # evaluated only once the
+        # repair holds the running
+        # slot; each OS keeps its
+        # own repair mechanics.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "vm_install_answers.hpp")
+        self.assertIn(
+            "Parity item 160", header)
+        self.assertIn(
+            "setup_repair_gate", header)
+        self.assertIn(
+            '"setup already "', header)
+        windows_provisioner = read(
+            "src/lsm-runtime/src/"
+            "provisioner.cpp")
+        self.assertNotIn(
+            '"Setup is already running."',
+            windows_provisioner)
+        additional = windows_provisioner[
+            windows_provisioner.index(
+                "Provisioner::begin_additional"):
+            windows_provisioner.index(
+                "void Provisioner::run()")]
+        self.assertLess(
+            additional.index("busy()"),
+            additional.index(
+                "!license_accepted"))
+        self.assertLess(
+            additional.index("busy()"),
+            additional.index(
+                "validate_fresh_install_"
+                "settings"))
+        self.assertIn(
+            "setup_begin_gate(true, false)",
+            additional)
+        repair = windows_provisioner[
+            windows_provisioner.index(
+                "Provisioner::repair_first_boot"):
+            windows_provisioner.index(
+                "Provisioner::"
+                "finish_goldengate_first_boot")]
+        self.assertLess(
+            repair.index(
+                "setup_repair_gate"),
+            repair.index(
+                "ssh_tools_available"))
+        self.assertIn("running_ = false", repair)
+        linux_provisioner = read(
+            "src/lsm-runtime/src/"
+            "provisioner_linux.cpp")
+        self.assertIn(
+            "setup_repair_gate",
+            linux_provisioner)
+        tests = read(
+            "tests/"
+            "lsm_vm_install_"
+            "answers_tests.cpp")
+        self.assertIn("item 160", tests)
+        self.assertIn(
+            "160. \u2705 Windows provisioner busy\n"
+            "    gates follow the Linux contract",
+            self.parity)
+        self.assertIn(
+            "parity item 160", self.docs)
+
 
 if __name__ == "__main__":
     unittest.main()

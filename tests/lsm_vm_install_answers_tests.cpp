@@ -15,6 +15,11 @@
 // offline-repair busy gate.
 // Parity item 159 adds the
 // setup/begin busy gate.
+// Parity item 160 adds the
+// provisioner busy gates
+// (additional-install busy
+// first, first-boot repair
+// busy wording).
 #include "lsm/vm_install_answers.hpp"
 
 #include <cassert>
@@ -34,6 +39,8 @@ using lsm::runtime::
     offline_repair_gate;
 using lsm::runtime::
     setup_begin_gate;
+using lsm::runtime::
+    setup_repair_gate;
 using lsm::runtime::
     vm_install_json_escape;
 
@@ -241,6 +248,41 @@ int main() {
         assert(gate.proceed);
         expect(gate.error, "",
                "begin gate proceed");
+    }
+
+    // Parity item 160: the
+    // first-boot repair busy
+    // gate refuses a setup
+    // already running in the
+    // Linux provisioner's
+    // wording verbatim ("setup
+    // already running", no
+    // period, no "macOS"
+    // prefix); nothing running
+    // proceeds. The order
+    // around it -- additional-
+    // install busy before the
+    // license/validation/name/
+    // existing checks, repair
+    // busy before the Windows
+    // SSH-tools prerequisite --
+    // is pinned by the contract
+    // test.
+    {
+        const auto gate =
+            setup_repair_gate(true);
+        assert(!gate.proceed);
+        expect(gate.error,
+               "setup already "
+               "running",
+               "repair gate busy");
+    }
+    {
+        const auto gate =
+            setup_repair_gate(false);
+        assert(gate.proceed);
+        expect(gate.error, "",
+               "repair gate proceed");
     }
 
     std::cout

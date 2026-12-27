@@ -5229,6 +5229,59 @@ Linux packaging scripts only.
     hardware setup/begin busy refusal
     🔬.
 
+160. ✅ Windows provisioner busy
+    gates follow the Linux contract
+    (endpoint/CLI audit, continuing
+    items 42-159). Inside the
+    provisioner, the Linux
+    additional-VM install refuses a
+    setup already running before
+    anything else -- before the
+    unaccepted license, the account
+    validation, the VM name and the
+    existing-VM check -- while the
+    Windows provisioner checked all
+    of those first, so a request
+    that raced a running setup (the
+    daemon gate had already passed)
+    was refused for a different
+    reason on Windows. For
+    first-boot repair the Linux
+    provisioner answers a setup
+    already running as "setup
+    already running" (no trailing
+    period, no "macOS" prefix),
+    while the Windows provisioner
+    checked its SSH-tools
+    prerequisite first and answered
+    "Setup is already running.". The
+    shared header-only
+    `lsm/vm_install_answers.hpp` now
+    also carries the repair gate
+    (`setup_repair_gate`, the Linux
+    wording verbatim) and both
+    provisioners answer repair-busy
+    through it; Windows refuses
+    additional-install busy first
+    through `setup_begin_gate`, and
+    the Windows SSH-tools
+    prerequisite -- kept, not
+    loosened -- is evaluated only
+    once the repair holds the
+    running slot, releasing it again
+    when the tools are missing. Each
+    OS keeps its own repair
+    mechanics (the Linux
+    fresh-install state check, the
+    Windows first-boot repair).
+    Pinned by both-OS
+    `lsm_vm_install_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added. Real-
+    hardware provisioner busy
+    refusal 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

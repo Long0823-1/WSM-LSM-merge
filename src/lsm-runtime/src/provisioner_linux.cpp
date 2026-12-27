@@ -1474,7 +1474,7 @@ bool Provisioner::repair_first_boot(const std::string& vm,int ssh_port,std::stri
  FreshInstallState st;
  if(load_fresh_install_state(root_,vm_,st)&&st.origin=="fresh"){
    if(st.phase=="ready"){
-     if(running_.exchange(true)){err="setup already running";return false;}
+     if(running_.exchange(true)){err=setup_repair_gate(true).error;return false;} // parity item 160
      if(worker_.joinable())worker_.join();
      worker_=std::thread([this,vm,ssh_port]{
        set(ProvState::FirstBoot,90,"Checking macOS sign-in");
