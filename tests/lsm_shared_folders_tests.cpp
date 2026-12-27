@@ -3,6 +3,7 @@
 #include "lsm/vm_delete_cleanup.hpp"
 #include "lsm/vm_delete_state_cleanup.hpp"
 #include "lsm/picker_autoboot.hpp"
+#include "lsm/share_cli.hpp"
 #include "lsm/shared_folders_linux.hpp"
 #include <filesystem>
 #include <fstream>
@@ -457,6 +458,50 @@ int main() {
     CHECK(picker_autoboot_cli_failure_message("Tahoe", "boom") ==
           "OpenCore picker auto-boot check failed for Tahoe: "
           "boom (starting anyway)");
+  }
+
+  // ---- share --vm gate (Parity item 199) ----
+  // The Linux daemon gate, in order: the standard VM-name
+  // rule first (400 "invalid VM name"), existence second
+  // (404 "VM not found: <name>"). The Windows CLI decides
+  // through the same rule for an explicit --vm, answering
+  // with the `lsm vm sip` invalid-name line/exit 2 and the
+  // daemon's not-found text at exit 1, before any config
+  // read/write -- a traversal name or a nonexistent VM
+  // never reaches shared-folders-<vm>.conf.
+  {
+    using Gate = SharedFolderVmGate;
+    CHECK(shared_folder_vm_gate("Tahoe", true) == Gate::Ok);
+    CHECK(shared_folder_vm_gate("my.vm_2", true) == Gate::Ok);
+    CHECK(shared_folder_vm_gate("Tahoe", false) ==
+          Gate::NotFound);
+    // An invalid name is refused even when a folder of
+    // that shape exists, and before the existence answer.
+    for (const char* bad :
+         {"", ".", "..", "../Tahoe", "..\\..\\foo", "a/b",
+          "a\\b", "-Tahoe", ".Tahoe", "a..b", "a b", "a:b"})
+      CHECK(shared_folder_vm_gate(bad, true) ==
+            Gate::InvalidName);
+    CHECK(shared_folder_vm_gate(std::string(64, 'a'), true) ==
+          Gate::InvalidName);
+    CHECK(shared_folder_vm_gate(std::string(63, 'a'), true) ==
+          Gate::Ok);
+    CHECK(shared_folder_vm_gate_http_code(Gate::InvalidName) ==
+          400);
+    CHECK(shared_folder_vm_gate_http_code(Gate::NotFound) ==
+          404);
+    CHECK(shared_folder_vm_gate_error(Gate::InvalidName,
+                                      "../Tahoe") ==
+          "invalid VM name");
+    CHECK(shared_folder_vm_gate_error(Gate::NotFound,
+                                      "Nope") ==
+          "VM not found: Nope");
+    CHECK(share_cli_vm_exit_code(Gate::InvalidName) == 2);
+    CHECK(share_cli_vm_exit_code(Gate::NotFound) == 1);
+    CHECK(share_cli_vm_error(Gate::InvalidName, "../Tahoe") ==
+          "Error: invalid VM name: ../Tahoe\n");
+    CHECK(share_cli_vm_error(Gate::NotFound, "Nope") ==
+          "Error: VM not found: Nope\n");
   }
 
   fs::remove_all(base, ec);

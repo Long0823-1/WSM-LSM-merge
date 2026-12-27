@@ -22,6 +22,7 @@
 #include "lsm/vm_delete_cleanup.hpp"
 #include "lsm/vm_delete_state_cleanup.hpp"
 #include "lsm/runtime_ready.hpp"
+#include "lsm/share_cli.hpp"
 #include "lsm/shared_folders_linux.hpp"
 #include "lsm/usb_cli.hpp"
 #include "lsm/btm_profile.hpp"
@@ -1141,9 +1142,31 @@ static int run_share_cli(int argc, char** argv) {
     using namespace lsm::runtime;
     std::string sub = argc >= 3 ? argv[2] : "list";
     std::string root = lsm::core::resolve_lsm_root();
-    std::string vm = cli_opt(argc, argv,
+    const std::string explicit_vm = cli_opt(argc, argv,
         (sub == "add" || sub == "remove") ? 4 : 3, "--vm");
-    if (vm.empty()) vm = lsm::core::resolve_vm_name();
+    std::string vm = explicit_vm.empty()
+                         ? lsm::core::resolve_vm_name()
+                         : explicit_vm;
+    // Parity item 199: an explicit --vm passes the Linux
+    // daemon's name/existence gate (shared
+    // lsm/share_cli.hpp) before any config is read or
+    // written, so a traversal name cannot write outside
+    // runtime\config and a nonexistent VM cannot collect
+    // an orphan config. The resolved default is already
+    // validated and keeps its pre-install empty answer.
+    if (!explicit_vm.empty() &&
+        (sub == "list" || sub == "add" || sub == "remove")) {
+        std::error_code ec;
+        const SharedFolderVmGate gate = shared_folder_vm_gate(
+            vm, std::filesystem::is_directory(
+                    std::filesystem::path(root) / "runtime" /
+                        "reims-ctl" / "vms" / vm,
+                    ec));
+        if (gate != SharedFolderVmGate::Ok) {
+            std::cerr << share_cli_vm_error(gate, vm);
+            return share_cli_vm_exit_code(gate);
+        }
+    }
     auto folders = load_shared_folders(root, vm);
     auto print_all = [&] {
         if (folders.empty()) std::cout << "(no shared folders for " << vm << ")\n";

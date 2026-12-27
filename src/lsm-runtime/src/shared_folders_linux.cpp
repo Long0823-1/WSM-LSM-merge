@@ -1,5 +1,7 @@
 #include "lsm/shared_folders_linux.hpp"
 
+#include "lsm/share_cli.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
@@ -402,15 +404,6 @@ bool json_bool(const std::string& body, const std::string& key,
   return fallback;
 }
 
-bool valid_vm_name(const std::string& s) {
-  if (s.empty() || s.size() > 63 || s.front() == '-' || s.front() == '.' ||
-      s.find("..") != std::string::npos)
-    return false;
-  for (unsigned char c : s)
-    if (!(std::isalnum(c) || c == '-' || c == '_' || c == '.')) return false;
-  return true;
-}
-
 } // namespace
 
 std::string shared_folders_status_json(
@@ -448,19 +441,21 @@ std::string shared_folders_api_response(const SharedFoldersApiContext& ctx,
   std::string name = query_get(query, "name");
   if (name.empty()) name = query_get(query, "vm");
   if (name.empty()) name = ctx.default_vm;
-  if (!valid_vm_name(name)) {
-    http_code = 400;
-    return shared_folders_error_json("invalid VM name");
+  // Parity item 199: the name/existence gate is the shared
+  // rule the Windows `lsm share --vm` CLI now decides
+  // through too; the 400/404 bytes are unchanged.
+  const SharedFolderVmGate gate = shared_folder_vm_gate(
+      name, !ctx.vm_exists || ctx.vm_exists(name));
+  if (gate != SharedFolderVmGate::Ok) {
+    http_code = shared_folder_vm_gate_http_code(gate);
+    return shared_folders_error_json(
+        shared_folder_vm_gate_error(gate, name));
   }
   // single_vm (Windows): another VM's config is readable/writable
   // (saved-only, like its app library); only the served VM can be
   // running/mounted here, so the status and the saved-message below
   // never claim the other VM's guest can see the folders.
   const bool served = !ctx.single_vm || name == ctx.default_vm;
-  if (ctx.vm_exists && !ctx.vm_exists(name)) {
-    http_code = 404;
-    return shared_folders_error_json("VM not found: " + name);
-  }
   auto status = [&] {
     bool running = served && ctx.running && ctx.running(name);
     return shared_folders_status_json(
