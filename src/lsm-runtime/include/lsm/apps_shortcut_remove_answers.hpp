@@ -100,6 +100,40 @@ apps_shortcut_created_json(
            "\"}";
 }
 
+// Parity item 140: the app id
+// in a shortcut/remove body
+// follows the Linux contract.
+// On Linux the body is the app
+// id literally, matched
+// exactly against the VM's
+// library: a body carrying a
+// trailing newline or spaces
+// ("com.example.App\n") names
+// no registered app and the
+// shortcut answers the 404
+// not-registered refusal. The
+// Windows daemon trimmed the
+// shortcut body (but not the
+// remove or launch bodies,
+// which both daemons read
+// literally), so the same
+// body created the shortcut
+// there and was refused on
+// Linux. Both daemons now
+// read the id here (the Linux
+// reading verbatim: the body
+// as-is, nothing trimmed);
+// each keeps its own shortcut
+// mechanics, answers and
+// status codes, including the
+// Windows 409 refusal for a
+// shortcut naming another VM.
+inline std::string
+apps_body_app_id(
+    const std::string& body) {
+    return body;
+}
+
 // POST /api/apps/remove, in
 // the Linux field order.
 inline std::string apps_remove_json(

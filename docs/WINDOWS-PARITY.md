@@ -4314,6 +4314,52 @@ Linux packaging scripts only.
     Real-hardware VM action
     gate 🔬.
 
+140. ✅ Windows apps
+    shortcut body follows the
+    Linux contract
+    (endpoint/CLI audit,
+    continuing items 42-139).
+    On Linux POST
+    /api/apps/shortcut reads
+    the body as the app id
+    literally, matched exactly
+    against the VM's library:
+    a body carrying a trailing
+    newline or spaces
+    ("com.example.App\n")
+    names no registered app
+    and answers the 404
+    not-registered refusal.
+    The Windows daemon trimmed
+    the shortcut body -- but
+    not the remove or launch
+    bodies, which both daemons
+    read literally -- so the
+    same body created the
+    shortcut there and was
+    refused on Linux. Both
+    daemons now read the
+    shortcut/remove app id
+    through the shared
+    header-only
+    `lsm/apps_shortcut_remove_answers.hpp`
+    (the Linux reading
+    verbatim: the body as-is,
+    nothing trimmed); each
+    keeps its own shortcut
+    mechanics, answers and
+    status codes, including
+    the Windows 409 refusal
+    for a shortcut naming
+    another VM. Pinned by
+    both-OS
+    `lsm_apps_shortcut_remove_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware apps
+    shortcut body 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

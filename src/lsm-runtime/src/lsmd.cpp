@@ -6183,7 +6183,11 @@ int main(int argc, char** argv) {
             std::string vm_name = query_get(query, "vm");
             if (vm_name.empty()) vm_name = query_get(query, "name");
             if (vm_name.empty()) vm_name = current_vm;
-            std::string app_id = trim_copy(extract_http_body(req));
+            // Linux contract (parity item 140): the
+            // body is the app id literally, nothing
+            // trimmed, as on the remove/launch routes.
+            std::string app_id = lsm::runtime::apps_body_app_id(
+                extract_http_body(req));
             if (!valid_vm_name(vm_name)) {
                 resp = http_response(400,
                     lsm::runtime::apps_invalid_vm_name_json());
@@ -6314,7 +6318,10 @@ int main(int argc, char** argv) {
             std::string vm_name = query_get(query, "vm");
             if (vm_name.empty()) vm_name = query_get(query, "name");
             if (vm_name.empty()) vm_name = current_vm;
-            std::string app_id = extract_http_body(req);
+            // Shared with Linux (parity item 140);
+            // the body is the app id literally.
+            std::string app_id = lsm::runtime::apps_body_app_id(
+                extract_http_body(req));
             if (!valid_vm_name(vm_name)) {
                 resp = http_response(400,
                     lsm::runtime::apps_invalid_vm_name_json());

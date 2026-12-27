@@ -15,6 +15,7 @@
 #include <string>
 
 namespace {
+using lsm::runtime::apps_body_app_id;
 using lsm::runtime::
     apps_invalid_vm_name_json;
 using lsm::runtime::apps_remove_json;
@@ -88,6 +89,25 @@ int main() {
            "{\"ok\":false,"
            "\"vm_name\":\"Tahoe\"}",
            "remove not removed");
+
+    // Parity item 140: the body
+    // is the app id literally,
+    // nothing trimmed, so a
+    // trailing newline or spaces
+    // name no registered app.
+    expect(apps_body_app_id(
+               "com.example.App"),
+           "com.example.App", "body app id");
+    expect(apps_body_app_id(
+               "com.example.App\n"),
+           "com.example.App\n",
+           "body app id newline kept");
+    expect(apps_body_app_id(
+               " com.example.App \r\n\t"),
+           " com.example.App \r\n\t",
+           "body app id spaces kept");
+    expect(apps_body_app_id(""), "",
+           "body app id empty");
 
     std::cout
         << "lsm_apps_shortcut_remove_"
