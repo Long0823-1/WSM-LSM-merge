@@ -596,6 +596,11 @@ static int run_vm_cli(int argc, char** argv) {
                 return 1;
             }
         }
+        // Resolved before the folder goes: afterwards a
+        // persisted selection naming the deleted VM no
+        // longer resolves to it (parity item 152).
+        const std::string resolved_current =
+            lsm::core::resolve_vm_name();
         if (!vm_delete(root, name, confirm, info, err)) {
             std::cerr << "Error: " << err << "\n"; return 1;
         }
@@ -616,7 +621,14 @@ static int run_vm_cli(int argc, char** argv) {
         // (items 58-69), shared since parity item 78.
         vm_delete_state_cleanup(root, name, remaining);
         // A persisted selection naming the deleted VM moves to
-        // the first remaining VM or is removed.
+        // the first remaining VM or is removed. Deleting the
+        // current VM also answers `Current VM: <next>` (or
+        // `(none)`) before the deleted line, like Linux
+        // (parity item 152): current is the persisted
+        // selection, or -- with none persisted -- the
+        // resolved VM (environment or the compatibility
+        // default), whose place the first remaining VM then
+        // takes in the persisted selection too.
         {
             std::string selected;
             {
@@ -630,18 +642,29 @@ static int run_vm_cli(int argc, char** argv) {
                         selected.back() == '\t'))
                     selected.pop_back();
             }
-            if (const auto fixup =
-                    vm_delete_selected_fixup(selected, name, remaining)) {
+            const auto fixup =
+                vm_delete_selected_fixup(selected, name, remaining);
+            const bool was_current =
+                lsm::runtime::vm_delete_was_current(
+                    selected, name, resolved_current);
+            if (was_current || fixup) {
+                const std::string next =
+                    fixup ? *fixup
+                          : (remaining.empty() ? std::string()
+                                               : remaining.front());
                 const auto selected_file =
                     std::filesystem::path(root) / "runtime" / "config" /
                     "selected-vm";
-                if (fixup->empty()) {
+                if (next.empty()) {
                     std::error_code sec;
                     std::filesystem::remove(selected_file, sec);
                 } else {
                     std::ofstream out(selected_file, std::ios::trunc);
-                    out << *fixup << "\n";
+                    out << next << "\n";
                 }
+                if (was_current)
+                    std::cout << lsm::runtime::vm_delete_current_message(
+                        next);
             }
         }
         std::cout << lsm::runtime::vm_delete_success_message(
