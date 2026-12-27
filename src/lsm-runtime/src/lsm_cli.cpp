@@ -62,7 +62,7 @@ static void print_usage() {
               << "  lsm apps                List registered macOS applications\n"
               << "  lsm apps-sync           Discover guest macOS apps over SSH (no shortcuts are created)\n"
               << "  lsm app-shortcut <bundle-id>  Create that one app's shortcut on the Windows desktop\n"
-              << "  lsm import <path>       Import a macOS .app/.dmg/.pkg and create Start Menu shortcut\n"
+              << "  lsm import <path>       Import a macOS .app/.dmg/.pkg (no shortcut created)\n"
               << "  lsm open <path>         Handle double-clicked .dmg/.pkg/.app from Windows Explorer\n"
               << "  lsm launch <bundle_id>  Auto-start WSM runtime and launch a registered macOS app\n"
               << "  lsm register-shell      Register .dmg, .pkg, .app double-click handlers in Windows\n"
@@ -2150,7 +2150,12 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    if (cmd == "import" && argc >= 3) {
+    if ((cmd == "import" || cmd == "open") && argc >= 3) {
+        // Linux contract (parity item 155): import and open
+        // (the Explorer double-click handler) are one path --
+        // register the app, create no shortcut, and answer
+        // the Linux lines. A shortcut stays the explicit
+        // `lsm app-shortcut` operation.
         const std::string vm = cli_app_library_vm();
         lsm::runtime::AppRegistry reg = cli_apps_registry_for(vm);
         reg.load();
@@ -2164,30 +2169,9 @@ int main(int argc, char** argv) {
         if (!info.icon_path.empty()) {
             lsm::runtime::convert_icns_to_ico(info.icon_path, ico_out);
         }
-        std::string lnk_path;
-        lsm::runtime::create_app_start_menu_shortcut(info.name, info.id, ico_out, lnk_path, vm);
-        std::cout << "Imported: " << info.name << " (" << info.id << ") ["
-                  << lsm::runtime::arch_to_string(info.arch) << "]\n"
-                  << "Start Menu: " << lnk_path << "\n";
-        return 0;
-    }
-
-    if (cmd == "open" && argc >= 3) {
-        // Double-click handler for .dmg / .pkg / .app from Windows Explorer
-        const std::string vm = cli_app_library_vm();
-        lsm::runtime::AppRegistry reg = cli_apps_registry_for(vm);
-        reg.load();
-        lsm::runtime::AppBundleInfo info;
-        std::string err;
-        if (!reg.register_app(argv[2], info, err)) {
-            std::cerr << "Open failed: " << err << "\n";
-            return 1;
-        }
-        std::string ico_out = lsm::runtime::app_icon_cache_path(lsm::core::resolve_lsm_root(), info.id, ".ico");
-        if (!info.icon_path.empty()) lsm::runtime::convert_icns_to_ico(info.icon_path, ico_out);
-        std::string lnk;
-        lsm::runtime::create_app_start_menu_shortcut(info.name, info.id, ico_out, lnk, vm);
-        std::cout << "Registered & ready to launch: " << info.name << " (" << info.id << ")\n";
+        std::cout << lsm::runtime::app_import_success_message(
+            info.name, info.id,
+            lsm::runtime::arch_to_string(info.arch));
         return 0;
     }
 

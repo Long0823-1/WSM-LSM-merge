@@ -66,6 +66,20 @@ int main() {
     assert(bench_exit_code(120, 0) == 1);
     assert(bench_exit_code(0, 0) == 1);
 
+    // Parity item 155: `lsm import`
+    // and `lsm open` answer the same
+    // lines and create no shortcut.
+    assert(app_import_success_message(
+               "Example", "com.example.App", "arm64") ==
+           "Imported: Example (com.example.App) [arm64]\n"
+           "No shortcut created; use 'lsm app-shortcut "
+           "com.example.App' to place one on the "
+           "desktop.\n");
+    assert(app_import_success_message("", "", "") ==
+           "Imported:  () []\nNo shortcut created; use "
+           "'lsm app-shortcut ' to place one on the "
+           "desktop.\n");
+
     std::cout << "lsm_cli_result_lines_tests ok\n";
     return 0;
 }

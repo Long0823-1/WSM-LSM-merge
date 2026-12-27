@@ -1703,8 +1703,11 @@ class WindowsNativeParityContract(unittest.TestCase):
         # embed that same VM.
         self.assertIn("lsm::runtime::app_library_target_vm(",
                       self.cli)
+        # Five call sites since parity
+        # item 155 merged the import
+        # and open handlers into one.
         self.assertEqual(
-            self.cli.count("cli_app_library_vm()"), 6)
+            self.cli.count("cli_app_library_vm()"), 5)
         self.assertNotIn("cli_apps_registry()", self.cli)
         self.assertNotIn(
             "create_app_desktop_shortcut(\n"
@@ -5603,6 +5606,63 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn(
             "parity item 154", self.docs)
+
+    def test_cli_import_open_no_shortcut(self):
+        # Parity item 155: `lsm import`
+        # and `lsm open` register the
+        # app and create no shortcut
+        # on Linux, answering
+        # `Imported: ...` plus the
+        # `No shortcut created` next
+        # step. Windows created a
+        # Start Menu shortcut in both
+        # (announced by import, silent
+        # in open, which also answered
+        # `Registered & ready to
+        # launch` and failed as `Open
+        # failed`). Both CLIs now
+        # answer through the shared
+        # header and neither creates a
+        # shortcut here.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "cli_result_lines.hpp")
+        self.assertIn(
+            "Parity item 155", header)
+        self.assertIn(
+            "app_import_success_message",
+            header)
+        self.assertIn(
+            "No shortcut created; use ",
+            header)
+        linux_cli = read(
+            "src/lsm-runtime/src/"
+            "lsm_cli_linux.cpp")
+        self.assertIn(
+            "app_import_success_message",
+            linux_cli)
+        self.assertIn(
+            "app_import_success_message",
+            self.cli)
+        self.assertNotIn(
+            "Registered & ready to "
+            "launch", self.cli)
+        self.assertNotIn(
+            '"Open failed: "', self.cli)
+        self.assertNotIn(
+            "and create Start Menu "
+            "shortcut", self.cli)
+        tests = read(
+            "tests/"
+            "lsm_cli_result_lines_tests.cpp")
+        self.assertIn("item 155", tests)
+        self.assertIn(
+            "155. \u2705 Windows CLI "
+            "import/open\n"
+            "    create no shortcut",
+            self.parity)
+        self.assertIn(
+            "parity item 155", self.docs)
 
 
 if __name__ == "__main__":

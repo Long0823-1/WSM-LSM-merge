@@ -1,4 +1,22 @@
 #pragma once
+// Parity item 155: `lsm import` and
+// `lsm open` register the app and
+// create no shortcut on Linux,
+// answering `Imported: ...` plus
+// the `No shortcut created` next
+// step. Windows created a Start
+// Menu shortcut in both commands
+// (announced by import, silent in
+// open, which also answered
+// `Registered & ready to launch`
+// and failed as `Open failed`), so
+// the same command left a shortcut
+// behind on Windows only. The
+// success line lives below, shared
+// by both CLIs; neither creates a
+// shortcut here -- that stays the
+// explicit `lsm app-shortcut`
+// operation.
 // Parity item 152: an offline
 // `vm delete` of the current VM
 // also answers `Current VM: <next>`
@@ -109,6 +127,17 @@ inline std::string vm_delete_current_message(
     return "Current VM: " +
            (next.empty() ? std::string("(none)") : next) +
            "\n";
+}
+
+// `lsm import` / `lsm open` success
+// lines, the Linux bytes verbatim:
+// no shortcut is created.
+inline std::string app_import_success_message(
+    const std::string& name, const std::string& id,
+    const std::string& arch) {
+    return "Imported: " + name + " (" + id + ") [" + arch +
+           "]\nNo shortcut created; use 'lsm app-shortcut " +
+           id + "' to place one on the desktop.\n";
 }
 
 inline int bench_exit_code(uint64_t full_frames,
