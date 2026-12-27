@@ -69,6 +69,7 @@
 #include "lsm/runtime_idle.hpp"
 #include "lsm/updater.hpp"
 #include "lsm/update_install_answers.hpp"
+#include "lsm/vm_compact_answers.hpp"
 #include "lsm/version.hpp"
 #include "lsm/disk_import.hpp"
 #include "lsm/smbios.hpp"
@@ -6378,10 +6379,47 @@ int main(int argc, char** argv) {
             // Settings > Free up space: done the next time no Mac app is open for a few minutes.
             // The request is the served VM's own (parity item 60),
             // so selecting another VM cannot retarget it.
-            std::ofstream(lsm::runtime::compact_pending_path(
-                              lsm_root, current_vm))
-                << "asked\n";
-            resp = http_response(200, "{\"ok\":true,\"scheduled\":true}");
+            // Linux contract (parity item 206,
+            // shared gate): the reservation
+            // still schedules a running macOS,
+            // but a busy setup/import/app
+            // install or a missing
+            // qemu-img/disk refuses 409 instead
+            // of a marker that outlives the job
+            // or can never compact, and a
+            // marker that cannot be written is
+            // a 500, not a scheduled 200.
+            const auto gate =
+                lsm::runtime::vm_compact_schedule_gate(
+                    provisioner.busy() ||
+                        installer.busy() ||
+                        import_running(),
+                    std::filesystem::exists(
+                        lsm_root +
+                        "\\runtime\\reims-ctl\\qemu"
+                        "\\current\\bin\\qemu-img.exe"),
+                    std::filesystem::exists(
+                        vm_dir_for(current_vm) +
+                        "\\disk.qcow2"));
+            if (!gate.proceed) {
+                resp = http_response(gate.code,
+                                     err_json(gate.error));
+            } else if (!lsm::runtime::
+                           vm_compact_write_marker(
+                               lsm::runtime::
+                                   compact_pending_path(
+                                       lsm_root,
+                                       current_vm))) {
+                resp = http_response(
+                    lsm::runtime::
+                        kVmCompactWriteFailureHttpCode,
+                    err_json(lsm::runtime::
+                                 kVmCompactWriteError));
+            } else {
+                resp = http_response(
+                    200,
+                    "{\"ok\":true,\"scheduled\":true}");
+            }
         } else if (path == "/api/vm/cmdline" &&
                    lsm::runtime::daemon_route_reads_with_method(path, method)) {
             // Linux contract (parity item 88): the raw

@@ -69,6 +69,7 @@
 #include "lsm/smbios.hpp"
 #include "lsm/updater.hpp"
 #include "lsm/update_install_answers.hpp"
+#include "lsm/vm_compact_answers.hpp"
 #include "lsm/usb_daemon_answers.hpp"
 #include "lsm/usb_devices_answers.hpp"
 #include "lsm/usb_devices_linux.hpp"
@@ -3576,8 +3577,11 @@ struct Daemon{
      if(!stop_current_vm(100)){code=lsm::runtime::kVmPowerFailureHttpCode;return lsm::runtime::vm_power_error_json("",lsm::runtime::kVmStopFailureError);}return lsm::runtime::vm_power_success_json();
    }
    if(method=="POST"&&path=="/api/vm/compact"){
-     if(vm.status().pid){code=409;return err_json("Stop macOS before compacting its disk.");}
-     if(!has_cmd("qemu-img")||!fs::exists(cfg.system_disk)){code=409;return err_json("qemu-img or macOS disk is missing.");}
+     // Shared gate (parity item 206): running
+     // first, then missing qemu-img/disk, the
+     // same 409s as before.
+     const auto gate=lsm::runtime::vm_compact_gate(vm.status().pid!=0,has_cmd("qemu-img"),fs::exists(cfg.system_disk));
+     if(!gate.proceed){code=gate.code;return err_json(gate.error);}
      fs::path disk=cfg.system_disk;fs::path tmp=disk.string()+".compact.tmp";fs::path backup=disk.string()+".pre-compact";
      std::string out;int rc=run_argv({"qemu-img","convert","-O","qcow2",disk.string(),tmp.string()},&out);
      if(rc!=0){std::error_code ec;fs::remove(tmp,ec);code=500;return err_json("qemu-img convert failed: "+out);}

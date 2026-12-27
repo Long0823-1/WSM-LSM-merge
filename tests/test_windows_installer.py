@@ -8511,5 +8511,64 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 205", self.docs)
 
+
+    def test_compact_reservation_refuses_unfulfillable(self):
+        # Parity item 206: the Windows
+        # compact reservation still
+        # schedules a running macOS, but a
+        # busy setup/import/app-install or
+        # a missing qemu-img/disk refuses
+        # 409 (missing wording verbatim
+        # from Linux) and an unwritable
+        # marker is a 500, instead of an
+        # unconditional scheduled 200.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "vm_compact_answers.hpp")
+        self.assertIn("Parity item 206", header)
+        for fn in ("vm_compact_gate",
+                   "vm_compact_schedule_gate",
+                   "vm_compact_write_marker"):
+            self.assertIn(fn, header)
+        for text in (
+                "Stop macOS before compacting ",
+                "qemu-img or macOS disk is ",
+                "could not write compact request"):
+            self.assertIn(text, header)
+        self.assertIn(
+            '#include "lsm/'
+            'vm_compact_answers.hpp"',
+            self.daemon)
+        self.assertIn(
+            "vm_compact_schedule_gate(",
+            self.daemon)
+        self.assertIn(
+            "vm_compact_write_marker(",
+            self.daemon)
+        self.assertNotIn(
+            'compact_pending_path(\n'
+            '                              lsm_root, current_vm))\n'
+            '                << "asked',
+            self.daemon)
+        linux = read(
+            "src/lsm-runtime/src/lsmd_linux.cpp")
+        self.assertIn(
+            '#include "lsm/vm_compact_answers.hpp"',
+            linux)
+        self.assertIn(
+            "lsm::runtime::vm_compact_gate(",
+            linux)
+        tests = read(
+            "tests/"
+            "lsm_vm_compact_answers_tests.cpp")
+        self.assertIn("item 206", tests)
+        self.assertIn(
+            "206. \u2705 Windows compact reservation "
+            "refuses\n"
+            "    what it cannot fulfil",
+            self.parity)
+        self.assertIn(
+            "parity item 206", self.docs)
+
 if __name__ == "__main__":
     unittest.main()
