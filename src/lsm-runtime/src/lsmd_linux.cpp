@@ -3022,8 +3022,9 @@ struct Daemon{
      }
      if(kv.count("rootless_scale")){
        std::string scale=kv["rootless_scale"];
-       double v=std::atof(scale.c_str());
-       if(scale!="auto"&&(v<0.5||v>3)){code=400;return err_json("rootless scale must be auto or 0.5-3");}
+       // Shared with Windows (parity item 166); the atof()
+       // reading and this wording are unchanged.
+       if(!lsm::runtime::vm_settings_rootless_scale_valid(scale)){code=400;return err_json("rootless scale must be auto or 0.5-3");}
        settings.rootless_scale=scale;save_settings();
        compositor.set_scale_pref(scale);compositor.refresh_windows();
      }

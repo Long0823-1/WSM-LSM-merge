@@ -66,6 +66,45 @@ int main() {
     assert(display_scale_valid(
         display_scale_from_body("1.5x\n")));
 
+    // Parity item 166: the per-VM
+    // settings form's rootless_scale
+    // value is checked with atof()
+    // directly on Linux, so a
+    // numeric prefix with trailing
+    // junk is accepted (and stored
+    // verbatim) there; the Windows
+    // daemon required the whole
+    // trimmed value to parse as one
+    // number and refused the same
+    // form 400.
+    assert(vm_settings_rootless_scale_valid("auto"));
+    assert(vm_settings_rootless_scale_valid("1.5"));
+    assert(vm_settings_rootless_scale_valid("0.5"));
+    assert(vm_settings_rootless_scale_valid("3"));
+    assert(vm_settings_rootless_scale_valid("1.5x"));
+    assert(vm_settings_rootless_scale_valid("1,5"));
+    assert(vm_settings_rootless_scale_valid(" 2 "));
+    assert(vm_settings_rootless_scale_valid("+1.5"));
+    assert(vm_settings_rootless_scale_valid(".5"));
+    // A NaN reading is neither below
+    // 0.5 nor above 3, so the form
+    // accepts it -- unlike the
+    // display-scale endpoint check
+    // above, which refuses it. Both
+    // readings are Linux's and stay.
+    assert(vm_settings_rootless_scale_valid("nan"));
+    assert(!display_scale_valid("nan"));
+    // Out of range, empty and the
+    // inexact "auto" spellings stay
+    // refused, with the same 400.
+    assert(!vm_settings_rootless_scale_valid("0.49x"));
+    assert(!vm_settings_rootless_scale_valid("3.01x"));
+    assert(!vm_settings_rootless_scale_valid("inf"));
+    assert(!vm_settings_rootless_scale_valid(""));
+    assert(!vm_settings_rootless_scale_valid("Auto"));
+    assert(!vm_settings_rootless_scale_valid("auto "));
+    assert(!vm_settings_rootless_scale_valid(" auto"));
+
     std::cout << "display scale answers ok\n";
     return 0;
 }
