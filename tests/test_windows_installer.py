@@ -6737,6 +6737,51 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 172", self.docs)
 
+    def test_smbios_apply_target_reading(self):
+        # Parity item 173: POST
+        # /api/smbios/apply reads its
+        # target by presence; a
+        # present-but-empty path=
+        # fails the apply instead of
+        # silently applying to the
+        # vm=/current VM's config, and
+        # an invalid vm= beside a
+        # present path= is not a 400.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "smbios_apply_answers.hpp")
+        self.assertIn(
+            "Parity item 173", header)
+        self.assertIn(
+            "smbios_apply_target(", header)
+        windows_daemon = read(
+            "src/lsm-runtime/src/"
+            "lsmd.cpp")
+        self.assertEqual(
+            windows_daemon.count(
+                "smbios_apply_target("),
+            1)
+        self.assertIn(
+            "!apply_target.path_present",
+            windows_daemon)
+        linux_daemon = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertEqual(
+            linux_daemon.count(
+                "smbios_apply_target("),
+            1)
+        tests = read(
+            "tests/"
+            "lsm_smbios_apply_answers_tests.cpp")
+        self.assertIn("item 173", tests)
+        self.assertIn(
+            "173. \u2705 Windows smbios/apply target\n"
+            "    reading follows the Linux",
+            self.parity)
+        self.assertIn(
+            "parity item 173", self.docs)
+
 
 if __name__ == "__main__":
     unittest.main()

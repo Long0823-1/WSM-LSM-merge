@@ -162,6 +162,44 @@ int main() {
         "esp-restore"));
     assert(!smbios_cli_accepts_overrides(""));
 
+    // Parity item 173: the non-ESP
+    // apply target is selected by
+    // presence. An absent path= is
+    // the caller's default; a present
+    // path= wins, empty included (the
+    // caller then fails the apply
+    // 409, as on Linux), and a vm=
+    // beside it does not retarget.
+    {
+        const std::string def =
+            "/vms/current/EFI/OC/config.plist";
+        auto t = smbios_apply_target(Kv{}, def);
+        assert(!t.path_present);
+        assert(t.path == def);
+        t = smbios_apply_target(
+            Kv{{"vm", "Other"}}, def);
+        assert(!t.path_present);
+        assert(t.path == def);
+        t = smbios_apply_target(
+            Kv{{"path", "/tmp/config.plist"}}, def);
+        assert(t.path_present);
+        assert(t.path == "/tmp/config.plist");
+        t = smbios_apply_target(
+            Kv{{"path", ""}}, def);
+        assert(t.path_present);
+        assert(t.path.empty());
+        t = smbios_apply_target(
+            Kv{{"path", ""}, {"vm", "Other"}}, def);
+        assert(t.path_present);
+        assert(t.path.empty());
+        t = smbios_apply_target(
+            Kv{{"path", "/tmp/config.plist"},
+               {"vm", "../Other"}},
+            def);
+        assert(t.path_present);
+        assert(t.path == "/tmp/config.plist");
+    }
+
     std::cout << "smbios apply answers ok\n";
     return 0;
 }

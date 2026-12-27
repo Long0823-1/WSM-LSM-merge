@@ -4363,11 +4363,26 @@ int main(int argc, char** argv) {
                 lsm::runtime::smbios_esp_apply_target(
                     kv, vm_dir_for(current_vm) +
                             "\\opencore.qcow2");
+            // Linux contract (parity item 173):
+            // the non-ESP apply target is also
+            // read by presence -- a present
+            // path= (empty included) is the
+            // config and vm= is not read; the
+            // item 105 vm=/current targeting
+            // answers only an absent path=.
+            const auto apply_target =
+                lsm::runtime::smbios_apply_target(
+                    kv,
+                    vm_dir_for(get("vm").empty()
+                                   ? current_vm
+                                   : get("vm")) +
+                        "\\EFI\\OC\\config.plist");
             if (esp && get("confirm") != "apply") {
                 resp = http_response(400, err_json(
                     "confirm=apply is required; this changes the SMBIOS identity at next boot"));
             } else if (esp ? esp_target.invalid_vm
-                           : (!get("vm").empty() &&
+                           : (!apply_target.path_present &&
+                              !get("vm").empty() &&
                               !valid_vm_name(get("vm")))) {
                 resp = http_response(400, err_json("invalid VM name"));
             } else {
@@ -4378,12 +4393,7 @@ int main(int argc, char** argv) {
                                  : vm_dir_for(esp_target.vm) +
                                        "\\opencore.qcow2";
                 } else {
-                    target = get("path");
-                    if (target.empty()) {
-                        const std::string vm_name = get("vm").empty() ? current_vm : get("vm");
-                        target = vm_dir_for(vm_name) +
-                                 "\\EFI\\OC\\config.plist";
-                    }
+                    target = apply_target.path;
                 }
                 // Linux contract (parity item 105):
                 // the body is read by presence, so

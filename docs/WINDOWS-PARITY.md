@@ -5765,6 +5765,41 @@ Linux packaging scripts only.
     Real-hardware setup/import
     agent_iso reading 🔬.
 
+173. ✅ Windows smbios/apply target
+    reading follows the Linux
+    contract (endpoint/CLI audit,
+    continuing items 42-172). On
+    Linux POST /api/smbios/apply
+    reads its target by presence:
+    a present `path=` is the config
+    (present-but-empty included,
+    so the apply fails 409), the
+    served VM's config only answers
+    an absent `path=`, and `vm=`
+    is not read at all. The Windows
+    daemon read `path=` by non-empty
+    value, so an empty `path=`
+    silently applied to the
+    vm=/current VM's config (200)
+    instead of failing, and an
+    invalid `vm=` beside a present
+    `path=` was a 400 Linux never
+    gives. The shared header-only
+    `lsm/smbios_apply_answers.hpp`
+    now carries the Linux reading
+    (`smbios_apply_target`) and both
+    daemons select the target
+    through it; the Windows vm=
+    targeting (item 105) answers
+    only an absent `path=`. Pinned
+    by both-OS
+    `lsm_smbios_apply_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added.
+    Real-hardware smbios/apply
+    target reading 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

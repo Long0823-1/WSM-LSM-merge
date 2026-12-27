@@ -3888,7 +3888,9 @@ struct Daemon{
    if(method=="POST"&&path=="/api/smbios/apply"){
      // Body: key=value lines: path, model, seed, product, serial, mlb, uuid, rom, board_product.
      auto kv=lsm::runtime::daemon_parse_kv_raw(body); // parity item 134
-     std::string cfg=kv.count("path")?kv["path"]:lsm::core::resolve_vm_dir(root)+"/EFI/OC/config.plist";
+     // Shared with Windows (parity item 173);
+     // presence semantics and bytes unchanged.
+     std::string cfg=lsm::runtime::smbios_apply_target(kv,lsm::core::resolve_vm_dir(root)+"/EFI/OC/config.plist").path;
      // Shared with Windows (parity item 105);
      // presence semantics and bytes unchanged.
      lsm::runtime::SmbiosIdentity id;std::string err;
