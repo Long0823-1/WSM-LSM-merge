@@ -1041,7 +1041,7 @@ int main(int argc,char** argv){
      if(iso_rc!=0)std::cout<<lsm::runtime::vm_import_agent_iso_warning(iso_rc);
      return 0;
    }
-   std::cerr<<"usage: lsm vm catalog|install|inspect|import|export|delete|sip ...\n";return 2;
+   std::cerr<<lsm::runtime::vm_usage_line();return 2;
  }
 
  if(cmd=="guest-session"){
