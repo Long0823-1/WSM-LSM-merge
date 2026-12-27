@@ -630,11 +630,12 @@ struct Daemon{
    }
    if(matches.size()==1){out=*matches[0];return true;}
    if(matches.size()>1){err=lsm::runtime::usb_ambiguous_error(want);return false;}
-   unsigned bus=0,addr=0,product=0,vendor=0;std::istringstream in(want);
-   if(in>>bus>>addr>>product){
-     if(!(in>>vendor))vendor=0x05ac;
+   // Shared with Windows (parity item 170);
+   // the legacy reading and bytes are unchanged.
+   lsm::runtime::UsbLegacySelector legacy;
+   if(lsm::runtime::usb_legacy_selector_parse(want,legacy)){
      for(auto&d:devices)
-       if(d.bus==bus&&d.address==addr&&d.product==product&&d.vendor==vendor){out=d;return true;}
+       if(d.bus==legacy.bus&&d.address==legacy.address&&d.product==legacy.product&&d.vendor==legacy.vendor){out=d;return true;}
    }
    err=lsm::runtime::usb_not_found_error(want);
    return false;

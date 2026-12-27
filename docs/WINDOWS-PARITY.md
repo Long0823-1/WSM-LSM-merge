@@ -5654,6 +5654,46 @@ Linux packaging scripts only.
     Real-hardware smbios generate
     overrides 🔬.
 
+170. ✅ Windows USB legacy numeric
+    selector follows the Linux
+    contract (endpoint/CLI audit,
+    continuing items 42-169). The
+    Linux daemon reads the legacy
+    "<bus> <address> <product>
+    [vendor]" attach/detach selector
+    by stream extraction and nothing
+    after it: a missing or
+    non-numeric vendor defaults to
+    Apple and further tokens are
+    ignored, so "1 7 4779 1452
+    extra" and "1 7 4779 junk" name
+    the same device as "1 7 4779".
+    The Windows daemon rejected the
+    extra token and its failed
+    vendor extraction left vendor 0,
+    so both bodies answered the 404
+    not-found refusal there, and
+    the Windows CLI rejected the
+    extra token too. The shared
+    header-only
+    `lsm/usb_daemon_answers.hpp`
+    now carries the Linux reading
+    (`usb_legacy_selector_parse`)
+    and both daemons and the CLI
+    resolve through it; the exact
+    bus/address/product/vendor
+    match against a present device
+    and the Windows range checks
+    are kept, not loosened. Pinned
+    by both-OS
+    `lsm_usb_daemon_answers_tests`
+    and `lsm_usb_cli_tests` and a
+    contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added.
+    Real-hardware USB legacy
+    selector 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

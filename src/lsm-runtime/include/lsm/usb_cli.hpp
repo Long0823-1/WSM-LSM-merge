@@ -149,16 +149,21 @@ inline bool usb_cli_resolve(const std::vector<UsbCliDevice>& devices,
               "'; use bus:address from 'lsm usb list'.";
         return false;
     }
-    unsigned bus = 0, addr = 0, product = 0, vendor = 0;
-    std::istringstream in(want);
-    std::string extra;
-    if ((in >> bus >> addr >> product) && bus <= 255 && addr <= 255 && product <= 65535) {
-        if (!(in >> vendor)) vendor = 0x05ac;
-        if (vendor <= 65535 && !(in >> extra)) {
-            for (auto& d : devices)
-                if (d.bus == bus && d.address == addr && d.product == product &&
-                    d.vendor == vendor) { out = d; return true; }
-        }
+    // Parity item 170: the legacy numeric
+    // reading is the Linux daemon's
+    // (usb_legacy_selector_parse): tokens after
+    // the vendor are ignored and a
+    // missing/non-numeric vendor defaults to
+    // Apple. The range checks and the exact
+    // bus/address/product/vendor match stay.
+    UsbLegacySelector legacy;
+    if (usb_legacy_selector_parse(want, legacy) &&
+        legacy.bus <= 255 && legacy.address <= 255 &&
+        legacy.product <= 65535 && legacy.vendor <= 65535) {
+        for (auto& d : devices)
+            if (d.bus == legacy.bus && d.address == legacy.address &&
+                d.product == legacy.product &&
+                d.vendor == legacy.vendor) { out = d; return true; }
     }
     err = "USB device not found: " + want + " (see 'lsm usb list')";
     return false;

@@ -4217,16 +4217,24 @@ int main(int argc, char** argv) {
                 }
                 bool valid = !matches.empty() || usb_selected.count(body);
                 if (matches.empty() && !usb_selected.count(body)) {
-                    unsigned bus = 0, address = 0, product = 0, vendor = 0x05ac;
-                    std::string extra;
-                    std::istringstream in(body);
-                    valid = bool(in >> bus >> address >> product) &&
-                            bus <= 255 && address <= 255 && product <= 65535;
-                    if (valid && (in >> vendor)) valid = vendor <= 65535 && !(in >> extra);
+                    // Linux contract (parity item 170):
+                    // the legacy numeric reading ignores
+                    // tokens after the vendor and defaults
+                    // a missing/non-numeric vendor to
+                    // Apple; the exact bus/address/
+                    // product/vendor match below and the
+                    // range checks stay.
+                    lsm::runtime::UsbLegacySelector legacy;
+                    valid = lsm::runtime::usb_legacy_selector_parse(
+                                body, legacy) &&
+                            legacy.bus <= 255 && legacy.address <= 255 &&
+                            legacy.product <= 65535 && legacy.vendor <= 65535;
                     if (valid)
                         for (size_t i = 0; i < devices.size(); ++i)
-                            if (devices[i].bus == bus && devices[i].address == address &&
-                                devices[i].product == product && devices[i].vendor == vendor)
+                            if (devices[i].bus == legacy.bus &&
+                                devices[i].address == legacy.address &&
+                                devices[i].product == legacy.product &&
+                                devices[i].vendor == legacy.vendor)
                                 matches.push_back(i);
                 }
                 if (attach) {

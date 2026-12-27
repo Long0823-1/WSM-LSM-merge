@@ -22,6 +22,7 @@
 // The shapes live here so both OSes pin them;
 // Linux bytes are unchanged. Windows keeps its
 // own attach-failure detail text (item 82).
+#include <sstream>
 #include <string>
 
 namespace lsm::runtime {
@@ -93,6 +94,39 @@ inline UsbRouteAction usb_route_action(
         path == "/api/usb/detach")
         return UsbRouteAction::Detach;
     return UsbRouteAction::None;
+}
+
+// Parity item 170: the legacy numeric selector
+// reading follows the Linux contract. The Linux
+// daemon reads "<bus> <address> <product>
+// [vendor]" with stream extraction and nothing
+// after it: a missing or non-numeric vendor
+// defaults to Apple (0x05ac) and any further
+// tokens are ignored, so "1 7 4779 1452 extra"
+// and "1 7 4779 junk" name the same device as
+// "1 7 4779". The Windows daemon rejected the
+// extra token, and its failed vendor extraction
+// left vendor 0, so both bodies answered the
+// 404 not-found refusal there while the Windows
+// CLI (which already defaulted the vendor)
+// accepted the junk form. The identity gate is
+// unchanged on both OSes: the parsed bus,
+// address, product and vendor must still match
+// a present device exactly, and the Windows
+// range checks stay at its callers. This is the
+// Linux reading verbatim; both daemons and the
+// CLI resolve through it.
+struct UsbLegacySelector {
+    unsigned bus = 0, address = 0, product = 0,
+             vendor = 0;
+};
+inline bool usb_legacy_selector_parse(
+    const std::string& want, UsbLegacySelector& out) {
+    std::istringstream in(want);
+    if (!(in >> out.bus >> out.address >> out.product))
+        return false;
+    if (!(in >> out.vendor)) out.vendor = 0x05ac;
+    return true;
 }
 
 // A selector naming no device, or more than one,
