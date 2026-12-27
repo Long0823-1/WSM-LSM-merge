@@ -5470,6 +5470,55 @@ Linux packaging scripts only.
     Real-hardware SMBIOS apply
     read-back 🔬.
 
+165. ✅ Windows desktop-open restart
+    confirmation follows the Linux
+    contract (endpoint/CLI audit,
+    continuing items 42-164). A running
+    VM with no desktop window to raise
+    (started with REIMS_VGPU_WINDOW=0)
+    answers 409 needs_restart on both
+    OSes (item 98), and the Manager then
+    confirms with the user and resends
+    with restart_if_headless
+    (`{"restart_if_headless":true}` to
+    `POST /api/desktop/open`, or
+    `restart_if_headless=true` to the
+    current-VM `desktop` action). Linux
+    restarts the VM into the desktop and
+    answers 200 action "restarted"; the
+    Windows daemon never read the flag
+    on either route, so the confirmed
+    resend got the same 409 forever and
+    the desktop could not be opened from
+    the Manager at all. The shared
+    header-only
+    `lsm/desktop_open_answers.hpp` now
+    also carries the body reading
+    (`desktop_open_restart_requested` /
+    `desktop_open_restart_kv_requested`,
+    the Linux literal spellings verbatim
+    -- a spaced JSON spelling does not
+    count, as on Linux) and the
+    running-VM decision
+    (`desktop_open_running_decision`),
+    and both daemons answer through
+    them. Windows keeps its seamless
+    unpark when a window can be raised;
+    only a windowless VM whose restart
+    was confirmed is stopped and started
+    again (the vm/action restart
+    sequence), with the Linux stop/start
+    failure wording naming the VM. A
+    non-current VM's desktop action
+    keeps the one-VM-served
+    restart_required answer. Pinned by
+    both-OS
+    `lsm_desktop_open_answers_tests` and
+    a contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added. Real-hardware
+    desktop-open restart 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

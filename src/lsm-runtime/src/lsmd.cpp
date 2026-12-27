@@ -3929,6 +3929,43 @@ int main(int argc, char** argv) {
         }
     }).detach();
 
+    // Parity item 165: restart the served VM into
+    // the desktop after the Manager confirmed the
+    // needs_restart prompt (a VM started without
+    // a desktop window has none to raise). The
+    // stop/start sequence is the vm/action
+    // restart one; the answers are the Linux
+    // desktop/open ones (stop failure names the
+    // VM, success is action "restarted").
+    // Returns {http code, json body}.
+    auto restart_current_desktop = [&]() {
+        ++foreground_requests;
+        if (streamer.watching())
+            streamer.quick("sudo shutdown -h now",
+                           nullptr, 5000);
+        std::string stop_err;
+        if (!runtime.shutdown(stop_err))
+            return std::pair<int, std::string>(
+                409,
+                err_json(lsm::runtime::
+                             desktop_open_stop_error(
+                                 current_vm, stop_err)));
+        apply_display_mode("desktop", true);
+        std::string start_err;
+        uint64_t ms = 0;
+        if (!runtime.ensure_running(start_err, &ms))
+            return std::pair<int, std::string>(
+                409,
+                err_json(lsm::runtime::
+                             desktop_open_start_error(
+                                 current_vm, start_err)));
+        show_runtime_windows_once();
+        return std::pair<int, std::string>(
+            200,
+            lsm::runtime::desktop_open_success_json(
+                "restarted"));
+    };
+
     std::mutex api_mutex;
     while (g_running.load()) {
         const auto tray_action = tray_request.exchange(-1);
@@ -4637,16 +4674,43 @@ int main(int argc, char** argv) {
                     } else if (rt.pid) {
                         const bool raised = apply_display_mode("desktop", true);
                         save_vm_setting(current_vm, "display_mode", "desktop");
-                        if (!raised) {
-                            // Started without a desktop window
-                            // (REIMS_VGPU_WINDOW=0): honest
-                            // needs_restart instead of ok with
-                            // nothing on screen.
+                        // Parity item 165: started without
+                        // a desktop window
+                        // (REIMS_VGPU_WINDOW=0) is honest
+                        // needs_restart instead of ok with
+                        // nothing on screen -- and the
+                        // Manager's confirmed resend
+                        // (restart_if_headless=true)
+                        // restarts into the desktop, as
+                        // on Linux, instead of answering
+                        // the same 409 forever.
+                        const auto decision =
+                            lsm::runtime::
+                                desktop_open_running_decision(
+                                    raised,
+                                    lsm::runtime::
+                                        desktop_open_restart_kv_requested(
+                                            kv.count("restart_if_headless")
+                                                ? kv.at("restart_if_headless")
+                                                : ""));
+                        if (decision ==
+                            lsm::runtime::
+                                DesktopOpenRunningDecision::
+                                    AlreadyOpen) {
+                            resp = http_response(200,
+                                lsm::runtime::desktop_open_already_open_json(true));
+                        } else if (decision ==
+                                   lsm::runtime::
+                                       DesktopOpenRunningDecision::
+                                           NeedsRestart) {
                             resp = http_response(409,
                                 lsm::runtime::desktop_open_needs_restart_json());
                         } else {
-                            resp = http_response(200,
-                                lsm::runtime::desktop_open_already_open_json(true));
+                            const auto restarted =
+                                restart_current_desktop();
+                            resp = http_response(
+                                restarted.first,
+                                restarted.second);
                         }
                     } else {
                         ++foreground_requests;
@@ -5935,12 +5999,35 @@ int main(int argc, char** argv) {
                 const bool raised = apply_display_mode("desktop", true);
                 if (std::filesystem::is_directory(vm_dir_for(current_vm)))
                     save_vm_setting(current_vm, "display_mode", "desktop");
-                if (!raised) {
+                // Parity item 165: the Manager's
+                // confirmed restart_if_headless resend
+                // restarts a windowless VM into the
+                // desktop, as on Linux, instead of
+                // answering the same 409 forever.
+                const auto decision =
+                    lsm::runtime::
+                        desktop_open_running_decision(
+                            raised,
+                            lsm::runtime::
+                                desktop_open_restart_requested(
+                                    extract_http_body(req)));
+                if (decision ==
+                    lsm::runtime::
+                        DesktopOpenRunningDecision::
+                            AlreadyOpen) {
+                    resp = http_response(200,
+                        lsm::runtime::desktop_open_already_open_json(true));
+                } else if (decision ==
+                           lsm::runtime::
+                               DesktopOpenRunningDecision::
+                                   NeedsRestart) {
                     resp = http_response(409,
                         lsm::runtime::desktop_open_needs_restart_json());
                 } else {
-                    resp = http_response(200,
-                        lsm::runtime::desktop_open_already_open_json(true));
+                    const auto restarted =
+                        restart_current_desktop();
+                    resp = http_response(restarted.first,
+                                         restarted.second);
                 }
             } else {
                 ++foreground_requests;
