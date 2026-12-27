@@ -1,4 +1,5 @@
 #include "lsm/shell_integration.hpp"
+#include "lsm/app_icon_convert.hpp"
 #include "lsm/paths.hpp"
 #include <algorithm>
 #include <cstring>
@@ -11,7 +12,6 @@
 namespace lsm::runtime {
 namespace fs=std::filesystem;
 namespace {
-uint32_t be32(const uint8_t*p){return (uint32_t(p[0])<<24)|(uint32_t(p[1])<<16)|(uint32_t(p[2])<<8)|p[3];}
 std::string safe_name(std::string s){for(char&c:s)if(c=='/'||c=='\0'||c=='\n')c=' ';while(!s.empty()&&(s.back()==' '||s.back()=='.'))s.pop_back();return s.empty()?"Mac app":s;}
 std::string slug(std::string s){for(char&c:s){if(!(std::isalnum((unsigned char)c)||c=='.'||c=='-'||c=='_'))c='-';}return s.empty()?"app":s;}
 std::string desktop_escape(std::string s){std::string o;for(char c:s){if(c=='\n'||c=='\r')o+=' ';else o+=c;}return o;}
@@ -106,41 +106,12 @@ fs::path desktop_dir(){
 }
 }
 bool convert_icns_to_ico(const std::string& icns_path,const std::string& out_path){
- std::ifstream f(icns_path,std::ios::binary);if(!f)return false;
- std::vector<uint8_t> data((std::istreambuf_iterator<char>(f)),std::istreambuf_iterator<char>());
- const uint8_t png_magic[8]={0x89,'P','N','G',0x0D,0x0A,0x1A,0x0A};
- if(data.size()>8&&std::memcmp(data.data(),png_magic,8)==0){
-   std::error_code ec;fs::create_directories(fs::path(out_path).parent_path(),ec);
-   std::ofstream out(out_path,std::ios::binary|std::ios::trunc);if(!out)return false;
-   if(fs::path(out_path).extension()==".ico"){
-     uint8_t hdr[22]={};hdr[2]=1;hdr[4]=1;hdr[10]=1;hdr[12]=32;
-     uint32_t sz=static_cast<uint32_t>(data.size()),off=22;
-     std::memcpy(hdr+14,&sz,4);std::memcpy(hdr+18,&off,4);
-     out.write(reinterpret_cast<const char*>(hdr),sizeof(hdr));
-   }
-   out.write(reinterpret_cast<const char*>(data.data()),data.size());
-   return out.good();
- }
- if(data.size()<8||std::memcmp(data.data(),"icns",4)!=0)return false;
- const uint8_t png_sig[8]={0x89,'P','N','G',0x0D,0x0A,0x1A,0x0A};
- std::vector<uint8_t> best;int best_rank=-1;size_t pos=8;
- while(pos+8<=data.size()){
-   const char* tag=reinterpret_cast<const char*>(data.data()+pos);uint32_t len=be32(data.data()+pos+4);
-   if(len<8||pos+len>data.size())break;size_t payload_len=len-8;const uint8_t*payload=data.data()+pos+8;
-   if(payload_len>8&&std::memcmp(payload,png_sig,8)==0){
-     int rank=0;if(!std::memcmp(tag,"ic08",4))rank=4;else if(!std::memcmp(tag,"ic09",4))rank=3;else if(!std::memcmp(tag,"ic07",4))rank=2;else if(!std::memcmp(tag,"ic10",4))rank=1;
-     if(rank>best_rank){best_rank=rank;best.assign(payload,payload+payload_len);}
-   }
-   pos+=len;
- }
- if(best.empty())return false;
- std::error_code ec;fs::create_directories(fs::path(out_path).parent_path(),ec);
- std::ofstream out(out_path,std::ios::binary|std::ios::trunc);if(!out)return false;
- if(fs::path(out_path).extension()==".ico"){
-   uint8_t hdr[22]={};hdr[2]=1;hdr[4]=1;hdr[10]=1;hdr[12]=32;uint32_t sz=best.size(),off=22;
-   std::memcpy(hdr+14,&sz,4);std::memcpy(hdr+18,&off,4);out.write(reinterpret_cast<const char*>(hdr),sizeof(hdr));
- }
- out.write(reinterpret_cast<const char*>(best.data()),best.size());return out.good();
+ // Parity item 201: the shared conversion is this
+ // function's old logic verbatim (PNG input copied or
+ // wrapped by output extension, .icns best PNG chunk);
+ // Windows now runs the same code. Behaviour and output
+ // bytes here are unchanged.
+ return app_icon_convert_file(icns_path,out_path);
 }
 bool create_app_start_menu_shortcut(const std::string& app_name,const std::string& bundle_id,const std::string& icon_path,std::string& out_path,const std::string& vm_name){
  std::string file=shortcut_file(bundle_id,vm_name);

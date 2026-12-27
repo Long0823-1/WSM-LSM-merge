@@ -1,0 +1,162 @@
+#pragma once
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <system_error>
+#include <vector>
+
+namespace lsm::runtime {
+
+// Parity item 201: the app icon conversion both OSes share.
+// A registered app's icon_path is usually a host-cached PNG
+// (guest apps-sync installs <id>.png and records it; the app
+// installer does the same), sometimes a local .icns from an
+// imported bundle. The Linux convert_icns_to_ico accepts
+// both: a PNG input is copied as-is for a .png output and
+// wrapped PNG-in-ICO for a .ico output, and an .icns input
+// contributes its best PNG chunk (ic08 over ic09 over ic07
+// over ic10, any other PNG chunk last). The Windows
+// convert_icns_to_ico demanded the "icns" magic, so every
+// PNG icon_path failed conversion and `lsm app-shortcut`,
+// `lsm relink-shortcuts`, the daemon shortcut route and the
+// daemon icon route produced shortcuts with no icon (or no
+// icon at all) for exactly the apps apps-sync registered.
+// The byte conversion below is the Linux logic verbatim and
+// both OSes' convert_icns_to_ico run it; Linux behaviour
+// and output bytes are unchanged.
+inline bool app_icon_convert_bytes(const std::vector<uint8_t>& data,
+                                   bool out_is_ico,
+                                   std::vector<uint8_t>& out) {
+    const uint8_t png_magic[8] = {0x89, 'P', 'N', 'G',
+                                  0x0D, 0x0A, 0x1A, 0x0A};
+    std::vector<uint8_t> png;
+    if (data.size() > 8 &&
+        std::memcmp(data.data(), png_magic, 8) == 0) {
+        png = data;
+    } else {
+        if (data.size() < 8 ||
+            std::memcmp(data.data(), "icns", 4) != 0)
+            return false;
+        auto be32 = [](const uint8_t* p) {
+            return (static_cast<uint32_t>(p[0]) << 24) |
+                   (static_cast<uint32_t>(p[1]) << 16) |
+                   (static_cast<uint32_t>(p[2]) << 8) |
+                   static_cast<uint32_t>(p[3]);
+        };
+        std::vector<uint8_t> best;
+        int best_rank = -1;
+        size_t pos = 8;
+        while (pos + 8 <= data.size()) {
+            const char* tag =
+                reinterpret_cast<const char*>(data.data() + pos);
+            const uint32_t len = be32(data.data() + pos + 4);
+            if (len < 8 || pos + len > data.size()) break;
+            const size_t payload_len = len - 8;
+            const uint8_t* payload = data.data() + pos + 8;
+            if (payload_len > 8 &&
+                std::memcmp(payload, png_magic, 8) == 0) {
+                int rank = 0;
+                if (!std::memcmp(tag, "ic08", 4)) rank = 4;
+                else if (!std::memcmp(tag, "ic09", 4)) rank = 3;
+                else if (!std::memcmp(tag, "ic07", 4)) rank = 2;
+                else if (!std::memcmp(tag, "ic10", 4)) rank = 1;
+                if (rank > best_rank) {
+                    best_rank = rank;
+                    best.assign(payload, payload + payload_len);
+                }
+            }
+            pos += len;
+        }
+        if (best.empty()) return false;
+        png = std::move(best);
+    }
+    if (!out_is_ico) {
+        out = std::move(png);
+        return true;
+    }
+    // ICONDIR (6 bytes) + ICONDIRENTRY (16 bytes) + PNG
+    // payload; width/height 0 encode 256 in ICO.
+    uint8_t hdr[22] = {};
+    hdr[2] = 1;  // type = 1 (ICO)
+    hdr[4] = 1;  // count = 1 image
+    hdr[10] = 1; // planes
+    hdr[12] = 32; // bpp
+    const uint32_t png_sz = static_cast<uint32_t>(png.size());
+    const uint32_t offset = 22;
+    std::memcpy(hdr + 14, &png_sz, 4);
+    std::memcpy(hdr + 18, &offset, 4);
+    out.assign(hdr, hdr + sizeof(hdr));
+    out.insert(out.end(), png.begin(), png.end());
+    return true;
+}
+
+// File form of the conversion above, shared by both OSes'
+// convert_icns_to_ico: the output extension decides the
+// wrap (".ico" wraps, anything else is the raw PNG), as on
+// Linux.
+inline bool app_icon_convert_file(const std::string& icon_path,
+                                  const std::string& out_path) {
+    std::ifstream f(icon_path, std::ios::binary);
+    if (!f) return false;
+    const std::vector<uint8_t> data(
+        (std::istreambuf_iterator<char>(f)),
+        std::istreambuf_iterator<char>());
+    std::vector<uint8_t> out_bytes;
+    if (!app_icon_convert_bytes(
+            data,
+            std::filesystem::path(out_path).extension() == ".ico",
+            out_bytes))
+        return false;
+    std::error_code ec;
+    std::filesystem::create_directories(
+        std::filesystem::path(out_path).parent_path(), ec);
+    std::ofstream out(out_path, std::ios::binary | std::ios::trunc);
+    if (!out) return false;
+    out.write(reinterpret_cast<const char*>(out_bytes.data()),
+              static_cast<std::streamsize>(out_bytes.size()));
+    return out.good();
+}
+
+// Parity item 201, stale half: the Windows shortcut/icon
+// routes converted only when no cached .ico existed, so an
+// icon refreshed by a later apps-sync (the cached PNG is
+// rewritten in place) never reached the shortcut -- the
+// .ico from the first conversion stayed forever. Linux
+// shortcuts name icon_path itself, so they always show the
+// current icon. The cached .ico is (re)built when the
+// source exists and the .ico is missing, empty, or older
+// than the source; with no usable source an existing .ico
+// is kept as the fallback it already was.
+inline bool app_icon_ico_needs_refresh(bool ico_exists,
+                                       uint64_t ico_size,
+                                       bool source_exists,
+                                       bool source_newer_than_ico) {
+    return source_exists &&
+           (!ico_exists || ico_size == 0 || source_newer_than_ico);
+}
+
+inline bool app_icon_ico_refresh_needed(const std::string& ico_path,
+                                        const std::string& source_path) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const bool source_exists = !source_path.empty() &&
+        fs::is_regular_file(source_path, ec);
+    const bool ico_exists = !ico_path.empty() &&
+        fs::is_regular_file(ico_path, ec);
+    const uint64_t ico_size = ico_exists
+        ? static_cast<uint64_t>(fs::file_size(ico_path, ec))
+        : 0;
+    bool source_newer = false;
+    if (ico_exists && source_exists) {
+        std::error_code src_ec, ico_ec;
+        const auto src_time = fs::last_write_time(source_path, src_ec);
+        const auto ico_time = fs::last_write_time(ico_path, ico_ec);
+        source_newer = !src_ec && !ico_ec && src_time > ico_time;
+    }
+    return app_icon_ico_needs_refresh(ico_exists, ico_size,
+                                      source_exists, source_newer);
+}
+
+} // namespace lsm::runtime

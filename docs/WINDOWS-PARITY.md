@@ -6909,6 +6909,55 @@ Linux packaging scripts only.
     `lsm qmp-reset-hold` refusal/failure
     🔬.
 
+201. ✅ Windows app icon conversion
+    accepts the apps-sync PNG and a
+    stale cached `.ico` is rebuilt
+    (endpoint/CLI audit, continuing
+    items 42-200). A registered app's
+    `icon_path` is usually a host-cached
+    PNG (guest apps-sync installs
+    `<id>.png` and records it; the app
+    installer does the same), sometimes
+    a local `.icns` from an imported
+    bundle. The Linux
+    `convert_icns_to_ico` accepts both
+    (PNG copied or wrapped PNG-in-ICO
+    by output extension, `.icns` best
+    PNG chunk), but the Windows body
+    demanded the `icns` magic, so every
+    PNG `icon_path` failed conversion
+    and `lsm app-shortcut`,
+    `lsm relink-shortcuts`, the daemon
+    shortcut route and the daemon icon
+    route produced iconless shortcuts
+    (or no icon) for exactly the apps
+    apps-sync registered. Those routes
+    also converted only when no cached
+    `.ico` existed, so an icon
+    refreshed by a later apps-sync
+    never reached the shortcut. The
+    shared header-only
+    `lsm/app_icon_convert.hpp` now
+    carries the conversion (the Linux
+    logic verbatim;
+    `app_icon_convert_bytes` /
+    `app_icon_convert_file`) and the
+    refresh decision
+    (`app_icon_ico_needs_refresh` /
+    `app_icon_ico_refresh_needed`:
+    rebuild when the source exists and
+    the `.ico` is missing, empty or
+    older than the source; with no
+    usable source an existing `.ico`
+    stays the fallback). Both OSes'
+    `convert_icns_to_ico` run the
+    shared file conversion. Pinned by
+    both-OS `lsm_app_icon_convert_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added. Real-hardware
+    app-shortcut/relink icon 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

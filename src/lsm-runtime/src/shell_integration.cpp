@@ -1,4 +1,5 @@
 #include "lsm/shell_integration.hpp"
+#include "lsm/app_icon_convert.hpp"
 #include "lsm/shortcut_naming.hpp"
 #include "lsm/shell_association_target.hpp"
 
@@ -24,13 +25,6 @@
 namespace lsm::runtime {
 
 namespace {
-
-uint32_t read_be32(const uint8_t* p) noexcept {
-    return (static_cast<uint32_t>(p[0]) << 24) |
-           (static_cast<uint32_t>(p[1]) << 16) |
-           (static_cast<uint32_t>(p[2]) << 8)  |
-           static_cast<uint32_t>(p[3]);
-}
 
 std::wstring utf8_to_wide(const std::string& s) {
     if (s.empty()) return {};
@@ -65,61 +59,13 @@ bool set_hkcu_string(const std::string& subkey, const std::string& val_name, con
 } // namespace
 
 bool convert_icns_to_ico(const std::string& icns_path, const std::string& ico_out_path) {
-    std::ifstream f(icns_path, std::ios::binary);
-    if (!f) return false;
-    std::vector<uint8_t> data((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-    if (data.size() < 8 || std::memcmp(data.data(), "icns", 4) != 0) return false;
-
-    // Look for PNG-bearing icon chunks in descending resolution preference
-    // ic08 (256x256), ic09 (512x512), ic10 (1024x1024), ic07 (128x128)
-    const uint8_t png_sig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
-    std::vector<uint8_t> best_png;
-    int best_rank = -1;
-
-    size_t pos = 8;
-    while (pos + 8 <= data.size()) {
-        const char* tag = reinterpret_cast<const char*>(data.data() + pos);
-        uint32_t len = read_be32(data.data() + pos + 4);
-        if (len < 8 || pos + len > data.size()) break;
-
-        size_t payload_len = len - 8;
-        const uint8_t* payload = data.data() + pos + 8;
-        if (payload_len > 8 && std::memcmp(payload, png_sig, 8) == 0) {
-            int rank = 0;
-            if (std::memcmp(tag, "ic08", 4) == 0) rank = 4;      // 256x256 ideal for Windows ICO
-            else if (std::memcmp(tag, "ic09", 4) == 0) rank = 3; // 512x512
-            else if (std::memcmp(tag, "ic07", 4) == 0) rank = 2; // 128x128
-            else if (std::memcmp(tag, "ic10", 4) == 0) rank = 1; // 1024x1024
-            if (rank > best_rank) {
-                best_rank = rank;
-                best_png.assign(payload, payload + payload_len);
-            }
-        }
-        pos += len;
-    }
-
-    if (best_png.empty()) return false;
-
-    std::filesystem::create_directories(std::filesystem::path(ico_out_path).parent_path());
-    std::ofstream out(ico_out_path, std::ios::binary | std::ios::trunc);
-    if (!out) return false;
-
-    // ICONDIR (6 bytes) + ICONDIRENTRY (16 bytes) + PNG payload
-    uint8_t hdr[22] = {};
-    hdr[2] = 1; // type = 1 (ICO)
-    hdr[4] = 1; // count = 1 image
-    hdr[6] = 0; // width = 256 (0 encodes 256 in ICO)
-    hdr[7] = 0; // height = 256
-    hdr[10] = 1; // planes
-    hdr[12] = 32; // bpp
-    uint32_t png_sz = static_cast<uint32_t>(best_png.size());
-    uint32_t offset = 22;
-    std::memcpy(hdr + 14, &png_sz, 4);
-    std::memcpy(hdr + 18, &offset, 4);
-
-    out.write(reinterpret_cast<const char*>(hdr), sizeof(hdr));
-    out.write(reinterpret_cast<const char*>(best_png.data()), best_png.size());
-    return out.good();
+    // Parity item 201: the shared conversion (the Linux
+    // logic verbatim) accepts the host-cached PNG an
+    // apps-synced app records as icon_path as well as a
+    // local .icns; the old Windows body demanded the
+    // "icns" magic, so PNG icons never converted and the
+    // shortcut came out iconless.
+    return app_icon_convert_file(icns_path, ico_out_path);
 }
 
 namespace {

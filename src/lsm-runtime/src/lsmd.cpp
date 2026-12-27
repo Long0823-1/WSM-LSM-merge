@@ -15,6 +15,7 @@
 #include "lsm/shell_integration.hpp"
 #include "lsm/shell_association_target.hpp"
 #include "lsm/app_icon_cache.hpp"
+#include "lsm/app_icon_convert.hpp"
 #include "lsm/recent_apps.hpp"
 #include "lsm/hidden_apps.hpp"
 #include "lsm/post_setup_cleanup.hpp"
@@ -357,7 +358,10 @@ bool app_listed_in_other_vm(const std::string& root,
 // The app's icon as PNG: the PNG payload stored inside the .ico written at import time.
 std::string icon_png_cached(const std::string& root, const lsm::runtime::AppBundleInfo& info) {
     std::string ico = lsm::runtime::app_icon_cache_path(root, info.id, ".ico");
-    if (!std::filesystem::exists(ico) && !info.icon_path.empty())
+    // Parity item 201: rebuild a missing/empty/stale .ico
+    // from the current icon_path (usually the apps-sync
+    // cached PNG), not only a missing one.
+    if (lsm::runtime::app_icon_ico_refresh_needed(ico, info.icon_path))
         lsm::runtime::convert_icns_to_ico(info.icon_path, ico);
     std::ifstream f(ico, std::ios::binary);
     if (!f) return {};
@@ -6658,7 +6662,10 @@ int main(int argc, char** argv) {
                             vm_name));
                 } else {
                     std::string ico = lsm::runtime::app_icon_cache_path(lsm_root, info.id, ".ico");
-                    if (!std::filesystem::exists(ico) && !info.icon_path.empty())
+                    // Parity item 201: as the CLI -- a stale
+                    // .ico is rebuilt from the current
+                    // icon_path.
+                    if (lsm::runtime::app_icon_ico_refresh_needed(ico, info.icon_path))
                         lsm::runtime::convert_icns_to_ico(info.icon_path, ico);
                     if (!std::filesystem::exists(ico)) ico.clear();
                     std::string lnk;
