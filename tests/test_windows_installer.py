@@ -4929,5 +4929,53 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 142", self.docs)
 
+    def test_usb_cli_selector_trim_follows_linux(self):
+        # Parity item 143: the
+        # Linux CLI passes the
+        # usb attach/detach
+        # selector raw to the
+        # daemon, whose
+        # usb_trim() drops
+        # trailing space/tab/
+        # CR/LF but only leading
+        # space/tab. The Windows
+        # CLI resolved locally
+        # with a generic
+        # all-whitespace trim,
+        # so a leading-newline
+        # selector attached/
+        # detached there. The
+        # shared resolver now
+        # reads it through
+        # usb_body_selector.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "usb_cli.hpp")
+        self.assertIn(
+            "Parity item 143", header)
+        self.assertIn(
+            "usb_body_selector(selector)",
+            header)
+        self.assertNotIn(
+            "usb_cli_detail::trim", header)
+        self.assertIn(
+            "usb_cli_resolve(devices, argv[3]",
+            self.cli)
+        linux_cli = read(
+            "src/lsm-runtime/src/"
+            "lsm_cli_linux.cpp")
+        self.assertIn(
+            'http_request("POST","/api/usb/"'
+            '+sub,argv[3])', linux_cli)
+        tests = read(
+            "tests/lsm_usb_cli_tests.cpp")
+        self.assertIn("item 143", tests)
+        self.assertIn(
+            "143. \u2705 Windows USB CLI\n"
+            "    selector trim",
+            self.parity)
+        self.assertIn(
+            "parity item 143", self.docs)
+
 if __name__ == "__main__":
     unittest.main()

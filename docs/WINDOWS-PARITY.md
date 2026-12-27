@@ -4448,6 +4448,51 @@ Linux packaging scripts only.
     Real-hardware USB devices
     route dispatch 🔬.
 
+143. ✅ Windows USB CLI
+    selector trim follows
+    the Linux contract
+    (endpoint/CLI audit,
+    continuing items 42-142).
+    The Linux CLI passes the
+    `lsm usb attach|detach`
+    selector to the daemon
+    raw, where usb_trim()
+    drops trailing
+    space/tab/CR/LF but only
+    leading space/tab -- a
+    selector starting with a
+    newline ("\n05ac:1234")
+    names no device and
+    answers the not-found
+    refusal (item 141). The
+    Windows CLI resolves the
+    selector locally and
+    trimmed all whitespace at
+    both ends, so that same
+    selector (or one ending
+    in a vertical tab/form
+    feed) attached or
+    detached there. The
+    shared header-only
+    `lsm/usb_cli.hpp` now
+    reads the selector
+    through the same
+    `usb_body_selector`
+    (shared
+    `lsm/usb_daemon_answers.hpp`,
+    the Linux reading
+    verbatim); resolution
+    forms, answers and exit
+    codes are unchanged.
+    Pinned by both-OS
+    `lsm_usb_cli_tests` and
+    a contract test. Linux
+    behaviour/strings
+    unchanged, no host
+    `sh`/WSL2 added.
+    Real-hardware USB CLI
+    selector trim 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
