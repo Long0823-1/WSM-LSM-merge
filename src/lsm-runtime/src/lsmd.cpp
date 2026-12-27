@@ -72,6 +72,7 @@
 #include "lsm/vm_import.hpp"
 #include "lsm/vm_import_export_contract.hpp"
 #include "lsm/setup_options.hpp"
+#include "lsm/import_agent_iso_cli.hpp"
 #include "lsm/fresh_install.hpp"
 #include "lsm/vm_install.hpp"
 #include "lsm/goldengate_install.hpp"
@@ -5072,15 +5073,42 @@ int main(int argc, char** argv) {
                 resp = http_response(400,
                     err_json("action must be build, mount, unmount, or status"));
             } else {
-                std::string output;
-                if (!run_agent_iso(name, action, output)) {
-                    resp = http_response(409, err_json(
-                        "Agent ISO " + action + " failed for " + name + ": " + output));
+                // Linux contract (parity item 183): repair the
+                // reims runtime assets before the script lookup,
+                // status included; a repair failure is 409 with
+                // the error verbatim, so a root missing
+                // components self-repairs from a complete
+                // sibling root instead of failing inside
+                // agent-iso.ps1.
+                std::string repair_error;
+                bool repaired = true;
+                if (lsm::runtime::
+                        agent_iso_daemon_repairs_runtime_assets(
+                            action)) {
+                    lsm::runtime::RuntimeAssetsStatus status;
+                    repaired = lsm::runtime::
+                        ensure_reims_runtime_assets(
+                            lsm_root, "",
+                            [](const std::string&) {}, status,
+                            repair_error);
+                }
+                if (!repaired) {
+                    resp = http_response(
+                        lsm::runtime::
+                            kAgentIsoDaemonRepairFailureHttpCode,
+                        err_json(repair_error));
                 } else {
-                    resp = http_response(200,
-                        lsm::runtime::agent_iso_answer_json(
-                            action, output,
-                            "WSM_GUEST_SSH_TARGET"));
+                    std::string output;
+                    if (!run_agent_iso(name, action, output)) {
+                        resp = http_response(409, err_json(
+                            "Agent ISO " + action + " failed for " +
+                            name + ": " + output));
+                    } else {
+                        resp = http_response(200,
+                            lsm::runtime::agent_iso_answer_json(
+                                action, output,
+                                "WSM_GUEST_SSH_TARGET"));
+                    }
                 }
             }
         } else if (path == "/api/disk/inspect" &&

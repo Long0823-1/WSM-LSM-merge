@@ -27,6 +27,18 @@
 // one) failed in the script instead of self-repairing. The
 // decision/error line below are the Linux CLI's, verbatim;
 // each OS keeps its own script and repair mechanics.
+//
+// Parity item 183: the daemon route, POST /api/vm/agent-iso.
+// Linux repairs the reims runtime assets after the name/action
+// validation and before the script lookup for every valid
+// action, status included, and a repair failure is 409 with
+// the repair error verbatim. The Windows daemon ran
+// agent-iso.ps1 directly, so a root missing runtime
+// components failed inside the script instead of
+// self-repairing (the daemon side of item 179; the import
+// routes' internal mount repairs on neither OS and is
+// untouched). The decision/code below are the Linux daemon's,
+// verbatim; each OS keeps its own repair mechanics.
 #include <string>
 
 namespace lsm::runtime {
@@ -106,5 +118,14 @@ inline std::string agent_iso_cli_repair_error_line(
     const std::string& error) {
     return "Error: " + error + "\n";
 }
+
+// Every valid daemon action repairs first, status included.
+inline bool agent_iso_daemon_repairs_runtime_assets(
+    const std::string& action) {
+    return agent_iso_cli_valid_subcommand(action);
+}
+
+// A daemon repair failure is 409 with the error verbatim.
+inline constexpr int kAgentIsoDaemonRepairFailureHttpCode = 409;
 
 }  // namespace lsm::runtime

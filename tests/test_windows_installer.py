@@ -2453,6 +2453,57 @@ class WindowsNativeParityContract(unittest.TestCase):
             "    bytes_done follows the Linux", self.parity)
         self.assertIn("parity item 182", self.docs)
 
+    def test_agent_iso_daemon_repairs_runtime_assets(self):
+        # Parity item 183: Linux POST
+        # /api/vm/agent-iso repairs the reims
+        # runtime assets after name/action
+        # validation and before the script
+        # lookup for every valid action, status
+        # included; a repair failure is 409
+        # with the error verbatim. The Windows
+        # daemon ran agent-iso.ps1 directly, so
+        # a root missing components failed
+        # inside the script instead of
+        # self-repairing (daemon side of item
+        # 179; import-route internal mount
+        # untouched).
+        self.assertIn(
+            "agent_iso_daemon_repairs_runtime_assets(",
+            self.daemon)
+        self.assertIn("ensure_reims_runtime_assets(",
+                      self.daemon)
+        self.assertIn(
+            "kAgentIsoDaemonRepairFailureHttpCode",
+            self.daemon)
+        linux = read("src/lsm-runtime/src/lsmd_linux.cpp")
+        self.assertIn(
+            "agent_iso_daemon_repairs_runtime_assets(",
+            linux)
+        self.assertIn(
+            "kAgentIsoDaemonRepairFailureHttpCode", linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "import_agent_iso_cli.hpp")
+        self.assertIn("Parity item 183", header)
+        self.assertIn(
+            "agent_iso_daemon_repairs_runtime_assets",
+            header)
+        tests = read(
+            "tests/lsm_import_agent_iso_cli_tests.cpp")
+        self.assertIn("item 183", tests)
+        self.assertIn(
+            "183. \u2705 Windows agent-iso daemon route\n"
+            "    repairs runtime assets like Linux",
+            self.parity)
+        self.assertIn("parity item 183", self.docs)
+        # The Windows CI daemon fixture root is
+        # bare, so it is seeded with the four
+        # runtime components before the
+        # agent-iso status call (item 179
+        # fixture rule).
+        self.assertIn("Parity item 183: the daemon repairs",
+                      self.ci)
+
     def test_provision_status_alias_follows_linux(self):
         # Parity item 97: on Linux
         # GET /api/provision/status is the alias of
