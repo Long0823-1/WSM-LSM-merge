@@ -333,6 +333,13 @@ void AppInstaller::run(uint64_t, std::string path, bool open_after, bool builtin
         info.arch = BinaryArch::Universal;
         {
             std::lock_guard<std::mutex> lk(registry_mu_);
+            // The provisioner's fresh-install apps-sync writes the
+            // library file through its own AppRegistry, so this
+            // in-memory copy can be stale (the six seeded apps).
+            // Reload before upserting or saving here would clobber
+            // the synced library back to those seeds (measured
+            // 2026-12-27: 67 apps -> 6 right after ready).
+            registry_.load();
             registry_.upsert(info);
             registry_.save();
         }

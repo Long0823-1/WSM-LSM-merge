@@ -38,6 +38,7 @@
 #include "lsm/daemon_json_value.hpp"
 #include "lsm/daemon_kv.hpp"
 #include "lsm/display_mode_answers.hpp"
+#include "lsm/dock_visibility.hpp"
 #include "lsm/display_backend.hpp"
 #include "lsm/display_scale_answers.hpp"
 #include "lsm/daemon_query.hpp"
@@ -266,6 +267,10 @@ struct Daemon{
  std::map<std::string,std::chrono::steady_clock::time_point> shared_retry_after;
  std::map<std::string,int> shared_failures; // consecutive mount failures (backoff)
  std::set<std::string> shared_applying;
+ std::map<std::string,std::string> dock_applied; // vm -> mode applied in guest
+ std::map<std::string,std::chrono::steady_clock::time_point> dock_retry_after;
+ std::map<std::string,int> dock_failures;
+ std::set<std::string> dock_applying;
  std::mutex compositor_mu; // serializes ensure_compositor (tick vs HTTP)
  std::mutex desktop_window_mu; // serializes KWin desktop-window scripts
  std::atomic<int> desktop_window_script_seq{0};
@@ -1240,6 +1245,7 @@ struct Daemon{
    // Hide (do not clear) the bridge VM's windows; switching back
    // shows them again without needing an agent resync.
    compositor.set_windows_visible(settings.display_mode=="window"&&bridge_vm_name==name);
+   apply_dock_visibility_async(name,true);
    daemon_log("selected VM: "+name);
    return true;
  }
@@ -1475,6 +1481,7 @@ struct Daemon{
      ensure_compositor();
    }
    send_rootless_visible();
+   apply_dock_visibility_async(cfg.name,true);
  }
  bool wait_vm_stopped(const std::string& name,int seconds=100){
    for(int i=0;i<seconds;++i){
@@ -1574,6 +1581,71 @@ struct Daemon{
                     std::to_string(delay)+"s): "+out);
      }
    }).detach();
+ }
+ // Dock visibility follows the display mode (shared with Windows,
+ // lsm/dock_visibility.hpp): visible on the desktop, autohide with
+ // a day-long delay in WindowMode so it stays out of rootless
+ // crops. The trim re-hides it on every streamer/agent connect and
+ // nothing undid that on Linux either, so a desktop could come up
+ // with no Dock; the guest marker (~/.lsm-dock-mode) makes the
+ // trim respect the mode. Applied over guest SSH like shared
+ // folders: on every display-mode change, and forced from the tick
+ // when the guest (re)appears; the guest script dedups via marker
+ // + live autohide, so an unchanged mode restarts nothing.
+ void apply_dock_visibility_async(const std::string& name,bool force){
+   build_cfg();
+   std::string mode=name==cfg.name?settings.display_mode
+                                  :vm_display_mode(name,false,false);
+   std::string script=lsm::runtime::dock_visibility_guest_script(mode);
+   if(script.empty())return;
+   if(!force&&dock_applied[name]==mode)return;
+   if(dock_applying.count(name))return;
+   auto now=std::chrono::steady_clock::now();
+   if(!force&&dock_retry_after[name]>now)return;
+   if(provisioner.busy())return; // install drives the guest itself
+   if(!show_running(vm_show(name)))return;
+   int port=vm_ssh_port(name);
+   std::string target,key;
+   if(port<=0||!guest_ssh_for(name,target,key)){
+     dock_retry_after[name]=now+std::chrono::seconds(30);
+     return;
+   }
+   std::vector<std::string> argv;
+   if(has_cmd("timeout")){argv.push_back("timeout");argv.push_back("25");}
+   argv.insert(argv.end(),{"ssh","-o","BatchMode=yes","-o","ConnectTimeout=5",
+     "-p",std::to_string(port)});
+   if(!key.empty()){argv.push_back("-i");argv.push_back(key);
+     argv.push_back("-o");argv.push_back("IdentitiesOnly=yes");}
+   argv.insert(argv.end(),{"-o","StrictHostKeyChecking=no","-o",
+     "UserKnownHostsFile=/dev/null","-o","LogLevel=ERROR",target,script});
+   dock_applying.insert(name);
+   std::thread([this,name,mode,argv]{
+     std::string out;int rc=run_argv(argv,&out);
+     std::lock_guard<std::recursive_mutex> lk(state_mu);
+     dock_applying.erase(name);
+     if(rc==0){
+       dock_applied[name]=mode;
+       dock_failures[name]=0;
+       daemon_log("dock visibility "+mode+" applied in "+name);
+     }else{
+       int fails=++dock_failures[name];
+       int delay=std::min(300,30<<std::min(4,fails-1));
+       dock_retry_after[name]=
+         std::chrono::steady_clock::now()+std::chrono::seconds(delay);
+       if(fails==1||fails%10==0)
+         daemon_log("dock visibility apply failed for "+name+
+                    " (attempt "+std::to_string(fails)+", retry in "+
+                    std::to_string(delay)+"s): "+out);
+     }
+   }).detach();
+ }
+ void dock_visibility_tick(){
+   build_cfg();
+   // Only the current VM is auto-applied, like shared folders.
+   // Force when the bridge guest is connected so a guest re-hidden
+   // by the trim (or a fresh install finishing in desktop mode)
+   // self-heals; the guest script dedups an unchanged mode.
+   apply_dock_visibility_async(cfg.name,bridge_for(cfg.name));
  }
  void shared_folders_tick(){
    build_cfg();
@@ -4165,6 +4237,7 @@ struct Daemon{
      if(tick%15==3)ensure_no_focus_steal(); // KWin restart loses it
      if(tick%15==7)send_guest_performance(); // agent restart re-applies
      if(tick%15==11)shared_folders_tick(); // mount ~/Linux once guest SSH is up
+     if(tick%15==13)dock_visibility_tick(); // Dock follows display mode
      apply_cpu_pinning(); // pin new QEMU/reims threads as they appear
      // Periodic re-assert is hide-only: in Desktop mode it must
      // never unminimize or activate over the user's work.

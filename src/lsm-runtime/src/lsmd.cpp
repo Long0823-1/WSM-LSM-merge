@@ -3565,7 +3565,11 @@ int main(int argc, char** argv) {
                 if (id.empty() || hidden.count(id)) continue;
                 lsm::runtime::AppBundleInfo known;
                 bool have;
-                { std::lock_guard<std::mutex> lk(apps_mu); have = apps.find(id, known); }
+                // Reload first: the provisioner's apps-sync writes
+                // the file through its own registry, and a stale
+                // in-memory copy would report synced apps missing
+                // and re-seed them over the synced library.
+                { std::lock_guard<std::mutex> lk(apps_mu); apps.load(); have = apps.find(id, known); }
                 if (have) continue;
                 if (installer.start_builtin(path, false)) break;   // one at a time; the rest next round
             }

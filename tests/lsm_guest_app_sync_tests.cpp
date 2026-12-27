@@ -186,6 +186,37 @@ int main() {
               "\"count\":0,\"icon_count\":0,\"last_synced_at\":\"\","
               "\"guest_connected\":true,\"cache_available\":false}");
     }
+    {
+        // Regression (2026-12-27): the provisioner's fresh-install
+        // apps-sync writes the library through its own registry
+        // while the daemon/installer holds a stale in-memory copy
+        // (the six seeded apps). Reloading before upsert+save --
+        // what AppInstaller and the daemon scan now do -- must
+        // keep the synced apps instead of clobbering 67 -> 6.
+        const std::string db = (root / "stale" / "apps.json").string();
+        AppRegistry stale(db);
+        AppBundleInfo seed;
+        seed.id = "com.apple.Safari";
+        seed.name = "Safari";
+        stale.upsert(seed);
+        CHECK(stale.save());
+        AppRegistry sync_writer(db);
+        CHECK(sync_writer.load());
+        for (int i = 0; i < 67; ++i) {
+            AppBundleInfo a;
+            a.id = "com.example.App" + std::to_string(i);
+            a.name = "App" + std::to_string(i);
+            sync_writer.upsert(a);
+        }
+        CHECK(sync_writer.save());
+        // Stale copy reloads, then upserts one seed and saves.
+        CHECK(stale.load());
+        stale.upsert(seed);
+        CHECK(stale.save());
+        AppRegistry reopened(db);
+        CHECK(reopened.load());
+        CHECK(reopened.list().size() == 68);
+    }
     CHECK(apps_sync_error_json("invalid VM name") ==
           "{\"ok\":false,\"error\":\"invalid VM name\"}");
     CHECK(apps_sync_error_json("a\"b\\c\nd") ==

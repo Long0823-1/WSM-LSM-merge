@@ -309,7 +309,10 @@ the guest agent connects -- re-asserts the hide periodically, and
 re-shows rootless windows. Guest windows, focus, input and clipboard are preserved
 across the switch. Only a VM started headless by an older version
 (or fresh install) still needs one restart to gain the desktop
-window.
+window. Dock visibility follows the mode over guest SSH (visible
+on the desktop, autohide with a day-long delay in Window mode,
+`~/.lsm-dock-mode` marker the trim respects), applied on mode
+change, VM select, and from the daemon tick once the guest is up.
 
 A VM window never steals focus: it appears without taking the
 keyboard (created not-focusable, keyboard grab only while
