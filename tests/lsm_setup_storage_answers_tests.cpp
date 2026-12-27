@@ -23,6 +23,8 @@ using lsm::runtime::
 using lsm::runtime::
     setup_import_inspect_vm_folder_json;
 using lsm::runtime::
+    setup_storage_changed_inspect_path;
+using lsm::runtime::
     setup_storage_changed_json;
 using lsm::runtime::
     setup_storage_error_json;
@@ -138,6 +140,26 @@ int main() {
         "\"storage_path\":"
         "\"D:\\\\root\\r\\n\t\x01\"}",
         "import inspect disk image");
+
+    // Parity item 177: the storage
+    // object in a successful
+    // storage-change answer
+    // describes the new location
+    // answered as storage_path
+    // (Linux inspects the new
+    // root), never the old root
+    // being left.
+    expect(setup_storage_changed_inspect_path(
+               "D:\\LSM-Runtime"),
+           "D:\\LSM-Runtime",
+           "changed inspect new");
+    expect(setup_storage_changed_inspect_path(
+               "/mnt/data/LSM-Runtime"),
+           "/mnt/data/LSM-Runtime",
+           "changed inspect linux new");
+    expect(setup_storage_changed_inspect_path(""),
+           "",
+           "changed inspect empty");
 
     // Parity item 153: the storage
     // change gate refuses in the

@@ -5928,6 +5928,45 @@ Linux packaging scripts only.
     Real-hardware legacy
     registry owner 🔬.
 
+177. ✅ Windows setup/storage
+    success storage object
+    follows the Linux contract
+    (endpoint/CLI audit,
+    continuing items 42-176).
+    On Linux a successful
+    POST /api/setup/storage
+    answers storage_path as
+    the new root and the
+    storage object inspects
+    that same new root
+    (prepare_storage_root), so
+    storage.path and
+    free_bytes name the new
+    drive. The Windows daemon
+    answered
+    storage_path=dest but
+    inspected its old root, so
+    storage.path and
+    free_bytes still named the
+    old drive being left. The
+    shared header-only
+    `lsm/setup_storage_answers.hpp`
+    now carries the Linux rule
+    (`setup_storage_changed_inspect_path`,
+    the answered storage_path
+    itself) and both daemons
+    take the inspect target
+    from it; each keeps its
+    own picker, gate and
+    switch mechanics. Pinned
+    by both-OS
+    `lsm_setup_storage_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware setup/storage
+    success storage object 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

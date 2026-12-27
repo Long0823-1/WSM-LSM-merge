@@ -2856,7 +2856,11 @@ struct Daemon{
      }
      std::string new_root,err;lsm::runtime::StorageInfo info;
      if(!switch_storage(selected,new_root,info,err)){code=409;return lsm::runtime::setup_storage_error_json(err);}
-     return lsm::runtime::setup_storage_changed_json(new_root,
+     // Parity item 177: info already
+     // inspects new_root (prepare_storage_root),
+     // the path answered as storage_path.
+     return lsm::runtime::setup_storage_changed_json(
+       lsm::runtime::setup_storage_changed_inspect_path(new_root),
        lsm::runtime::storage_info_json(info));
    }
    if(method=="POST"&&(path=="/api/setup/import/inspect"||path=="/api/vm/import/inspect")){

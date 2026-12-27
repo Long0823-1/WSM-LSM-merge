@@ -171,6 +171,38 @@ setup_import_inspect_disk_image_json(
            "\"}";
 }
 
+// Parity item 177: the storage
+// object in a successful
+// POST /api/setup/storage
+// answer describes the new
+// storage location -- the
+// very path answered as
+// storage_path. On Linux
+// prepare_storage_root
+// inspects the new root and
+// that info rides beside
+// storage_path=new_root, so
+// storage.path and
+// storage.free_bytes name
+// the new drive. The Windows
+// daemon answered
+// storage_path=dest but
+// inspected its old root, so
+// storage.path and
+// free_bytes still named the
+// old drive. Both daemons
+// now take the inspect
+// target from here: the
+// answered storage_path
+// itself, never the root
+// being left. Each keeps its
+// own switch mechanics.
+inline std::string
+setup_storage_changed_inspect_path(
+    const std::string& storage_path) {
+    return storage_path;
+}
+
 // Parity item 153: the storage
 // change gate, in the Linux
 // order and wording. The Linux
