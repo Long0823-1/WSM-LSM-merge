@@ -26,6 +26,7 @@
 #include "lsm/setup_progress_cli.hpp"
 #include "lsm/smbios.hpp"
 #include "lsm/tcc_grant.hpp"
+#include "lsm/usb_cli.hpp"
 #include "lsm/usb_devices_linux.hpp"
 #include "lsm/version.hpp"
 #include "lsm/vm_manager.hpp"
@@ -1354,7 +1355,7 @@ int main(int argc,char** argv){
        std::cout<<"macOS is not running; selected devices connect when it starts.\n";
      return 0;
    }
-   if(argc<4){std::cerr<<"usage: lsm usb "<<sub<<" <key|vvvv:pppp|bus:address>\n";return 2;}
+   if(lsm::runtime::usb_cli_missing_selector(sub,argc>=4)){std::cerr<<lsm::runtime::usb_cli_selector_usage(sub);return 2;}
    std::string resp=http_request("POST","/api/usb/"+sub,argv[3]);
    std::cout<<resp<<"\n";
    return resp.find("\"ok\":true")!=std::string::npos?0:1;

@@ -5560,6 +5560,34 @@ Linux packaging scripts only.
     Real-hardware vm/settings
     rootless_scale form 🔬.
 
+167. ✅ Windows usb attach/detach
+    missing-selector gate follows
+    the Linux contract (endpoint/CLI
+    audit, continuing items 42-166).
+    Linux decides `lsm usb
+    attach|detach` without a
+    selector as the usage error
+    (exit 2) before any device-list
+    fetch. The Windows CLI fetched
+    GET /api/usb/devices first, so
+    with the daemon down or USB
+    unavailable the same command
+    answered that fetch's error
+    (exit 1) instead of the usage
+    line. The shared header-only
+    `lsm/usb_cli.hpp` now carries
+    the gate (`usb_cli_missing_
+    selector`, `usb_cli_selector_
+    usage`) and both CLIs decide
+    through it; list needs no
+    selector. Pinned by both-OS
+    `lsm_usb_cli_tests` and a
+    contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added.
+    Real-hardware usb
+    missing-selector 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

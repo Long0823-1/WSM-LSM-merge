@@ -6439,6 +6439,50 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 166", self.docs)
 
+    def test_usb_missing_selector_gate(self):
+        # Parity item 167: Linux
+        # decides usb attach/detach
+        # without a selector as the
+        # usage error (exit 2) before
+        # any device-list fetch;
+        # Windows fetched devices
+        # first, so daemon-down/USB-
+        # unavailable answered exit 1.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "usb_cli.hpp")
+        self.assertIn(
+            "Parity item 167", header)
+        self.assertIn(
+            "usb_cli_missing_selector(",
+            header)
+        windows_cli = read(
+            "src/lsm-runtime/src/"
+            "lsm_cli.cpp")
+        gate = windows_cli.index(
+            "usb_cli_missing_selector(")
+        fetch = windows_cli.index(
+            '"/api/usb/devices"')
+        self.assertLess(gate, fetch)
+        linux_cli = read(
+            "src/lsm-runtime/src/"
+            "lsm_cli_linux.cpp")
+        self.assertEqual(
+            linux_cli.count(
+                "usb_cli_missing_selector("),
+            1)
+        tests = read(
+            "tests/"
+            "lsm_usb_cli_tests.cpp")
+        self.assertIn("item 167", tests)
+        self.assertIn(
+            "167. \u2705 Windows usb attach/detach\n"
+            "    missing-selector gate follows\n"
+            "    the Linux contract",
+            self.parity)
+        self.assertIn(
+            "parity item 167", self.docs)
+
 
 
 

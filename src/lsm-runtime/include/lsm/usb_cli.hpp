@@ -103,6 +103,22 @@ inline bool usb_cli_parse_devices(const std::string& json, std::vector<UsbCliDev
     return true;
 }
 
+// Parity item 167: `lsm usb attach|detach` without a selector
+// is a usage error (exit 2) decided before any device-list
+// fetch, as on Linux. The Windows CLI fetched
+// GET /api/usb/devices first, so with the daemon down or USB
+// unavailable the same command answered that fetch's error
+// (exit 1) instead of the usage line. Both CLIs decide
+// through this check; `list` needs no selector.
+inline bool usb_cli_missing_selector(const std::string& sub,
+                                     bool has_selector) {
+    return (sub == "attach" || sub == "detach") && !has_selector;
+}
+inline std::string usb_cli_selector_usage(const std::string& sub) {
+    return "usage: lsm usb " + sub +
+           " <key|vvvv:pppp|bus:address>\n";
+}
+
 // Resolve a selector to exactly one device. Accepted forms (same as
 // the Linux CLI/daemon): the persistent key from `lsm usb list`,
 // "vvvv:pppp" (hex vendor:product), "bus:address" (decimal), or
