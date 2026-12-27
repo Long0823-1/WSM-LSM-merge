@@ -71,7 +71,23 @@ int main() {
     CHECK(!usb_cli_resolve(devices, "05ac:ffff", dev, err));
     CHECK(err.find("lsm usb list") != std::string::npos);
     CHECK(!usb_cli_resolve(devices, "", dev, err));
-    CHECK(!usb_cli_resolve(devices, "1 7 4779 1452 extra", dev, err));
+
+    // Parity item 170: the legacy numeric
+    // reading is the Linux daemon's -- tokens
+    // after the vendor are ignored and a
+    // non-numeric vendor defaults to Apple, as
+    // on Linux. The identity gate stays: a
+    // wrong vendor or an out-of-range field
+    // still names no device.
+    CHECK(usb_cli_resolve(devices, "1 7 4779 1452 extra", dev, err));
+    CHECK(dev.bus == 1 && dev.address == 7 && dev.vendor == 1452);
+    CHECK(usb_cli_resolve(devices, "1 7 4779 junk", dev, err));
+    CHECK(dev.vendor == 1452);
+    CHECK(usb_cli_resolve(devices, "2 15 8719 2578 extra tokens", dev, err));
+    CHECK(dev.vendor == 2578);
+    CHECK(!usb_cli_resolve(devices, "1 7 4779 9999 extra", dev, err));
+    CHECK(!usb_cli_resolve(devices, "300 7 4779 1452", dev, err));
+    CHECK(!usb_cli_resolve(devices, "1 7 4779 70000", dev, err));
 
     // Parity item 167: attach/detach without a selector is
     // the usage error decided before any device-list fetch;

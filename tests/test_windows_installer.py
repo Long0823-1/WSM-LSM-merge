@@ -6586,5 +6586,64 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 169", self.docs)
 
 
+
+    def test_usb_legacy_numeric_selector(self):
+        # Parity item 170: the legacy
+        # numeric USB selector is read
+        # the Linux way -- tokens after
+        # the vendor ignored, a
+        # missing/non-numeric vendor
+        # defaulting to Apple -- by
+        # both daemons and the CLI,
+        # keeping the exact identity
+        # match and Windows range
+        # checks. Windows rejected the
+        # extra token.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "usb_daemon_answers.hpp")
+        self.assertIn(
+            "Parity item 170", header)
+        self.assertIn(
+            "usb_legacy_selector_parse(",
+            header)
+        windows_daemon = read(
+            "src/lsm-runtime/src/"
+            "lsmd.cpp")
+        self.assertEqual(
+            windows_daemon.count(
+                "usb_legacy_selector_parse("),
+            1)
+        linux_daemon = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertEqual(
+            linux_daemon.count(
+                "usb_legacy_selector_parse("),
+            1)
+        cli_header = read(
+            "src/lsm-runtime/include/lsm/"
+            "usb_cli.hpp")
+        self.assertEqual(
+            cli_header.count(
+                "usb_legacy_selector_parse("),
+            1)
+        tests = read(
+            "tests/"
+            "lsm_usb_daemon_answers_tests.cpp")
+        self.assertIn("item 170", tests)
+        cli_tests = read(
+            "tests/"
+            "lsm_usb_cli_tests.cpp")
+        self.assertIn("item 170", cli_tests)
+        self.assertIn(
+            "170. \u2705 Windows USB legacy numeric\n"
+            "    selector follows the Linux\n"
+            "    contract",
+            self.parity)
+        self.assertIn(
+            "parity item 170", self.docs)
+
+
 if __name__ == "__main__":
     unittest.main()

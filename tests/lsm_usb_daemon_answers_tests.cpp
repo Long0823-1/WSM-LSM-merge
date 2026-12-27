@@ -110,6 +110,27 @@ int main() {
     assert(usb_route_action("/api/usb", "POST") ==
            UsbRouteAction::None);
 
+    // Parity item 170: the legacy numeric
+    // selector reading is the Linux daemon's:
+    // "<bus> <address> <product> [vendor]" by
+    // stream extraction, a missing/non-numeric
+    // vendor defaults to Apple, and tokens
+    // after the vendor are ignored. Fewer than
+    // three numeric fields does not parse.
+    UsbLegacySelector legacy;
+    assert(usb_legacy_selector_parse("1 7 4779", legacy));
+    assert(legacy.bus == 1 && legacy.address == 7 &&
+           legacy.product == 4779 && legacy.vendor == 0x05ac);
+    assert(usb_legacy_selector_parse("2 15 8719 2578", legacy));
+    assert(legacy.vendor == 2578);
+    assert(usb_legacy_selector_parse("1 7 4779 1452 extra", legacy));
+    assert(legacy.vendor == 1452);
+    assert(usb_legacy_selector_parse("1 7 4779 junk", legacy));
+    assert(legacy.vendor == 0x05ac);
+    assert(!usb_legacy_selector_parse("1 7", legacy));
+    assert(!usb_legacy_selector_parse("05ac:12ab", legacy));
+    assert(!usb_legacy_selector_parse("", legacy));
+
     std::cout << "lsm_usb_daemon_answers_tests: ok\n";
     return 0;
 }
