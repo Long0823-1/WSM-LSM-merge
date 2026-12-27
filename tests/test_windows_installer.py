@@ -8353,5 +8353,65 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 202", self.docs)
 
+
+    def test_windows_only_cli_commands_exit_1_on_failure(self):
+        # Parity item 203: relink-shortcuts
+        # printed FAILED lines yet exited 0,
+        # and qmp-dump / snap-manager wrote
+        # through an unchecked ofstream and
+        # printed their success line with
+        # exit 0 over no file (snap-manager
+        # also discarded every GDI result).
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "windows_cli_exit.hpp")
+        self.assertIn("Parity item 203", header)
+        for fn in (
+                "relink_shortcuts_exit_code",
+                "cli_write_binary_file",
+                "cli_output_write_failure_message",
+                "snap_manager_geometry_ok",
+                "snap_manager_capture_ok"):
+            self.assertIn(fn, header)
+        self.assertIn(
+            '#include "lsm/windows_cli_exit.hpp"',
+            self.cli)
+        # relink counts FAILED and exits by it.
+        self.assertIn(
+            "lsm::runtime::"
+            "relink_shortcuts_exit_code(failed)",
+            self.cli)
+        # Both file commands write checked and
+        # refuse instead of the success line.
+        self.assertEqual(
+            self.cli.count(
+                "lsm::runtime::cli_write_binary_file("),
+            2)
+        self.assertIn(
+            '"QMP screendump failed", argv[2])',
+            self.cli)
+        self.assertIn(
+            '"WSM window capture failed", argv[2])',
+            self.cli)
+        self.assertIn(
+            "lsm::runtime::snap_manager_geometry_ok(w, hh)",
+            self.cli)
+        self.assertIn(
+            "lsm::runtime::snap_manager_capture_ok(hh, blt, lines)",
+            self.cli)
+        # The unchecked ofstream writes are gone.
+        self.assertNotIn(
+            "std::ofstream f(argv[2]", self.cli)
+        tests = read(
+            "tests/"
+            "lsm_windows_cli_exit_tests.cpp")
+        self.assertIn("item 203", tests)
+        self.assertIn(
+            "203. \u2705 Windows-only CLI commands exit 1 on\n"
+            "    failure",
+            self.parity)
+        self.assertIn(
+            "parity item 203", self.docs)
+
 if __name__ == "__main__":
     unittest.main()

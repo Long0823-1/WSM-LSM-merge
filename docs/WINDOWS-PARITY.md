@@ -6994,6 +6994,47 @@ Linux packaging scripts only.
     hardware `lsm runtime` with reims-ctl only
     in the home folder / on PATH 🔬.
 
+
+203. ✅ Windows-only CLI commands exit 1 on
+    failure (endpoint/CLI audit, continuing
+    items 42-202). `lsm relink-shortcuts`,
+    `lsm qmp-dump <file>` and
+    `lsm snap-manager <file>` have no Linux
+    counterpart, so the contract is the one
+    every other CLI command already follows
+    (app-shortcut, register-shell,
+    desktop-shortcut, qmp-status, qmp-type,
+    bench, compositor-verify, audio-verify,
+    and qmp-reset-hold since item 200):
+    never claim success for work that did
+    not happen. relink-shortcuts printed
+    "FAILED  <app>" for each shortcut it
+    could not recreate and still returned
+    0, so an upgrade script could not tell
+    a relink that linked nothing from one
+    that linked everything. qmp-dump and
+    snap-manager wrote their output through
+    an unchecked std::ofstream and printed
+    their success line with exit 0 even
+    when the path was unwritable and no
+    file was created; snap-manager also
+    discarded every GDI result (device
+    contexts, bitmap, BitBlt, GetDIBits)
+    and sized its pixel buffer from
+    unchecked window geometry. The shared
+    header-only `lsm/windows_cli_exit.hpp`
+    now carries the relink exit code (any
+    FAILED is 1, an empty registry 0), the
+    checked binary write both file commands
+    use, the write-failure refusal naming
+    the path, and snap-manager's geometry /
+    capture checks. Pinned by both-OS
+    `lsm_windows_cli_exit_tests` and a
+    contract test. Linux behaviour/strings
+    unchanged, no host `sh`/WSL2 added.
+    Real-hardware relink/qmp-dump/
+    snap-manager failure exits 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

@@ -41,6 +41,7 @@
 #include "lsm/qmp_type_cli.hpp"
 #include "lsm/qmp_reset_hold_cli.hpp"
 #include "lsm/reims_ctl_lookup.hpp"
+#include "lsm/windows_cli_exit.hpp"
 #include "lsm/cli_usage_answers.hpp"
 #include "lsm/cli_opt_scan.hpp"
 #include "lsm/served_vm.hpp"
@@ -2049,18 +2050,42 @@ int main(int argc, char** argv) {
         ShowWindow(h, SW_RESTORE); SetForegroundWindow(h); Sleep(500);
         RECT r{}; GetWindowRect(h, &r);
         int w = r.right - r.left, hh = r.bottom - r.top;
+        // Parity item 203: a degenerate rect, a failed GDI
+        // capture or an unwritable output file is exit 1 --
+        // never a "WxH" success line over a BMP that was not
+        // captured or not written.
+        if (!lsm::runtime::snap_manager_geometry_ok(w, hh)) {
+            std::cerr << "WSM window capture failed: degenerate window geometry "
+                      << w << "x" << hh << "\n";
+            return 1;
+        }
         HDC screen = GetDC(nullptr), mem = CreateCompatibleDC(screen);
-        HBITMAP bmp = CreateCompatibleBitmap(screen, w, hh);
-        SelectObject(mem, bmp);
-        BitBlt(mem, 0, 0, w, hh, screen, r.left, r.top, SRCCOPY);
+        HBITMAP bmp = screen && mem ? CreateCompatibleBitmap(screen, w, hh) : nullptr;
+        bool blt = false;
+        if (bmp) {
+            SelectObject(mem, bmp);
+            blt = BitBlt(mem, 0, 0, w, hh, screen, r.left, r.top, SRCCOPY) != FALSE;
+        }
         BITMAPINFOHEADER bi{sizeof(bi), w, -hh, 1, 24, BI_RGB};
         int stride = ((w * 3 + 3) & ~3);
         std::vector<char> px(static_cast<size_t>(stride) * hh);
-        GetDIBits(mem, bmp, 0, hh, px.data(), reinterpret_cast<BITMAPINFO*>(&bi), DIB_RGB_COLORS);
+        int lines = bmp ? GetDIBits(mem, bmp, 0, hh, px.data(), reinterpret_cast<BITMAPINFO*>(&bi), DIB_RGB_COLORS) : 0;
         BITMAPFILEHEADER fh{0x4D42, static_cast<DWORD>(sizeof(fh) + sizeof(bi) + px.size()), 0, 0, sizeof(fh) + sizeof(bi)};
-        std::ofstream f(argv[2], std::ios::binary);
-        f.write(reinterpret_cast<char*>(&fh), sizeof(fh)); f.write(reinterpret_cast<char*>(&bi), sizeof(bi)); f.write(px.data(), px.size());
-        DeleteObject(bmp); DeleteDC(mem); ReleaseDC(nullptr, screen);
+        bool captured = lsm::runtime::snap_manager_capture_ok(hh, blt, lines);
+        bool written = captured && lsm::runtime::cli_write_binary_file(
+            argv[2], {{&fh, sizeof(fh)}, {&bi, sizeof(bi)}, {px.data(), px.size()}});
+        if (bmp) DeleteObject(bmp);
+        if (mem) DeleteDC(mem);
+        if (screen) ReleaseDC(nullptr, screen);
+        if (!captured) {
+            std::cerr << "WSM window capture failed\n";
+            return 1;
+        }
+        if (!written) {
+            std::cerr << lsm::runtime::cli_output_write_failure_message(
+                "WSM window capture failed", argv[2]);
+            return 1;
+        }
         std::cout << w << "x" << hh << "\n";
         return 0;
     }
@@ -2128,6 +2153,7 @@ int main(int argc, char** argv) {
         const std::string vm = cli_app_library_vm();
         lsm::runtime::AppRegistry reg = cli_apps_registry_for(vm);
         reg.load();
+        int failed = 0;
         for (const auto& a : reg.list()) {
             // Scoped file plus the pre-per-VM legacy file, then
             // recreate only the VM-scoped shortcut.
@@ -2140,6 +2166,7 @@ int main(int argc, char** argv) {
                 lsm::runtime::convert_icns_to_ico(a.icon_path, ico);
             std::string lnk;
             bool ok = lsm::runtime::create_app_start_menu_shortcut(a.name, a.id, ico, lnk, vm);
+            if (!ok) ++failed;
             std::cout << (ok ? "linked  " : "FAILED  ") << a.name << "  " << lnk << "\n";
         }
         std::error_code ec;
@@ -2149,7 +2176,10 @@ int main(int argc, char** argv) {
             if (std::filesystem::is_empty(old, ec)) std::filesystem::remove(old, ec);
         }
         CoTaskMemFree(p);
-        return 0;
+        // Parity item 203: any FAILED line makes the run
+        // exit 1, so an upgrade script can tell a relink
+        // that linked nothing from one that linked all.
+        return lsm::runtime::relink_shortcuts_exit_code(failed);
     }
 
     if (cmd == "hide-runtime-windows") {
@@ -2426,8 +2456,14 @@ int main(int argc, char** argv) {
             std::cerr << "PPM -> BMP conversion failed\n";
             return 1;
         }
-        std::ofstream f(argv[2], std::ios::binary | std::ios::trunc);
-        f.write(reinterpret_cast<const char*>(bmp.data()), bmp.size());
+        // Parity item 203: an unwritable output path is
+        // exit 1, not a "Captured" line over no file.
+        if (!lsm::runtime::cli_write_binary_file(
+                argv[2], {{bmp.data(), bmp.size()}})) {
+            std::cerr << lsm::runtime::cli_output_write_failure_message(
+                "QMP screendump failed", argv[2]);
+            return 1;
+        }
         std::cout << "Captured headless setup frame to " << argv[2] << " (" << bmp.size() << " bytes)\n";
         return 0;
     }
