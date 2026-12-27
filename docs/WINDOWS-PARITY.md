@@ -4985,6 +4985,55 @@ Linux packaging scripts only.
     Real-hardware vm/install
     gate 🔬.
 
+
+155. ✅ Windows CLI import/open
+    create no shortcut, following
+    the Linux contract
+    (endpoint/CLI audit,
+    continuing items 42-154).
+    Linux `lsm import <path>` and
+    `lsm open <path>` are one path:
+    register the app, create no
+    shortcut, and answer
+    `Imported: <name> (<id>)
+    [<arch>]` plus `No shortcut
+    created; use 'lsm app-shortcut
+    <id>' to place one on the
+    desktop.` (failure is
+    `Import failed:` for both).
+    Windows created a Start Menu
+    shortcut in both commands --
+    announced as `Start Menu:
+    <path>` by import, silent in
+    open, which instead answered
+    `Registered & ready to launch`
+    and failed as `Open failed:` --
+    so the same command left a
+    shortcut behind on Windows
+    only, against the rule that a
+    shortcut is created only by
+    the explicit per-app
+    operation. The shared
+    header-only
+    `lsm/cli_result_lines.hpp`
+    now also carries the success
+    lines (`app_import_success_message`,
+    Linux wording verbatim) and
+    both CLIs answer through it,
+    neither creating a shortcut
+    here; the Windows usage line
+    no longer promises one, and
+    `lsm app-shortcut` /
+    `relink-shortcuts` keep
+    creating shortcuts on
+    request. Pinned by both-OS
+    `lsm_cli_result_lines_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware CLI import/open
+    🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

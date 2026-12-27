@@ -405,7 +405,7 @@ int main(int argc,char** argv){
    std::string icon=(fs::path(reg.icon_cache_dir())/(info.id+".png")).string();
    if(!info.icon_path.empty())lsm::runtime::convert_icns_to_ico(info.icon_path,icon);
    (void)icon;
-   std::cout<<"Imported: "<<info.name<<" ("<<info.id<<") ["<<lsm::runtime::arch_to_string(info.arch)<<"]\nNo shortcut created; use 'lsm app-shortcut "<<info.id<<"' to place one on the desktop.\n";return 0;
+   std::cout<<lsm::runtime::app_import_success_message(info.name,info.id,lsm::runtime::arch_to_string(info.arch));return 0;
  }
  if(cmd=="app-shortcut"&&argc>=3){
    std::string root=lsm::core::resolve_lsm_root();
