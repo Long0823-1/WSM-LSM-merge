@@ -27,6 +27,25 @@
 // started with REIMS_VGPU_WINDOW=0 and has
 // no desktop window to raise, which is the
 // same needs_restart answer as Linux.
+//
+// Parity item 165: the restart the Manager
+// asks for after that needs_restart answer
+// (it confirms with the user, then resends
+// with restart_if_headless) was only honoured
+// on Linux. The Windows daemon never read
+// the flag on either route, so the confirmed
+// resend got the same 409 needs_restart
+// forever and a VM started without a desktop
+// window could not be opened from the
+// Manager at all. The body reading and the
+// running-VM decision below are the Linux
+// rule verbatim (the two literal spellings
+// only -- a spaced JSON spelling does not
+// count, as on Linux) and both daemons
+// answer through them; Windows keeps its
+// seamless unpark when a window can be
+// raised, and only a windowless VM whose
+// restart was confirmed is restarted.
 #include <string>
 
 namespace lsm::runtime {
@@ -70,6 +89,65 @@ inline std::string desktop_open_needs_restart_json() {
            "\"macOS is running headless; restart "
            "it to open the full desktop "
            "window.\"}";
+}
+
+// The restart confirmation in a desktop/open
+// body, read exactly as Linux always read it:
+// either literal spelling anywhere in the
+// body. The Manager's JSON.stringify resend
+// is the first spelling.
+inline bool desktop_open_restart_requested(
+    const std::string& body) {
+    return body.find("\"restart_if_headless\":true") !=
+               std::string::npos ||
+           body.find("restart_if_headless=true") !=
+               std::string::npos;
+}
+
+// The same confirmation as a vm/action
+// key=value value: only "true" counts, as
+// Linux's current-VM delegation always read
+// it.
+inline bool desktop_open_restart_kv_requested(
+    const std::string& value) {
+    return value == "true";
+}
+
+// What opening the desktop of a running VM
+// does: a desktop window that is there to
+// show is already_open; no window and no
+// confirmed restart is the needs_restart
+// refusal; no window with the restart
+// confirmed restarts the VM into the
+// desktop. Linux reaches this with
+// window_available = !headless, Windows
+// with the window it could raise.
+enum class DesktopOpenRunningDecision {
+    AlreadyOpen,
+    NeedsRestart,
+    Restart,
+};
+
+inline DesktopOpenRunningDecision
+desktop_open_running_decision(
+    bool window_available,
+    bool restart_requested) {
+    if (window_available)
+        return DesktopOpenRunningDecision::
+            AlreadyOpen;
+    return restart_requested
+               ? DesktopOpenRunningDecision::Restart
+               : DesktopOpenRunningDecision::
+                     NeedsRestart;
+}
+
+// The stop-failure error text of the restart
+// path, naming the VM as Linux always did.
+inline std::string desktop_open_stop_error(
+    const std::string& vm_name,
+    const std::string& detail) {
+    return "Could not stop " + vm_name +
+           " to open the desktop: " + detail;
 }
 
 // The start-failure error text, naming the VM

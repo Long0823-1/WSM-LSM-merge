@@ -3263,7 +3263,7 @@ struct Daemon{
      }else if(action=="desktop"){
        if(name==cfg.name){
          // Reuse the Mac Apps desktop-open semantics for the current VM.
-         body=kv["restart_if_headless"]=="true"?"{\"restart_if_headless\":true}":"{}";
+         body=lsm::runtime::desktop_open_restart_kv_requested(kv["restart_if_headless"])?"{\"restart_if_headless\":true}":"{}";
          return handle("POST","/api/desktop/open","",body,code,type);
        }
        if(running&&!headless){
@@ -3273,7 +3273,7 @@ struct Daemon{
          return ok_json(true,std::string(",\"action\":\"already_open\",\"raised\":")+(raised?"true":"false"));
        }
        if(running&&headless){
-         if(kv["restart_if_headless"]!="true"){code=409;return "{\"ok\":false,\"needs_restart\":true,\"error\":\"VM is running headless; restart it to open the desktop.\"}";}
+         if(!lsm::runtime::desktop_open_restart_kv_requested(kv["restart_if_headless"])){code=409;return "{\"ok\":false,\"needs_restart\":true,\"error\":\"VM is running headless; restart it to open the desktop.\"}";}
          rc=provisioner.reims("stop "+name,&out);
          if(rc==0&&!wait_vm_stopped(name)){code=409;return err_json("VM did not stop in time; desktop was not opened.");}
          if(rc==0)rc=provisioner.reims("start "+name,&out);
@@ -3485,19 +3485,22 @@ struct Daemon{
      };
      if(!running)return start_desktop("started");
      wake_vm_best_effort();
-     if(!headless){
+     // Parity item 165: the restart confirmation
+     // reading and the running-VM decision are
+     // shared with Windows (Linux rule verbatim).
+     const auto decision=lsm::runtime::desktop_open_running_decision(!headless,lsm::runtime::desktop_open_restart_requested(body));
+     if(decision==lsm::runtime::DesktopOpenRunningDecision::AlreadyOpen){
        // Explicit macOS Desktop press: the one place activation
        // is allowed, matched to this VM's window by pid.
        bool raised=desktop_window_set_visible(true,true);
        return lsm::runtime::desktop_open_already_open_json(raised);
      }
-     bool restart=body.find("\"restart_if_headless\":true")!=std::string::npos||body.find("restart_if_headless=true")!=std::string::npos;
-     if(!restart){
+     if(decision==lsm::runtime::DesktopOpenRunningDecision::NeedsRestart){
        code=409;
        return lsm::runtime::desktop_open_needs_restart_json();
      }
      std::string out;int rc=provisioner.reims("stop "+cfg.name,&out);
-     if(rc!=0){code=409;return err_json("Could not stop "+cfg.name+" to open the desktop: "+failure_detail(out,rc,"LSM runtime stop"));}
+     if(rc!=0){code=409;return err_json(lsm::runtime::desktop_open_stop_error(cfg.name,failure_detail(out,rc,"LSM runtime stop")));}
      for(int i=0;i<100;++i){
        std::string s;provisioner.reims("show "+cfg.name,&s);
        if(s.find("state         running")==std::string::npos&&s.find("state running")==std::string::npos)break;

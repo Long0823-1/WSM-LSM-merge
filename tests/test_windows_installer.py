@@ -6309,5 +6309,87 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 164", self.docs)
 
 
+    def test_desktop_open_restart_follows_linux(self):
+        # Parity item 165: a running
+        # VM with no desktop window
+        # answers 409 needs_restart
+        # on both OSes (item 98) and
+        # the Manager confirms then
+        # resends restart_if_headless.
+        # Linux restarts into the
+        # desktop (200 "restarted");
+        # Windows never read the
+        # flag on either route and
+        # answered the same 409
+        # forever. Both daemons now
+        # read the confirmation and
+        # decide through the shared
+        # header; Windows keeps its
+        # seamless unpark when a
+        # window can be raised.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "desktop_open_answers.hpp")
+        self.assertIn(
+            "Parity item 165", header)
+        self.assertIn(
+            "desktop_open_restart_"
+            "requested(", header)
+        self.assertIn(
+            "desktop_open_restart_kv_"
+            "requested(", header)
+        self.assertIn(
+            "desktop_open_running_"
+            "decision(", header)
+        windows_daemon = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        self.assertEqual(
+            windows_daemon.count(
+                "desktop_open_running_"
+                "decision("), 2)
+        self.assertIn(
+            "desktop_open_restart_"
+            "requested(", windows_daemon)
+        self.assertIn(
+            "desktop_open_restart_kv_"
+            "requested(", windows_daemon)
+        self.assertIn(
+            "restart_current_desktop()",
+            windows_daemon)
+        self.assertIn(
+            'desktop_open_success_json(\n'
+            '                "restarted")',
+            windows_daemon)
+        linux_daemon = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertEqual(
+            linux_daemon.count(
+                "desktop_open_running_"
+                "decision("), 1)
+        self.assertIn(
+            "desktop_open_restart_"
+            "requested(body)", linux_daemon)
+        self.assertEqual(
+            linux_daemon.count(
+                "desktop_open_restart_kv_"
+                "requested("), 2)
+        tests = read(
+            "tests/"
+            "lsm_desktop_open_"
+            "answers_tests.cpp")
+        self.assertIn("item 165", tests)
+        self.assertIn(
+            "165. \u2705 Windows desktop-open "
+            "restart\n"
+            "    confirmation follows the "
+            "Linux\n"
+            "    contract",
+            self.parity)
+        self.assertIn(
+            "parity item 165", self.docs)
+
+
+
 if __name__ == "__main__":
     unittest.main()

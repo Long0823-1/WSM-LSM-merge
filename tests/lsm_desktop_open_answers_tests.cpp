@@ -8,6 +8,14 @@
 // desktop/open answer, and both Windows
 // start-failure errors omitted the VM name.
 // The shared answer shapes are pinned here.
+//
+// Parity item 165: the restart_if_headless
+// confirmation the Manager resends after
+// needs_restart was only honoured on Linux;
+// Windows answered the same 409 forever. The
+// body reading (the two Linux literal
+// spellings only) and the running-VM
+// decision are pinned here.
 #include "lsm/desktop_open_answers.hpp"
 
 #include <cassert>
@@ -45,6 +53,45 @@ int main() {
                kDesktopOpenNotInstalledError) ==
            "macOS is not installed yet. Finish "
            "setup before opening the desktop.");
+
+    // Item 165: restart confirmation reading.
+    assert(desktop_open_restart_requested(
+        "{\"restart_if_headless\":true}"));
+    assert(desktop_open_restart_requested(
+        "restart_if_headless=true"));
+    assert(!desktop_open_restart_requested("{}"));
+    assert(!desktop_open_restart_requested(""));
+    // The spaced JSON spelling does not count,
+    // as on Linux.
+    assert(!desktop_open_restart_requested(
+        "{\"restart_if_headless\": true}"));
+    assert(!desktop_open_restart_requested(
+        "{\"restart_if_headless\":false}"));
+    assert(desktop_open_restart_kv_requested(
+        "true"));
+    assert(!desktop_open_restart_kv_requested(
+        "false"));
+    assert(!desktop_open_restart_kv_requested(
+        ""));
+    assert(!desktop_open_restart_kv_requested(
+        "True"));
+    // Item 165: running-VM decision.
+    assert(desktop_open_running_decision(
+               true, false) ==
+           DesktopOpenRunningDecision::AlreadyOpen);
+    assert(desktop_open_running_decision(
+               true, true) ==
+           DesktopOpenRunningDecision::AlreadyOpen);
+    assert(desktop_open_running_decision(
+               false, false) ==
+           DesktopOpenRunningDecision::NeedsRestart);
+    assert(desktop_open_running_decision(
+               false, true) ==
+           DesktopOpenRunningDecision::Restart);
+    assert(desktop_open_stop_error(
+               "lsm-default", "boom") ==
+           "Could not stop lsm-default to open "
+           "the desktop: boom");
 
     std::cout << "desktop open answers ok\n";
     return 0;
