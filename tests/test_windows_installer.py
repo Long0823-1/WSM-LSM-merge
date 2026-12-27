@@ -7113,6 +7113,42 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 180", self.docs)
 
+    def test_offline_repair_user_validation_follows_linux(self):
+        # Parity item 181: the
+        # offline-repair `user`
+        # field is validated in
+        # the Linux rule/wording
+        # before the busy gate,
+        # not ignored.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "vm_install_answers.hpp")
+        self.assertIn(
+            "Parity item 181", header)
+        self.assertIn(
+            "offline_repair_user_gate(",
+            header)
+        self.assertIn(
+            "lsm::runtime::"
+            "offline_repair_user_gate(",
+            self.daemon)
+        linux = read(
+            "src/lsm-runtime/src/"
+            "provisioner_linux.cpp")
+        self.assertIn(
+            "offline_repair_user_gate(",
+            linux)
+        tests = read(
+            "tests/"
+            "lsm_vm_install_answers_tests.cpp")
+        self.assertIn("item 181", tests)
+        self.assertIn(
+            "181. \u2705 Windows offline-repair\n"
+            "    `user` validation follows",
+            self.parity)
+        self.assertIn(
+            "parity item 181", self.docs)
+
 
 if __name__ == "__main__":
     unittest.main()

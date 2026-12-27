@@ -240,6 +240,68 @@ offline_repair_gate(
     return {};
 }
 
+// Parity item 181: the
+// `user` field validation in
+// front of POST
+// /api/guest/offline-repair.
+// On Linux the provisioner
+// validates the hint before
+// the busy refusal: a
+// non-empty user over 64
+// characters or carrying a
+// character outside
+// [A-Za-z0-9._-] is refused
+// 400 as "macOS user name
+// contains unsupported
+// characters."; an empty
+// user (absent, or a
+// non-string value reading
+// empty) proceeds and is
+// detected later. The
+// Windows daemon never read
+// the body, so the same
+// request started the repair
+// (or hit the busy refusal)
+// instead of the validation
+// refusal. Both OSes now
+// decide the validation here
+// (the Linux rule and
+// wording verbatim; the
+// Linux provisioner answers
+// through this gate, before
+// its busy refusal as
+// before); Windows reads
+// `user` with the shared
+// Linux JSON reader (item
+// 106) and evaluates this
+// gate before the item 157
+// busy gate, keeping the
+// Windows-only import
+// refusal. Consuming the
+// hint in the Windows
+// repair itself is a
+// separate design; each OS
+// keeps its own repair
+// mechanics, error answers
+// and status codes (400 here
+// on both).
+inline OfflineRepairGate
+offline_repair_user_gate(
+    const std::string& user) {
+    if (!user.empty() &&
+        (user.size() > 64 ||
+         user.find_first_not_of(
+             "abcdefghijklmnopqrstuvwxyz"
+             "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+             "0123456789._-") !=
+             std::string::npos))
+        return {false,
+                "macOS user name "
+                "contains unsupported "
+                "characters."};
+    return {};
+}
+
 // Parity item 159: the busy
 // refusal in front of POST
 // /api/setup/begin (and its

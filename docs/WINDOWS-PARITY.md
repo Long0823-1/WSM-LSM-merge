@@ -6104,6 +6104,56 @@ Linux packaging scripts only.
     Real-hardware vm/select
     rejection 🔬.
 
+181. ✅ Windows offline-repair
+    `user` validation follows
+    the Linux contract
+    (endpoint/CLI audit,
+    continuing items 42-180).
+    On Linux
+    `POST /api/guest/offline-repair`
+    validates the `user` hint
+    before the busy refusal:
+    a non-empty user over 64
+    characters or carrying a
+    character outside
+    [A-Za-z0-9._-] is the 400
+    "macOS user name contains
+    unsupported characters.",
+    and an empty user
+    proceeds. The Windows
+    daemon never read the
+    body, so the same request
+    started the repair (or
+    hit the busy refusal)
+    instead. The shared
+    header-only
+    `lsm/vm_install_answers.hpp`
+    now carries the Linux
+    validation
+    (`offline_repair_user_gate`,
+    rule and wording
+    verbatim) and both OSes
+    decide through it;
+    Windows reads `user` with
+    the shared Linux JSON
+    reader (item 106) and
+    evaluates it before the
+    item 157 busy gate,
+    keeping the Windows-only
+    import refusal.
+    Consuming the hint in
+    the Windows repair itself
+    is a separate design.
+    Pinned by both-OS
+    `lsm_vm_install_answers_tests`
+    and a contract test.
+    Linux behaviour/strings
+    unchanged, no host
+    `sh`/WSL2 added.
+    Real-hardware
+    offline-repair `user`
+    validation 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

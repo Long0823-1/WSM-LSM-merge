@@ -4609,6 +4609,12 @@ int main(int argc, char** argv) {
                 "features still need the agent installed (lsm guest-agent install, "
                 "then install.command on the LSM_AGENT volume).\"}");
         } else if (method == "POST" && path == "/api/guest/offline-repair") {
+            // Linux contract (parity item 181):
+            // the `user` field is validated
+            // before the busy refusal, as
+            // the Linux provisioner does;
+            // consuming the hint in the
+            // Windows repair is separate.
             // Linux contract (parity item 157):
             // a setup/repair already running
             // is refused in the Linux
@@ -4617,10 +4623,16 @@ int main(int argc, char** argv) {
             // (kept, not loosened) names the
             // import instead of one combined
             // wording for both.
-            const auto gate =
-                lsm::runtime::offline_repair_gate(
-                    provisioner.busy(),
-                    import_running());
+            const auto user_gate =
+                lsm::runtime::offline_repair_user_gate(
+                    lsm::runtime::daemon_json_string(
+                        extract_http_body(req),
+                        "user"));
+            const auto gate = !user_gate.proceed
+                ? user_gate
+                : lsm::runtime::offline_repair_gate(
+                      provisioner.busy(),
+                      import_running());
             if (!gate.proceed) {
                 resp = http_response(400,
                     err_json(gate.error));
