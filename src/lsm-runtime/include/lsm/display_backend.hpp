@@ -22,6 +22,17 @@
 // x11/wayland) there and refused 400 on Linux; both daemons now
 // read through display_backend_from_body below. Linux behaviour
 // and strings are unchanged.
+//
+// Parity item 148: the per-VM settings form's rootless_backend
+// value is read exactly, as on Linux -- parse_kv keeps the
+// value's spaces, so "rootless_backend=auto " (trailing space)
+// is the Linux 400 there. The Windows form reused the endpoint
+// decision below, whose body reading drops trailing newline /
+// carriage return / space, so the same value was accepted
+// (200 for auto, 409 for x11/wayland) on Windows. The form now
+// goes through display_backend_windows_decision_for_value,
+// which decides on the exact value; the endpoint keeps the
+// body reading. Linux behaviour and strings are unchanged.
 #include <string>
 
 namespace lsm::runtime {
@@ -58,10 +69,14 @@ struct DisplayBackendDecision {
 // selectable value (it resolves to DirectComposition); x11/wayland
 // are refused with the same 409 wording the per-VM settings form
 // already used, anything else is the Linux 400.
-inline DisplayBackendDecision display_backend_windows_decision(
-    const std::string& body) {
+// The decision on an already-read backend value, exactly as
+// written (parity item 148): no trailing-whitespace drop, so
+// the per-VM settings form's "auto " is the Linux 400.
+inline DisplayBackendDecision
+display_backend_windows_decision_for_value(
+    const std::string& value) {
     DisplayBackendDecision d;
-    d.backend = display_backend_from_body(body);
+    d.backend = value;
     if (!display_backend_valid(d.backend)) {
         d.code = 400;
         d.error = "rootless backend must be auto, x11 or wayland";
@@ -71,6 +86,14 @@ inline DisplayBackendDecision display_backend_windows_decision(
                   d.backend + " backend is Linux-only.";
     }
     return d;
+}
+
+// The endpoint decision: the body is read the Linux way
+// (display_backend_from_body) and then decided exactly.
+inline DisplayBackendDecision display_backend_windows_decision(
+    const std::string& body) {
+    return display_backend_windows_decision_for_value(
+        display_backend_from_body(body));
 }
 
 }  // namespace lsm::runtime

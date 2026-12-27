@@ -7,6 +7,10 @@
 // the per-VM settings form's "rootless_backend=auto" spelling
 // (that belongs to /api/vm/settings) is refused 400 like Linux,
 // not stripped and accepted.
+// Parity item 148: the per-VM settings form's rootless_backend
+// value is decided exactly (no trailing-whitespace drop), so
+// "auto " is the Linux 400; only the endpoint body reading
+// drops trailing newline/CR/space.
 #include "lsm/display_backend.hpp"
 
 #include <cassert>
@@ -66,6 +70,25 @@ int main() {
         assert(d.error ==
                "rootless backend must be auto, x11 or wayland");
     }
+
+    // Item 148: the settings-form value is exact. Trailing
+    // space / tab / carriage return are not dropped, for auto
+    // (not 200) and x11 alike (400, not the 409).
+    for (const char* bad :
+         {"auto ", "auto\t", "auto\r", "x11 ", " wayland"}) {
+        d = display_backend_windows_decision_for_value(bad);
+        assert(d.code == 400 && d.backend == bad);
+        assert(d.error ==
+               "rootless backend must be auto, x11 or wayland");
+    }
+    d = display_backend_windows_decision_for_value("auto");
+    assert(d.code == 200 && d.backend == "auto" && d.error.empty());
+    d = display_backend_windows_decision_for_value("x11");
+    assert(d.code == 409 && d.backend == "x11");
+    // The endpoint body reading still drops the trailing
+    // newline/CR/space the CLI sends.
+    d = display_backend_windows_decision("auto \r\n");
+    assert(d.code == 200 && d.backend == "auto");
 
     std::cout << "lsm_display_backend_tests ok\n";
     return 0;
