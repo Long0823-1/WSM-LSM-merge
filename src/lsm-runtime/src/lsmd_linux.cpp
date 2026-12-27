@@ -2286,12 +2286,21 @@ struct Daemon{
    if(!lsm::runtime::parse_vm_os_kind(os_text,kind)){
      error="Choose an OS: tahoe, goldengate, or a catalog id from /api/vm/install/catalog.";
      return false;}
-   if(provisioner.busy()){error="macOS setup is already running.";return false;}
-   {std::lock_guard<std::mutex> lk(import_job.mu);
-    if(import_job.running){error="An import or install is already running.";return false;}}
+   // Shared with Windows (parity item 154);
+   // order and wording unchanged, and
+   // storage is still inspected only when
+   // nothing is running.
+   const bool setup_busy=provisioner.busy();
+   bool import_busy=false;
+   if(!setup_busy){std::lock_guard<std::mutex> lk(import_job.mu);
+    import_busy=import_job.running;}
    lsm::runtime::StorageInfo info;std::string serr;
-   if(!lsm::runtime::inspect_storage_path(root,info,serr)){
-     error="Storage location cannot be used: "+serr;return false;}
+   const bool storage_ok=
+       setup_busy||import_busy||
+       lsm::runtime::inspect_storage_path(root,info,serr);
+   const auto gate=lsm::runtime::vm_install_gate(
+       setup_busy,import_busy,storage_ok,serr);
+   if(!gate.proceed){error=gate.error;return false;}
    // Golden Gate resume: assembly finished but account creation (or a
    // later step) failed, leaving assembled disk + work disk and no
    // opencore.qcow2 yet. Re-entering the account settings resumes at

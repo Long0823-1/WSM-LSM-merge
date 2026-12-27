@@ -5547,6 +5547,63 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 153", self.docs)
 
+    def test_vm_install_gate(self):
+        # Parity item 154: the gate
+        # in front of POST
+        # /api/vm/install refuses
+        # every OS kind alike in the
+        # Linux order -- setup
+        # running, then an import or
+        # install running, then an
+        # unusable storage location
+        # -- and a planned (legacy)
+        # kind is refused only by
+        # the shared install check.
+        # Windows refused legacy
+        # first in its own wording,
+        # combined the Tahoe busy
+        # refusal into one wording,
+        # and ignored a failed Tahoe
+        # storage inspection. Both
+        # daemons now decide through
+        # the shared header.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "vm_install_answers.hpp")
+        self.assertIn(
+            "Parity item 154", header)
+        self.assertIn(
+            "vm_install_gate", header)
+        for wording in (
+                "macOS setup is already ",
+                "An import or install is ",
+                "Storage location cannot "):
+            self.assertIn(wording, header)
+        linux_daemon = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertIn(
+            "vm_install_gate",
+            linux_daemon)
+        self.assertIn(
+            "vm_install_gate",
+            self.daemon)
+        self.assertNotIn(
+            "cannot be installed by "
+            "WSM yet",
+            self.daemon)
+        tests = read(
+            "tests/"
+            "lsm_vm_install_"
+            "answers_tests.cpp")
+        self.assertIn("item 154", tests)
+        self.assertIn(
+            "154. \u2705 Windows vm/install gate\n"
+            "    follows the Linux contract",
+            self.parity)
+        self.assertIn(
+            "parity item 154", self.docs)
+
 
 if __name__ == "__main__":
     unittest.main()

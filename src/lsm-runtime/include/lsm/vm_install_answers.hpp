@@ -114,4 +114,71 @@ inline bool daemon_license_accepted(
                std::string::npos;
 }
 
+// Parity item 154: the gate
+// in front of POST
+// /api/vm/install. On Linux
+// the OS is parsed first and
+// then the request is refused
+// in this order, for every OS
+// kind alike: setup already
+// running, then an import or
+// install already running,
+// then a storage location that
+// cannot be used; only after
+// that does the shared install
+// check refuse a planned
+// (legacy) kind, a bad or
+// taken VM name, or too little
+// free space. The Windows
+// daemon refused a legacy kind
+// first, with its own wording
+// (no version, "by WSM", no
+// trailing period), combined
+// the Tahoe setup/import busy
+// refusal into one wording,
+// and ignored a failed storage
+// inspection on the Tahoe path
+// (the check then ran on a
+// zero free-space figure), so
+// the same install request was
+// refused for a different
+// reason, in different words,
+// on Windows. Both daemons now
+// decide the gate here (the
+// Linux order and wording
+// verbatim; each caller still
+// inspects storage only when
+// nothing is running, as
+// Linux did, and a planned kind
+// reaches the shared install
+// check on both OSes); each
+// keeps its own install
+// mechanics, error answers and
+// status codes.
+struct VmInstallGate {
+    bool proceed = true;
+    std::string error;
+};
+
+inline VmInstallGate vm_install_gate(
+    bool setup_busy,
+    bool import_running,
+    bool storage_ok,
+    const std::string& storage_error) {
+    if (setup_busy)
+        return {false,
+                "macOS setup is already "
+                "running."};
+    if (import_running)
+        return {false,
+                "An import or install is "
+                "already running."};
+    if (!storage_ok)
+        return {false,
+                "Storage location cannot "
+                "be used: " +
+                    storage_error};
+    return {};
+}
+
 }  // namespace lsm::runtime

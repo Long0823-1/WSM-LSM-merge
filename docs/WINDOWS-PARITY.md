@@ -4934,6 +4934,57 @@ Linux packaging scripts only.
     Real-hardware storage gate
     🔬.
 
+154. ✅ Windows vm/install gate
+    follows the Linux contract
+    (endpoint/CLI audit,
+    continuing items 42-153).
+    Linux `POST /api/vm/install`
+    parses the OS first and then
+    refuses every OS kind alike
+    in order: setup already
+    running, then an import or
+    install already running,
+    then a storage location that
+    cannot be used; only after
+    that does the shared install
+    check refuse a planned
+    (legacy) kind, a bad or
+    taken VM name, or too little
+    free space. Windows refused
+    a legacy kind first, in its
+    own wording (no version,
+    "by WSM", no trailing
+    period), combined the Tahoe
+    setup/import busy refusal
+    into one wording, and
+    ignored a failed storage
+    inspection on the Tahoe path
+    (the check then ran on a
+    zero free-space figure), so
+    the same install request was
+    refused for a different
+    reason, in different words.
+    The shared header-only
+    `lsm/vm_install_answers.hpp`
+    now also carries the gate
+    (`vm_install_gate`, Linux
+    order and wording verbatim)
+    and both daemons decide
+    through it, each inspecting
+    storage only when nothing is
+    running, as Linux did; a
+    planned kind reaches the
+    shared install check on both
+    OSes, and each OS keeps its
+    own install mechanics.
+    Pinned by both-OS
+    `lsm_vm_install_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware vm/install
+    gate 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

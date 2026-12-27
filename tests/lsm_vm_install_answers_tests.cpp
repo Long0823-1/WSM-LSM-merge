@@ -8,6 +8,9 @@
 // keeps its own install and
 // repair mechanics, error
 // answers and status codes.
+// Parity item 154 adds the
+// vm/install gate in front of
+// the shared install check.
 #include "lsm/vm_install_answers.hpp"
 
 #include <cassert>
@@ -21,6 +24,8 @@ using lsm::runtime::
     vm_install_json;
 using lsm::runtime::
     daemon_license_accepted;
+using lsm::runtime::
+    vm_install_gate;
 using lsm::runtime::
     vm_install_json_escape;
 
@@ -97,6 +102,56 @@ int main() {
     assert(!daemon_license_accepted(
         "license_accepted = true"));
     assert(!daemon_license_accepted(""));
+
+
+    // Parity item 154: the gate
+    // refuses in the Linux order
+    // -- setup running, then an
+    // import/install running,
+    // then an unusable storage
+    // location -- with the Linux
+    // wording, for every OS kind
+    // alike; a planned kind is
+    // refused only later, by the
+    // shared install check.
+    {
+        const auto gate =
+            vm_install_gate(true, true,
+                            false, "nope");
+        assert(!gate.proceed);
+        expect(gate.error,
+               "macOS setup is already "
+               "running.",
+               "gate setup busy");
+    }
+    {
+        const auto gate =
+            vm_install_gate(false, true,
+                            false, "nope");
+        assert(!gate.proceed);
+        expect(gate.error,
+               "An import or install is "
+               "already running.",
+               "gate import busy");
+    }
+    {
+        const auto gate =
+            vm_install_gate(false, false,
+                            false, "nope");
+        assert(!gate.proceed);
+        expect(gate.error,
+               "Storage location cannot "
+               "be used: nope",
+               "gate storage");
+    }
+    {
+        const auto gate =
+            vm_install_gate(false, false,
+                            true, "ignored");
+        assert(gate.proceed);
+        expect(gate.error, "",
+               "gate proceed");
+    }
 
     std::cout
         << "lsm_vm_install_answers_tests ok\n";
