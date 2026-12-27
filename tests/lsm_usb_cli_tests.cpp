@@ -55,40 +55,6 @@ int main() {
     CHECK(usb_cli_parse_devices("{\"ok\":true,\"devices\":[]}", none));
     CHECK(none.empty());
 
-    UsbCliDevice dev;
-    std::string err;
-    // vendor:product hex (1452 = 0x05ac, 4779 = 0x12ab).
-    CHECK(usb_cli_resolve(devices, "05ac:12ab", dev, err));
-    CHECK(dev.bus == 1 && dev.address == 7);
-    // bus:address decimal.
-    CHECK(usb_cli_resolve(devices, "2:15", dev, err));
-    CHECK(dev.vendor == 2578 && dev.attached);
-    // Windows daemon numeric form, vendor defaulting to Apple.
-    CHECK(usb_cli_resolve(devices, "1 7 4779", dev, err));
-    CHECK(dev.vendor == 1452);
-    CHECK(usb_cli_resolve(devices, "2 15 8719 2578", dev, err));
-    // Unknown / malformed selectors fail with a list hint.
-    CHECK(!usb_cli_resolve(devices, "05ac:ffff", dev, err));
-    CHECK(err.find("lsm usb list") != std::string::npos);
-    CHECK(!usb_cli_resolve(devices, "", dev, err));
-
-    // Parity item 170: the legacy numeric
-    // reading is the Linux daemon's -- tokens
-    // after the vendor are ignored and a
-    // non-numeric vendor defaults to Apple, as
-    // on Linux. The identity gate stays: a
-    // wrong vendor or an out-of-range field
-    // still names no device.
-    CHECK(usb_cli_resolve(devices, "1 7 4779 1452 extra", dev, err));
-    CHECK(dev.bus == 1 && dev.address == 7 && dev.vendor == 1452);
-    CHECK(usb_cli_resolve(devices, "1 7 4779 junk", dev, err));
-    CHECK(dev.vendor == 1452);
-    CHECK(usb_cli_resolve(devices, "2 15 8719 2578 extra tokens", dev, err));
-    CHECK(dev.vendor == 2578);
-    CHECK(!usb_cli_resolve(devices, "1 7 4779 9999 extra", dev, err));
-    CHECK(!usb_cli_resolve(devices, "300 7 4779 1452", dev, err));
-    CHECK(!usb_cli_resolve(devices, "1 7 4779 70000", dev, err));
-
     // Parity item 167: attach/detach without a selector is
     // the usage error decided before any device-list fetch;
     // list needs no selector.
@@ -102,31 +68,6 @@ int main() {
     CHECK(usb_cli_selector_usage("detach") ==
           "usage: lsm usb detach <key|vvvv:pppp|bus:address>\n");
 
-    // Parity item 143: selector trimming follows the Linux
-    // daemon's usb_trim() (item 141), not a generic
-    // all-whitespace trim: leading space/tab and trailing
-    // space/tab/CR/LF are dropped, but a leading newline/CR
-    // (or vertical tab/form feed at either end) names no
-    // device, as on Linux.
-    CHECK(usb_cli_resolve(devices, " 05ac:12ab", dev, err));
-    CHECK(usb_cli_resolve(devices, "\t05ac:12ab \t\r\n", dev, err));
-    CHECK(!usb_cli_resolve(devices, "\n05ac:12ab", dev, err));
-    CHECK(err.find("\n05ac:12ab") != std::string::npos);
-    CHECK(!usb_cli_resolve(devices, "\r05ac:12ab", dev, err));
-    CHECK(!usb_cli_resolve(devices, "\v05ac:12ab", dev, err));
-    CHECK(!usb_cli_resolve(devices, "\f05ac:12ab", dev, err));
-    CHECK(!usb_cli_resolve(devices, "05ac:12ab\v", dev, err));
-    CHECK(!usb_cli_resolve(devices, "05ac:12ab\f", dev, err));
-
-    // Ambiguous vendor:product must not guess.
-    std::vector<UsbCliDevice> dup = devices;
-    dup.push_back(devices[0]);
-    dup.back().address = 9;
-    CHECK(!usb_cli_resolve(dup, "05ac:12ab", dev, err));
-    CHECK(err.find("More than one") != std::string::npos);
-    CHECK(usb_cli_resolve(dup, "1:9", dev, err));
-    CHECK(dev.address == 9);
-
     // Linux daemon shape: key/name/manufacturer/selected/present.
     const std::string linux_json =
         "{\"ok\":true,\"devices\":[{\"key\":\"046d:c52b:p:1-8\","
@@ -138,15 +79,33 @@ int main() {
     CHECK(usb_cli_parse_devices(linux_json, linux_devices));
     CHECK(linux_devices.size() == 1);
     CHECK(linux_devices[0].key == "046d:c52b:p:1-8");
-    CHECK(usb_cli_resolve(linux_devices, "046d:c52b:p:1-8", dev, err));
-    CHECK(dev.selected);
-
-    // Formatting and the Windows daemon body.
+    // Parity item 187: attach/detach post the selector raw
+    // and answer the daemon JSON alone (exit 0 only on
+    // "ok":true); only `list` fetches the device list. The
+    // list entry is the Linux layout: no selector line, the
+    // key line alone, "(unnamed device)" for an empty name
+    // even beside a manufacturer.
+    CHECK(usb_cli_fetches_device_list("list"));
+    CHECK(!usb_cli_fetches_device_list("attach"));
+    CHECK(!usb_cli_fetches_device_list("detach"));
+    CHECK(usb_cli_response_exit_code("{\"ok\":true}") == 0);
+    CHECK(usb_cli_response_exit_code(
+              "{\"ok\":false,\"error\":\"USB device not found: x\"}") == 1);
+    CHECK(usb_cli_response_exit_code("") == 1);
     std::string line = usb_cli_format(devices[1]);
     CHECK(line.find("[connected]") != std::string::npos);
     CHECK(line.find("0a12:220f") != std::string::npos); // 2578/8719 hex
-    CHECK(line.find("selector: 2:15") != std::string::npos);
-    CHECK(usb_cli_windows_body(devices[0]) == "1 7 4779 1452");
+    CHECK(line.find("selector:") == std::string::npos);
+    CHECK(line.find("(unnamed device)") != std::string::npos);
+    CHECK(line.find("key: \n") != std::string::npos);
+    UsbCliDevice named = linux_devices[0];
+    const std::string named_line = usb_cli_format(named);
+    CHECK(named_line.find("Logitech USB Receiver") != std::string::npos);
+    CHECK(named_line.find("key: 046d:c52b:p:1-8") != std::string::npos);
+    CHECK(named_line.find("selector:") == std::string::npos);
+    named.name.clear();
+    CHECK(usb_cli_format(named).find("Logitech (unnamed device)") !=
+          std::string::npos);
 
     // Parity item 82: daemon-reported attach error / writability
     // parse and format like the Linux CLI, and the list footer
@@ -229,12 +188,13 @@ int main() {
     CHECK(plan.attach.empty());
     CHECK(plan.ambiguous.size() == 1 && plan.ambiguous[0] == "05ac:12ab:vp");
 
-    // A selected-but-absent device round-trips through the CLI: the
-    // daemon body is its key, not a meaningless bus/address 0.
+    // A selected-but-absent device lists with its key (the
+    // selector detach posts raw, parity item 187).
     UsbCliDevice absent;
     absent.vendor = 1452; absent.product = 4779;
     absent.key = "05ac:12ab:vp"; absent.selected = true; absent.present = false;
-    CHECK(usb_cli_windows_body(absent) == "05ac:12ab:vp");
+    CHECK(usb_cli_format(absent).find("key: 05ac:12ab:vp") !=
+          std::string::npos);
     CHECK(usb_cli_format(absent).find("(not plugged in)") != std::string::npos);
 
 
