@@ -12,6 +12,7 @@
 #include "lsm/services.hpp"
 #include "lsm/shell_integration.hpp"
 #include "lsm/disk_import.hpp"
+#include "lsm/disk_resize_cli.hpp"
 #include "lsm/vm_catalog_cli.hpp"
 #include "lsm/vm_import.hpp"
 #include "lsm/vm_install.hpp"
@@ -680,10 +681,14 @@ int main(int argc,char** argv){
    }
    if(sub=="resize"&&argc>=5){
      bool allow=cli_flag_from(argc,argv,5,"--allow-shrink");
-     uint64_t gib=std::strtoull(argv[4],nullptr,10);
+     // Size reading shared with Windows
+     // (lsm/disk_resize_cli.hpp, parity item 193);
+     // output and exit codes are the historical
+     // Linux ones.
+     uint64_t gib=lsm::runtime::disk_resize_cli_gib(argv[4]);
      std::string note,err;
-     if(!disk_resize(argv[3],gib*(1ull<<30),allow,note,err)){std::cerr<<"Error: "<<err<<"\n";return 1;}
-     std::cout<<"Resized to "<<gib<<" GiB. "<<note<<"\n";return 0;
+     if(!disk_resize(argv[3],lsm::runtime::disk_resize_cli_bytes(gib),allow,note,err)){std::cerr<<"Error: "<<err<<"\n";return 1;}
+     std::cout<<lsm::runtime::disk_resize_cli_success_message(gib,note);return 0;
    }
    std::cerr<<"usage: lsm disk inspect|import|resize <image> ...\n";return 2;
  }

@@ -12,6 +12,7 @@
 #include "lsm/smbios.hpp"
 #include "lsm/smbios_apply_answers.hpp"
 #include "lsm/disk_import.hpp"
+#include "lsm/disk_resize_cli.hpp"
 #include "lsm/vm_catalog_cli.hpp"
 #include "lsm/vm_import.hpp"
 #include "lsm/vm_sip_cli.hpp"
@@ -378,17 +379,21 @@ static int run_disk_cli(int argc, char** argv) {
         return 0;
     }
     if (sub == "resize" && argc >= 5) {
-        char* end = nullptr;
-        uint64_t gib = std::strtoull(argv[4], &end, 10);
-        if (!end || *end || gib == 0) {
-            std::cerr << "Error: size must be a positive number of GiB\n"; return 2;
-        }
+        // Linux contract (parity item 193): the size is
+        // the leading decimal number of the argument
+        // (shared lsm/disk_resize_cli.hpp), read with no
+        // pre-validation; a size with no leading number
+        // reads 0 and the shared disk_resize refuses it
+        // after the image inspect ("Error: new size must
+        // be > 0", exit 1), exactly as on Linux. The
+        // shrink guard is disk_resize's own, unchanged.
+        const uint64_t gib = disk_resize_cli_gib(argv[4]);
         std::string note;
-        if (!disk_resize(argv[3], gib * (1ull << 30),
+        if (!disk_resize(argv[3], disk_resize_cli_bytes(gib),
                          cli_flag(argc, argv, 5, "--allow-shrink"), note, err)) {
             std::cerr << "Error: " << err << "\n"; return 1;
         }
-        std::cout << "Resized to " << gib << " GiB. " << note << "\n";
+        std::cout << disk_resize_cli_success_message(gib, note);
         return 0;
     }
     std::cerr << "usage: lsm disk inspect|import|resize <image> ...\n";

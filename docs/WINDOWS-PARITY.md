@@ -6597,6 +6597,50 @@ Linux packaging scripts only.
     Real-hardware permanent-sip
     import/setup 🔬.
 
+193. ✅ Windows `disk resize` size
+    reading follows the Linux contract
+    (endpoint/CLI audit, continuing
+    items 42-192). On Linux
+    `lsm disk resize <image> <gib>`
+    reads the size with a plain
+    `strtoull` and hands it straight
+    to the shared `disk_resize`: a
+    leading number is the size, so
+    `64abc`, ` 64` and `+64` all
+    resize to 64 GiB, and a size with
+    no leading number (`abc`, `0`,
+    `0x40`) reads 0 and is refused by
+    `disk_resize` itself -- after the
+    image inspect -- with
+    `Error: new size must be > 0`,
+    exit 1. The Windows CLI
+    pre-validated the whole argument
+    and refused anything but a bare
+    positive number with
+    `Error: size must be a positive
+    number of GiB`, exit 2, before
+    touching the image, so the same
+    command line resized on Linux and
+    was a usage error on Windows, and
+    the zero-size refusal differed in
+    wording, exit code and order. The
+    shared header-only
+    `lsm/disk_resize_cli.hpp` now
+    carries the Linux reading
+    (`disk_resize_cli_gib`,
+    `disk_resize_cli_bytes`, the
+    success line) and both CLIs read
+    the size through it; the shared
+    `disk_resize` guards (zero size,
+    shrink without `--allow-shrink`)
+    are unchanged. Pinned by both-OS
+    `lsm_disk_resize_cli_tests` and a
+    contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added.
+    Real-hardware `disk resize` size
+    reading 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
