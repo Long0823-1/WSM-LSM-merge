@@ -22,6 +22,7 @@
 #include "lsm/guest_app_sync.hpp"
 #include "lsm/import_agent_iso_cli.hpp"
 #include "lsm/manager_cli_answers.hpp"
+#include "lsm/served_vm.hpp"
 #include "lsm/graphical_session_linux.hpp"
 #include "lsm/setup_options.hpp"
 #include "lsm/setup_progress_cli.hpp"
@@ -182,7 +183,7 @@ std::string cli_vm_name(const std::string& root){
  return settings_current_vm(root);
 }
 lsm::runtime::AppRegistry cli_apps(const std::string& root){
- lsm::runtime::migrate_legacy_app_registry(root,settings_current_vm(root));
+ lsm::runtime::migrate_legacy_app_registry(root,lsm::runtime::legacy_app_registry_owner_vm(settings_current_vm(root),lsm::core::resolve_vm_name()));
  return lsm::runtime::AppRegistry(
    lsm::runtime::app_registry_path(root,cli_vm_name(root)));
 }

@@ -1208,12 +1208,46 @@ static bool daemon_http(const std::string& method, const std::string& path,
     resp_body = pos == std::string::npos ? resp : resp.substr(pos + 4);
     return true;
 }
-// Per-VM app library for the resolved VM (Linux layout), migrating
-// the legacy single apps.json to that VM once.
+// The persisted current VM (selected-vm), read the way
+// resolve_vm_name reads it -- trimmed, a valid name, and a
+// VM folder that still exists -- but without its explicit
+// WSM_VM_NAME / LSM_VM_NAME step: naming a target VM for
+// one command does not make it the current VM.
+static std::string cli_persisted_current_vm(
+    const std::string& root) {
+    std::ifstream f(std::filesystem::path(root) / "runtime" /
+                    "config" / "selected-vm");
+    std::string s;
+    if (!std::getline(f, s)) return "";
+    while (!s.empty() &&
+           (s.back() == '\r' || s.back() == '\n' ||
+            s.back() == ' ' || s.back() == '\t'))
+        s.pop_back();
+    const size_t first = s.find_first_not_of(" \t");
+    if (first == std::string::npos) return "";
+    s = s.substr(first);
+    std::error_code ec;
+    if (!lsm::runtime::served_vm_name_valid(s) ||
+        !std::filesystem::is_directory(
+            std::filesystem::path(root) / "runtime" /
+                "reims-ctl" / "vms" / s,
+            ec))
+        return "";
+    return s;
+}
+// Per-VM app library for the targeted VM (Linux layout).
+// The legacy single apps.json migrates once to the
+// persisted current VM, like Linux (parity item 176),
+// never to a VM one command merely targets -- an explicit
+// WSM_VM_NAME / LSM_VM_NAME listing another VM must not
+// claim the current VM's legacy library for it.
 static lsm::runtime::AppRegistry cli_apps_registry_for(
     const std::string& vm) {
     const std::string root = lsm::core::resolve_lsm_root();
-    lsm::runtime::migrate_legacy_app_registry(root, vm);
+    lsm::runtime::migrate_legacy_app_registry(
+        root, lsm::runtime::legacy_app_registry_owner_vm(
+                  cli_persisted_current_vm(root),
+                  lsm::core::resolve_vm_name()));
     return lsm::runtime::AppRegistry(
         lsm::runtime::app_registry_path(root, vm));
 }

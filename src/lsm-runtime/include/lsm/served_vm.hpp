@@ -194,6 +194,29 @@ inline std::string launch_cli_path(const std::string& vm) {
     return "/api/apps/launch?vm=" + served_vm_or_default(vm);
 }
 
+// Parity item 176: the legacy single apps.json belonged to
+// the VM that was current before per-VM libraries, so its
+// one-time migration owner is the persisted current VM --
+// never the library a command happens to target. The Linux
+// CLI migrates to settings_current_vm(root) while opening
+// cli_vm_name(root)'s registry, so an explicit LSM_VM_NAME
+// naming another VM lists that VM's (empty) library and
+// leaves the legacy apps with the current VM. The Windows
+// CLI migrated to the targeted VM itself, so the same
+// explicit-target command (apps / app-shortcut / import /
+// open / relink-shortcuts, before the daemon had migrated)
+// permanently assigned the legacy library -- .legacy-owner
+// included -- to the named VM. The owner is the persisted
+// current VM, falling back to the resolution only when
+// none is persisted (the Linux settings reader's own
+// fallback); the targeted VM is not an input.
+inline std::string legacy_app_registry_owner_vm(
+    const std::string& persisted_current,
+    const std::string& resolved) {
+    return persisted_current.empty() ? resolved
+                                     : persisted_current;
+}
+
 inline std::string shared_folder_cli_note(const std::string& vm,
                                           const std::string& daemon_vm) {
     if (vm == daemon_vm)
