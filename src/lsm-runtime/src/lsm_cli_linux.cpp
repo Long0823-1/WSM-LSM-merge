@@ -895,9 +895,9 @@ int main(int argc,char** argv){
      fs::path oc=dir/"opencore.qcow2";
      if(action=="show"){
        if(daemon_up()){
-         std::string resp=http_request("GET","/api/vm/sip?name="+name);
+         std::string resp=http_request("GET",vm_sip_cli_daemon_path(action,name));
          std::cout<<resp<<"\n";
-         return resp.find("\"ok\":true")!=std::string::npos?0:1;
+         return vm_sip_cli_daemon_exit_code(resp);
        }
        uint32_t csr=0;bool present=false;std::string boot,err;
        if(!opencore_read_csr_qcow2(oc.string(),csr,present,err)||
@@ -951,20 +951,13 @@ int main(int argc,char** argv){
        opt.boot_args_set=boot_set;
      }
      if(daemon_up()){
-       std::string body;
-       if(action=="apply"){
-         body="{\"csr_profile\":\""+json_esc(opt.profile)+
-           "\",\"csr_custom\":\""+json_esc(custom)+
-           "\",\"csr_temporary\":"+(opt.temporary?"true":"false")+
-           ",\"boot_args\":\""+json_esc(opt.boot_args)+
-           "\",\"boot_args_set\":"+(opt.boot_args_set?"true":"false")+
-           ",\"boot_args_confirmed\":"+(opt.boot_args_confirmed?"true":"false")+
-           ",\"apply_when\":\"next_start\"}";
-       }else body="{\"apply_when\":\"next_start\"}";
+       std::string body=vm_sip_cli_daemon_body(action,opt.profile,custom,
+         opt.temporary,opt.boot_args,opt.boot_args_set,
+         opt.boot_args_confirmed);
        std::string resp=http_request("POST",
-         "/api/vm/sip"+std::string(action=="restore"?"/restore":"")+"?name="+name,body);
+         vm_sip_cli_daemon_path(action,name),body);
        std::cout<<resp<<"\n";
-       return resp.find("\"ok\":true")!=std::string::npos?0:1;
+       return vm_sip_cli_daemon_exit_code(resp);
      }
      VmDeleteInfo info;std::string err;
      bool running=vm_delete_inspect(root,name,info,err)&&info.running;

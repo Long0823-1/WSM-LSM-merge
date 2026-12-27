@@ -755,14 +755,18 @@ static int run_vm_cli(int argc, char** argv) {
         return 0;
     }
     if (sub == "sip" && argc >= 5) {
-        // Same semantics and output as the Linux CLI's offline path
+        // Same semantics and output as the Linux CLI
         // (lsm_cli_linux.cpp): the temporary-CSR state layer
         // (setup_options_sip.cpp) and the opencore.qcow2 edit
         // (smbios.cpp, bundled runtime qemu-img, native ESP FAT access)
-        // are shared code. The CLI runs the offline path (the daemon
-        // /api/vm/sip endpoint landed as parity queue item 9); a
-        // queued change is applied by RuntimeHost before the next
-        // start, exactly as the Linux daemon applies it.
+        // are shared code. Parity item 168: with the daemon up
+        // the CLI delegates to its /api/vm/sip endpoint (parity
+        // queue item 9) exactly as Linux does, so `show` prints
+        // the daemon JSON and a running VM queues apply/restore
+        // for the next start even without --queue; only with no
+        // daemon does it run the offline path. A queued change
+        // is applied by RuntimeHost before the next start,
+        // exactly as the Linux daemon applies it.
         std::string action = argv[3], name = argv[4];
         if (!vm_sip_cli_valid_name(name)) {
             std::cerr << "Error: invalid VM name: " << name << "\n";
@@ -772,7 +776,19 @@ static int run_vm_cli(int argc, char** argv) {
         std::filesystem::path oc = std::filesystem::path(root) / "runtime" /
                                    "reims-ctl" / "vms" / name /
                                    "opencore.qcow2";
+        auto daemon_up = []() {
+            std::string health;
+            return daemon_http("GET", "/api/health", "", health, true) &&
+                   vm_sip_cli_daemon_up(health);
+        };
         if (action == "show") {
+            if (daemon_up()) {
+                std::string resp;
+                daemon_http("GET", vm_sip_cli_daemon_path(action, name),
+                            "", resp, true);
+                std::cout << resp << "\n";
+                return vm_sip_cli_daemon_exit_code(resp);
+            }
             if (!std::filesystem::exists(oc)) {
                 std::cerr << "Error: no opencore.qcow2 for VM '" << name
                           << "' at " << oc.string() << "\n";
@@ -864,6 +880,17 @@ static int run_vm_cli(int argc, char** argv) {
                 return 2;
             }
             opt.boot_args_set = boot_set;
+        }
+        if (daemon_up()) {
+            std::string resp;
+            daemon_http("POST", vm_sip_cli_daemon_path(action, name),
+                        vm_sip_cli_daemon_body(action, opt.profile, custom,
+                                               opt.temporary, opt.boot_args,
+                                               opt.boot_args_set,
+                                               opt.boot_args_confirmed),
+                        resp, true);
+            std::cout << resp << "\n";
+            return vm_sip_cli_daemon_exit_code(resp);
         }
         VmDeleteInfo info;
         bool running = vm_delete_inspect(root, name, info, err) && info.running;

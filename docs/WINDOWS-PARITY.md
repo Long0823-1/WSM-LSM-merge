@@ -5588,6 +5588,41 @@ Linux packaging scripts only.
     Real-hardware usb
     missing-selector 🔬.
 
+168. ✅ Windows vm sip CLI
+    daemon delegation follows
+    the Linux contract (endpoint/CLI
+    audit, continuing items 42-167).
+    With the daemon up, Linux
+    `lsm vm sip show` prints the
+    daemon JSON and `apply`/`restore`
+    post apply_when=next_start, so a
+    running VM queues the change for
+    the next start even without
+    --queue; only with no daemon
+    does it run offline. The Windows
+    CLI always ran the offline path,
+    so `show` printed the offline
+    text instead of the JSON and a
+    running VM without --queue was
+    refused instead of queued. The
+    shared header-only
+    `lsm/vm_sip_cli.hpp` now carries
+    the Linux path, body and
+    exit-code rules
+    (`vm_sip_cli_daemon_path`,
+    `vm_sip_cli_daemon_body`,
+    `vm_sip_cli_daemon_exit_code`)
+    and both CLIs delegate through
+    them; the Windows offline path
+    and its VM-name gate are kept.
+    Pinned by both-OS
+    `lsm_vm_catalog_cli_tests` and a
+    contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added.
+    Real-hardware vm sip daemon
+    delegation 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
