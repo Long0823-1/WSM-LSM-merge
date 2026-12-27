@@ -18,6 +18,23 @@
 // Windows keeps its extra
 // `--version`/`version` command,
 // answered before this point).
+//
+// Parity item 184: the `guest-agent`
+// usage line. On Linux an unknown or
+// missing `guest-agent` subcommand
+// answers the terse
+// `usage: lsm guest-agent
+// install|offline-repair|btm-profile`
+// (the per-subcommand usage lines,
+// which do spell out `[--user USER]`
+// and `[path]`, already match). The
+// Windows CLI expanded the top line
+// with those argument details, so the
+// same typo'd command answered a
+// different usage line there. Both
+// CLIs now print the Linux line
+// through here (Linux behaviour and
+// strings unchanged).
 #include <string>
 
 namespace lsm::runtime {
@@ -42,6 +59,15 @@ inline int cli_usage_exit_code(
             cmd == "help")
                ? 0
                : kCliUsageExitCode;
+}
+
+// The `guest-agent` usage line for an
+// unknown or missing subcommand: the
+// Linux CLI's line, verbatim (parity
+// item 184).
+inline const char* guest_agent_usage_line() {
+    return "usage: lsm guest-agent "
+           "install|offline-repair|btm-profile\n";
 }
 
 }  // namespace lsm::runtime

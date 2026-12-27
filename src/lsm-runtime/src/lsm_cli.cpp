@@ -1808,7 +1808,7 @@ static int run_guest_agent_cli(int argc, char** argv) {
         std::cout << lsm::runtime::repair_running_message();
         return 0;
     }
-    std::cerr << "usage: lsm guest-agent install|offline-repair [--user USER]|btm-profile [path]\n";
+    std::cerr << lsm::runtime::guest_agent_usage_line();
     return 2;
 }
 

@@ -6230,6 +6230,35 @@ Linux packaging scripts only.
     Real-hardware agent-iso daemon
     repair 🔬.
 
+184. ✅ Windows guest-agent usage line
+    follows the Linux contract
+    (endpoint/CLI audit, continuing
+    items 42-183). On Linux an unknown
+    or missing `guest-agent`
+    subcommand answers the terse
+    `usage: lsm guest-agent
+    install|offline-repair|btm-profile`
+    and exits 2; the per-subcommand
+    usage lines, which do spell out
+    `[--user USER]` and `[path]`,
+    already matched. The Windows CLI
+    expanded the top line with those
+    argument details, so the same
+    typo'd command answered a
+    different usage line there. The
+    shared header-only
+    `lsm/cli_usage_answers.hpp` now
+    carries the Linux line
+    (`guest_agent_usage_line`) and
+    both CLIs print through it.
+    Pinned by both-OS
+    `lsm_cli_usage_answers_tests` and
+    a contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added.
+    Real-hardware guest-agent usage
+    line 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

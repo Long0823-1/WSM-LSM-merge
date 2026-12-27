@@ -2504,6 +2504,41 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn("Parity item 183: the daemon repairs",
                       self.ci)
 
+    def test_guest_agent_usage_line_follows_linux(self):
+        # Parity item 184: Linux answers an
+        # unknown or missing guest-agent
+        # subcommand with the terse usage
+        # line (exit 2); the per-subcommand
+        # lines spelling out [--user USER]
+        # and [path] already matched. The
+        # Windows CLI expanded the top line
+        # with those details, so the same
+        # typo answered a different line.
+        self.assertIn("guest_agent_usage_line()", self.cli)
+        self.assertNotIn(
+            "usage: lsm guest-agent install|"
+            "offline-repair [--user USER]|"
+            "btm-profile [path]", self.cli)
+        linux = read(
+            "src/lsm-runtime/src/lsm_cli_linux.cpp")
+        self.assertIn("guest_agent_usage_line()", linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "cli_usage_answers.hpp")
+        self.assertIn("Parity item 184", header)
+        self.assertIn("guest_agent_usage_line", header)
+        self.assertIn(
+            '"install|offline-repair|btm-profile\\n"',
+            header)
+        tests = read(
+            "tests/lsm_cli_usage_answers_tests.cpp")
+        self.assertIn("item 184", tests)
+        self.assertIn(
+            "184. \u2705 Windows guest-agent usage line\n"
+            "    follows the Linux contract",
+            self.parity)
+        self.assertIn("parity item 184", self.docs)
+
     def test_provision_status_alias_follows_linux(self):
         # Parity item 97: on Linux
         # GET /api/provision/status is the alias of
