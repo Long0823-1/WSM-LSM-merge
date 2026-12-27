@@ -3403,6 +3403,59 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn("parity item 199", self.docs)
 
+    def test_qmp_reset_hold_validates_before_reset(self):
+        # Parity item 200: the Windows-only
+        # qmp-reset-hold dev aid interpolated
+        # the combo into send-key JSON, read
+        # the seconds with atof, reset before
+        # checking anything, discarded every
+        # QMP result and exited 0 even with
+        # QMP unreachable. It now validates
+        # first (usage exit 2, nothing reset)
+        # and its exit code is the work's
+        # result, through the shared header.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "qmp_reset_hold_cli.hpp")
+        self.assertIn("Parity item 200", header)
+        for fn in (
+                "qmp_reset_hold_parse_combo",
+                "qmp_reset_hold_parse_seconds",
+                "qmp_reset_hold_send_key_command",
+                "qmp_reset_hold_usage",
+                "qmp_reset_hold_reset_failure_message",
+                "qmp_reset_hold_exit_code"):
+            self.assertIn(fn, header)
+        self.assertIn(
+            '"usage: lsm qmp-reset-hold <combo> <seconds>\\n"',
+            header)
+        # Windows CLI: validation precedes
+        # the reset, the reset result is
+        # checked before any press, and the
+        # old atof/DWORD deadline is gone.
+        at = self.cli.index('cmd == "qmp-reset-hold"')
+        block = self.cli[at:at + 3000]
+        self.assertIn("qmp_reset_hold_parse_combo(", block)
+        self.assertIn("qmp_reset_hold_parse_seconds(", block)
+        self.assertLess(
+            block.index("qmp_reset_hold_parse_combo("),
+            block.index("system_reset"))
+        self.assertIn(
+            "qmp_reset_hold_reset_failure_message(resp)",
+            block)
+        self.assertIn(
+            "qmp_reset_hold_exit_code(true, sent, failed)",
+            block)
+        self.assertNotIn("atof(argv[3])", block)
+        tests = read(
+            "tests/lsm_qmp_reset_hold_cli_tests.cpp")
+        self.assertIn("item 200", tests)
+        self.assertIn(
+            "200. \u2705 Windows `lsm qmp-reset-hold`\n"
+            "    validates before it resets and",
+            self.parity)
+        self.assertIn("parity item 200", self.docs)
+
     def test_provision_status_alias_follows_linux(self):
         # Parity item 97: on Linux
         # GET /api/provision/status is the alias of

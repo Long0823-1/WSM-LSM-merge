@@ -38,6 +38,7 @@
 #include "lsm/shell_association_target.hpp"
 #include "lsm/picker_autoboot.hpp"
 #include "lsm/qmp_type_cli.hpp"
+#include "lsm/qmp_reset_hold_cli.hpp"
 #include "lsm/cli_usage_answers.hpp"
 #include "lsm/cli_opt_scan.hpp"
 #include "lsm/served_vm.hpp"
@@ -2067,24 +2068,42 @@ int main(int argc, char** argv) {
     if (cmd == "qmp-reset-hold" && argc >= 4) {
         // Resets the runtime and keeps a key combination pressed through firmware start, e.g.
         // "meta_l+r" for OpenCore's Recovery hotkey. Usage: lsm qmp-reset-hold <combo> <seconds>
+        // Parity item 200: the combo and hold time are
+        // validated before QMP is touched (an invalid
+        // argument is a usage error, exit 2, and resets
+        // nothing), a failed reset exits 1 with no key
+        // press after it, and the success line/exit 0
+        // require every press to have been accepted --
+        // never a held hotkey that was not held.
+        std::string combo = argv[2];
+        std::vector<std::string> keys;
+        uint64_t hold_ms = 0;
+        if (!lsm::runtime::qmp_reset_hold_parse_combo(combo, keys) ||
+            !lsm::runtime::qmp_reset_hold_parse_seconds(argv[3], hold_ms)) {
+            std::cerr << lsm::runtime::qmp_reset_hold_usage();
+            return 2;
+        }
         lsm::core::QmpUnixClient qmp;
         std::string resp;
-        std::string keys;
-        std::string combo = argv[2];
-        size_t start = 0;
-        while (start <= combo.size()) {
-            size_t plus = combo.find('+', start);
-            std::string k = combo.substr(start, plus == std::string::npos ? std::string::npos : plus - start);
-            keys += std::string(keys.empty() ? "" : ",") + "{\"type\":\"qcode\",\"data\":\"" + k + "\"}";
-            if (plus == std::string::npos) break;
-            start = plus + 1;
+        if (!qmp.execute("{\"execute\":\"system_reset\"}", resp)) {
+            std::cerr << lsm::runtime::qmp_reset_hold_reset_failure_message(resp);
+            return lsm::runtime::qmp_reset_hold_exit_code(false, 0, 0);
         }
-        qmp.execute("{\"execute\":\"system_reset\"}", resp);
-        DWORD until = GetTickCount() + static_cast<DWORD>(atof(argv[3]) * 1000);
+        std::string send_key =
+            lsm::runtime::qmp_reset_hold_send_key_command(keys);
+        ULONGLONG until = GetTickCount64() + hold_ms;
         int sent = 0;
-        while (GetTickCount() < until) {
-            qmp.execute("{\"execute\":\"send-key\",\"arguments\":{\"keys\":[" + keys + "],\"hold-time\":250}}", resp, 1500);
-            ++sent;
+        int failed = 0;
+        while (GetTickCount64() < until) {
+            if (qmp.execute(send_key, resp, 1500)) ++sent;
+            else ++failed;
+        }
+        int rc = lsm::runtime::qmp_reset_hold_exit_code(true, sent, failed);
+        if (rc != 0) {
+            std::cerr << "QMP send-key failed (" << failed
+                      << " of " << (sent + failed)
+                      << " presses refused): " << resp << "\n";
+            return rc;
         }
         std::cout << "reset, held " << combo << " (" << sent << " presses)\n";
         return 0;
