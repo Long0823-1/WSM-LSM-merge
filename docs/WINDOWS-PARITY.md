@@ -6439,6 +6439,36 @@ Linux packaging scripts only.
     bytes/percent/state during a
     fresh install 🔬.
 
+189. ✅ Windows `vm catalog`
+    output follows the Linux contract
+    (endpoint/CLI audit, continuing
+    items 42-188). On Linux
+    `lsm vm catalog` prints the
+    catalog text alone and exits 0.
+    The Windows CLI appended a
+    `Note: on Windows Tahoe and
+    Golden Gate are installable
+    ('lsm vm install --os
+    tahoe|goldengate'); legacy
+    releases are catalog information
+    only.` line, so the same
+    command's output differed by one
+    line and a script reading the
+    last line saw prose instead of a
+    catalog entry. The shared
+    header-only
+    `lsm/vm_catalog_cli.hpp` now
+    carries `vm_catalog_cli_output`
+    (the catalog text alone, the
+    Linux output verbatim) and both
+    CLIs print it. Pinned by both-OS
+    `lsm_vm_catalog_cli_tests` and a
+    contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added.
+    Real-hardware `vm catalog`
+    output 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

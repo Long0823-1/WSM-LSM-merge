@@ -47,6 +47,10 @@ int main() {
     CHECK(contains(catalog, "mojave\tmacOS Mojave 10.14\tplanned\t"));
     CHECK(contains(catalog, "  legacy profile: cpu "));
     CHECK(contains(catalog, "    macrecovery: "));
+    // Parity item 189: the complete CLI output is the catalog
+    // text alone (Linux prints no trailing note line).
+    CHECK(vm_catalog_cli_output() == catalog);
+    CHECK(!contains(vm_catalog_cli_output(), "Note: on Windows"));
 
     // sip show text is byte-identical to the historical Linux output.
     CHECK(vm_sip_show_text("Tahoe", 0, "") ==

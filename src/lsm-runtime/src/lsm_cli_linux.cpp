@@ -695,7 +695,7 @@ int main(int argc,char** argv){
 
 
    if(sub=="catalog"){
-     std::cout<<vm_catalog_cli_text();
+     std::cout<<vm_catalog_cli_output();
      return 0;
    }
    if(sub=="install"){
