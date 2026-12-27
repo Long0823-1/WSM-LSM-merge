@@ -52,6 +52,42 @@ int main() {
     assert(vm_power_error_json("detail", kVmStopFailureError) ==
            "{\"ok\":false,\"error\":\"detail\"}");
 
+    // Parity item 139: the POST /api/vm/action
+    // gate is the VM name, then the action --
+    // existence is not an input, so an action
+    // naming a VM that is not there proceeds to
+    // answer by state instead of a 404.
+    for (const char* action :
+         {"start", "stop", "restart", "desktop"}) {
+        const auto gate = vm_action_gate(true, action);
+        assert(gate.proceed);
+        assert(gate.code == 200);
+    }
+    {
+        const auto gate = vm_action_gate(false, "start");
+        assert(!gate.proceed);
+        assert(gate.code == 400);
+        assert(std::string(gate.error) ==
+               "invalid VM name");
+    }
+    // The name is decided before the action, as
+    // on Linux.
+    {
+        const auto gate = vm_action_gate(false, "bogus");
+        assert(!gate.proceed);
+        assert(std::string(gate.error) ==
+               "invalid VM name");
+    }
+    for (const char* action :
+         {"", "bogus", "Start", " start", "start "}) {
+        const auto gate = vm_action_gate(true, action);
+        assert(!gate.proceed);
+        assert(gate.code == 400);
+        assert(std::string(gate.error) ==
+               "action must be start, stop, restart, "
+               "or desktop");
+    }
+
     std::cout << "lsm_vm_power_answers_tests: ok\n";
     return 0;
 }

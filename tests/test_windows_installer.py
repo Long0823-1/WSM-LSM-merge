@@ -4732,5 +4732,54 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 138", self.docs)
 
+    def test_vm_action_gate_follows_linux(self):
+        # Parity item 139: Linux
+        # POST /api/vm/action
+        # validates the VM name,
+        # then the action, and
+        # never the VM folder's
+        # existence -- stop on a
+        # missing VM is the 200
+        # already_stopped, an
+        # unknown action the 400.
+        # The Windows daemon
+        # inserted a 404 folder
+        # check between them.
+        # Both daemons now decide
+        # through the shared gate.
+        win = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "vm_power_answers.hpp")
+        self.assertIn(
+            "Parity item 139", header)
+        self.assertEqual(
+            win.count("vm_action_gate("), 1)
+        self.assertEqual(
+            linux.count("vm_action_gate("), 1)
+        # The Windows vm/action
+        # handler no longer answers
+        # the folder 404.
+        action = win.split(
+            'path == "/api/vm/action"', 1)[1]
+        action = action.split(
+            'path == "/api/vm/export-info"', 1)[0]
+        self.assertNotIn(
+            '"VM not found: "', action)
+        tests = read(
+            "tests/"
+            "lsm_vm_power_answers_tests.cpp")
+        self.assertIn("item 139", tests)
+        self.assertIn(
+            "139. \u2705 Windows VM\n"
+            "    action gate",
+            self.parity)
+        self.assertIn(
+            "parity item 139", self.docs)
+
 if __name__ == "__main__":
     unittest.main()

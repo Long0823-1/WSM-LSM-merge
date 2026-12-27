@@ -4261,6 +4261,59 @@ Linux packaging scripts only.
     Real-hardware disk import
     target selection 🔬.
 
+139. ✅ Windows VM
+    action gate follows the
+    Linux contract
+    (endpoint/CLI audit,
+    continuing items 42-138).
+    On Linux POST
+    /api/vm/action validates
+    the VM name, then the
+    action, and never asks
+    whether the VM folder
+    exists: an action naming
+    a VM that is not there
+    still answers by state --
+    stop is the 200
+    already_stopped, start,
+    restart and desktop reach
+    the runtime and fail as
+    the 409 "VM <action>
+    failed for <name>: ...",
+    and an unknown action is
+    the 400 "action must be
+    start, stop, restart, or
+    desktop". The Windows
+    daemon inserted a folder
+    check between the name
+    and action checks, so the
+    same request answered 404
+    "VM not found: <name>" --
+    including stop, which
+    Linux answers 200, and an
+    unknown action, which
+    Linux answers 400. Both
+    daemons now decide
+    through the shared
+    header-only
+    `lsm/vm_power_answers.hpp`
+    gate (the Linux rule and
+    texts verbatim, existence
+    deliberately not an
+    input); each keeps its
+    own start/stop/desktop
+    mechanics and answers,
+    including the Windows 409
+    `restart_required` for
+    another VM's desktop.
+    Pinned by both-OS
+    `lsm_vm_power_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware VM action
+    gate 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

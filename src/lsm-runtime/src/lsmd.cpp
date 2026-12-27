@@ -4503,14 +4503,20 @@ int main(int argc, char** argv) {
             if (name.empty()) name = current_vm;
             const auto kv = parse_kv(extract_http_body(req));
             const std::string action = kv.count("action") ? kv.at("action") : "";
-            if (!valid_vm_name(name)) {
-                resp = http_response(400, err_json("invalid VM name"));
-            } else if (!std::filesystem::is_directory(vm_dir_for(name))) {
-                resp = http_response(404, err_json("VM not found: " + name));
-            } else if (action != "start" && action != "stop" &&
-                       action != "restart" && action != "desktop") {
-                resp = http_response(400,
-                    err_json("action must be start, stop, restart, or desktop"));
+            // Linux contract (parity item 139):
+            // the gate is the VM name, then the
+            // action -- never the VM folder's
+            // existence, so an action naming a
+            // VM that is not there answers by
+            // state (stop is already_stopped,
+            // start/restart/desktop fail in the
+            // runtime as 409) instead of a 404
+            // Linux never gives here.
+            const auto gate = lsm::runtime::vm_action_gate(
+                valid_vm_name(name), action);
+            if (!gate.proceed) {
+                resp = http_response(gate.code,
+                                     err_json(gate.error));
             } else if (name == current_vm) {
                 const bool running = runtime.status().pid != 0;
                 if (action == "start") {
