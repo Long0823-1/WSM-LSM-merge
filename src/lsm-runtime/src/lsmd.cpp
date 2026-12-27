@@ -2020,9 +2020,13 @@ int main(int argc, char** argv) {
         }
         if (has("rootless_backend")) {
             // Same decision as /api/settings/display-backend
-            // (parity item 77, shared header).
+            // (parity item 77, shared header), but on the exact
+            // form value (parity item 148): parse_kv keeps the
+            // value's spaces, so "auto " is the Linux 400, not
+            // trimmed into acceptance by the endpoint's body
+            // reading.
             const auto decision =
-                lsm::runtime::display_backend_windows_decision(
+                lsm::runtime::display_backend_windows_decision_for_value(
                     get("rootless_backend"));
             if (decision.code != 200) {
                 code = decision.code;

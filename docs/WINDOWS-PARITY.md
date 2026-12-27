@@ -4688,6 +4688,50 @@ Linux packaging scripts only.
     Real-hardware display-scale /
     display-backend bodies 🔬.
 
+148. ✅ Windows per-VM settings
+    `rootless_backend` value
+    follows the Linux contract
+    (endpoint/CLI audit, continuing
+    items 42-147). Linux reads
+    `POST /api/vm/settings`
+    literally: `parse_kv` keeps the
+    value's spaces, so
+    `rootless_backend=auto ` with a
+    trailing space is refused 400
+    "rootless backend must be auto,
+    x11 or wayland" (and
+    `rootless_backend=x11 ` is the
+    same 400). The Windows form
+    reused the
+    `/api/settings/display-backend`
+    endpoint decision, whose body
+    reading drops trailing newline /
+    carriage return / space (the
+    bare value the CLI posts), so the
+    same form value was accepted
+    there -- 200 for `auto `, the
+    DirectComposition 409 for
+    `x11 `. The shared header-only
+    `lsm/display_backend.hpp` now
+    splits the decision:
+    `display_backend_windows_decision_for_value`
+    decides on the exact form value
+    and the Windows form reads
+    through it, while the endpoint
+    keeps the Linux body reading;
+    the Linux form checks through
+    the same header's
+    `display_backend_valid`. The
+    endpoint, answers and status
+    codes are unchanged. Pinned by
+    both-OS
+    `lsm_display_backend_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware per-VM settings
+    `rootless_backend` value 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

@@ -2901,7 +2901,7 @@ struct Daemon{
      }
      if(kv.count("rootless_backend")){
        std::string backend=kv["rootless_backend"];
-       if(backend!="auto"&&backend!="x11"&&backend!="wayland"){
+       if(!lsm::runtime::display_backend_valid(backend)){
          code=400;return err_json("rootless backend must be auto, x11 or wayland");
        }
        settings.rootless_backend=backend;save_settings();

@@ -5234,5 +5234,58 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 147", self.docs)
 
 
+    def test_vm_settings_rootless_backend_value_exact(self):
+        # Parity item 148: Linux
+        # reads the per-VM settings
+        # form's rootless_backend
+        # value exactly (parse_kv
+        # keeps its spaces), so
+        # "rootless_backend=auto "
+        # is refused 400. The
+        # Windows form reused the
+        # display-backend endpoint
+        # decision, whose body
+        # reading drops trailing
+        # newline/CR/space, so the
+        # same value was accepted
+        # (200 / 409) there. The
+        # form now decides on the
+        # exact value through the
+        # shared header; the
+        # endpoint keeps the body
+        # reading.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "display_backend.hpp")
+        self.assertIn(
+            "Parity item 148", header)
+        self.assertIn(
+            "display_backend_windows_"
+            "decision_for_value",
+            header)
+        self.assertIn(
+            "display_backend_windows_"
+            "decision_for_value(\n"
+            "                    "
+            'get("rootless_backend"))',
+            self.daemon)
+        linux_daemon = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertIn(
+            "display_backend_valid(backend)",
+            linux_daemon)
+        tests = read(
+            "tests/"
+            "lsm_display_backend_tests.cpp")
+        self.assertIn("item 148", tests)
+        self.assertIn(
+            "148. \u2705 Windows per-VM settings\n"
+            "    `rootless_backend` value",
+            self.parity)
+        self.assertIn(
+            "parity item 148", self.docs)
+
+
 if __name__ == "__main__":
     unittest.main()
