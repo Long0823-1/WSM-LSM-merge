@@ -32,6 +32,7 @@
 #include "lsm/reims_registry.hpp"
 #include "lsm/guest_app_sync.hpp"
 #include "lsm/import_agent_iso_cli.hpp"
+#include "lsm/manager_cli_answers.hpp"
 #include "lsm/shell_association_target.hpp"
 #include "lsm/picker_autoboot.hpp"
 #include "lsm/qmp_type_cli.hpp"
@@ -1411,15 +1412,30 @@ static std::filesystem::path cli_exe_dir() {
     return std::filesystem::path(buf).parent_path();
 }
 static int run_manager_cli(int argc, char** argv) {
+    // Parity item 175: like Linux, start the Manager detached
+    // and answer at once (0 on launch, 1 when it cannot start)
+    // instead of waiting for the window to close and returning
+    // the Manager's own exit code. Argument forwarding (e.g.
+    // --setup-account) is a Windows addition and stays.
     const auto exe = cli_exe_dir() / "LsmManager.exe";
     std::string cmd = quote_arg(exe.string());
     for (int i = 2; i < argc; ++i) cmd += " " + quote_arg(argv[i]);
-    const int rc = run_process_wait(cmd, nullptr);
-    if (rc < 0) {
+    STARTUPINFOA si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    std::vector<char> buf(cmd.begin(), cmd.end());
+    buf.push_back('\0');
+    const BOOL ok = CreateProcessA(
+        nullptr, buf.data(), nullptr, nullptr, FALSE,
+        DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP, nullptr,
+        nullptr, &si, &pi);
+    if (ok) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    } else {
         std::cerr << "Error: could not start " << exe.string() << "\n";
-        return 1;
     }
-    return rc;
+    return lsm::runtime::manager_cli_exit_code(ok != FALSE);
 }
 static int run_daemon_cli(int argc, char** argv) {
     const auto exe = cli_exe_dir() / "lsmd.exe";
