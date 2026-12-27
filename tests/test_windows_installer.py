@@ -6878,5 +6878,55 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 175", self.docs)
 
 
+    def test_legacy_app_registry_owner(self):
+        # Parity item 176: the legacy
+        # single apps.json migrates
+        # once to the persisted
+        # current VM, like Linux,
+        # never to a VM one CLI
+        # command merely targets.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "served_vm.hpp")
+        self.assertIn(
+            "Parity item 176", header)
+        self.assertIn(
+            "legacy_app_registry_owner_vm(",
+            header)
+        windows_cli = read(
+            "src/lsm-runtime/src/"
+            "lsm_cli.cpp")
+        self.assertEqual(
+            windows_cli.count(
+                "legacy_app_registry_owner_vm("),
+            1)
+        self.assertIn(
+            "cli_persisted_current_vm(root)",
+            windows_cli)
+        self.assertNotIn(
+            "migrate_legacy_app_registry(root, vm)",
+            windows_cli)
+        linux_cli = read(
+            "src/lsm-runtime/src/"
+            "lsm_cli_linux.cpp")
+        self.assertEqual(
+            linux_cli.count(
+                "legacy_app_registry_owner_vm("),
+            1)
+        self.assertIn(
+            "settings_current_vm(root)",
+            linux_cli)
+        tests = read(
+            "tests/"
+            "lsm_served_vm_tests.cpp")
+        self.assertIn("item 176", tests)
+        self.assertIn(
+            "176. \u2705 Windows legacy app\n"
+            "    registry owner follows the",
+            self.parity)
+        self.assertIn(
+            "parity item 176", self.docs)
+
+
 if __name__ == "__main__":
     unittest.main()

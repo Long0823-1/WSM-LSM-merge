@@ -123,6 +123,17 @@ int main() {
            "/api/apps/launch?vm=GoldenGate");
     assert(launch_cli_path("") == "/api/apps/launch?vm=lsm-default");
 
+    // Parity item 176: the legacy apps.json migration owner
+    // is the persisted current VM, never the VM a command
+    // targets; only with none persisted does the resolution
+    // answer (the Linux settings reader's own fallback).
+    assert(legacy_app_registry_owner_vm("Tahoe", "GoldenGate") ==
+           "Tahoe");
+    assert(legacy_app_registry_owner_vm("", "GoldenGate") ==
+           "GoldenGate");
+    assert(legacy_app_registry_owner_vm("", "lsm-default") ==
+           "lsm-default");
+
     std::cout << "served vm tests passed\n";
     return 0;
 }

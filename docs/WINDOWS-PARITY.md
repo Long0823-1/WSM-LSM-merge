@@ -5880,6 +5880,54 @@ Linux packaging scripts only.
     Real-hardware `lsm manager`
     detached launch/exit 🔬.
 
+176. ✅ Windows legacy app
+    registry owner follows the
+    Linux contract (endpoint/CLI
+    audit, continuing items
+    42-175). The legacy single
+    apps.json belonged to the VM
+    that was current before
+    per-VM libraries, so on Linux
+    the CLI migrates it once to
+    the persisted current VM
+    (settings_current_vm) while
+    opening the targeted VM's
+    registry: an explicit
+    LSM_VM_NAME naming another VM
+    lists that VM's library and
+    leaves the legacy apps with
+    the current VM. The Windows
+    CLI migrated it to the
+    targeted VM itself, so the
+    same explicit-target command
+    (apps, app-shortcut, import,
+    open, relink-shortcuts)
+    before the daemon had
+    migrated permanently
+    assigned the legacy library,
+    .legacy-owner included, to
+    the named VM. The shared
+    header-only
+    `lsm/served_vm.hpp` now
+    carries the Linux decision
+    (`legacy_app_registry_owner_vm`,
+    the persisted current VM,
+    the resolution only when
+    none is persisted, the
+    targeted VM not an input)
+    and both CLIs migrate
+    through it; Windows reads
+    its persisted current VM
+    from selected-vm without
+    the explicit-env step.
+    Pinned by both-OS
+    `lsm_served_vm_tests` and a
+    contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware legacy
+    registry owner 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
