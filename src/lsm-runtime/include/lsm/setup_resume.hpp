@@ -9,8 +9,9 @@ inline bool legacy_install_needs_resume(const std::string& log) {
     std::istringstream input(log); std::string line;
     while (std::getline(input, line)) {
         if (line.find("[downloading]") != std::string::npos || line.find("[creating]") != std::string::npos ||
-            line.find("[disk]") != std::string::npos || line.find("[copying]") != std::string::npos ||
-            line.find("[first_boot]") != std::string::npos || line.find("[finishing]") != std::string::npos ||
+            line.find("[disk]") != std::string::npos || line.find("[preparing-disk]") != std::string::npos ||
+            line.find("[copying]") != std::string::npos ||
+            line.find("[first_boot]") != std::string::npos || line.find("[first-boot]") != std::string::npos || line.find("[finishing]") != std::string::npos ||
             line.find("[ready]") != std::string::npos ||
             line.find("installer reported an error") != std::string::npos ||
             line.find("couldn't start the macOS installation command") != std::string::npos) pending = false;

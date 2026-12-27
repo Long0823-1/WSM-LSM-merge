@@ -164,10 +164,9 @@ Verdict read_verdict(const std::vector<uint8_t>& px){
 const char* kColourFns="G(){ printf '\\033[48;2;0;200;0m'; printf '\\033[2J\\033[3J\\033[H'; }; R(){ printf '\\033[48;2;220;0;0m'; printf '\\033[2J\\033[3J\\033[H'; };";
 }
 const char* prov_state_name(ProvState s){
- switch(s){case ProvState::Idle:return "idle";case ProvState::Preparing:return "preparing";case ProvState::Downloading:return "downloading";
- case ProvState::CreatingRuntime:return "creating";case ProvState::BootingRecovery:return "booting";case ProvState::PreparingDisk:return "preparing-disk";
- case ProvState::CopyingInstaller:return "copying";case ProvState::Installing:return "installing";case ProvState::FirstBoot:return "first-boot";
- case ProvState::Finishing:return "finishing";case ProvState::Ready:return "ready";case ProvState::Failed:return "failed";}return "idle";
+ // Shared with Windows (parity item 188); the
+ // spellings are unchanged.
+ return setup_progress_state_name(static_cast<int>(s));
 }
 Provisioner::Provisioner(std::string root):root_(std::move(root)){
  vm_dir_=core::resolve_vm_dir(root_);
@@ -248,10 +247,6 @@ void stage_for(ProvState s,const std::string& title,std::string& stage,int& inde
   case ProvState::Failed: break;  // keep the stage that failed
  }
 }
-uint64_t allocated_bytes(const fs::path& p){
- struct stat st{};if(::stat(p.c_str(),&st)!=0)return 0;
- return static_cast<uint64_t>(st.st_blocks)*512;
-}
 }  // namespace
 void Provisioner::set(ProvState s,double pct,const std::string& title,const std::string& detail){
  std::lock_guard<std::mutex> lk(mu_);
@@ -261,8 +256,8 @@ void Provisioner::set(ProvState s,double pct,const std::string& title,const std:
    snap_.stage_started_epoch=static_cast<int64_t>(std::time(nullptr));}
  snap_.state=s;snap_.title=title;snap_.detail=detail;
  // No fabricated percentages: only Ready is a measured 100%.
- snap_.percent=(s==ProvState::Ready)?100:-1;
- snap_.stage_percent=(s==ProvState::Ready)?100:-1;
+ snap_.percent=setup_progress_state_percent(s==ProvState::Ready);
+ snap_.stage_percent=setup_progress_state_percent(s==ProvState::Ready);
  (void)pct;
  if(s!=ProvState::Failed){snap_.error.clear();snap_.resumable=false;snap_.resume_hint.clear();}
  bool qemu_stage=index>=4&&index<10;
@@ -281,26 +276,21 @@ ProvSnapshot Provisioner::snapshot() const {std::lock_guard<std::mutex> lk(mu_);
 std::string Provisioner::to_json() const {
  auto s=snapshot();FreshInstallState st;bool have=load_fresh_install_state(root_,vm_,st);
  // Measured download bytes: allocated size of the in-progress installer.
- uint64_t bytes=0;
- {
-   std::error_code ec;fs::path dir=fs::path(root_)/"runtime"/"reims-ctl"/"installers";
-   for(auto& e:fs::directory_iterator(dir,ec)){
-     std::string name=e.path().filename().string();
-     if(name.size()>5&&name.compare(name.size()-5,5,".part")==0)
-       bytes=std::max(bytes,allocated_bytes(e.path()));
-   }
-   if(bytes==0&&s.stage_index>=4)bytes=allocated_bytes(fs::path(vm_dir_)/"disk.qcow2");
- }
+ // Shared with Windows (parity item 188); the
+ // measurement is unchanged.
+ uint64_t bytes=setup_progress_measured_bytes(
+   (fs::path(root_)/"runtime"/"reims-ctl"/"installers").string(),
+   vm_dir_,s.stage_index);
  if(s.state==ProvState::Ready){s.stage="done";s.stage_index=10;s.stage_percent=100;s.percent=100;
    s.input_locked=false;s.qemu_visible=false;s.resume_hint.clear();}
  // Measured stage total only: the Tahoe offline installer download
  // size while a .part file is growing; other stages have no honest
  // total (0), so no percent is derived for them.
- uint64_t bytes_total=s.bytes_total;
- if(bytes_total==0&&s.stage_index==2&&bytes>0)bytes_total=19700000000ull;
+ uint64_t bytes_total=setup_progress_bytes_total(
+   s.bytes_total,s.stage_index,bytes);
  if(s.stage_percent<0)
    s.stage_percent=measured_stage_percent(s.stage_index,bytes,bytes_total);
- if(s.percent<0&&s.stage_percent>=0)s.percent=s.stage_percent;
+ s.percent=setup_progress_answer_percent(s.percent,s.stage_percent);
  int64_t now=static_cast<int64_t>(std::time(nullptr));
  int64_t elapsed=s.started_epoch?std::max<int64_t>(0,now-s.started_epoch):0;
  int64_t stage_elapsed=s.stage_started_epoch?std::max<int64_t>(0,now-s.stage_started_epoch):0;

@@ -26,6 +26,7 @@
 // behaviour/bytes are unchanged. Windows keeps
 // its import ready/failed/source_kind fields
 // after the Linux fields.
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <sstream>
@@ -234,6 +235,119 @@ inline uint64_t setup_progress_import_bytes_done(
 #endif
     }
     return bytes;
+}
+
+// Parity item 188: the fresh-install
+// progress values themselves are the
+// Linux contract too. The state spelling
+// is Linux's ("preparing-disk" /
+// "first-boot", unknown reads "idle");
+// the Windows provisioner answered
+// "disk" / "first_boot" / "unknown".
+// No fabricated percentages: a state
+// change reports -1 (indeterminate)
+// unless Ready's measured 100, a
+// failure reports -1/-1, and the answer
+// percent is the measured stage percent
+// when one exists; Windows stored the
+// caller's guessed percent (42/46/50/
+// 58... plus time/disk-growth ramps) and
+// kept it after a failure. The bytes
+// are measured at read time, never
+// recorded: the allocated size of the
+// largest in-progress installer (.part
+// under runtime/reims-ctl/installers),
+// else from stage 4 the allocated
+// disk.qcow2; the only honest total is
+// the Tahoe offline installer size
+// while a .part grows in stage 2.
+// Windows scanned no .part, reported the
+// disk's logical size, and had no stage
+// 2 total, so a download showed
+// bytes_done 0 with a guessed percent.
+// The allocated size is st_blocks * 512
+// on POSIX (the Linux reading verbatim)
+// and GetCompressedFileSizeW on
+// Windows (item 182's reading).
+inline const char* setup_progress_state_name(
+    int state) {
+    // ProvState order (provisioner.hpp).
+    switch (state) {
+        case 0: return "idle";
+        case 1: return "preparing";
+        case 2: return "downloading";
+        case 3: return "creating";
+        case 4: return "booting";
+        case 5: return "preparing-disk";
+        case 6: return "copying";
+        case 7: return "installing";
+        case 8: return "first-boot";
+        case 9: return "finishing";
+        case 10: return "ready";
+        case 11: return "failed";
+    }
+    return "idle";
+}
+
+inline double setup_progress_state_percent(
+    bool ready) {
+    return ready ? 100 : -1;
+}
+
+inline double setup_progress_answer_percent(
+    double percent, double stage_percent) {
+    if (percent < 0 && stage_percent >= 0)
+        return stage_percent;
+    return percent;
+}
+
+inline uint64_t setup_progress_allocated_bytes(
+    const std::filesystem::path& p) {
+#ifdef _WIN32
+    DWORD high = 0;
+    const DWORD low = GetCompressedFileSizeW(
+        p.wstring().c_str(), &high);
+    if (low == INVALID_FILE_SIZE &&
+        GetLastError() != NO_ERROR)
+        return 0;
+    return (static_cast<uint64_t>(high) << 32) | low;
+#else
+    struct stat st {};
+    if (::stat(p.c_str(), &st) != 0) return 0;
+    return static_cast<uint64_t>(st.st_blocks) * 512;
+#endif
+}
+
+inline uint64_t setup_progress_measured_bytes(
+    const std::string& installers_dir,
+    const std::string& vm_dir, int stage_index) {
+    uint64_t bytes = 0;
+    std::error_code ec;
+    for (auto& e : std::filesystem::directory_iterator(
+             installers_dir, ec)) {
+        const std::string name =
+            e.path().filename().string();
+        if (name.size() > 5 &&
+            name.compare(name.size() - 5, 5,
+                         ".part") == 0)
+            bytes = std::max(
+                bytes,
+                setup_progress_allocated_bytes(e.path()));
+    }
+    if (bytes == 0 && stage_index >= 4)
+        bytes = setup_progress_allocated_bytes(
+            std::filesystem::path(vm_dir) /
+            "disk.qcow2");
+    return bytes;
+}
+
+inline uint64_t setup_progress_bytes_total(
+    uint64_t recorded_total, int stage_index,
+    uint64_t bytes_done) {
+    if (recorded_total == 0 && stage_index == 2 &&
+        bytes_done > 0)
+        return 19700000000ull;
+    return recorded_total;
 }
 
 }  // namespace lsm::runtime
