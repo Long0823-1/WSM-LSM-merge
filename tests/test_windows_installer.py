@@ -2408,6 +2408,51 @@ class WindowsNativeParityContract(unittest.TestCase):
             "follow the Linux", self.parity)
         self.assertIn("parity item 96", self.docs)
 
+    def test_setup_progress_import_bytes_done_follows_linux(self):
+        # Parity item 182: Linux GET
+        # /api/setup/progress measures an import
+        # job's bytes_done from the allocated
+        # size under its dest_dir when no
+        # progress line recorded bytes (the
+        # VM-folder and disk-image imports
+        # record none), with dest_dir the VM
+        # folder or its imported/ subfolder on
+        # the disk route. Windows persisted
+        # dest_dir but never read it for
+        # progress (and set it to the VM folder
+        # on both routes), so bytes_done stayed
+        # 0 for the whole import.
+        self.assertIn(
+            "setup_progress_import_bytes_done(", self.daemon)
+        self.assertIn("a.bytes_done = bytes_done;",
+                      self.daemon)
+        self.assertIn(
+            "setup_progress_import_dest_dir(", self.daemon)
+        linux = read("src/lsm-runtime/src/lsmd_linux.cpp")
+        self.assertIn(
+            "setup_progress_import_bytes_done(", linux)
+        self.assertIn(
+            'setup_progress_import_dest_dir("disk"', linux)
+        self.assertIn(
+            'setup_progress_import_dest_dir("vm"', linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "setup_progress_answers.hpp")
+        self.assertIn("Parity item 182", header)
+        self.assertIn("setup_progress_import_bytes_done",
+                      header)
+        self.assertIn("setup_progress_import_dest_dir",
+                      header)
+        self.assertIn("st_blocks", header)
+        self.assertIn("GetCompressedFileSizeW", header)
+        tests = read(
+            "tests/lsm_setup_progress_answers_tests.cpp")
+        self.assertIn("item 182", tests)
+        self.assertIn(
+            "182. \u2705 Windows setup progress import\n"
+            "    bytes_done follows the Linux", self.parity)
+        self.assertIn("parity item 182", self.docs)
+
     def test_provision_status_alias_follows_linux(self):
         # Parity item 97: on Linux
         # GET /api/provision/status is the alias of

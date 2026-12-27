@@ -8,6 +8,8 @@
 #include "lsm/setup_progress_answers.hpp"
 
 #include <cassert>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <string>
 
@@ -132,6 +134,63 @@ int main() {
            "\"csr_pending_restore\":false,"
            "\"ready\":true,\"failed\":false,"
            "\"source_kind\":\"vm-folder\"}");
+
+    // Parity item 182: import bytes_done is
+    // the Linux dest_dir measurement when no
+    // progress line recorded bytes, and the
+    // dest_dir is the VM folder (VM-folder
+    // import) or its imported/ subfolder
+    // (disk-image import).
+    namespace fs = std::filesystem;
+    const fs::path vm_dir =
+        fs::temp_directory_path() /
+        "lsm-setup-progress-item182";
+    std::error_code ec;
+    fs::remove_all(vm_dir, ec);
+    fs::create_directories(vm_dir / "imported" / "sub");
+    {
+        std::ofstream f(vm_dir / "imported" / "disk.bin",
+                        std::ios::binary);
+        f << std::string(100000, 'x');
+        std::ofstream g(vm_dir / "imported" / "sub" /
+                            "more.bin",
+                        std::ios::binary);
+        g << std::string(50000, 'y');
+        std::ofstream h(vm_dir / "vm.toml",
+                        std::ios::binary);
+        h << std::string(70000, 'z');
+    }
+    const std::string disk_dest =
+        setup_progress_import_dest_dir(
+            "disk", vm_dir.string());
+    assert(disk_dest ==
+           (vm_dir / "imported").string());
+    assert(setup_progress_import_dest_dir(
+               "vm", vm_dir.string()) ==
+           vm_dir.string());
+    assert(setup_progress_import_dest_dir(
+               "goldengate", vm_dir.string()) ==
+           vm_dir.string());
+    // Recorded bytes win, dest_dir unread.
+    assert(setup_progress_import_bytes_done(
+               4242, disk_dest) == 4242);
+    assert(setup_progress_import_bytes_done(
+               4242, "") == 4242);
+    // No recorded bytes: the allocated size
+    // under dest_dir (nested files included,
+    // the VM folder's own vm.toml outside
+    // the disk route's dest_dir excluded).
+    const uint64_t measured =
+        setup_progress_import_bytes_done(0, disk_dest);
+    assert(measured >= 150000);
+    assert(measured < 220000);
+    assert(setup_progress_import_bytes_done(
+               0, vm_dir.string()) >= 220000);
+    // Empty/missing dest_dir stays 0.
+    assert(setup_progress_import_bytes_done(0, "") == 0);
+    assert(setup_progress_import_bytes_done(
+               0, (vm_dir / "missing").string()) == 0);
+    fs::remove_all(vm_dir, ec);
 
     std::cout
         << "lsm_setup_progress_answers_tests ok\n";

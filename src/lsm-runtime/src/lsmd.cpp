@@ -2426,10 +2426,21 @@ int main(int argc, char** argv) {
         // of omitting them and reporting the job
         // VM's vm.toml only. Windows ready/failed/
         // source_kind stay after the Linux fields.
+        // Linux contract (parity item 182):
+        // with no recorded bytes (the
+        // VM-folder and disk-image imports
+        // record none), bytes_done is the
+        // allocated size under dest_dir,
+        // measured at read time, instead of
+        // a constant 0 for the whole import.
+        const uint64_t bytes_done =
+            lsm::runtime::setup_progress_import_bytes_done(
+                import_job.bytes_done,
+                import_job.dest_dir);
         const int pct = import_job.ready ? 100
             : lsm::runtime::measured_stage_percent(
                   import_job.stage_index,
-                  import_job.bytes_done,
+                  bytes_done,
                   import_job.bytes_total);
         lsm::runtime::TemporaryCsrState cst;
         const bool pending =
@@ -2444,7 +2455,7 @@ int main(int argc, char** argv) {
         a.stage_total =
             lsm::runtime::kInstallStageTotal;
         a.stage_percent = pct;
-        a.bytes_done = import_job.bytes_done;
+        a.bytes_done = bytes_done;
         a.bytes_total = import_job.bytes_total;
         a.detail = import_job.detail;
         a.resume_hint = import_job.resume_hint;
@@ -3129,7 +3140,13 @@ int main(int argc, char** argv) {
                 import_job.bytes_done = 0;
                 import_job.bytes_total = 0;
                 import_job.source_kind = kind;
-                import_job.dest_dir = vm_dir_for(name);
+                // Linux dest_dir (parity item
+                // 182): the VM folder, or its
+                // imported subfolder on the
+                // disk-image route.
+                import_job.dest_dir =
+                    lsm::runtime::setup_progress_import_dest_dir(
+                        kind, vm_dir_for(name));
                 import_job.started = import_job.stage_started =
                     static_cast<long long>(std::time(nullptr));
             }

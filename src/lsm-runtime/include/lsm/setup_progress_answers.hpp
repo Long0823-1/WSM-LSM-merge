@@ -27,8 +27,21 @@
 // its import ready/failed/source_kind fields
 // after the Linux fields.
 #include <cstdint>
+#include <filesystem>
 #include <sstream>
 #include <string>
+#include <system_error>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <sys/stat.h>
+#endif
 
 namespace lsm::runtime {
 
@@ -159,6 +172,68 @@ inline std::string setup_progress_json(
       << boolean(a.csr_pending_restore) << a.extra
       << "}";
     return o.str();
+}
+
+// Parity item 182: an import job's
+// bytes_done is the Linux measurement --
+// when no progress line has recorded
+// bytes (the VM-folder and disk-image
+// imports never record any), the answer
+// is the allocated size of the regular
+// files under the job's dest_dir,
+// measured at read time, so the Manager
+// shows the copy/conversion growing
+// instead of a constant 0. The Windows
+// daemon persisted dest_dir but never
+// read it for progress, so its import
+// bytes_done stayed 0 until the job
+// ended. The dest_dir itself follows
+// Linux too: the VM folder for a
+// VM-folder import, its imported/
+// subfolder for a disk-image import
+// (the Golden Gate job's dest_dir is
+// the disk's folder on both). The
+// allocated size is st_blocks * 512 on
+// POSIX (the Linux reading verbatim,
+// sparse-aware, unreadable files
+// skipped) and GetCompressedFileSizeW
+// on Windows (the same sparse/compressed
+// allocation, as in disk_import).
+inline std::string setup_progress_import_dest_dir(
+    const std::string& source_kind,
+    const std::string& vm_dir) {
+    if (source_kind == "disk")
+        return (std::filesystem::path(vm_dir) /
+                "imported").string();
+    return vm_dir;
+}
+
+inline uint64_t setup_progress_import_bytes_done(
+    uint64_t recorded, const std::string& dest_dir) {
+    if (recorded != 0 || dest_dir.empty())
+        return recorded;
+    uint64_t bytes = 0;
+    std::error_code ec;
+    for (auto& e :
+         std::filesystem::recursive_directory_iterator(
+             dest_dir, ec)) {
+        if (!e.is_regular_file(ec)) continue;
+#ifdef _WIN32
+        DWORD high = 0;
+        const DWORD low = GetCompressedFileSizeW(
+            e.path().wstring().c_str(), &high);
+        if (low != INVALID_FILE_SIZE ||
+            GetLastError() == NO_ERROR)
+            bytes += (static_cast<uint64_t>(high) << 32) |
+                     low;
+#else
+        struct stat st {};
+        if (::stat(e.path().c_str(), &st) == 0)
+            bytes += static_cast<uint64_t>(st.st_blocks) *
+                     512;
+#endif
+    }
+    return bytes;
 }
 
 }  // namespace lsm::runtime
