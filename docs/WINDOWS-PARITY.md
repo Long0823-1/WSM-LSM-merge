@@ -5426,6 +5426,50 @@ Linux packaging scripts only.
     Real-hardware app-install
     body 🔬.
 
+164. ✅ Windows SMBIOS
+    apply read-back follows
+    the Linux contract
+    (endpoint/CLI audit, continuing
+    items 42-163). The Linux
+    non-ESP apply
+    (`POST /api/smbios/apply`,
+    items 105/137) ignores the
+    result of reading the config
+    back after a successful apply
+    and answers the 200 success
+    JSON (backup plus whatever
+    identity read back) either
+    way, while the ESP apply
+    (`POST /api/smbios/esp-apply`)
+    answers a failed read-back
+    500. The Windows daemon
+    answered a failed read-back
+    500 on both routes, so the
+    same externally disturbed
+    config was a success on Linux
+    and a 500 on Windows (the
+    apply itself already re-reads
+    and verifies, so a second
+    read-back can only fail from
+    outside). The shared
+    header-only
+    `lsm/smbios_apply_answers.hpp`
+    now also carries the read-back
+    rule
+    (`smbios_apply_read_back_answers_500`,
+    the Linux rule verbatim) and
+    both daemons answer through
+    it; the Windows confirm, vm=
+    targeting and busy handling
+    are kept, not loosened.
+    Pinned by both-OS
+    `lsm_smbios_apply_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware SMBIOS apply
+    read-back 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

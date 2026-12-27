@@ -6259,6 +6259,55 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 163", self.docs)
 
+    def test_smbios_apply_read_back_follows_linux(self):
+        # Parity item 164: Linux
+        # ignores the non-ESP apply
+        # read-back result (200
+        # success either way) and
+        # answers only a failed
+        # esp-apply read-back 500;
+        # Windows answered both
+        # 500. Both daemons now
+        # decide through the
+        # shared header. The
+        # Windows confirm and vm=
+        # targeting are kept.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "smbios_apply_answers.hpp")
+        self.assertIn(
+            "Parity item 164", header)
+        self.assertIn(
+            "smbios_apply_read_back_"
+            "answers_500(", header)
+        windows_daemon = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        self.assertEqual(
+            windows_daemon.count(
+                "smbios_apply_read_back_"
+                "answers_500("), 1)
+        self.assertIn(
+            'get("confirm") != "apply"',
+            windows_daemon)
+        linux_daemon = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertEqual(
+            linux_daemon.count(
+                "smbios_apply_read_back_"
+                "answers_500("), 2)
+        tests = read(
+            "tests/"
+            "lsm_smbios_apply_answers_tests.cpp")
+        self.assertIn("item 164", tests)
+        self.assertIn(
+            "164. \u2705 Windows SMBIOS\n"
+            "    apply read-back follows\n"
+            "    the Linux contract",
+            self.parity)
+        self.assertIn(
+            "parity item 164", self.docs)
+
 
 if __name__ == "__main__":
     unittest.main()

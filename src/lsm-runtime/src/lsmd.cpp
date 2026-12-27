@@ -4360,7 +4360,16 @@ int main(int argc, char** argv) {
                     const bool read_back = esp
                         ? lsm::runtime::smbios_read_opencore_qcow2(target, back, err)
                         : lsm::runtime::smbios_read_config(target, back, err);
-                    if (!read_back) {
+                    // Linux contract (parity
+                    // item 164): only the ESP
+                    // route answers a failed
+                    // read-back 500; the
+                    // non-ESP apply answers
+                    // its 200 success JSON
+                    // either way.
+                    if (lsm::runtime::
+                            smbios_apply_read_back_answers_500(
+                                esp, read_back)) {
                         resp = http_response(500, err_json(err));
                     } else {
                         resp = http_response(200,
