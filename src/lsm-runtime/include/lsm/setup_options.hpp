@@ -44,15 +44,21 @@ bool parse_csr_options_json(const std::string& body, CsrOptions& out,
                             std::string& error);
 
 // True when the chosen options would change OpenCore away from the
-// SIP-enabled default (a relaxed csr value, or boot-args being set).
-// The Windows daemon/provisioner apply csr options during setup,
-// additional-VM install and import only in this case, so a default
-// "sip" choice (or no csr fields at all) keeps the historical Windows
-// behaviour of not touching the ESP; the end state matches Linux,
-// whose temporary default application restores the original values.
+// SIP-enabled default (a relaxed csr value, or boot-args being set),
+// or when the choice is permanent. The Windows daemon/provisioner
+// apply csr options during setup, additional-VM install and import
+// only in this case, so a default temporary "sip" choice (or no csr
+// fields at all) keeps the historical Windows behaviour of not
+// touching the ESP; the end state matches Linux, whose temporary
+// default application restores the original values. A permanent
+// "sip" choice (csr_temporary=false, parity item 192) is not that
+// default: Linux applies it unconditionally, so an imported or
+// freshly created OpenCore that was relaxed ends up SIP-enabled for
+// good, and Windows must apply it too instead of silently keeping
+// the relaxed value the user explicitly chose to remove.
 inline bool csr_options_non_default(const CsrOptions& options) {
   return options.value != 0 || options.boot_args_set ||
-         !options.boot_args.empty();
+         !options.boot_args.empty() || !options.temporary;
 }
 
 // Failure text for applying csr options during setup/install/import;

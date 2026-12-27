@@ -6556,6 +6556,47 @@ Linux packaging scripts only.
     Real-hardware failed-setup
     restore 🔬.
 
+192. ✅ Windows permanent "sip" csr
+    choice during setup, additional-VM
+    install and import follows the
+    Linux contract (continuing items
+    42-191; the remaining limit of
+    item 25). On Linux the chosen csr
+    options are applied
+    unconditionally, so `csr_profile`
+    "sip" with `csr_temporary=false`
+    (the Manager's "Temporary only"
+    box unticked) writes csr 0
+    permanently: an imported VM whose
+    OpenCore was relaxed ends up
+    SIP-enabled for good, exactly as
+    the user chose. The Windows
+    daemon/provisioner applied the
+    options only when
+    `csr_options_non_default` held --
+    a relaxed value or boot-args --
+    and never looked at `temporary`,
+    so the explicit permanent
+    SIP-enabled choice was silently
+    dropped and the relaxed value
+    stayed, with a success answer
+    either way. The shared
+    `csr_options_non_default`
+    (`lsm/setup_options.hpp`) now
+    also holds for a permanent
+    choice; the temporary default
+    (and no csr fields) still does
+    not touch the ESP, matching the
+    Linux end state after its
+    temporary apply and restore.
+    Pinned by both-OS
+    `lsm_csr_setup_tests` and a
+    contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added.
+    Real-hardware permanent-sip
+    import/setup 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
