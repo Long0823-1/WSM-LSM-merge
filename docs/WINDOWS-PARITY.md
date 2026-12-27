@@ -5800,6 +5800,48 @@ Linux packaging scripts only.
     Real-hardware smbios/apply
     target reading 🔬.
 
+174. ✅ Windows apps/icon cache
+    fallback follows the Linux
+    contract (endpoint/CLI audit,
+    continuing items 42-173). On
+    Linux GET /api/apps/icon ends
+    at the cached `<id>.png`
+    unconditionally: an id missing
+    from the served VM's registry,
+    or a registered app whose
+    icon_path is empty/gone, still
+    gets the cached PNG (200), and
+    only a missing/empty cache
+    file is the 404 (an invalid VM
+    name stays the item 102 400).
+    The Windows daemon only
+    consulted the registry,
+    extracting the PNG payload
+    from the cached `.ico`, so an
+    unregistered id 404'd despite
+    the shared cache PNG the app
+    installer wrote, and a
+    registered app with no `.ico`
+    and no usable icon_path did
+    too. The shared header-only
+    `lsm/app_icon_cache.hpp` now
+    carries the fallback decision
+    (`app_icon_cache_fallback_path`,
+    registry membership is not an
+    input, the traversal guard
+    keeps an empty/invalid id at
+    the previous 404) and the
+    Windows route reads the cached
+    PNG through it whenever the
+    registry route yields none.
+    Pinned by both-OS
+    `lsm_app_icon_cache_tests` and
+    a contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added.
+    Real-hardware apps/icon cache
+    fallback 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

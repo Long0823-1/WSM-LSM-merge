@@ -5562,6 +5562,17 @@ int main(int argc, char** argv) {
                     reg.load();
                     if (reg.find(id, info)) png = icon_png_cached(lsm_root, info);
                 }
+                // Linux contract (parity item 174): the
+                // cached <id>.png answers whenever the
+                // registry route yields no PNG, an
+                // unregistered id included; only a
+                // missing/empty cache file (or an
+                // empty/invalid id, whose fallback path
+                // is empty) stays the 404.
+                const std::string fallback =
+                    lsm::runtime::app_icon_cache_fallback_path(
+                        lsm_root, id, png.empty());
+                if (!fallback.empty()) png = read_file_text(fallback);
                 resp = png.empty() ? http_response(404, "", "text/plain")
                                    : http_response(200, png, "image/png");
             }
