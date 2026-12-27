@@ -5096,6 +5096,63 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 145", self.docs)
 
+    def test_display_mode_body_follows_linux(self):
+        # Parity item 146: Linux
+        # reads the display-mode
+        # endpoint body literally
+        # (the bare mode, trailing
+        # newline/CR/space dropped)
+        # and refuses the per-VM
+        # settings form's
+        # display_mode=window
+        # spelling, which belongs
+        # to /api/vm/settings. The
+        # Windows daemon stripped
+        # that prefix and switched
+        # the mode for a body Linux
+        # refuses 400. Both daemons
+        # now read through the
+        # shared display_mode_
+        # from_body / display_mode_
+        # valid.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "display_mode_answers.hpp")
+        self.assertIn(
+            "Parity item 146", header)
+        self.assertIn(
+            "display_mode_from_body", header)
+        self.assertIn(
+            "display_mode_valid", header)
+        self.assertIn(
+            "display_mode_from_body(\n"
+            "                    "
+            "extract_http_body(req))",
+            self.daemon)
+        self.assertNotIn(
+            'const std::string prefix = '
+            '"display_mode=";',
+            self.daemon)
+        linux_daemon = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertIn(
+            "display_mode_from_body(body)",
+            linux_daemon)
+        self.assertIn(
+            "display_mode_valid(mode)",
+            linux_daemon)
+        tests = read(
+            "tests/"
+            "lsm_display_mode_answers_tests.cpp")
+        self.assertIn("item 146", tests)
+        self.assertIn(
+            "146. \u2705 Windows display-mode\n"
+            "    body",
+            self.parity)
+        self.assertIn(
+            "parity item 146", self.docs)
+
 
 if __name__ == "__main__":
     unittest.main()

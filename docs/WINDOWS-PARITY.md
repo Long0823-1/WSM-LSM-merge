@@ -4598,6 +4598,46 @@ Linux packaging scripts only.
     Real-hardware CLI option
     scan start 🔬.
 
+146. ✅ Windows display-mode
+    body follows the Linux
+    contract (endpoint/CLI
+    audit, continuing items
+    42-145). Linux reads
+    `POST /api/settings/display-mode`
+    literally: the body is the
+    bare mode (`window\n` from
+    the CLI and the Manager),
+    trailing newline / carriage
+    return / space drop, and
+    anything else is refused 400
+    "display mode must be window
+    or desktop" -- including the
+    per-VM settings form's
+    `display_mode=window`
+    key=value spelling, which
+    belongs to `/api/vm/settings`.
+    The Windows daemon
+    additionally stripped a
+    `display_mode=` prefix, so
+    the same body switched the
+    mode there and was refused
+    on Linux. The shared
+    header-only
+    `lsm/display_mode_answers.hpp`
+    now carries the Linux reading
+    verbatim (`display_mode_from_body`
+    / `display_mode_valid`) and
+    both daemons read through it;
+    the per-VM settings form,
+    answers and status codes are
+    unchanged. Pinned by both-OS
+    `lsm_display_mode_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware display-mode
+    body 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

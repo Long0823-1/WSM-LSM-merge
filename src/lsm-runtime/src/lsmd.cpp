@@ -61,6 +61,7 @@
 #include "lsm/guest_script_windows.hpp"
 #include "lsm/import_job_state.hpp"
 #include "lsm/display_backend.hpp"
+#include "lsm/display_mode_answers.hpp"
 #include "lsm/runtime_storage.hpp"
 #include "lsm/runtime_idle.hpp"
 #include "lsm/updater.hpp"
@@ -5780,13 +5781,14 @@ int main(int argc, char** argv) {
             resp = http_response(200, "{\"display_mode\":\"" + display_mode_setting() +
                                  "\",\"modes\":[\"window\",\"desktop\"]}");
         } else if (method == "POST" && path == "/api/settings/display-mode") {
-            std::string mode = extract_http_body(req);
-            // Accept both the Linux body ("window\n") and the
-            // key=value form the per-VM settings form posts.
-            const std::string prefix = "display_mode=";
-            if (mode.rfind(prefix, 0) == 0) mode = mode.substr(prefix.size());
-            while (!mode.empty() && (mode.back() == '\n' || mode.back() == '\r' || mode.back() == ' ')) mode.pop_back();
-            if (mode != "window" && mode != "desktop") {
+            // The Linux body reading (parity item 146): the
+            // bare mode only. The per-VM settings form's
+            // "display_mode=window" spelling belongs to
+            // /api/vm/settings and is refused here, like Linux.
+            const std::string mode =
+                lsm::runtime::display_mode_from_body(
+                    extract_http_body(req));
+            if (!lsm::runtime::display_mode_valid(mode)) {
                 resp = http_response(400,
                     "{\"ok\":false,\"error\":\"display mode must be window or desktop\"}");
             } else {

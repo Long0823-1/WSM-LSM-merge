@@ -37,6 +37,7 @@
 #include "lsm/daemon_json_string.hpp"
 #include "lsm/daemon_json_value.hpp"
 #include "lsm/daemon_kv.hpp"
+#include "lsm/display_mode_answers.hpp"
 #include "lsm/daemon_query.hpp"
 #include "lsm/daemon_http_request.hpp"
 #include "lsm/daemon_http_response.hpp"
@@ -3609,9 +3610,8 @@ struct Daemon{
    }
    if(path=="/api/settings/display-mode"&&lsm::runtime::daemon_route_read_fallback(path)){
      if(method=="POST"){
-       std::string mode=body;
-       while(!mode.empty()&&(mode.back()=='\n'||mode.back()=='\r'||mode.back()==' '))mode.pop_back();
-       if(mode!="window"&&mode!="desktop"){code=400;return err_json("display mode must be window or desktop");}
+       std::string mode=lsm::runtime::display_mode_from_body(body);
+       if(!lsm::runtime::display_mode_valid(mode)){code=400;return err_json("display mode must be window or desktop");}
        set_display_mode(mode);
        bool running=vm.status().pid!=0;
        return ok_json(true,",\"display_mode\":\""+mode+"\",\"rootless_visible\":"+(mode=="window"?"true":"false")+",\"applies\":\""+(running?"immediately-seamless":"immediately")+"\"");
