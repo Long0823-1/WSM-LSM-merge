@@ -6641,6 +6641,48 @@ Linux packaging scripts only.
     Real-hardware `disk resize` size
     reading 🔬.
 
+194. ✅ Windows `POST /api/update/install`
+    refusal is decided before macOS is
+    stopped, like Linux (endpoint/CLI
+    audit, continuing items 42-193). On
+    Linux the endpoint answers its
+    refusal at once -- self-update
+    install is not available there --
+    and never touches the running
+    macOS. The Windows daemon shut
+    macOS down first (guest shutdown
+    plus runtime shutdown) and only
+    then asked the updater, so a
+    request with no update available
+    ("WSM is up to date.") or with an
+    install already running ("The
+    update is already being
+    installed.") still stopped the
+    user's macOS and then answered the
+    same 409. The shared header-only
+    `lsm/update_install_answers.hpp`
+    now carries the gate
+    (`update_install_gate`: unsupported
+    platform, then no update, then
+    already installing; both strings
+    verbatim) and both daemons decide
+    it before any shutdown, as do both
+    updaters' `install()` (the Windows
+    re-check covers an install started
+    between the gate and the shutdown;
+    the setup/app-install busy refusal
+    still answers first). A download
+    failure after a real update was
+    available still happens after the
+    shutdown, as before. Pinned by
+    both-OS
+    `lsm_update_install_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added.
+    Real-hardware update-install
+    refusal 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

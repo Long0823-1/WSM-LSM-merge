@@ -1,4 +1,5 @@
 #include "lsm/updater.hpp"
+#include "lsm/update_install_answers.hpp"
 #include "lsm/update_status_answers.hpp"
 #include "lsm/updater_release.hpp"
 #include "lsm/version.hpp"
@@ -241,8 +242,12 @@ void Updater::tick(bool runtime_stopped) {
 
 bool Updater::install(std::string& error) {
     UpdateState s = state();
-    if (!s.available) { error = "WSM is up to date."; return false; }
-    if (s.installing) { error = "The update is already being installed."; return false; }
+    // Shared gate (parity item 194); the
+    // daemon already decided it before the
+    // shutdown, this re-check covers an
+    // install started in between.
+    const auto gate = update_install_gate(true, s.available, s.installing);
+    if (!gate.proceed) { error = gate.error; return false; }
     { std::lock_guard<std::mutex> l(mu_); st_.installing = true; st_.error.clear(); }
     wchar_t exe[MAX_PATH] = {};
     GetModuleFileNameW(nullptr, exe, MAX_PATH);
