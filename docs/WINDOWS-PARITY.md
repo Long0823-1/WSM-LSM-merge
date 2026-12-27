@@ -4891,6 +4891,49 @@ Linux packaging scripts only.
     Real-hardware offline
     `vm delete` current line 🔬.
 
+153. ✅ Windows storage change
+    gate follows the Linux
+    contract (endpoint/CLI audit,
+    continuing items 42-152).
+    Linux `POST /api/setup/storage`
+    reads the path first -- the
+    picker opens when no path is
+    given and a cancel answers
+    cancelled -- and only then
+    refuses the change, naming
+    what to stop in order:
+    setup running, then an
+    import running, then macOS
+    running. Windows checked one
+    combined busy condition
+    before the picker and
+    answered every refusal with
+    the setup wording, so the
+    same request during an
+    import or with macOS running
+    read as setup, and a
+    path-less request never
+    reached the picker. The
+    shared header-only
+    `lsm/setup_storage_answers.hpp`
+    now also carries the gate
+    (`setup_storage_gate`, Linux
+    order and wording verbatim)
+    and both daemons decide
+    through it; Windows keeps
+    its extra setup-lock input
+    folded into the setup input,
+    and each OS keeps its own
+    picker and switch
+    mechanics. Pinned by
+    both-OS
+    `lsm_setup_storage_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware storage gate
+    🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

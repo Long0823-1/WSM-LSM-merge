@@ -5484,5 +5484,69 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 152", self.docs)
 
 
+    def test_setup_storage_gate(self):
+        # Parity item 153: the
+        # storage change gate reads
+        # the path first (picker /
+        # cancelled) and then refuses
+        # naming setup, the import or
+        # macOS in that order, like
+        # Linux. Windows checked one
+        # combined busy condition
+        # before the picker and
+        # answered every refusal with
+        # the setup wording. Both
+        # daemons now decide through
+        # the shared header; Windows
+        # keeps its setup lock folded
+        # into the setup input.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "setup_storage_answers.hpp")
+        self.assertIn(
+            "Parity item 153", header)
+        self.assertIn(
+            "setup_storage_gate", header)
+        for wording in (
+                "Stop setup before ",
+                "Stop the import before ",
+                "Stop macOS before "):
+            self.assertIn(wording, header)
+        linux_daemon = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertIn(
+            "setup_storage_gate",
+            linux_daemon)
+        self.assertIn(
+            "setup_storage_gate",
+            self.daemon)
+        self.assertIn(
+            "setup_lock_active",
+            self.daemon)
+        self.assertNotIn(
+            '"Stop setup before '
+            'changing its storage '
+            'location."',
+            self.daemon)
+        self.assertNotIn(
+            '"Stop setup before '
+            'changing its storage '
+            'location."',
+            linux_daemon)
+        tests = read(
+            "tests/"
+            "lsm_setup_storage_"
+            "answers_tests.cpp")
+        self.assertIn("item 153", tests)
+        self.assertIn(
+            "153. \u2705 Windows storage "
+            "change\n"
+            "    gate follows the Linux",
+            self.parity)
+        self.assertIn(
+            "parity item 153", self.docs)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1936,11 +1936,21 @@ struct Daemon{
  }
  bool switch_storage(const std::string& selected,std::string& new_root,
                      lsm::runtime::StorageInfo& info,std::string& error){
-   if(provisioner.busy()){error="Stop setup before changing its storage location.";return false;}
+   // Shared with Windows (parity item 153);
+   // the gate order and wording are unchanged,
+   // and the path/picker still come first.
+   bool setup_busy=provisioner.busy();
+   bool import_running=false;
    {std::lock_guard<std::mutex> lk(import_job.mu);
-    if(import_job.running){error="Stop the import before changing its storage location.";return false;}}
-   build_cfg();
-   if(show_running(vm_show(cfg.name))){error="Stop macOS before changing its storage location.";return false;}
+    import_running=import_job.running;}
+   bool macos_running=false;
+   if(!setup_busy&&!import_running){
+     build_cfg();
+     macos_running=show_running(vm_show(cfg.name));
+   }
+   const auto gate=lsm::runtime::setup_storage_gate(
+       setup_busy,import_running,macos_running);
+   if(!gate.proceed){error=gate.error;return false;}
    std::string old_root=root;
    if(!lsm::runtime::prepare_storage_root(selected,old_root,new_root,info,error))return false;
    if(new_root!=old_root){
