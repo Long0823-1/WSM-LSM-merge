@@ -159,11 +159,14 @@ fs::path find_agent_iso_script(const std::string& root){
  return {};
 }
 int run_agent_iso(const std::string& sub,const std::string& root){
- lsm::runtime::RuntimeAssetsStatus status;std::string repair_error;
- if(!lsm::runtime::ensure_reims_runtime_assets(
-      root,"",[](const std::string& line){std::cout<<line<<"\n";},
-      status,repair_error)){
-   std::cerr<<"Error: "<<repair_error<<"\n";return 1;}
+ // Parity item 179: repair first, shared decision with Windows.
+ if(lsm::runtime::agent_iso_cli_repairs_runtime_assets(sub)){
+   lsm::runtime::RuntimeAssetsStatus status;std::string repair_error;
+   if(!lsm::runtime::ensure_reims_runtime_assets(
+        root,"",[](const std::string& line){std::cout<<line<<"\n";},
+        status,repair_error)){
+     std::cerr<<lsm::runtime::agent_iso_cli_repair_error_line(repair_error);return 1;}
+ }
  fs::path script=find_agent_iso_script(root);
  if(script.empty()){
    std::cerr<<"Error: agent-iso.sh is not installed; reinstall LSM.\n";return 1;}
@@ -336,7 +339,7 @@ int main(int argc,char** argv){
  }
  if(cmd=="agent-iso"){
    std::string sub=argc>2?argv[2]:"status";
-   if(sub!="build"&&sub!="mount"&&sub!="unmount"&&sub!="status"){std::cerr<<"usage: lsm agent-iso build|mount|unmount|status\n";return 2;}
+   if(!lsm::runtime::agent_iso_cli_valid_subcommand(sub)){std::cerr<<"usage: lsm agent-iso build|mount|unmount|status\n";return 2;}
    return run_agent_iso(sub,lsm::core::resolve_lsm_root());
  }
  if(cmd=="setup-progress"){

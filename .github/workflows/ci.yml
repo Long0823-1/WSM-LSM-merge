@@ -376,6 +376,14 @@ jobs:
           foreach ($needle in "install.command", "lsm-guest-agent", "README.txt") {
             if ($listing -notmatch [regex]::Escape($needle)) { throw "ISO listing missing $needle" }
           }
+          # Parity item 179: the CLI repairs runtime assets
+          # before agent-iso (Linux contract), so seed the
+          # fixture root with the four components
+          # missing_reims_runtime_assets checks for.
+          New-Item -ItemType Directory -Force -Path (Join-Path $isoRoot "cache\cargo\bin"), (Join-Path $isoRoot "runtime\reims-ctl\qemu\current\bin"), (Join-Path $isoRoot "runtime\reims-ctl\ambrosia") | Out-Null
+          Set-Content -Path (Join-Path $isoRoot "cache\cargo\bin\reims-ctl.exe") -Value ""
+          Set-Content -Path (Join-Path $isoRoot "runtime\reims-ctl\qemu\current\bin\qemu-system-x86_64.exe") -Value ""
+          Set-Content -Path (Join-Path $isoRoot "runtime\reims-ctl\install.toml") -Value ""
           $env:WSM_ROOT = $isoRoot
           $status = & (Join-Path $app "bin\lsm.exe") agent-iso status | Out-String
           Write-Host $status

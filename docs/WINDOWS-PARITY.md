@@ -6016,6 +6016,53 @@ Linux packaging scripts only.
     Real-hardware vm/action
     queued SIP apply 🔬.
 
+179. ✅ Windows agent-iso CLI
+    runtime-assets repair
+    follows the Linux contract
+    (endpoint/CLI audit,
+    continuing items 42-178).
+    On Linux `lsm agent-iso`
+    repairs the reims runtime
+    assets
+    (ensure_reims_runtime_assets:
+    carry from a sibling or
+    complete root, fetch/build
+    as a last resort) before
+    running agent-iso.sh for
+    every valid subcommand,
+    status included, and a
+    repair failure is
+    "Error: <error>" exit 1
+    before the script is even
+    looked up. The Windows CLI
+    ran agent-iso.ps1 directly,
+    so a root missing runtime
+    components (an isolated or
+    fresh root beside a
+    complete one) failed inside
+    the script instead of
+    self-repairing. The shared
+    header-only
+    `lsm/import_agent_iso_cli.hpp`
+    now carries the Linux rule
+    (`agent_iso_cli_valid_subcommand`,
+    `agent_iso_cli_repairs_runtime_assets`
+    and
+    `agent_iso_cli_repair_error_line`,
+    decision and text verbatim)
+    and both CLIs decide
+    through it; each keeps its
+    own script (agent-iso.sh,
+    agent-iso.ps1) and repair
+    mechanics. Pinned by
+    both-OS
+    `lsm_import_agent_iso_cli_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware agent-iso
+    runtime-assets repair 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

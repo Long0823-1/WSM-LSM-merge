@@ -7034,5 +7034,50 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 178", self.docs)
 
 
+    def test_agent_iso_cli_repairs_runtime_assets_first(self):
+        # Parity item 179: `lsm agent-iso` repairs the reims
+        # runtime assets before running the script, like
+        # Linux, instead of failing inside agent-iso.ps1 on a
+        # root missing runtime components.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "import_agent_iso_cli.hpp")
+        self.assertIn(
+            "Parity item 179", header)
+        self.assertIn(
+            "agent_iso_cli_repairs_"
+            "runtime_assets(",
+            header)
+        self.assertIn(
+            "agent_iso_cli_repair_"
+            "error_line(",
+            header)
+        self.assertIn(
+            "agent_iso_cli_repairs_"
+            "runtime_assets(sub)",
+            self.cli)
+        self.assertIn(
+            "ensure_reims_runtime_"
+            "assets(",
+            self.cli)
+        linux_cli = read(
+            "src/lsm-runtime/src/"
+            "lsm_cli_linux.cpp")
+        self.assertIn(
+            "agent_iso_cli_repairs_"
+            "runtime_assets(sub)",
+            linux_cli)
+        tests = read(
+            "tests/"
+            "lsm_import_agent_iso_"
+            "cli_tests.cpp")
+        self.assertIn("item 179", tests)
+        self.assertIn(
+            "179. \u2705 Windows agent-iso CLI\n"
+            "    runtime-assets repair",
+            self.parity)
+        self.assertIn(
+            "parity item 179", self.docs)
+
 if __name__ == "__main__":
     unittest.main()

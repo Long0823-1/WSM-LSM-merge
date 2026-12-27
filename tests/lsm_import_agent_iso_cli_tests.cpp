@@ -63,6 +63,20 @@ int main() {
            "ISO could not be mounted (rc=1). Retry with: "
            "lsm agent-iso mount\n");
 
+    // Parity item 179: every valid agent-iso subcommand
+    // repairs the runtime assets first (status included);
+    // anything else is the usage error and repairs nothing.
+    for (const char* sub : {"build", "mount", "unmount", "status"}) {
+        assert(agent_iso_cli_valid_subcommand(sub));
+        assert(agent_iso_cli_repairs_runtime_assets(sub));
+    }
+    for (const char* sub : {"", "BUILD", "eject", "status "}) {
+        assert(!agent_iso_cli_valid_subcommand(sub));
+        assert(!agent_iso_cli_repairs_runtime_assets(sub));
+    }
+    assert(agent_iso_cli_repair_error_line("missing qemu") ==
+           "Error: missing qemu\n");
+
     std::cout << "lsm_import_agent_iso_cli_tests ok\n";
     return 0;
 }
