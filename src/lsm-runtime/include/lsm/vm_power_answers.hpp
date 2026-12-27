@@ -133,4 +133,39 @@ inline std::string vm_action_queued_sip_error(
            name + ": " + detail;
 }
 
+
+// Parity item 196: a restart never starts a VM
+// that has not stopped. On Linux POST
+// /api/vm/action restart stops a running VM,
+// waits up to 100 s for it to actually stop,
+// and only then starts it; a VM still running
+// after the wait is the 409 below and no start
+// is issued. The Windows daemon's other-VM
+// branch waited at most 30 s and then issued
+// the start unconditionally, so a slow-stopping
+// VM got a start against the still-running
+// instance and could answer 200
+// {"ok":true,"action":"restart"} for a restart
+// that never happened. Both daemons now decide
+// through this rule (the Linux wait, condition
+// and text verbatim); a restart of a stopped VM
+// and a failed stop never reach the wait,
+// exactly as on Linux.
+inline constexpr int kVmActionRestartStopWaitSeconds =
+    100;
+
+inline bool vm_action_restart_stop_timeout(
+    bool stop_succeeded, bool was_running,
+    bool stopped) {
+    return stop_succeeded && was_running &&
+           !stopped;
+}
+
+// The Linux restart stop-timeout refusal,
+// verbatim (409, the err_json() bytes).
+inline constexpr const char*
+    kVmActionRestartStopTimeoutError =
+        "VM did not stop in time; restart was "
+        "not completed.";
+
 }  // namespace lsm::runtime

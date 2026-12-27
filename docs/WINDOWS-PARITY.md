@@ -6726,6 +6726,37 @@ Linux packaging scripts only.
     Real-hardware app-launch start
     failure 🔬.
 
+196. ✅ Windows other-VM restart never starts
+    a VM that has not stopped, like Linux
+    (endpoint/CLI audit, continuing items
+    42-195). On Linux `POST /api/vm/action`
+    restart stops a running VM, waits up to
+    100 s for it to actually stop, and only
+    then starts it; a VM still running after
+    the wait is a 409 ("VM did not stop in
+    time; restart was not completed.") and no
+    start is issued. The Windows daemon's
+    other-VM branch waited at most 30 s and
+    then issued the start unconditionally, so
+    a slow-stopping VM got a start against
+    the still-running instance and could
+    answer 200 `{"ok":true,"action":"restart"}`
+    for a restart that never happened. The
+    shared header-only
+    `lsm/vm_power_answers.hpp` now carries
+    the rule (`kVmActionRestartStopWaitSeconds`,
+    `vm_action_restart_stop_timeout`,
+    `kVmActionRestartStopTimeoutError`, the
+    Linux wait, condition and text verbatim)
+    and both daemons decide through it; a
+    restart of a stopped VM and a failed stop
+    never reach the wait, as on Linux. Pinned
+    by both-OS `lsm_vm_power_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged, no host
+    `sh`/WSL2 added. Real-hardware other-VM
+    restart stop timeout 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
