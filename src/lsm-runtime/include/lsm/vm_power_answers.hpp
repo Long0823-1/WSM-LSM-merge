@@ -168,4 +168,40 @@ inline constexpr const char*
         "VM did not stop in time; restart was "
         "not completed.";
 
+// Parity item 207: the current VM's stop
+// failure text follows the Linux contract.
+// On Linux POST /api/vm/action stop on the
+// current VM answers the bare 409 "could not
+// stop macOS" with no detail, while a restart
+// whose stop fails answers the shared action
+// failure below, "VM restart failed for
+// <name>: <detail>", exactly like a failed
+// start. The Windows daemon answered both
+// with one shared "could not stop macOS:
+// <detail>", so a stop leaked a detail Linux
+// never sends and a restart named neither
+// the action nor the VM. Both daemons now
+// decide through these rules (the Linux
+// texts verbatim); the other-VM branch and
+// the start failures already used the shared
+// action text and keep it through the same
+// helper.
+inline std::string vm_action_failure_error(
+    const std::string& action,
+    const std::string& name,
+    const std::string& detail) {
+    return "VM " + action + " failed for " +
+           name + ": " + detail;
+}
+
+inline std::string vm_action_current_stop_error(
+    const std::string& action,
+    const std::string& name,
+    const std::string& detail) {
+    if (action == "restart")
+        return vm_action_failure_error(action,
+                                       name, detail);
+    return kVmStopFailureError;
+}
+
 }  // namespace lsm::runtime

@@ -3299,7 +3299,9 @@ struct Daemon{
      }else if(action=="stop"){
        if(!running)return ok_json(true,",\"action\":\"already_stopped\"");
        if(name==cfg.name){
-         if(!stop_current_vm(100)){code=409;return err_json("could not stop macOS");}
+         // Shared with Windows (parity item 207); the
+         // bare stop text is unchanged.
+         if(!stop_current_vm(100)){code=409;return err_json(lsm::runtime::vm_action_current_stop_error(action,name,""));}
          return ok_json(true,",\"action\":\"stop\"");
        }
        rc=provisioner.reims("stop "+name,&out);
@@ -3310,7 +3312,7 @@ struct Daemon{
        if(lsm::runtime::vm_action_restart_stop_timeout(rc==0,running,rc!=0||!running||wait_vm_stopped(name,lsm::runtime::kVmActionRestartStopWaitSeconds))){code=409;return err_json(lsm::runtime::kVmActionRestartStopTimeoutError);}
        if(rc==0)rc=provisioner.reims("start "+name,&out);
      }else{code=400;return err_json("action must be start, stop, restart, or desktop");} // unreachable: vm_action_gate decided above
-     if(rc!=0){code=409;return err_json("VM "+action+" failed for "+name+": "+failure_detail(out,rc,"LSM runtime "+action));}
+     if(rc!=0){code=409;return err_json(lsm::runtime::vm_action_failure_error(action,name,failure_detail(out,rc,"LSM runtime "+action)));}
      if(name==cfg.name){
        if(action=="stop")compositor.clear_windows();
        else {

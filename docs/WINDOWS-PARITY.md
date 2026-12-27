@@ -7153,6 +7153,35 @@ Linux packaging scripts only.
     `sh`/WSL2 added. Real-hardware
     compact refusal/schedule 🔬.
 
+207. ✅ Windows current-VM stop failure
+    text follows the Linux contract
+    (endpoint/CLI audit, continuing items
+    42-206). On Linux POST /api/vm/action
+    stop on the current VM answers the bare
+    409 "could not stop macOS" with no
+    detail, while a restart whose stop
+    fails answers the shared action
+    failure "VM restart failed for <name>:
+    <detail>", exactly like a failed
+    start. The Windows daemon answered
+    both with one shared "could not stop
+    macOS: <detail>", so a stop leaked a
+    detail Linux never sends and a restart
+    named neither the action nor the VM.
+    The shared header-only
+    `lsm/vm_power_answers.hpp` now carries
+    both texts (Linux verbatim) and both
+    daemons use them; the other-VM branch
+    and the start failures already used
+    the shared action text and keep it
+    through the same helper. Pinned by
+    both-OS `lsm_vm_power_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged, no host
+    `sh`/WSL2 added. Real-hardware
+    current-VM stop/restart failure text
+    🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
