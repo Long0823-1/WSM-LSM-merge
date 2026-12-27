@@ -7,6 +7,7 @@
 #include "lsm/services.hpp"
 #include "lsm/app_registry.hpp"
 #include "lsm/app_icon_cache.hpp"
+#include "lsm/app_icon_convert.hpp"
 #include "lsm/shell_integration.hpp"
 #include "lsm/paths.hpp"
 #include "lsm/smbios.hpp"
@@ -2119,7 +2120,11 @@ int main(int argc, char** argv) {
             // recreate only the VM-scoped shortcut.
             lsm::runtime::remove_app_shortcuts(a.name, a.id, vm);
             std::string ico = lsm::runtime::app_icon_cache_path(lsm::core::resolve_lsm_root(), a.id, ".ico");
-            if (!std::filesystem::exists(ico) && !a.icon_path.empty()) lsm::runtime::convert_icns_to_ico(a.icon_path, ico);
+            // Parity item 201: rebuild a missing/empty/stale
+            // .ico from the current icon_path (usually the
+            // apps-sync cached PNG), not only a missing one.
+            if (lsm::runtime::app_icon_ico_refresh_needed(ico, a.icon_path))
+                lsm::runtime::convert_icns_to_ico(a.icon_path, ico);
             std::string lnk;
             bool ok = lsm::runtime::create_app_start_menu_shortcut(a.name, a.id, ico, lnk, vm);
             std::cout << (ok ? "linked  " : "FAILED  ") << a.name << "  " << lnk << "\n";
@@ -2273,7 +2278,9 @@ int main(int argc, char** argv) {
         }
         std::string ico = lsm::runtime::app_icon_cache_path(
             lsm::core::resolve_lsm_root(), info.id, ".ico");
-        if (!std::filesystem::exists(ico) && !info.icon_path.empty())
+        // Parity item 201: as relink-shortcuts -- a stale
+        // .ico is rebuilt from the current icon_path.
+        if (lsm::runtime::app_icon_ico_refresh_needed(ico, info.icon_path))
             lsm::runtime::convert_icns_to_ico(info.icon_path, ico);
         if (!std::filesystem::exists(ico)) ico.clear();
         std::string out;

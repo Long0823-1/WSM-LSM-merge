@@ -3456,6 +3456,80 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn("parity item 200", self.docs)
 
+    def test_app_icon_convert_accepts_png_and_refreshes_stale(self):
+        # Parity item 201: a registered app's
+        # icon_path is usually the host-cached
+        # PNG apps-sync installed, but the
+        # Windows convert_icns_to_ico demanded
+        # the "icns" magic, so PNG icons never
+        # converted and app-shortcut /
+        # relink-shortcuts / the daemon
+        # shortcut and icon routes came out
+        # iconless; those routes also
+        # converted only when no cached .ico
+        # existed, so a refreshed icon never
+        # reached the shortcut. The shared
+        # header carries the Linux conversion
+        # verbatim and the refresh decision.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_icon_convert.hpp")
+        self.assertIn("Parity item 201", header)
+        for fn in (
+                "app_icon_convert_bytes",
+                "app_icon_convert_file",
+                "app_icon_ico_needs_refresh",
+                "app_icon_ico_refresh_needed"):
+            self.assertIn(fn, header)
+        # Both OSes' convert_icns_to_ico run
+        # the shared file conversion; the
+        # Windows icns-only body is gone.
+        for rel in (
+                "src/lsm-runtime/src/"
+                "shell_integration.cpp",
+                "src/lsm-runtime/src/"
+                "shell_integration_linux.cpp"):
+            src = read(rel)
+            self.assertIn(
+                '#include "lsm/app_icon_convert.hpp"',
+                src)
+            self.assertIn(
+                "return app_icon_convert_file(",
+                src)
+        win = read(
+            "src/lsm-runtime/src/shell_integration.cpp")
+        self.assertNotIn(
+            'std::memcmp(data.data(), "icns", 4)',
+            win)
+        # CLI relink/app-shortcut and the
+        # daemon icon/shortcut routes ask the
+        # refresh decision instead of the
+        # exists-only gate.
+        self.assertEqual(
+            self.cli.count(
+                "app_icon_ico_refresh_needed(ico,"),
+            2)
+        self.assertEqual(
+            self.daemon.count(
+                "app_icon_ico_refresh_needed(ico,"),
+            2)
+        self.assertNotIn(
+            "if (!std::filesystem::exists(ico) && "
+            "!info.icon_path.empty())",
+            self.cli)
+        self.assertNotIn(
+            "if (!std::filesystem::exists(ico) && "
+            "!info.icon_path.empty())",
+            self.daemon)
+        tests = read(
+            "tests/lsm_app_icon_convert_tests.cpp")
+        self.assertIn("item 201", tests)
+        self.assertIn(
+            "201. \u2705 Windows app icon conversion\n"
+            "    accepts the apps-sync PNG and a",
+            self.parity)
+        self.assertIn("parity item 201", self.docs)
+
     def test_provision_status_alias_follows_linux(self):
         # Parity item 97: on Linux
         # GET /api/provision/status is the alias of

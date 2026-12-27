@@ -1,0 +1,176 @@
+// Parity item 201: the shared app icon conversion accepts
+// the host-cached PNG an apps-synced app records as
+// icon_path (the old Windows convert_icns_to_ico demanded
+// the "icns" magic, so PNG icons never converted and the
+// shortcut came out iconless), an .icns contributes its
+// best PNG chunk as on Linux, and a missing/empty/stale
+// cached .ico is rebuilt from the current icon instead of
+// the first conversion staying forever. Linux behaviour
+// and output bytes unchanged.
+#include "lsm/app_icon_convert.hpp"
+
+#include <cassert>
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+
+std::vector<uint8_t> png_bytes(uint8_t fill, size_t extra = 16) {
+    std::vector<uint8_t> png = {0x89, 'P', 'N', 'G',
+                                0x0D, 0x0A, 0x1A, 0x0A};
+    png.insert(png.end(), extra, fill);
+    return png;
+}
+
+void append_be32(std::vector<uint8_t>& v, uint32_t n) {
+    v.push_back(static_cast<uint8_t>(n >> 24));
+    v.push_back(static_cast<uint8_t>(n >> 16));
+    v.push_back(static_cast<uint8_t>(n >> 8));
+    v.push_back(static_cast<uint8_t>(n));
+}
+
+std::vector<uint8_t> icns_with(
+    const std::vector<std::pair<std::string, std::vector<uint8_t>>>&
+        chunks) {
+    std::vector<uint8_t> icns = {'i', 'c', 'n', 's'};
+    append_be32(icns, 0); // total length, unused by the reader
+    for (const auto& [tag, payload] : chunks) {
+        icns.insert(icns.end(), tag.begin(), tag.end());
+        append_be32(icns,
+                    static_cast<uint32_t>(8 + payload.size()));
+        icns.insert(icns.end(), payload.begin(), payload.end());
+    }
+    return icns;
+}
+
+bool ico_wraps(const std::vector<uint8_t>& ico,
+               const std::vector<uint8_t>& png) {
+    if (ico.size() != 22 + png.size()) return false;
+    if (ico[0] != 0 || ico[1] != 0 || ico[2] != 1 || ico[3] != 0 ||
+        ico[4] != 1 || ico[5] != 0)
+        return false;
+    // Width/height 0 encode 256; planes 1, bpp 32.
+    if (ico[6] != 0 || ico[7] != 0 || ico[10] != 1 || ico[12] != 32)
+        return false;
+    const uint32_t size = ico[14] | (ico[15] << 8) |
+                          (ico[16] << 16) |
+                          (static_cast<uint32_t>(ico[17]) << 24);
+    const uint32_t offset = ico[18] | (ico[19] << 8) |
+                            (ico[20] << 16) |
+                            (static_cast<uint32_t>(ico[21]) << 24);
+    if (size != png.size() || offset != 22) return false;
+    return std::vector<uint8_t>(ico.begin() + 22, ico.end()) == png;
+}
+
+} // namespace
+
+int main() {
+    using namespace lsm::runtime;
+    namespace fs = std::filesystem;
+
+    const std::vector<uint8_t> png = png_bytes(0xAB);
+    std::vector<uint8_t> out;
+    // The apps-sync case: a PNG icon_path wraps into the
+    // .ico and copies raw into a .png, as on Linux.
+    assert(app_icon_convert_bytes(png, true, out));
+    assert(ico_wraps(out, png));
+    assert(app_icon_convert_bytes(png, false, out));
+    assert(out == png);
+    // An .icns contributes its best PNG chunk: ic08 beats
+    // ic09/ic07/ic10 and an unranked PNG chunk, in any
+    // order.
+    const auto ic08 = png_bytes(0x08);
+    const auto icns = icns_with({{"ic10", png_bytes(0x10)},
+                                 {"ic07", png_bytes(0x07)},
+                                 {"ic08", ic08},
+                                 {"ic09", png_bytes(0x09)},
+                                 {"ic14", png_bytes(0x14)}});
+    assert(app_icon_convert_bytes(icns, true, out));
+    assert(ico_wraps(out, ic08));
+    assert(app_icon_convert_bytes(icns, false, out));
+    assert(out == ic08);
+    // Without ic08 the next rank wins.
+    const auto ic09 = png_bytes(0x09);
+    assert(app_icon_convert_bytes(
+        icns_with({{"ic07", png_bytes(0x07)}, {"ic09", ic09}}),
+        false, out));
+    assert(out == ic09);
+    // Non-PNG chunks and truncated chunks contribute
+    // nothing; garbage and empty input refuse.
+    assert(!app_icon_convert_bytes(
+        icns_with({{"ic08", std::vector<uint8_t>(16, 0x00)}}),
+        true, out));
+    assert(!app_icon_convert_bytes({}, true, out));
+    assert(!app_icon_convert_bytes(
+        std::vector<uint8_t>{'n', 'o', 'p', 'e', 1, 2, 3, 4, 5},
+        true, out));
+    // A bare 8-byte PNG signature is not an icon (the
+    // Linux size rule), and neither is a truncated chunk
+    // header claiming more than the file holds.
+    assert(!app_icon_convert_bytes(png_bytes(0x00, 0), true, out));
+    std::vector<uint8_t> truncated = {'i', 'c', 'n', 's'};
+    append_be32(truncated, 0);
+    truncated.insert(truncated.end(), {'i', 'c', '0', '8'});
+    append_be32(truncated, 4096);
+    const auto payload = png_bytes(0x08);
+    truncated.insert(truncated.end(), payload.begin(), payload.end());
+    assert(!app_icon_convert_bytes(truncated, true, out));
+
+    // Refresh decision: rebuild only from a usable source,
+    // when the .ico is missing, empty or stale; a current
+    // .ico and a source-less fallback both stay.
+    assert(app_icon_ico_needs_refresh(false, 0, true, false));
+    assert(app_icon_ico_needs_refresh(true, 0, true, false));
+    assert(app_icon_ico_needs_refresh(true, 100, true, true));
+    assert(!app_icon_ico_needs_refresh(true, 100, true, false));
+    assert(!app_icon_ico_needs_refresh(false, 0, false, false));
+    assert(!app_icon_ico_needs_refresh(true, 100, false, true));
+
+    // File form + mtime staleness, in a scratch directory.
+    const fs::path dir = fs::temp_directory_path() /
+                         "lsm-app-icon-convert-tests";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+    const fs::path src = dir / "com.example.App.png";
+    const fs::path ico = dir / "icons" / "com.example.App.ico";
+    {
+        std::ofstream f(src, std::ios::binary);
+        f.write(reinterpret_cast<const char*>(png.data()),
+                static_cast<std::streamsize>(png.size()));
+    }
+    assert(app_icon_ico_refresh_needed(ico.string(), src.string()));
+    assert(app_icon_convert_file(src.string(), ico.string()));
+    {
+        std::ifstream f(ico, std::ios::binary);
+        const std::vector<uint8_t> bytes(
+            (std::istreambuf_iterator<char>(f)),
+            std::istreambuf_iterator<char>());
+        assert(ico_wraps(bytes, png));
+    }
+    // Current .ico: no refresh. Source touched newer (a
+    // later apps-sync rewrote the cached PNG): refresh.
+    assert(!app_icon_ico_refresh_needed(ico.string(), src.string()));
+    const auto ico_time = fs::last_write_time(ico, ec);
+    assert(!ec);
+    fs::last_write_time(src, ico_time + std::chrono::seconds(5), ec);
+    assert(!ec);
+    assert(app_icon_ico_refresh_needed(ico.string(), src.string()));
+    // No source: the existing .ico stays the fallback, and
+    // a missing source converts nothing.
+    assert(!app_icon_ico_refresh_needed(ico.string(), ""));
+    assert(!app_icon_ico_refresh_needed(
+        ico.string(), (dir / "gone.png").string()));
+    assert(!app_icon_convert_file((dir / "gone.png").string(),
+                                  ico.string()));
+    fs::remove_all(dir, ec);
+
+    std::cout << "lsm_app_icon_convert_tests ok\n";
+    return 0;
+}
