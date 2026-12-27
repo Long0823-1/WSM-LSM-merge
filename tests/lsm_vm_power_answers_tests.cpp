@@ -149,6 +149,34 @@ int main() {
            "stop in time; restart was not "
            "completed.\"}");
 
+    // Parity item 207: the current VM's stop
+    // failure is the bare Linux text with no
+    // detail, while a restart whose stop
+    // fails is the shared action failure
+    // naming the action and the VM, exactly
+    // like a failed start.
+    assert(vm_action_current_stop_error(
+               "stop", "Tahoe", "qmp gone") ==
+           "could not stop macOS");
+    assert(vm_action_current_stop_error(
+               "stop", "Tahoe", "") ==
+           "could not stop macOS");
+    assert(vm_action_current_stop_error(
+               "restart", "Tahoe", "qmp gone") ==
+           "VM restart failed for Tahoe: "
+           "qmp gone");
+    assert(vm_action_failure_error(
+               "start", "Tahoe", "no disk") ==
+           "VM start failed for Tahoe: no disk");
+    assert(vm_action_failure_error(
+               "stop", "Other", "no disk") ==
+           "VM stop failed for Other: no disk");
+    assert(vm_power_error_json(
+               vm_action_current_stop_error(
+                   "restart", "Tahoe", "qmp gone")) ==
+           "{\"ok\":false,\"error\":\"VM restart "
+           "failed for Tahoe: qmp gone\"}");
+
     std::cout << "lsm_vm_power_answers_tests: ok\n";
     return 0;
 }

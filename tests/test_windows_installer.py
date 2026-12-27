@@ -8570,5 +8570,49 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 206", self.docs)
 
+    def test_current_vm_stop_failure_text(self):
+        # Parity item 207: the current VM's
+        # stop failure is the bare Linux
+        # "could not stop macOS" and a
+        # restart whose stop fails is
+        # "VM restart failed for <name>:
+        # <detail>", instead of one shared
+        # Windows "could not stop macOS:
+        # <detail>" for both.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "vm_power_answers.hpp")
+        self.assertIn("Parity item 207", header)
+        for fn in ("vm_action_failure_error",
+                   "vm_action_current_stop_error"):
+            self.assertIn(fn, header)
+        self.assertIn(
+            "vm_action_current_stop_error(",
+            self.daemon)
+        self.assertNotIn(
+            '"could not stop macOS: " + e',
+            self.daemon)
+        linux = read(
+            "src/lsm-runtime/src/lsmd_linux.cpp")
+        self.assertIn(
+            "lsm::runtime::"
+            "vm_action_current_stop_error(",
+            linux)
+        self.assertIn(
+            "lsm::runtime::"
+            "vm_action_failure_error(",
+            linux)
+        tests = read(
+            "tests/"
+            "lsm_vm_power_answers_tests.cpp")
+        self.assertIn("item 207", tests)
+        self.assertIn(
+            "207. \u2705 Windows current-VM stop "
+            "failure\n"
+            "    text follows the Linux contract",
+            self.parity)
+        self.assertIn(
+            "parity item 207", self.docs)
+
 if __name__ == "__main__":
     unittest.main()

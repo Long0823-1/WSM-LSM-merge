@@ -4703,7 +4703,7 @@ int main(int argc, char** argv) {
                         resp = runtime.ensure_running(err, &ms)
                             ? http_response(200, "{\"ok\":true,\"action\":\"start\"}")
                             : http_response(409,
-                                  err_json("VM start failed for " + name + ": " + err));
+                                  err_json(lsm::runtime::vm_action_failure_error("start", name, err)));
                     }
                 } else if (action == "stop" || action == "restart") {
                     if (!running && action == "stop") {
@@ -4715,8 +4715,16 @@ int main(int argc, char** argv) {
                         std::string e;
                         const bool stopped = !running || runtime.shutdown(e);
                         if (!stopped) {
+                            // Linux contract (parity
+                            // item 207): a stop is the
+                            // bare "could not stop
+                            // macOS", a restart whose
+                            // stop fails is "VM restart
+                            // failed for <name>: ...".
                             resp = http_response(409,
-                                err_json("could not stop macOS: " + e));
+                                err_json(lsm::runtime::
+                                    vm_action_current_stop_error(
+                                        action, name, e)));
                         } else if (action == "stop") {
                             resp = http_response(200,
                                 "{\"ok\":true,\"action\":\"stop\"}");
@@ -4726,7 +4734,7 @@ int main(int argc, char** argv) {
                             resp = runtime.ensure_running(err, &ms)
                                 ? http_response(200, "{\"ok\":true,\"action\":\"restart\"}")
                                 : http_response(409,
-                                      err_json("VM restart failed for " + name + ": " + err));
+                                      err_json(lsm::runtime::vm_action_failure_error("restart", name, err)));
                         }
                     }
                 } else {  // desktop, current VM
@@ -4864,7 +4872,7 @@ int main(int argc, char** argv) {
                         ? http_response(200,
                               "{\"ok\":true,\"action\":\"" + action + "\"}")
                         : http_response(409,
-                              err_json("VM " + action + " failed for " + name + ": " + out));
+                              err_json(lsm::runtime::vm_action_failure_error(action, name, out)));
                 }
             }
         } else if (method == "GET" && path == "/api/vm/export-info") {
