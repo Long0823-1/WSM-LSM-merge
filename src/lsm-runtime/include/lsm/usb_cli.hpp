@@ -12,6 +12,8 @@
 #include <string>
 #include <vector>
 
+#include "lsm/usb_daemon_answers.hpp"
+
 namespace lsm::runtime {
 
 struct UsbCliDevice {
@@ -63,12 +65,6 @@ inline bool json_bool_field(const std::string& obj, const std::string& key, bool
     if (p == std::string::npos) return fallback;
     return obj.compare(p + pat.size(), 4, "true") == 0;
 }
-inline std::string trim(const std::string& s) {
-    size_t b = 0, e = s.size();
-    while (b < e && std::isspace(static_cast<unsigned char>(s[b]))) ++b;
-    while (e > b && std::isspace(static_cast<unsigned char>(s[e - 1]))) --e;
-    return s.substr(b, e - b);
-}
 } // namespace usb_cli_detail
 
 // Parse {"ok":true,"devices":[{...},...]}. Returns false when the
@@ -111,10 +107,17 @@ inline bool usb_cli_parse_devices(const std::string& json, std::vector<UsbCliDev
 // the Linux CLI/daemon): the persistent key from `lsm usb list`,
 // "vvvv:pppp" (hex vendor:product), "bus:address" (decimal), or
 // "bus address product [vendor]" (decimal, the Windows daemon form).
+// Parity item 143: the selector is read with the Linux daemon's
+// usb_trim() (usb_body_selector, item 141), as the Linux CLI's raw
+// argv reaches it: trailing space/tab/CR/LF drop, only leading
+// space/tab. The Windows CLI resolved locally with a generic
+// all-whitespace trim, so a selector starting with a newline (or
+// ending in a vertical tab/form feed) attached/detached there
+// while Linux answered not-found.
 inline bool usb_cli_resolve(const std::vector<UsbCliDevice>& devices,
                             const std::string& selector,
                             UsbCliDevice& out, std::string& err) {
-    std::string want = usb_cli_detail::trim(selector);
+    std::string want = usb_body_selector(selector);
     if (want.empty()) { err = "empty USB selector (see 'lsm usb list')"; return false; }
     for (auto& d : devices)
         if (!d.key.empty() && d.key == want) { out = d; return true; }

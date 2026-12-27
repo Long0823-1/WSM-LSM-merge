@@ -73,6 +73,22 @@ int main() {
     CHECK(!usb_cli_resolve(devices, "", dev, err));
     CHECK(!usb_cli_resolve(devices, "1 7 4779 1452 extra", dev, err));
 
+    // Parity item 143: selector trimming follows the Linux
+    // daemon's usb_trim() (item 141), not a generic
+    // all-whitespace trim: leading space/tab and trailing
+    // space/tab/CR/LF are dropped, but a leading newline/CR
+    // (or vertical tab/form feed at either end) names no
+    // device, as on Linux.
+    CHECK(usb_cli_resolve(devices, " 05ac:12ab", dev, err));
+    CHECK(usb_cli_resolve(devices, "\t05ac:12ab \t\r\n", dev, err));
+    CHECK(!usb_cli_resolve(devices, "\n05ac:12ab", dev, err));
+    CHECK(err.find("\n05ac:12ab") != std::string::npos);
+    CHECK(!usb_cli_resolve(devices, "\r05ac:12ab", dev, err));
+    CHECK(!usb_cli_resolve(devices, "\v05ac:12ab", dev, err));
+    CHECK(!usb_cli_resolve(devices, "\f05ac:12ab", dev, err));
+    CHECK(!usb_cli_resolve(devices, "05ac:12ab\v", dev, err));
+    CHECK(!usb_cli_resolve(devices, "05ac:12ab\f", dev, err));
+
     // Ambiguous vendor:product must not guess.
     std::vector<UsbCliDevice> dup = devices;
     dup.push_back(devices[0]);
