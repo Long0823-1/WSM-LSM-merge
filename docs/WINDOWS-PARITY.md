@@ -6863,6 +6863,52 @@ Linux packaging scripts only.
     host `sh`/WSL2 added. Real-hardware
     `lsm share --vm` refusal 🔬.
 
+200. ✅ Windows `lsm qmp-reset-hold`
+    validates before it resets and
+    reports failure (endpoint/CLI audit,
+    continuing items 42-199). The command
+    is a Windows-only upstream dev aid
+    (reset the runtime, keep a combo such
+    as `meta_l+r` pressed through firmware
+    start); Linux has no counterpart, so
+    the contract is the one every other
+    CLI command follows: validate first,
+    never claim success for work that did
+    not happen. The Windows CLI
+    interpolated the combo into the
+    send-key JSON unvalidated (an empty
+    segment, a quote or a backslash
+    produced invalid QMP), read the hold
+    time with `atof` (junk became 0, a
+    negative or huge value wrapped the
+    DWORD deadline), issued `system_reset`
+    before any of that was checked,
+    discarded every QMP result, and
+    printed `reset, held ...` with exit 0
+    even when QMP was unreachable. The
+    shared header-only
+    `lsm/qmp_reset_hold_cli.hpp` now
+    carries the parsing and answers
+    (`qmp_reset_hold_parse_combo`,
+    `qmp_reset_hold_parse_seconds`,
+    `qmp_reset_hold_send_key_command`,
+    `qmp_reset_hold_exit_code`): a
+    malformed combo or hold time is the
+    usage error (exit 2) before QMP is
+    touched, a failed reset exits 1 with
+    no key press after it, and exit 0
+    requires every press accepted. QEMU
+    stays the authority on whether a
+    well-formed qcode name exists; a
+    refused press is a reported failure.
+    Pinned by both-OS
+    `lsm_qmp_reset_hold_cli_tests` and a
+    contract test. Linux
+    behaviour/strings unchanged, no host
+    `sh`/WSL2 added. Real-hardware
+    `lsm qmp-reset-hold` refusal/failure
+    🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
