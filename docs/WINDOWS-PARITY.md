@@ -7114,6 +7114,45 @@ Linux packaging scripts only.
     present-but-empty setup/install refusal
     🔬.
 
+206. ✅ Windows compact reservation refuses
+    what it cannot fulfil
+    (endpoint/CLI audit, continuing items
+    42-205). On Linux POST /api/vm/compact
+    compacts at once and refuses first: a
+    running macOS is a 409 "Stop macOS
+    before compacting its disk." and a
+    missing qemu-img or macOS disk is a
+    409 "qemu-img or macOS disk is
+    missing.". Windows keeps its
+    reservation (Settings > Free up space
+    schedules the compact for the next
+    idle stretch, so a running macOS
+    still schedules), but the daemon
+    answered 200 {"scheduled":true}
+    unconditionally: with no disk or no
+    qemu-img.exe the idle consumer could
+    never compact, asked during
+    setup/import/app-install the marker
+    outlived the job and shut the VM down
+    at some later idle stretch, and a
+    marker that could not be written (no
+    runtime\config yet) was still
+    reported scheduled while nothing was
+    queued. The shared header-only
+    `lsm/vm_compact_answers.hpp` now
+    carries both gates (Linux running/
+    missing verbatim; Windows busy and
+    the same missing refusal) and the
+    checked marker write (parent created,
+    failure a 500 "could not write
+    compact request"), and both daemons
+    use it. Pinned by both-OS
+    `lsm_vm_compact_answers_tests` and a
+    contract test. Linux
+    behaviour/strings unchanged, no host
+    `sh`/WSL2 added. Real-hardware
+    compact refusal/schedule 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
