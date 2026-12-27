@@ -307,4 +307,72 @@ setup_begin_gate(
     return {};
 }
 
+// Parity item 160: the busy
+// refusals inside the
+// provisioner itself. For an
+// additional-VM install the
+// Linux provisioner refuses a
+// setup already running
+// before anything else --
+// before the unaccepted
+// license, the account
+// validation, the VM name and
+// the existing-VM check --
+// with the setup_begin_gate
+// wording above; the Windows
+// provisioner checked the
+// license, the account fields,
+// the name and the existing
+// VM first, so a request that
+// raced a running setup (the
+// daemon gate had already
+// passed) was refused for a
+// different reason on
+// Windows. For first-boot
+// repair the Linux
+// provisioner answers a setup
+// already running as "setup
+// already running" (no
+// trailing period, and no
+// "macOS" prefix, unlike the
+// begin gate); the Windows
+// provisioner checked its
+// SSH-tools prerequisite
+// first and answered "Setup
+// is already running.". Both
+// OSes now decide the repair
+// wording here (the Linux
+// provisioner answers through
+// this gate), Windows refuses
+// additional-install busy
+// first through
+// setup_begin_gate, and the
+// Windows SSH-tools
+// prerequisite -- kept, not
+// loosened -- is evaluated
+// only once the repair has
+// claimed the running slot,
+// releasing it again when the
+// tools are missing. Each OS
+// keeps its own repair
+// mechanics (the Linux
+// fresh-install state check,
+// the Windows first-boot
+// repair), error answers and
+// status codes (400 here on
+// both).
+struct SetupRepairGate {
+    bool proceed = true;
+    std::string error;
+};
+
+inline SetupRepairGate
+setup_repair_gate(bool setup_busy) {
+    if (setup_busy)
+        return {false,
+                "setup already "
+                "running"};
+    return {};
+}
+
 }  // namespace lsm::runtime

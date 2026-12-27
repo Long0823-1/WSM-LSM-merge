@@ -1955,8 +1955,17 @@ bool Provisioner::wait_for_first_sign_in() {
 }
 
 bool Provisioner::repair_first_boot(const std::string& vm, int ssh_port, std::string& err) {
-    if (!ssh_tools_available()) { err = ssh_tools_missing_message(); return false; }
-    if (running_.exchange(true)) { err = "Setup is already running."; return false; }
+    // Linux contract (parity item 160): a setup already running is
+    // refused first, in the Linux provisioner's wording; the
+    // Windows SSH-tools prerequisite is kept, evaluated only once
+    // this repair holds the running slot, and the slot is released
+    // again when the tools are missing.
+    if (running_.exchange(true)) { err = setup_repair_gate(true).error; return false; }
+    if (!ssh_tools_available()) {
+        running_ = false;
+        err = ssh_tools_missing_message();
+        return false;
+    }
     // Repair carries no account settings: never reuse an earlier job's
     // (the recorded account for this VM is resolved from disk instead).
     fresh_settings_.wipe_password();
@@ -2388,6 +2397,11 @@ bool Provisioner::begin_additional(const std::string& vm_name, bool license_acce
         out = why;
         return false;
     };
+    // Linux contract (parity item 160): a setup already running is
+    // refused before the license, the account validation, the VM
+    // name and the existing-VM check, in the Linux provisioner's
+    // wording through the shared gate.
+    if (busy()) return refuse(setup_begin_gate(true, false).error, err);
     if (!license_accepted)
         return refuse("Apple's license must be accepted before macOS can be installed.", err);
     if (has_settings && !validate_fresh_install_settings(settings, err)) {
