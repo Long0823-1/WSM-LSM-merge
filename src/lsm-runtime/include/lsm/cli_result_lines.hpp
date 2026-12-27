@@ -1,4 +1,14 @@
 #pragma once
+// Parity item 152: an offline
+// `vm delete` of the current VM
+// also answers `Current VM: <next>`
+// (or `(none)`) before the deleted
+// line on Linux; Windows moved the
+// persisted selection silently.
+// The was-current decision and that
+// line live below, shared by both
+// CLIs.
+//
 // Parity item 151: the result lines
 // (and the bench exit code) four CLI
 // commands answer with. Linux prints
@@ -65,6 +75,40 @@ inline std::string vm_delete_success_message(
 // fails the command.
 inline int bench_exit_code(uint64_t frames) {
     return frames ? 0 : 1;
+}
+
+// Whether an offline `vm delete`
+// removed the current VM, the
+// Linux decision verbatim: the
+// persisted current/selection names
+// the deleted VM, or there is no
+// persisted value and the resolved
+// current VM (environment or the
+// compatibility default) is the
+// deleted one. A persisted value
+// naming another VM means the
+// deleted VM was not current, even
+// when the environment resolves to
+// it.
+inline bool vm_delete_was_current(
+    const std::string& persisted_current,
+    const std::string& deleted,
+    const std::string& resolved_current) {
+    return persisted_current == deleted ||
+           (persisted_current.empty() &&
+            resolved_current == deleted);
+}
+
+// The line an offline `vm delete`
+// of the current VM prints before
+// the deleted line, the Linux
+// bytes verbatim: the first
+// remaining VM, or `(none)`.
+inline std::string vm_delete_current_message(
+    const std::string& next) {
+    return "Current VM: " +
+           (next.empty() ? std::string("(none)") : next) +
+           "\n";
 }
 
 inline int bench_exit_code(uint64_t full_frames,

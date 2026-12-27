@@ -853,7 +853,8 @@ int main(int argc,char** argv){
      {std::istringstream is(settings_text);
       while(std::getline(is,line))
         if(line.rfind("current_vm=",0)==0)current=line.substr(11);}
-     bool was_current=current==name||(current.empty()&&lsm::core::resolve_vm_name()==name);
+     // Shared with Windows (parity item 152).
+     bool was_current=lsm::runtime::vm_delete_was_current(current,name,lsm::core::resolve_vm_name());
      if(was_current){
        std::string next=remaining.empty()?"":remaining.front();
        bool done=false;std::istringstream is(settings_text);
@@ -880,7 +881,7 @@ int main(int argc,char** argv){
          remove_generated_app_shortcuts();
          fs::remove(fs::path(root)/"runtime"/"config"/"apps.json",ec);
        }
-       std::cout<<"Current VM: "<<(next.empty()?"(none)":next)<<"\n";
+       std::cout<<lsm::runtime::vm_delete_current_message(next);
      }
      std::cout<<lsm::runtime::vm_delete_success_message(name,info.total_bytes);
      return 0;

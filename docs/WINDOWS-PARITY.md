@@ -4847,6 +4847,50 @@ Linux packaging scripts only.
     Real-hardware CLI result lines
     🔬.
 
+152. ✅ Windows offline `vm delete`
+    of the current VM answers
+    `Current VM: <next>` like Linux
+    (endpoint/CLI audit, continuing
+    items 42-151). Linux prints
+    `Current VM: <next>` -- the
+    first remaining VM, or
+    `(none)` -- before the deleted
+    line when the offline delete
+    removed the current VM: the
+    persisted `current_vm=` names
+    it, or none is persisted and
+    the resolved VM (environment
+    or the compatibility default)
+    is the deleted one, and the
+    next VM takes its place in the
+    persisted value. Windows moved
+    a persisted `selected-vm`
+    naming the deleted VM silently
+    and, with none persisted,
+    neither named nor recorded the
+    next VM, so the same command
+    said less and the next start
+    still resolved to the deleted
+    default. The shared
+    header-only
+    `lsm/cli_result_lines.hpp` now
+    also carries the was-current
+    decision and the line
+    (`vm_delete_was_current` /
+    `vm_delete_current_message`)
+    and both CLIs answer through
+    it; Windows captures the
+    resolved VM before the folder
+    goes and persists the next VM
+    as the selection. Pinned by
+    both-OS
+    `lsm_cli_result_lines_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware offline
+    `vm delete` current line 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

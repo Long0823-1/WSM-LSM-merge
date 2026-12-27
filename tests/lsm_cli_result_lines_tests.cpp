@@ -40,6 +40,25 @@ int main() {
                "GoldenGate", 1073741824ULL * 3 / 2) ==
            "Deleted VM 'GoldenGate' (1.5 GiB). This cannot "
            "be undone.\n");
+    // Parity item 152: deleting the
+    // current VM offline answers
+    // `Current VM: <next>` first.
+    // Current is the persisted
+    // value, or -- with none
+    // persisted -- the resolved VM;
+    // a persisted other VM wins over
+    // a resolved deleted VM.
+    assert(vm_delete_was_current("Tahoe", "Tahoe", "Other"));
+    assert(vm_delete_was_current("", "lsm-default",
+                                 "lsm-default"));
+    assert(vm_delete_was_current("", "Tahoe", "Tahoe"));
+    assert(!vm_delete_was_current("Other", "Tahoe", "Tahoe"));
+    assert(!vm_delete_was_current("", "Tahoe", "lsm-default"));
+    assert(!vm_delete_was_current("Other", "Tahoe", "Other"));
+    assert(vm_delete_current_message("GoldenGate") ==
+           "Current VM: GoldenGate\n");
+    assert(vm_delete_current_message("") ==
+           "Current VM: (none)\n");
     assert(bench_exit_code(0) == 1);
     assert(bench_exit_code(60) == 0);
     assert(bench_exit_code(120, 120) == 0);

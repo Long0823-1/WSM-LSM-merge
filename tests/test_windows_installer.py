@@ -5440,5 +5440,49 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 151", self.docs)
 
 
+    def test_cli_delete_current_line(self):
+        # Parity item 152: an offline
+        # vm delete of the current VM
+        # answers Current VM: <next>
+        # (or (none)) before the
+        # deleted line, like Linux.
+        # Windows moved selected-vm
+        # silently and, with none
+        # persisted, neither named nor
+        # recorded the next VM. Both
+        # CLIs now decide and answer
+        # through the shared header.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "cli_result_lines.hpp")
+        self.assertIn(
+            "Parity item 152", header)
+        for fn in (
+                "vm_delete_was_current",
+                "vm_delete_current_message"):
+            self.assertIn(fn, header)
+        linux_cli = read(
+            "src/lsm-runtime/src/"
+            "lsm_cli_linux.cpp")
+        for fn in (
+                "vm_delete_was_current",
+                "vm_delete_current_message"):
+            self.assertIn(fn, linux_cli)
+            self.assertIn(fn, self.cli)
+        self.assertNotIn(
+            '"Current VM: "',
+            self.cli)
+        tests = read(
+            "tests/"
+            "lsm_cli_result_lines_tests.cpp")
+        self.assertIn("item 152", tests)
+        self.assertIn(
+            "152. \u2705 Windows offline `vm delete`\n"
+            "    of the current VM answers",
+            self.parity)
+        self.assertIn(
+            "parity item 152", self.docs)
+
+
 if __name__ == "__main__":
     unittest.main()
