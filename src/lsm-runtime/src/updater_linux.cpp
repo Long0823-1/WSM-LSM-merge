@@ -1,4 +1,5 @@
 #include "lsm/updater.hpp"
+#include "lsm/update_install_answers.hpp"
 #include "lsm/update_status_answers.hpp"
 #include "lsm/version.hpp"
 #include <algorithm>
@@ -63,7 +64,10 @@ void Updater::check_now(){
 }
 bool Updater::detect_winget() const {return false;}
 bool Updater::install(std::string& error){
- error="Automatic self-update is not available on Arch Linux; update the local checkout/package and reinstall LSM. Runtime data is preserved.";
+ // Shared gate (parity item 194); the
+ // refusal string is verbatim.
+ auto s=state();
+ error=update_install_gate(false,s.available,s.installing).error;
  return false;
 }
 void Updater::tick(bool){

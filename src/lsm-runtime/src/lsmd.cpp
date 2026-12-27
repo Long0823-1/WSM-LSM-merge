@@ -66,6 +66,7 @@
 #include "lsm/runtime_storage.hpp"
 #include "lsm/runtime_idle.hpp"
 #include "lsm/updater.hpp"
+#include "lsm/update_install_answers.hpp"
 #include "lsm/version.hpp"
 #include "lsm/disk_import.hpp"
 #include "lsm/smbios.hpp"
@@ -6285,6 +6286,18 @@ int main(int argc, char** argv) {
             // the same way Settings > Shut down does, then hand over to the installer.
             std::string upd_err;
             if (provisioner.busy() || installer.busy()) upd_err = "Wait until setup or the app installation has finished.";
+            // Parity item 194: decide the refusal
+            // before stopping macOS, like Linux
+            // (which refuses at once and never
+            // touches it). No update available or
+            // an install already running is the
+            // same 409, without the shutdown.
+            if (upd_err.empty()) {
+                const auto upd_state = updater.state();
+                const auto gate = lsm::runtime::update_install_gate(
+                    true, upd_state.available, upd_state.installing);
+                if (!gate.proceed) upd_err = gate.error;
+            }
             if (upd_err.empty() && runtime.status().pid) {
                 if (streamer.watching()) streamer.quick("sudo shutdown -h now", nullptr, 5000);
                 if (!runtime.shutdown(upd_err) && upd_err.empty()) upd_err = "macOS didn't shut down.";

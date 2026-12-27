@@ -67,6 +67,7 @@
 #include "lsm/shared_folders_linux.hpp"
 #include "lsm/smbios.hpp"
 #include "lsm/updater.hpp"
+#include "lsm/update_install_answers.hpp"
 #include "lsm/usb_daemon_answers.hpp"
 #include "lsm/usb_devices_answers.hpp"
 #include "lsm/usb_devices_linux.hpp"
@@ -3819,7 +3820,16 @@ struct Daemon{
    if(path=="/api/update/status"&&lsm::runtime::daemon_route_any_method(path))return updater.state_json();
    if(method=="POST"&&path=="/api/update/check"){updater.check_async();return ok_json(true);}
    if(method=="POST"&&path=="/api/update/auto"){updater.set_automatic(lsm::runtime::daemon_toggle_on(body));return lsm::runtime::daemon_toggle_success_json();}
-   if(method=="POST"&&path=="/api/update/install"){std::string err;updater.install(err);code=409;return err_json(err);}
+   if(method=="POST"&&path=="/api/update/install"){
+     // Shared with Windows (parity item 194);
+     // the refusal is decided before anything
+     // is stopped and the 409 bytes are
+     // unchanged.
+     auto upd_state=updater.state();
+     auto gate=lsm::runtime::update_install_gate(false,upd_state.available,upd_state.installing);
+     std::string err=gate.error;
+     if(gate.proceed)updater.install(err);
+     code=409;return err_json(err);}
    if(path=="/api/share"&&lsm::runtime::daemon_route_read_fallback(path)){
      if(method=="POST"){bool on=body.find("on")!=std::string::npos;std::error_code ec;
        if(on)fs::remove(config_dir()/"share-off",ec);else{fs::create_directories(config_dir(),ec);std::ofstream(config_dir()/"share-off")<<"off\n";}

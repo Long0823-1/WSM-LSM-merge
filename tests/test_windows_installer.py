@@ -2944,6 +2944,68 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn("parity item 193", self.docs)
 
+    def test_update_install_refusal_before_shutdown_like_linux(self):
+        # Parity item 194: Linux answers
+        # POST /api/update/install with its
+        # refusal at once and never touches
+        # the running macOS. The Windows
+        # daemon shut macOS down first and
+        # only then asked the updater, so
+        # no update available / already
+        # installing still stopped macOS
+        # before the same 409. Both daemons
+        # and both updaters now decide the
+        # shared gate first.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "update_install_answers.hpp")
+        self.assertIn("Parity item 194", header)
+        self.assertIn("update_install_gate", header)
+        self.assertIn('"WSM is up to date."', header)
+        # Windows daemon: the gate is
+        # decided before the shutdown.
+        endpoint_at = self.daemon.index(
+            'path == "/api/update/install"')
+        gate_at = self.daemon.index(
+            "update_install_gate(\n"
+            "                    true, upd_state.available",
+            endpoint_at)
+        shutdown_at = self.daemon.index(
+            'streamer.quick("sudo shutdown -h now"',
+            endpoint_at)
+        self.assertLess(gate_at, shutdown_at)
+        # Linux daemon and both updaters
+        # use the same gate.
+        linux = read(
+            "src/lsm-runtime/src/lsmd_linux.cpp")
+        self.assertIn(
+            "update_install_gate(false,upd_state.available",
+            linux)
+        win_updater = read(
+            "src/lsm-runtime/src/updater.cpp")
+        self.assertIn(
+            "update_install_gate(true, s.available, s.installing)",
+            win_updater)
+        self.assertNotIn(
+            'error = "WSM is up to date."', win_updater)
+        linux_updater = read(
+            "src/lsm-runtime/src/updater_linux.cpp")
+        self.assertIn(
+            "update_install_gate(false,s.available,s.installing)",
+            linux_updater)
+        tests = read(
+            "tests/lsm_update_install_answers_tests.cpp")
+        self.assertIn("item 194", tests)
+        cmake = read("tests/CMakeLists.txt")
+        self.assertEqual(
+            cmake.count(
+                "lsm_update_install_answers_tests"), 10)
+        self.assertIn(
+            "194. \u2705 Windows `POST /api/update/install`\n"
+            "    refusal is decided before macOS is",
+            self.parity)
+        self.assertIn("parity item 194", self.docs)
+
     def test_provision_status_alias_follows_linux(self):
         # Parity item 97: on Linux
         # GET /api/provision/status is the alias of
