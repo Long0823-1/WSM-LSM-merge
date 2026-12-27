@@ -84,6 +84,32 @@ int main() {
     assert(usb_body_selector(" \t\r\n") == "");
     assert(usb_body_selector("") == "");
 
+    // Parity item 142: the route dispatch is
+    // the Linux one -- devices reads with any
+    // method, attach/detach are POST-only, and
+    // no other path/method pair dispatches.
+    assert(usb_route_action("/api/usb/devices", "GET") ==
+           UsbRouteAction::List);
+    assert(usb_route_action("/api/usb/devices", "POST") ==
+           UsbRouteAction::List);
+    assert(usb_route_action("/api/usb/devices", "PUT") ==
+           UsbRouteAction::List);
+    assert(usb_route_action("/api/usb/devices", "DELETE") ==
+           UsbRouteAction::List);
+    assert(usb_route_action("/api/usb/attach", "POST") ==
+           UsbRouteAction::Attach);
+    assert(usb_route_action("/api/usb/detach", "POST") ==
+           UsbRouteAction::Detach);
+    assert(usb_route_action("/api/usb/attach", "GET") ==
+           UsbRouteAction::None);
+    assert(usb_route_action("/api/usb/detach", "PUT") ==
+           UsbRouteAction::None);
+    assert(usb_route_action("/api/usb/grant-permission",
+                            "POST") ==
+           UsbRouteAction::None);
+    assert(usb_route_action("/api/usb", "POST") ==
+           UsbRouteAction::None);
+
     std::cout << "lsm_usb_daemon_answers_tests: ok\n";
     return 0;
 }

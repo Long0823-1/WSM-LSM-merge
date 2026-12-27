@@ -3728,9 +3728,13 @@ struct Daemon{
    if(method=="POST"&&path=="/api/diagnostics/export"){
      std::string out=diagnostics();return lsm::runtime::diagnostics_export_json(true,out);
    }
-   if(path=="/api/usb/devices"&&lsm::runtime::daemon_route_any_method(path))return usb_devices_json();
-   if(method=="POST"&&path=="/api/usb/attach")return usb_attach(body,code);
-   if(method=="POST"&&path=="/api/usb/detach")return usb_detach(body,code);
+   // Shared with Windows (parity item 142);
+   // "/api/usb/devices" reads with any method,
+   // detach are POST-only, as before.
+   {auto usb_action=lsm::runtime::usb_route_action(path,method);
+    if(usb_action==lsm::runtime::UsbRouteAction::List)return usb_devices_json();
+    if(usb_action==lsm::runtime::UsbRouteAction::Attach)return usb_attach(body,code);
+    if(usb_action==lsm::runtime::UsbRouteAction::Detach)return usb_detach(body,code);}
    if(method=="POST"&&path=="/api/usb/grant-permission")return usb_grant_permission(code);
    if(method=="POST"&&path=="/api/compositor/test-window"){
      // Shared with Windows (parity item 132);

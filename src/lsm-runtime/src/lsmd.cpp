@@ -4005,9 +4005,14 @@ int main(int argc, char** argv) {
             resp = http_response(409,
                 "{\"ok\":false,\"error\":\"USB permission granting is a Linux udev step. "
                 "On Windows, attach needs a compatible WinUSB/UsbDk driver for the device.\"}");
-        } else if ((path == "/api/usb/devices" &&
-                   lsm::runtime::daemon_route_reads_with_method(path, method)) ||
-                   (method == "POST" && (path == "/api/usb/attach" || path == "/api/usb/detach"))) {
+        } else if (lsm::runtime::usb_route_action(path, method) !=
+                   lsm::runtime::UsbRouteAction::None) {
+            // Linux contract (parity item 142):
+            // /api/usb/devices reads the list with
+            // any method; only POST attach/detach
+            // take the selector handling below.
+            const auto usb_action =
+                lsm::runtime::usb_route_action(path, method);
             std::lock_guard<std::mutex> usb_lock(usb_mu);
             const std::string pid = usb_sync_vm_pid();
             std::vector<lsm::runtime::UsbWindowsDevice> devices;
@@ -4040,7 +4045,8 @@ int main(int argc, char** argv) {
                 const std::string body =
                     lsm::runtime::usb_body_selector(
                         extract_http_body(req));
-                if (method == "POST" && path == "/api/usb/detach" &&
+                if (usb_action ==
+                        lsm::runtime::UsbRouteAction::Detach &&
                     usb_selected.count(body)) {
                     usb_selected.erase(body);
                     usb_save_selection();
@@ -4052,7 +4058,8 @@ int main(int argc, char** argv) {
                 } else {
                     resp = http_response(503, "{\"ok\":false,\"error\":\"USB support is unavailable in this runtime.\"}");
                 }
-            } else if (method == "GET") {
+            } else if (usb_action ==
+                       lsm::runtime::UsbRouteAction::List) {
                 // Same fields the shared Manager UI / CLI read from the
                 // Linux daemon: kind is classified from descriptors, as
                 // on Linux, name/manufacturer come from the PnP
@@ -4129,7 +4136,9 @@ int main(int argc, char** argv) {
                 const std::string body =
                     lsm::runtime::usb_body_selector(
                         extract_http_body(req));
-                const bool attach = path == "/api/usb/attach";
+                const bool attach =
+                    usb_action ==
+                    lsm::runtime::UsbRouteAction::Attach;
                 std::vector<size_t> matches;
                 for (size_t i = 0; i < devices.size(); ++i)
                     if (lsm::runtime::usb_selection_matches_present(
