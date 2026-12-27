@@ -1489,6 +1489,13 @@ static int run_usb_cli(int argc, char** argv) {
                      "detach <key|vvvv:pppp|bus:address>|grant-permission\n";
         return 2;
     }
+    // Parity item 167: a missing selector is the usage error
+    // before any device-list fetch (the Linux order), not the
+    // fetch's daemon/USB-unavailable error.
+    if (usb_cli_missing_selector(sub, argc >= 4)) {
+        std::cerr << usb_cli_selector_usage(sub);
+        return 2;
+    }
     std::string json;
     if (!daemon_http("GET", "/api/usb/devices", "", json)) return 1;
     std::vector<UsbCliDevice> devices;
@@ -1502,11 +1509,6 @@ static int run_usb_cli(int argc, char** argv) {
         for (auto& d : devices) std::cout << usb_cli_format(d);
         std::cout << usb_cli_list_footer(json);
         return 0;
-    }
-    if (argc < 4) {
-        std::cerr << "usage: lsm usb " << sub
-                  << " <key|vvvv:pppp|bus:address>\n";
-        return 2;
     }
     UsbCliDevice dev;
     std::string err;

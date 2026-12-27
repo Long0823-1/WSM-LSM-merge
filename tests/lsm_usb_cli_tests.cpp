@@ -73,6 +73,19 @@ int main() {
     CHECK(!usb_cli_resolve(devices, "", dev, err));
     CHECK(!usb_cli_resolve(devices, "1 7 4779 1452 extra", dev, err));
 
+    // Parity item 167: attach/detach without a selector is
+    // the usage error decided before any device-list fetch;
+    // list needs no selector.
+    CHECK(usb_cli_missing_selector("attach", false));
+    CHECK(usb_cli_missing_selector("detach", false));
+    CHECK(!usb_cli_missing_selector("attach", true));
+    CHECK(!usb_cli_missing_selector("detach", true));
+    CHECK(!usb_cli_missing_selector("list", false));
+    CHECK(usb_cli_selector_usage("attach") ==
+          "usage: lsm usb attach <key|vvvv:pppp|bus:address>\n");
+    CHECK(usb_cli_selector_usage("detach") ==
+          "usage: lsm usb detach <key|vvvv:pppp|bus:address>\n");
+
     // Parity item 143: selector trimming follows the Linux
     // daemon's usb_trim() (item 141), not a generic
     // all-whitespace trim: leading space/tab and trailing
