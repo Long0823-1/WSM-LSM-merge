@@ -4423,61 +4423,77 @@ int main(int argc, char** argv) {
             if (!lsm::runtime::parse_vm_os_kind(os_text, kind)) {
                 resp = http_response(400, err_json(
                     "Choose an OS: tahoe, goldengate, or a catalog id from /api/vm/install/catalog."));
-            } else if (kind == lsm::runtime::VmOsKind::GoldenGate) {
-                std::string gg_error, gg_vm;
-                if (!start_goldengate_install(body, accepted, gg_error, gg_vm)) {
-                    resp = http_response(400, err_json(gg_error));
-                } else {
-                    save_selected_vm(gg_vm);
-                    // Linux contract (parity item 126):
-                    // ok/vm_name/progress with the
-                    // Linux escaping.
-                    resp = http_response(200,
-                        lsm::runtime::vm_install_json(gg_vm));
-                }
-            } else if (kind != lsm::runtime::VmOsKind::Tahoe) {
-                const auto& os = lsm::runtime::vm_os_info(kind);
-                resp = http_response(400, err_json(
-                    std::string(os.label) + " cannot be installed by WSM yet. " + os.note +
-                    " Official route: " + os.route));
-            } else if (provisioner.busy() || import_running()) {
-                resp = http_response(400, err_json(
-                    "macOS setup or an import is already running."));
             } else {
-                std::vector<std::string> existing;
-                std::error_code ec;
-                for (const auto& e : std::filesystem::directory_iterator(
-                         lsm_root + "\\runtime\\reims-ctl\\vms", ec)) {
-                    if (!e.is_directory(ec)) continue;
-                    const std::string name = e.path().filename().string();
-                    if (valid_vm_name(name)) existing.push_back(name);
-                }
+                // Linux contract (parity item 154):
+                // for every OS kind alike, setup
+                // running, then an import/install
+                // running, then an unusable storage
+                // location refuse the request, in
+                // that order and wording; a planned
+                // (legacy) kind is refused only by
+                // the shared install check below,
+                // as on Linux. Storage is inspected
+                // only when nothing is running.
+                const bool setup_busy = provisioner.busy();
+                const bool import_busy =
+                    !setup_busy && import_running();
                 lsm::runtime::StorageInfo info; std::string serr;
-                lsm::runtime::inspect_storage_path(lsm_root, info, serr);
-                const auto check = lsm::runtime::check_vm_install(
-                    kind, requested, existing, info.free_bytes);
-                if (!check.ok) {
-                    resp = http_response(400, err_json(check.error));
-                } else {
-                    lsm::runtime::FreshInstallSettings settings;
-                    lsm::runtime::CsrOptions csr;
-                    std::string err;
-                    if (has_account &&
-                        !lsm::runtime::parse_fresh_install_settings_json(body, settings, err)) {
-                        resp = http_response(400, err_json(err));
-                    } else if (!lsm::runtime::parse_csr_options_json(body, csr, err)) {
-                        settings.wipe_password();
-                        resp = http_response(400, err_json(err));
-                    } else if (!provisioner.begin_additional(check.vm_name, accepted, std::move(settings),
-                                                      csr, allocate_ssh_port(check.vm_name), err)) {
-                        resp = http_response(400, err_json(err));
+                const bool storage_ok =
+                    setup_busy || import_busy ||
+                    lsm::runtime::inspect_storage_path(
+                        lsm_root, info, serr);
+                const auto gate = lsm::runtime::vm_install_gate(
+                    setup_busy, import_busy, storage_ok, serr);
+                if (!gate.proceed) {
+                    resp = http_response(400, err_json(gate.error));
+                } else if (kind == lsm::runtime::VmOsKind::GoldenGate) {
+                    std::string gg_error, gg_vm;
+                    if (!start_goldengate_install(body, accepted, gg_error, gg_vm)) {
+                        resp = http_response(400, err_json(gg_error));
                     } else {
-                        save_selected_vm(check.vm_name);
+                        save_selected_vm(gg_vm);
                         // Linux contract (parity item 126):
                         // ok/vm_name/progress with the
                         // Linux escaping.
                         resp = http_response(200,
-                            lsm::runtime::vm_install_json(check.vm_name));
+                            lsm::runtime::vm_install_json(gg_vm));
+                    }
+                } else {
+                    // Tahoe, and planned kinds reaching
+                    // the shared check's refusal.
+                    std::vector<std::string> existing;
+                    std::error_code ec;
+                    for (const auto& e : std::filesystem::directory_iterator(
+                             lsm_root + "\\runtime\\reims-ctl\\vms", ec)) {
+                        if (!e.is_directory(ec)) continue;
+                        const std::string name = e.path().filename().string();
+                        if (valid_vm_name(name)) existing.push_back(name);
+                    }
+                    const auto check = lsm::runtime::check_vm_install(
+                        kind, requested, existing, info.free_bytes);
+                    if (!check.ok) {
+                        resp = http_response(400, err_json(check.error));
+                    } else {
+                        lsm::runtime::FreshInstallSettings settings;
+                        lsm::runtime::CsrOptions csr;
+                        std::string err;
+                        if (has_account &&
+                            !lsm::runtime::parse_fresh_install_settings_json(body, settings, err)) {
+                            resp = http_response(400, err_json(err));
+                        } else if (!lsm::runtime::parse_csr_options_json(body, csr, err)) {
+                            settings.wipe_password();
+                            resp = http_response(400, err_json(err));
+                        } else if (!provisioner.begin_additional(check.vm_name, accepted, std::move(settings),
+                                                          csr, allocate_ssh_port(check.vm_name), err)) {
+                            resp = http_response(400, err_json(err));
+                        } else {
+                            save_selected_vm(check.vm_name);
+                            // Linux contract (parity item 126):
+                            // ok/vm_name/progress with the
+                            // Linux escaping.
+                            resp = http_response(200,
+                                lsm::runtime::vm_install_json(check.vm_name));
+                        }
                     }
                 }
             }
