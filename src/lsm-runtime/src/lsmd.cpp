@@ -3493,7 +3493,7 @@ int main(int argc, char** argv) {
     }).detach();
 
     // Apps that appear in macOS without LSM installing them (App Store downloads, an installer
-    // run inside macOS) join the library, Start menu and Desktop by themselves. Apps the user
+    // run inside macOS) join the library by themselves (no shortcut; parity item 156). Apps the user
     // took off the library (hidden-apps-<vm>.txt) stay off.
     std::thread([&] {
         const std::string hidden_file = hidden_apps_file;
@@ -3548,7 +3548,7 @@ int main(int argc, char** argv) {
                 }
             }
             // Seed built-in apps, including the manager's System Apps folder. Respect removals;
-            // the regular installer imports their real icons and creates the normal shortcuts.
+            // the regular installer imports their real icons (no shortcut; parity item 156).
             out = "APP|com.apple.Safari|/Applications/Safari.app\n"
                   "APP|com.apple.AppStore|/System/Applications/App Store.app\n" + out;
             out += "APP|com.apple.finder|/System/Library/CoreServices/Finder.app\n"

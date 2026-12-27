@@ -32,6 +32,23 @@
 // the same Windows install job as install; the
 // endpoint classification lives here so both OSes
 // pin it. Linux behaviour/strings are unchanged.
+//
+// Parity item 156: an install job creates no
+// shortcut. The Linux install job records the app
+// (and its icon) only -- "No desktop shortcut on
+// install/launch either: only the Manager's
+// per-app \"Create desktop shortcut\" creates
+// one" -- while the Windows job also wrote Start
+// menu and Desktop shortcuts for every installed
+// or seeded built-in app, under the stage
+// "Adding to Start menu and Desktop", so the same
+// Manager install (and the daemon's app scan,
+// which seeds through the same job) left
+// shortcuts behind on Windows only, against the
+// rule that a shortcut is created only by the
+// explicit per-app operation. The decision and
+// the recording stage live here so both OSes pin
+// them; Linux behaviour/strings are unchanged.
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -119,6 +136,20 @@ inline bool app_install_endpoint_builtin(
 // checked before the empty-body answer.
 inline const char* app_install_invalid_vm_json() {
     return "{\"ok\":false,\"error\":\"invalid VM name\"}";
+}
+
+// The Linux install job's shortcut decision,
+// verbatim: install records the app only; the
+// explicit per-app operation creates a shortcut.
+inline bool app_install_creates_shortcut() {
+    return false;
+}
+
+// The stage while the installed apps are recorded
+// in the library (icons included); no shortcut is
+// being added, so the stage does not promise one.
+inline const char* app_install_library_stage() {
+    return "Adding to library";
 }
 
 }  // namespace lsm::runtime

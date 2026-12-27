@@ -5664,6 +5664,67 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 155", self.docs)
 
+    def test_manager_app_install_no_shortcut(self):
+        # Parity item 156: the Linux
+        # install job records the app
+        # and its icon only -- no
+        # desktop shortcut on install
+        # or launch, only the
+        # Manager's per-app "Create
+        # desktop shortcut" creates
+        # one. The Windows job also
+        # wrote Start menu and
+        # Desktop shortcuts for every
+        # installed or scan-seeded
+        # built-in app, under the
+        # stage "Adding to Start menu
+        # and Desktop". Both OSes now
+        # pin the decision and the
+        # recording stage in the
+        # shared header, and the
+        # Windows job creates no
+        # shortcut here.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_install_status.hpp")
+        self.assertIn(
+            "Parity item 156", header)
+        self.assertIn(
+            "app_install_creates_shortcut",
+            header)
+        self.assertIn(
+            "app_install_library_stage",
+            header)
+        self.assertIn(
+            '"Adding to library"', header)
+        installer = read(
+            "src/lsm-runtime/src/"
+            "app_installer.cpp")
+        self.assertIn(
+            "app_install_library_stage()",
+            installer)
+        self.assertNotIn(
+            "create_app_start_menu_shortcut",
+            installer)
+        self.assertNotIn(
+            "Adding to Start menu",
+            installer)
+        linux_daemon = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertIn(
+            "parity item 156", linux_daemon)
+        tests = read(
+            "tests/"
+            "lsm_app_install_status_tests.cpp")
+        self.assertIn("item 156", tests)
+        self.assertIn(
+            "156. \u2705 Windows Manager app\n"
+            "    install creates no shortcut",
+            self.parity)
+        self.assertIn(
+            "parity item 156", self.docs)
+
 
 if __name__ == "__main__":
     unittest.main()
