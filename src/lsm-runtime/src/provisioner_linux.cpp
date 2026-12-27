@@ -897,7 +897,7 @@ bool Provisioner::begin(bool license_accepted,FreshInstallSettings settings,CsrO
  if(disk&&have&&st.phase=="ready"){
    settings.wipe_password();set(ProvState::Ready,100,"macOS is ready");return true;
  }
- if(running_.exchange(true)){settings.wipe_password();err="macOS setup is already running";return false;}
+ if(running_.exchange(true)){settings.wipe_password();err=setup_begin_gate(true,false).error;return false;} // parity item 159
  if(worker_.joinable())worker_.join();
  fresh_settings_=std::move(settings);csr_options_=std::move(csr);has_fresh_settings_=true;
  {std::lock_guard<std::mutex> lk(mu_);
@@ -911,7 +911,7 @@ bool Provisioner::begin(bool license_accepted,FreshInstallSettings settings,CsrO
 bool Provisioner::begin_additional(const std::string& vm_name,bool license_accepted,
                                    FreshInstallSettings settings,CsrOptions csr,
                                    int ssh_port,std::string& err){
- if(busy()){settings.wipe_password();err="macOS setup is already running";return false;}
+ if(busy()){settings.wipe_password();err=setup_begin_gate(true,false).error;return false;} // parity item 159
  if(vm_name.empty()||vm_name.find('/')!=std::string::npos||vm_name=="."||vm_name==".."){
    settings.wipe_password();err="invalid VM name";return false;}
  fs::path dir=fs::path(root_)/"runtime"/"reims-ctl"/"vms"/vm_name;

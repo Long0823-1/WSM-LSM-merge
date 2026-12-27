@@ -240,4 +240,71 @@ offline_repair_gate(
     return {};
 }
 
+// Parity item 159: the busy
+// refusal in front of POST
+// /api/setup/begin (and its
+// /api/provision/start alias).
+// On Linux the request is
+// parsed first -- the account
+// and locale settings, then
+// the csr options -- and only
+// then does the provisioner
+// refuse, in its own order:
+// the unaccepted license,
+// then a setup already
+// running as "macOS setup is
+// already running" (no
+// trailing period); an import
+// running on its own does not
+// stop setup from starting.
+// The Windows daemon refused
+// a running import before any
+// parsing, so the same
+// malformed setup request was
+// refused for a different
+// reason on Windows, and its
+// provisioner answered a
+// setup already running as
+// "Setup is already
+// running.". Both OSes now
+// decide the wording here:
+// setup busy keeps the Linux
+// wording verbatim (both
+// provisioners answer through
+// this gate), and the
+// Windows-only import refusal
+// -- a safety-side gate this
+// item keeps, not loosens --
+// names the import with the
+// wording both daemons
+// already use for a running
+// import, evaluated only
+// after the request parses
+// and the license is
+// accepted, as the Linux
+// order puts those first.
+// Each OS keeps its own setup
+// mechanics, error answers
+// and status codes (400 here
+// on both).
+struct SetupBeginGate {
+    bool proceed = true;
+    std::string error;
+};
+
+inline SetupBeginGate
+setup_begin_gate(
+    bool setup_busy,
+    bool import_running) {
+    if (setup_busy)
+        return {false,
+                "macOS setup is already "
+                "running"};
+    if (import_running)
+        return {false,
+                "An import is already "
+                "running."};
+    return {};
+}
+
 }  // namespace lsm::runtime
