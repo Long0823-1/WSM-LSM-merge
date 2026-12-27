@@ -1280,14 +1280,14 @@ int main(int argc, char** argv) {
     auto parse_kv = [&](const std::string& body) {
         return lsm::runtime::daemon_parse_kv(body);
     };
+    // Linux contract (parity item 144):
+    // an integer value is read whole,
+    // with no trimming, so a trailing
+    // space is the 400 integer error
+    // and an overflowing value fails
+    // instead of saturating.
     auto parse_ll = [&](const std::string& text, long long& out) {
-        std::string v = trim_copy(text);
-        if (v.empty()) return false;
-        char* end = nullptr;
-        long long parsed = std::strtoll(v.c_str(), &end, 10);
-        if (!end || *end) return false;
-        out = parsed;
-        return true;
+        return lsm::runtime::daemon_parse_ll(text, out);
     };
     auto parse_double = [&](const std::string& text, double& out) {
         std::string v = trim_copy(text);

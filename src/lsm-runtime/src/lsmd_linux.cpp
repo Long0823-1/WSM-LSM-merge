@@ -1245,8 +1245,10 @@ struct Daemon{
  std::map<std::string,std::string> parse_kv(const std::string& body)const{
    return lsm::runtime::daemon_parse_kv(body);
  }
+ // Shared with Windows (parity item 144);
+ // the integer reading is unchanged.
  static bool parse_ll(const std::string& s,long long& out){
-   try{size_t used=0;out=std::stoll(s,&used);return used==s.size();}catch(...){return false;}
+   return lsm::runtime::daemon_parse_ll(s,out);
  }
  std::string vm_display_mode(const std::string& name,bool current,bool headless)const{
    if(current)return settings.display_mode;
