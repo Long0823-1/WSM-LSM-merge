@@ -77,6 +77,16 @@ int main() {
     assert(agent_iso_cli_repair_error_line("missing qemu") ==
            "Error: missing qemu\n");
 
+    // Parity item 183: the daemon route repairs first for
+    // every valid action (status included); a repair failure
+    // is 409 with the error verbatim.
+    for (const char* action :
+         {"build", "mount", "unmount", "status"})
+        assert(agent_iso_daemon_repairs_runtime_assets(action));
+    for (const char* action : {"", "BUILD", "eject", "status "})
+        assert(!agent_iso_daemon_repairs_runtime_assets(action));
+    assert(kAgentIsoDaemonRepairFailureHttpCode == 409);
+
     std::cout << "lsm_import_agent_iso_cli_tests ok\n";
     return 0;
 }

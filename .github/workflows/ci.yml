@@ -1135,6 +1135,15 @@ jobs:
             } finally {
               Remove-Item $qemuStub, $qemuStubSrc -Force -ErrorAction SilentlyContinue
             }
+            # Parity item 183: the daemon repairs runtime assets
+            # before agent-iso (Linux contract), so seed the
+            # bare daemon fixture root with the four components
+            # missing_reims_runtime_assets checks for (as item
+            # 179 did for the CLI fixture root).
+            New-Item -ItemType Directory -Force -Path (Join-Path $env:WSM_ROOT "cache\cargo\bin"), (Join-Path $env:WSM_ROOT "runtime\reims-ctl\qemu\current\bin"), (Join-Path $env:WSM_ROOT "runtime\reims-ctl\ambrosia") | Out-Null
+            Set-Content -Path (Join-Path $env:WSM_ROOT "cache\cargo\bin\reims-ctl.exe") -Value ""
+            Set-Content -Path (Join-Path $env:WSM_ROOT "runtime\reims-ctl\qemu\current\bin\qemu-system-x86_64.exe") -Value ""
+            Set-Content -Path (Join-Path $env:WSM_ROOT "runtime\reims-ctl\install.toml") -Value ""
             $isoStatus = Invoke-RestMethod "http://127.0.0.1:17499/api/vm/agent-iso?name=importedvm" `
               -Method Post -Body "action=status`n"
             if (-not $isoStatus.ok) { throw "agent-iso status failed" }

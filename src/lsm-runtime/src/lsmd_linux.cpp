@@ -63,6 +63,7 @@
 #include "lsm/guest_session_policy.hpp"
 #include "lsm/guest_app_sync.hpp"
 #include "lsm/setup_options.hpp"
+#include "lsm/import_agent_iso_cli.hpp"
 #include "lsm/shared_folders_linux.hpp"
 #include "lsm/smbios.hpp"
 #include "lsm/updater.hpp"
@@ -3397,9 +3398,10 @@ struct Daemon{
      if(!valid_vm_name(name)){code=400;return err_json("invalid VM name");}
      auto kv=parse_kv(body);std::string action=kv["action"];
      if(action!="build"&&action!="mount"&&action!="unmount"&&action!="status"){code=400;return err_json("action must be build, mount, unmount, or status");}
-     {std::string repair_error;
+     if(lsm::runtime::agent_iso_daemon_repairs_runtime_assets(action)){
+      std::string repair_error;
       provisioner.set_root(root);provisioner.set_vm_name(name);
-      if(!provisioner.ensure_runtime(repair_error)){code=409;return err_json(repair_error);}}
+      if(!provisioner.ensure_runtime(repair_error)){code=lsm::runtime::kAgentIsoDaemonRepairFailureHttpCode;return err_json(repair_error);}}
      fs::path script=exe_dir()/".."/"share"/"lsm"/"agent-iso.sh";
      if(!fs::exists(script))script=fs::path(root)/"share"/"lsm"/"agent-iso.sh";
      if(!fs::exists(script))script=fs::path(lsm::core::linux_home_dir())/".local/share/lsm/agent-iso.sh";

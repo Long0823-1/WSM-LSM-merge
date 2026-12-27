@@ -6196,6 +6196,40 @@ Linux packaging scripts only.
     Real-hardware import progress
     bytes_done 🔬.
 
+183. ✅ Windows agent-iso daemon route
+    repairs runtime assets like Linux
+    (endpoint/CLI audit, continuing
+    items 42-182). On Linux
+    `POST /api/vm/agent-iso` repairs the
+    reims runtime assets after the
+    name/action validation and before
+    the script lookup for every valid
+    action, status included, and a
+    repair failure is 409 with the
+    repair error verbatim, so a root
+    missing runtime components
+    self-repairs from a complete
+    sibling root. The Windows daemon
+    ran agent-iso.ps1 directly, so the
+    same root failed inside the script
+    instead (the daemon side of item
+    179, which fixed the CLI; the
+    import routes' internal mount
+    repairs on neither OS and is
+    untouched). The shared header-only
+    `lsm/import_agent_iso_cli.hpp` now
+    carries the Linux decision/code
+    (`agent_iso_daemon_repairs_runtime_assets`,
+    `kAgentIsoDaemonRepairFailureHttpCode`)
+    and both daemons answer through
+    them. Pinned by both-OS
+    `lsm_import_agent_iso_cli_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added.
+    Real-hardware agent-iso daemon
+    repair 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
