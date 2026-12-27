@@ -93,6 +93,29 @@
 // on Linux. Both CLIs now decide
 // through the shared rule here
 // (Linux behaviour unchanged).
+//
+// Parity item 173: the non-ESP
+// apply target. On Linux
+// `POST /api/smbios/apply` reads
+// its target by presence: a
+// present `path=` is the config
+// (present-but-empty included,
+// so the apply fails 409), the
+// caller's default config only
+// answers an absent `path=`, and
+// `vm=` is not read at all. The
+// Windows daemon read `path=` by
+// non-empty value, so an empty
+// `path=` silently applied to the
+// vm=/current VM's config (200)
+// instead of failing, and an
+// invalid `vm=` beside a present
+// `path=` was a 400 Linux never
+// gives. Both daemons now select
+// the target here (Linux bytes
+// unchanged; the Windows vm=
+// targeting from item 105 answers
+// only an absent `path=`).
 #include <cctype>
 #include <cstdint>
 #include <map>
@@ -221,6 +244,30 @@ smbios_esp_apply_target(
             t.vm = vm->second;
     }
     return t;
+}
+
+// The Linux non-ESP apply target,
+// verbatim (parity item 173): a
+// present `path=` is the config,
+// empty included; only an absent
+// `path=` takes the caller's
+// default. `path_present` tells
+// the Windows daemon its vm=
+// targeting (and its invalid-vm
+// 400) does not apply.
+struct SmbiosApplyTarget {
+    bool path_present = false;
+    std::string path;
+};
+
+inline SmbiosApplyTarget
+smbios_apply_target(
+    const std::map<std::string, std::string>& kv,
+    const std::string& default_path) {
+    const auto path = kv.find("path");
+    if (path == kv.end())
+        return {false, default_path};
+    return {true, path->second};
 }
 
 // The Linux read-back rule,
