@@ -26,6 +26,8 @@
 // behaviour/bytes are unchanged. Windows keeps
 // its import ready/failed/source_kind fields
 // after the Linux fields.
+#include "lsm/install_progress.hpp"
+
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
@@ -348,6 +350,160 @@ inline uint64_t setup_progress_bytes_total(
         bytes_done > 0)
         return 19700000000ull;
     return recorded_total;
+}
+
+// Parity item 191: the failure snapshot
+// and the snapshot a daemon restart
+// restores are the Linux contract too.
+// A failure answers title "macOS setup
+// failed" with the error as its detail
+// and a resume_hint derived from the
+// OS kind and the stage that failed
+// (an already-set hint is kept); the
+// Windows provisioner set neither
+// title, detail nor resume_hint, so
+// its failed progress showed the last
+// running title with an empty hint,
+// and its persisted fresh-install
+// state carried no hint either. On
+// restart (and on re-pointing at
+// another VM) Linux recomputes the
+// initial snapshot from disk: a VM
+// with disk.qcow2 and opencore.qcow2
+// whose fresh-install state is not
+// phase "ready" restores as failed
+// and resumable -- "macOS setup needs
+// your settings again", the recorded
+// error (or the re-enter-settings
+// detail), stage, resume_hint (the
+// recorded one, else derived from
+// the recorded phase) and the
+// recorded start epochs, so the
+// restored record also takes its
+// place in the daemon's newer-of
+// import/provisioner choice -- else
+// a present disk is ready, else idle
+// "macOS setup required". Windows
+// only ever restored ready/idle from
+// its runtime-ready proof, so a
+// failed fresh install came back as
+// idle with no error, stage or hint
+// and the Manager reopened the
+// wizard at the start. The decision
+// is Linux's verbatim; ready_proof
+// is the caller's disk proof (the
+// disk pair on Linux; on Windows
+// the disk pair without its
+// lsm-installing marker, or its
+// runtime-ready proof, so an
+// interrupted legacy install is not
+// suddenly ready and a marker-proven
+// VM stays ready), and idle_detail
+// is the caller's idle wording (the
+// Linux missing-runtime detail stays
+// Linux-only). The current os_kind
+// and resume_hint ride through the
+// ready/idle branches exactly as the
+// Linux refresh leaves them.
+struct SetupInitialSnapshot {
+    int state = 0;  // ProvState order
+    double percent = -1;
+    std::string title;
+    std::string detail;
+    std::string error;
+    std::string stage = "preflight";
+    int stage_index = 1;
+    double stage_percent = -1;
+    std::string os_kind;
+    std::string resume_hint;
+    bool resumable = false;
+    bool clear_locks = false;
+    int64_t started_epoch = 0;
+    int64_t stage_started_epoch = 0;
+};
+
+inline SetupInitialSnapshot setup_initial_snapshot(
+    bool disk_pair, bool ready_proof, bool have_state,
+    const std::string& origin,
+    const std::string& phase,
+    const std::string& last_error,
+    const std::string& state_os_kind,
+    int state_stage_index,
+    const std::string& state_stage_name,
+    const std::string& state_resume_hint,
+    int64_t state_started_at,
+    int64_t state_stage_started_at,
+    const std::string& current_os_kind,
+    const std::string& current_resume_hint,
+    const std::string& idle_detail) {
+    SetupInitialSnapshot s;
+    s.os_kind = current_os_kind;
+    s.resume_hint = current_resume_hint;
+    if (disk_pair && have_state &&
+        origin == "fresh" && phase != "ready") {
+        s.state = 11;  // Failed
+        s.title =
+            "macOS setup needs your settings again";
+        s.detail =
+            "Re-enter the account settings in LSM "
+            "Manager to resume; the password is "
+            "not stored.";
+        s.error = last_error.empty() ? s.detail
+                                     : last_error;
+        s.resumable = true;
+        s.clear_locks = true;
+        if (!state_os_kind.empty())
+            s.os_kind = state_os_kind;
+        if (state_stage_index >= 1 &&
+            state_stage_index <= 10) {
+            s.stage_index = state_stage_index;
+            if (!state_stage_name.empty())
+                s.stage = state_stage_name;
+        }
+        s.resume_hint =
+            !state_resume_hint.empty()
+                ? state_resume_hint
+                : install_resume_hint(s.os_kind,
+                                      phase);
+        s.started_epoch = state_started_at;
+        s.stage_started_epoch =
+            state_stage_started_at;
+    } else if (ready_proof) {
+        s.state = 10;  // Ready
+        s.percent = 100;
+        s.title = "macOS is ready";
+        s.stage = "done";
+        s.stage_index = 10;
+        s.stage_percent = 100;
+    } else {
+        s.state = 0;  // Idle
+        s.clear_locks = true;
+        s.title = "macOS setup required";
+        s.detail = idle_detail;
+    }
+    return s;
+}
+
+struct SetupFailureSnapshot {
+    std::string title;
+    std::string detail;
+    std::string error;
+    std::string resume_hint;
+};
+
+inline SetupFailureSnapshot setup_progress_failure(
+    const std::string& why,
+    const std::string& os_kind,
+    const std::string& stage,
+    const std::string& current_resume_hint) {
+    SetupFailureSnapshot f;
+    f.title = "macOS setup failed";
+    f.detail = why;
+    f.error = why;
+    f.resume_hint = current_resume_hint.empty()
+        ? install_resume_hint(os_kind, stage)
+        : current_resume_hint;
+    return f;
 }
 
 }  // namespace lsm::runtime

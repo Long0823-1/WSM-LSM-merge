@@ -140,9 +140,61 @@ Provisioner::Provisioner(std::string root) : root_(std::move(root)) {
     reims_ctl_ = root_ + "\\cache\\cargo\\bin\\reims-ctl.exe";
     qemu_img_ = root_ + "\\runtime\\reims-ctl\\qemu\\current\\bin\\qemu-img.exe";
     share_dir_ = root_ + "\\fs";
-    if (lsm::core::runtime_ready_for_vm(root_, vm_)) {
-        snap_.state = ProvState::Ready; snap_.percent = 100; snap_.title = "macOS is ready";
+    refresh_initial_snapshot();
+}
+
+// Linux contract (parity item 191): the
+// initial snapshot is recomputed from
+// disk -- a fresh install that did not
+// reach phase "ready" restores as
+// failed/resumable with its recorded
+// error, stage, resume_hint and start
+// epochs, instead of coming back idle
+// after a daemon restart. Windows
+// keeps its own ready proof (the disk
+// pair without the lsm-installing
+// marker, or runtime_ready_for_vm),
+// so an interrupted legacy install is
+// not suddenly ready.
+void Provisioner::refresh_initial_snapshot() {
+    if (running_.load()) return;
+    std::error_code ec;
+    const bool disk_pair =
+        fs::exists(fs::path(vm_dir_) / "disk.qcow2", ec) &&
+        fs::exists(fs::path(vm_dir_) / "opencore.qcow2", ec);
+    const bool installing =
+        fs::exists(fs::path(vm_dir_) / "lsm-installing", ec);
+    const bool ready_proof =
+        (disk_pair && !installing) ||
+        lsm::core::runtime_ready_for_vm(root_, vm_);
+    FreshInstallState st;
+    std::lock_guard<std::mutex> l(mu_);
+    const bool have =
+        disk_pair && load_fresh_install_state(root_, vm_, st);
+    const auto init = setup_initial_snapshot(
+        disk_pair, ready_proof, have, st.origin, st.phase,
+        st.last_error, st.os_kind, st.stage_index,
+        st.stage_name, st.resume_hint, st.started_at,
+        st.stage_started_at, snap_.os_kind, snap_.resume_hint,
+        "Enter your macOS account and locale settings to "
+        "install");
+    snap_.state = static_cast<ProvState>(init.state);
+    snap_.percent = init.percent;
+    snap_.title = init.title;
+    snap_.detail = init.detail;
+    snap_.error = init.error;
+    snap_.stage = init.stage;
+    snap_.stage_index = init.stage_index;
+    snap_.stage_percent = init.stage_percent;
+    snap_.os_kind = init.os_kind;
+    snap_.resume_hint = init.resume_hint;
+    snap_.resumable = init.resumable;
+    if (init.clear_locks) {
+        snap_.input_locked = false;
+        snap_.qemu_visible = false;
     }
+    snap_.started_epoch = init.started_epoch;
+    snap_.stage_started_epoch = init.stage_started_epoch;
 }
 
 Provisioner::~Provisioner() { if (worker_.joinable()) worker_.detach(); }
@@ -161,15 +213,13 @@ void Provisioner::set_vm_name(std::string vm) {
     const ProvisionerTarget t =
         provisioner_target(root_, vm, runtime_ssh_port(root_, vm), '\\');
     vm_ = t.vm; vm_dir_ = t.vm_dir; ssh_port_ = t.ssh_port;
-    std::lock_guard<std::mutex> l(mu_);
-    if (snap_.state == ProvState::Idle || snap_.state == ProvState::Ready) {
-        if (lsm::core::runtime_ready_for_vm(root_, vm_)) {
-            snap_.state = ProvState::Ready; snap_.percent = 100;
-            snap_.title = "macOS is ready";
-        } else {
-            snap_.state = ProvState::Idle; snap_.percent = -1; snap_.title.clear();
-        }
-    }
+    // Linux contract (parity item 191):
+    // re-pointing recomputes the initial
+    // snapshot from the newly served VM,
+    // restoring its failed/resumable
+    // record instead of keeping the
+    // previous VM's snapshot.
+    refresh_initial_snapshot();
 }
 
 void Provisioner::restore_served_target() {
@@ -206,7 +256,10 @@ void Provisioner::set(ProvState s, double pct, const std::string& title, const s
     snap_.stage_percent = setup_progress_state_percent(
         s == ProvState::Ready);
     (void)pct;
-    if (s != ProvState::Failed) { snap_.error.clear(); snap_.resumable = false; }
+    if (s != ProvState::Failed) {
+        snap_.error.clear(); snap_.resumable = false;
+        snap_.resume_hint.clear();
+    }
     const bool qemu_stage = index >= 4 && index < 10;
     snap_.qemu_visible = qemu_stage && s != ProvState::Failed && s != ProvState::Ready;
     snap_.input_locked = snap_.qemu_visible;
@@ -266,6 +319,11 @@ void Provisioner::record_setup_result(bool ready, const std::string& why) {
         state.stage_index = snap.stage_index;
         state.stage_name = snap.stage;
         state.current_activity = snap.detail;
+        // Linux contract (parity item 191):
+        // the failure's resume_hint is
+        // persisted with the job so a
+        // daemon restart restores it.
+        state.resume_hint = ready ? "" : snap.resume_hint;
         state.started_at = snap.started_epoch;
         state.stage_started_at = snap.stage_started_epoch;
     }
@@ -300,7 +358,17 @@ void Provisioner::fail(const std::string& why) {
     }
     {
         std::lock_guard<std::mutex> l(mu_);
-        snap_.state = ProvState::Failed; snap_.error = why;
+        // Linux contract (parity item 191):
+        // the failure snapshot carries the
+        // Linux title, the error as detail,
+        // and a resume_hint for the stage
+        // that failed.
+        const auto f = setup_progress_failure(
+            why, snap_.os_kind, snap_.stage,
+            snap_.resume_hint);
+        snap_.state = ProvState::Failed; snap_.error = f.error;
+        snap_.title = f.title; snap_.detail = f.detail;
+        snap_.resume_hint = f.resume_hint;
         // Linux contract (parity item 188): a
         // failure reports -1/-1, not the last
         // guessed percent.
@@ -327,6 +395,7 @@ std::string Provisioner::to_json() const {
     if (s.state == ProvState::Ready) {
         s.stage = "done"; s.stage_index = 10; s.stage_percent = 100;
         s.percent = 100; s.input_locked = false; s.qemu_visible = false;
+        s.resume_hint.clear();
     }
     // Linux contract (parity item 188): the
     // bytes are measured at read time --
@@ -2066,7 +2135,17 @@ bool Provisioner::finish_goldengate_first_boot(
         // the payload (already erased by the daemon after assembly).
         {
             std::lock_guard<std::mutex> l(mu_);
-            snap_.state = ProvState::Failed; snap_.error = why;
+            // Linux contract (parity item
+            // 191): the Golden Gate failure
+            // snapshot is fail()'s -- title,
+            // detail, resume_hint, -1/-1.
+            const auto f = setup_progress_failure(
+                why, snap_.os_kind, snap_.stage,
+                snap_.resume_hint);
+            snap_.state = ProvState::Failed; snap_.error = f.error;
+            snap_.title = f.title; snap_.detail = f.detail;
+            snap_.resume_hint = f.resume_hint;
+            snap_.percent = -1; snap_.stage_percent = -1;
             snap_.input_locked = false; snap_.qemu_visible = false;
             snap_.resumable = true;
         }

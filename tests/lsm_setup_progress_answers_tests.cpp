@@ -292,6 +292,130 @@ int main() {
                123, 2, part_bytes) == 123);
     fs::remove_all(root188, ec);
 
+    // Parity item 191: the failure
+    // snapshot and the restart-restored
+    // initial snapshot follow Linux.
+    const auto failure = setup_progress_failure(
+        "boom", "tahoe", "macos-install", "");
+    assert(failure.title == "macOS setup failed");
+    assert(failure.detail == "boom");
+    assert(failure.error == "boom");
+    assert(failure.resume_hint ==
+           "Re-enter the account settings to resume "
+           "setup; the disk is preserved and the "
+           "password is never stored.");
+    // An already-set hint is kept.
+    assert(setup_progress_failure("boom", "tahoe",
+                                  "download", "kept")
+               .resume_hint == "kept");
+    assert(setup_progress_failure("boom", "tahoe",
+                                  "download", "")
+               .resume_hint ==
+           "Re-enter the account settings to retry; "
+           "the password is never stored.");
+
+    // Failed fresh install with a disk:
+    // restored failed/resumable with the
+    // recorded error, stage, hint and
+    // epochs (the daemon's newer-of
+    // choice reads started_epoch).
+    const auto restored = setup_initial_snapshot(
+        true, false, true, "fresh", "failed",
+        "install exploded", "tahoe", 5,
+        "macos-install", "recorded hint", 1000, 1030,
+        "tahoe", "", "idle detail");
+    assert(restored.state == 11);
+    assert(restored.percent == -1);
+    assert(restored.stage_percent == -1);
+    assert(restored.title ==
+           "macOS setup needs your settings again");
+    assert(restored.detail ==
+           "Re-enter the account settings in LSM "
+           "Manager to resume; the password is not "
+           "stored.");
+    assert(restored.error == "install exploded");
+    assert(restored.stage == "macos-install");
+    assert(restored.stage_index == 5);
+    assert(restored.resume_hint == "recorded hint");
+    assert(restored.resumable);
+    assert(restored.clear_locks);
+    assert(restored.started_epoch == 1000);
+    assert(restored.stage_started_epoch == 1030);
+    // No recorded hint/error/stage: the
+    // hint derives from the recorded
+    // phase, the error is the detail,
+    // the stage stays preflight.
+    const auto derived = setup_initial_snapshot(
+        true, true, true, "fresh", "needs-password",
+        "", "", 0, "", "", 0, 0, "goldengate",
+        "stale", "idle detail");
+    assert(derived.state == 11);
+    assert(derived.error == derived.detail);
+    assert(derived.stage == "preflight");
+    assert(derived.stage_index == 1);
+    assert(derived.os_kind == "goldengate");
+    assert(derived.resume_hint ==
+           "The partial VM folder and work disk are "
+           "kept for diagnosis. Fix the cause, then "
+           "retry; existing VMs are not modified.");
+    // Out-of-range recorded stage is
+    // ignored, recorded os_kind wins.
+    const auto bad_stage = setup_initial_snapshot(
+        true, false, true, "fresh", "offline", "x",
+        "goldengate", 99, "bogus", "", 7, 8, "tahoe",
+        "", "idle detail");
+    assert(bad_stage.stage_index == 1);
+    assert(bad_stage.stage == "preflight");
+    assert(bad_stage.os_kind == "goldengate");
+    assert(bad_stage.resume_hint ==
+           "Assembly is kept. Re-enter the account "
+           "settings for the same VM name to resume "
+           "at account creation; the assembly is "
+           "not repeated.");
+    // Ready: phase ready, imported, or
+    // no state at all, given a ready
+    // proof; the current os_kind/hint
+    // ride through as Linux leaves them.
+    for (const char* origin :
+         {"fresh", "imported", ""}) {
+        const auto ready = setup_initial_snapshot(
+            true, true, true, origin, "ready", "",
+            "", 0, "", "", 0, 0, "tahoe", "stale",
+            "idle detail");
+        assert(ready.state == 10);
+        assert(ready.percent == 100);
+        assert(ready.title == "macOS is ready");
+        assert(ready.stage == "done");
+        assert(ready.stage_index == 10);
+        assert(ready.stage_percent == 100);
+        assert(!ready.resumable);
+        assert(ready.started_epoch == 0);
+    }
+    // No disk pair: a recorded failure
+    // alone does not restore (Linux
+    // reads the state only with a disk),
+    // and no ready proof is idle with
+    // the caller's detail.
+    const auto idle = setup_initial_snapshot(
+        false, false, true, "fresh", "failed",
+        "boom", "tahoe", 5, "macos-install", "hint",
+        1000, 1030, "tahoe", "", "idle detail");
+    assert(idle.state == 0);
+    assert(idle.percent == -1);
+    assert(idle.title == "macOS setup required");
+    assert(idle.detail == "idle detail");
+    assert(idle.error.empty());
+    assert(idle.clear_locks);
+    assert(idle.started_epoch == 0);
+    // A ready proof without a disk pair
+    // (the Windows marker proof) is
+    // ready, never failed.
+    const auto marker_ready = setup_initial_snapshot(
+        false, true, true, "fresh", "failed",
+        "boom", "tahoe", 5, "macos-install", "hint",
+        1000, 1030, "tahoe", "", "idle detail");
+    assert(marker_ready.state == 10);
+
     std::cout
         << "lsm_setup_progress_answers_tests ok\n";
     return 0;

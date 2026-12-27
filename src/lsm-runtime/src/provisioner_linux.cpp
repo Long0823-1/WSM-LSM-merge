@@ -181,31 +181,26 @@ void Provisioner::refresh_initial_snapshot(){
  bool disk=fs::exists(fs::path(vm_dir_)/"disk.qcow2")&&fs::exists(fs::path(vm_dir_)/"opencore.qcow2");
  FreshInstallState st;
  std::lock_guard<std::mutex> lk(mu_);
- snap_.stage="preflight";snap_.stage_index=1;snap_.stage_percent=-1;
- snap_.started_epoch=0;snap_.stage_started_epoch=0;snap_.resumable=false;
- if(disk&&load_fresh_install_state(root_,vm_,st)&&st.origin=="fresh"&&st.phase!="ready"){
-   snap_.state=ProvState::Failed;snap_.percent=-1;snap_.stage_percent=-1;
-   snap_.title="macOS setup needs your settings again";
-   snap_.detail="Re-enter the account settings in LSM Manager to resume; the password is not stored.";
-   snap_.error=st.last_error.empty()?snap_.detail:st.last_error;
-   snap_.resumable=true;snap_.input_locked=false;snap_.qemu_visible=false;
-   if(!st.os_kind.empty())snap_.os_kind=st.os_kind;
-   if(st.stage_index>=1&&st.stage_index<=10){
-     snap_.stage_index=st.stage_index;
-     if(!st.stage_name.empty())snap_.stage=st.stage_name;}
-   snap_.resume_hint=!st.resume_hint.empty()?st.resume_hint
-       :install_resume_hint(snap_.os_kind,st.phase);
-   snap_.started_epoch=st.started_at;
-   snap_.stage_started_epoch=st.stage_started_at;
- }else if(disk){
-   snap_.state=ProvState::Ready;snap_.percent=100;snap_.title="macOS is ready";
-   snap_.detail.clear();snap_.error.clear();
-   snap_.stage="done";snap_.stage_index=10;snap_.stage_percent=100;
- }else{
-   snap_.state=ProvState::Idle;snap_.percent=-1;snap_.input_locked=false;snap_.qemu_visible=false;snap_.title="macOS setup required";
-   snap_.detail=reims_ctl_.empty()?"Linux reims-ctl runtime component is missing":"Enter your macOS account and locale settings to install";
-   snap_.error.clear();
- }
+ // Shared with Windows (parity item 191); the
+ // decision and strings are unchanged.
+ bool have=disk&&load_fresh_install_state(root_,vm_,st);
+ auto init=setup_initial_snapshot(
+   disk,disk,have,st.origin,st.phase,st.last_error,
+   st.os_kind,st.stage_index,st.stage_name,
+   st.resume_hint,st.started_at,st.stage_started_at,
+   snap_.os_kind,snap_.resume_hint,
+   reims_ctl_.empty()?"Linux reims-ctl runtime component is missing"
+                     :"Enter your macOS account and locale settings to install");
+ snap_.state=static_cast<ProvState>(init.state);
+ snap_.percent=init.percent;snap_.title=init.title;
+ snap_.detail=init.detail;snap_.error=init.error;
+ snap_.stage=init.stage;snap_.stage_index=init.stage_index;
+ snap_.stage_percent=init.stage_percent;
+ snap_.os_kind=init.os_kind;snap_.resume_hint=init.resume_hint;
+ snap_.resumable=init.resumable;
+ if(init.clear_locks){snap_.input_locked=false;snap_.qemu_visible=false;}
+ snap_.started_epoch=init.started_epoch;
+ snap_.stage_started_epoch=init.stage_started_epoch;
 }
 void Provisioner::set_vm_name(std::string vm){
  if(running_.load()||vm.empty()||vm==vm_)return;
@@ -265,11 +260,16 @@ void Provisioner::set(ProvState s,double pct,const std::string& title,const std:
  snap_.input_locked=snap_.qemu_visible;
 }
 void Provisioner::fail(const std::string& why){
- {std::lock_guard<std::mutex> lk(mu_);snap_.state=ProvState::Failed;snap_.error=why;snap_.title="macOS setup failed";snap_.detail=why;
+ {std::lock_guard<std::mutex> lk(mu_);
+  // Shared with Windows (parity item 191); the
+  // snapshot fields are unchanged.
+  auto f=setup_progress_failure(why,snap_.os_kind,
+                                snap_.stage,snap_.resume_hint);
+  snap_.state=ProvState::Failed;snap_.error=f.error;
+  snap_.title=f.title;snap_.detail=f.detail;
   snap_.percent=-1;snap_.stage_percent=-1;snap_.resumable=true;
   snap_.input_locked=false;snap_.qemu_visible=false;
-  if(snap_.resume_hint.empty())
-    snap_.resume_hint=install_resume_hint(snap_.os_kind,snap_.stage);}
+  snap_.resume_hint=f.resume_hint;}
  log("FAIL: "+why);
 }
 ProvSnapshot Provisioner::snapshot() const {std::lock_guard<std::mutex> lk(mu_);return snap_;}
