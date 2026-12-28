@@ -168,7 +168,9 @@ guest-agent prebuilts -- the WindowMode/rootless assets),
 and every shortcut), licenses/notices, and `payload-manifest.txt`
 (SHA-256 of every staged file). Shortcuts say **WSM**: Start menu
 `WSM`, `WSM Setup (environment setup)`, `WSM Command Prompt`,
-`Uninstall WSM`, plus an optional Desktop `WSM`. An optional task
+`Uninstall WSM`, plus a Desktop `WSM` (created by default at
+initial install, parity item 224; uncheck the task or pass
+`/MERGETASKS="!desktopicon"` to skip it). An optional task
 adds `bin\` to the system PATH (removed again on uninstall).
 
 The custom QEMU / reims-vgpu runtime is **not bundled**: its build
@@ -236,12 +238,20 @@ each piece first and skipping what is already present:
    the QEMU must list both `whpx` and `reims-graphics-pci`. If a
    verified runtime is already placed, this step is skipped, which
    also makes the post-reboot resume cheap.
-6. **`lsm doctor`** probe (read-only, non-fatal).
+6. **Desktop shortcut** `WSM` to the Manager, created when absent
+   (an existing shortcut to the same Manager is kept, a foreign
+   `WSM.lnk` is never overwritten — `WSM (2).lnk` numbering), so a
+   direct/source-tree setup run is findable too; the installer
+   passes `-SkipDesktopShortcut` when its desktop task is unchecked
+   (parity item 224; CI runs the installed setup against a fake
+   install tree and asserts the created shortcut's target).
+7. **`lsm doctor`** probe (read-only, non-fatal).
 
 Wizard task checkboxes select steps 2+3 (`setupdeps`), 4
 (`setupwsl`, **off by default** — optional, see above), 5
-(`setupruntime`), PATH, and the Desktop shortcut; the other setup
-tasks default on. A setup failure never fails the install
+(`setupruntime`), PATH, and the Desktop shortcut; every task
+except WSL2 defaults on, the Desktop shortcut included
+(parity item 224). A setup failure never fails the install
 itself: the summary lands in `<data root>\setup-status.json`, the
 transcript in `<data root>\logs\`, and "WSM Setup" re-runs it.
 macOS is never bundled; it is downloaded from Apple during VM setup.
@@ -268,7 +278,7 @@ Installer completion conditions: silent install exit 0 with the full
 payload, WSM shortcuts, and PATH entry present; installed
 `lsm.exe --version` runs; setup `-CheckOnly` reports every component
 (webview2, vc-redist, openssh-client, whpx, wsl2, qemu-runtime,
-doctor); silent uninstall removes payload, shortcuts, and PATH.
+desktop-shortcut, doctor); silent uninstall removes payload, shortcuts, and PATH.
 CI verifies exactly that on `windows-latest` and uploads the
 installer as the `wsm-windows-installer` artifact. **Not yet
 verified** (needs real Windows hardware, ideally a clean machine):

@@ -7977,6 +7977,47 @@ Linux packaging scripts only.
     in `lsm_vm_import_tests`.
     Real-hardware fresh-install
     continuation 🔬.
+224. ✅ Desktop shortcut at
+    initial install. The
+    installer's desktopicon
+    task was unchecked by
+    default and first-run
+    setup created no
+    shortcut, so a fresh
+    install left the Manager
+    unfindable (measured
+    DESKTOP-AQUBLRL,
+    2026-12-28: "where is
+    it?"). The task now
+    defaults on (uncheck or
+    /MERGETASKS="!desktopicon"
+    skips it, and the
+    installer then passes
+    -SkipDesktopShortcut),
+    and wsm-first-run-setup.ps1
+    creates the user-Desktop
+    WSM.lnk itself for
+    direct/source-tree runs:
+    an existing shortcut to
+    the same Manager (user or
+    common Desktop) is kept,
+    a foreign WSM.lnk is
+    never overwritten
+    (WSM (2).lnk numbering,
+    like `lsm
+    desktop-shortcut`), and
+    -CheckOnly only reports.
+    Pinned by a contract
+    test; CI runs the
+    installed setup against
+    a fake install tree and
+    asserts the created
+    shortcut's target, and
+    the silent install /
+    uninstall shortcut checks
+    are unchanged.
+    Real-hardware fresh
+    install read-back 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
