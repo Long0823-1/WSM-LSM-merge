@@ -7182,6 +7182,57 @@ Linux packaging scripts only.
     current-VM stop/restart failure text
     🔬.
 
+208. ✅ Windows `lsm share` parses its
+    arguments strictly (endpoint/CLI audit,
+    continuing items 42-207). `share` is
+    Windows-only (the Linux contract is the
+    daemon endpoint, item 199), so the
+    contract is the one every other CLI
+    subcommand follows on both OSes
+    (`vm export`/`delete`/`sip`, `setup`,
+    `vm install`, `guest-session`): an
+    unknown argument is refused with
+    `Error: unknown <cmd> argument: X`
+    (exit 2) before any side effect. The
+    Windows CLI only scanned for
+    `--vm`/`--read-only` and ignored the
+    rest, so a mistyped `--read-onlyy`
+    shared the folder read-write (the
+    guest could then change or delete the
+    host files), a value-less `--vm` or
+    the `--vm=NAME` spelling the scan never
+    matched silently fell back to the
+    resolved VM -- bypassing the item 199
+    name/existence gate -- and the success
+    line named neither the VM nor the
+    access mode, so neither mistake was
+    visible; `list`/`remove` likewise
+    ignored unknown arguments and could
+    read or remove the resolved VM's
+    folders. The shared header-only
+    `lsm/share_cli.hpp` now carries the
+    strict reading (`parse_share_cli_args`:
+    `--vm` takes the next argument
+    literally, a missing value is the
+    unknown argument as a missing
+    `--confirm` value is for `vm delete`,
+    a repeated `--vm` keeps the last
+    value, `--read-only` belongs to `add`
+    alone) and the Windows CLI decides
+    through it before any config is read
+    or written or the daemon is asked; the
+    scan still starts after the subcommand
+    / folder positional (item 145), so a
+    folder or id spelled like a flag stays
+    positional, and correctly spelled
+    commands answer byte-identically.
+    Pinned by both-OS
+    `lsm_shared_folders_tests` and a
+    contract test. Linux
+    behaviour/strings unchanged, no host
+    `sh`/WSL2 added. Real-hardware
+    `lsm share` argument refusal 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

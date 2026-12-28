@@ -8614,5 +8614,52 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 207", self.docs)
 
+    def test_share_cli_strict_arguments(self):
+        # Parity item 208: `lsm share` parses
+        # the arguments after the positional
+        # strictly, like every other CLI
+        # subcommand on both OSes, instead of
+        # scanning for --vm/--read-only and
+        # ignoring the rest -- a mistyped
+        # --read-onlyy shared read-write and a
+        # value-less --vm / --vm=NAME fell
+        # back to the resolved VM past the
+        # item 199 gate.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "share_cli.hpp")
+        self.assertIn("Parity item 208", header)
+        self.assertIn("parse_share_cli_args", header)
+        self.assertIn(
+            '"Error: unknown share argument: "', header)
+        share_at = self.cli.index(
+            "static int run_share_cli")
+        share = self.cli[share_at:share_at + 4000]
+        self.assertIn("parse_share_cli_args(sub, rest)", share)
+        self.assertIn("parsed.read_only", share)
+        self.assertNotIn(
+            'cli_opt(argc, argv,\n'
+            '        (sub == "add" || sub == "remove") ? 4 : 3, "--vm")',
+            share)
+        self.assertNotIn(
+            'cli_flag(argc, argv, 4, "--read-only")', share)
+        # The refusal is decided before the
+        # item 199 gate and any config load.
+        self.assertLess(
+            share.index("parse_share_cli_args(sub, rest)"),
+            share.index("shared_folder_vm_gate("))
+        self.assertLess(
+            share.index("parse_share_cli_args(sub, rest)"),
+            share.index("load_shared_folders(root, vm)"))
+        tests = read(
+            "tests/lsm_shared_folders_tests.cpp")
+        self.assertIn("item 208", tests)
+        self.assertIn(
+            "208. \u2705 Windows `lsm share` parses its\n"
+            "    arguments strictly",
+            self.parity)
+        self.assertIn(
+            "parity item 208", self.docs)
+
 if __name__ == "__main__":
     unittest.main()

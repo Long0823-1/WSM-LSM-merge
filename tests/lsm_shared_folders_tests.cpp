@@ -504,6 +504,65 @@ int main() {
           "Error: VM not found: Nope\n");
   }
 
+  // ---- share argument parsing (Parity item 208) ----
+  // Strict, like every other CLI subcommand on both OSes:
+  // an unknown argument is refused before any side effect
+  // instead of being scanned past -- a mistyped
+  // --read-onlyy shared read-write, and a value-less --vm
+  // or --vm=NAME fell back to the resolved VM past the
+  // item 199 gate. --vm takes the next argument literally
+  // (a missing value is the unknown argument, as a
+  // missing --confirm value is for `vm delete`), a
+  // repeated --vm keeps the last value, and --read-only
+  // belongs to `add` alone.
+  {
+    const auto none = parse_share_cli_args("list", {});
+    CHECK(none.ok && !none.vm_explicit && !none.read_only);
+    const auto listed =
+        parse_share_cli_args("list", {"--vm", "Tahoe"});
+    CHECK(listed.ok && listed.vm_explicit &&
+          listed.vm == "Tahoe" && !listed.read_only);
+    const auto added = parse_share_cli_args(
+        "add", {"--read-only", "--vm", "Tahoe"});
+    CHECK(added.ok && added.read_only && added.vm == "Tahoe");
+    const auto removed =
+        parse_share_cli_args("remove", {"--vm", "Tahoe"});
+    CHECK(removed.ok && removed.vm == "Tahoe" &&
+          !removed.read_only);
+    // A repeated --vm keeps the last value; the value is
+    // literal even when spelled like a flag (the item 199
+    // gate then refuses it), and an explicit empty value
+    // stays explicit instead of falling back.
+    const auto repeated = parse_share_cli_args(
+        "list", {"--vm", "First", "--vm", "Second"});
+    CHECK(repeated.ok && repeated.vm == "Second");
+    const auto literal =
+        parse_share_cli_args("list", {"--vm", "--read-only"});
+    CHECK(literal.ok && literal.vm_explicit &&
+          literal.vm == "--read-only" && !literal.read_only);
+    const auto empty = parse_share_cli_args("add", {"--vm", ""});
+    CHECK(empty.ok && empty.vm_explicit && empty.vm.empty());
+    // Refusals carry the strict-parse line every other
+    // subcommand uses; the caller answers exit 2.
+    for (const auto& bad :
+         {parse_share_cli_args("add", {"--read-onlyy"}),
+          parse_share_cli_args("add", {"--vm"}),
+          parse_share_cli_args("list", {"--vm"}),
+          parse_share_cli_args("remove", {"--vm=OtherVM"}),
+          parse_share_cli_args("list", {"--read-only"}),
+          parse_share_cli_args("remove", {"--read-only"}),
+          parse_share_cli_args("list", {"extra"}),
+          parse_share_cli_args("add", {"--vm", "Tahoe", "x"})})
+      CHECK(!bad.ok);
+    CHECK(parse_share_cli_args("add", {"--read-onlyy"}).error ==
+          "Error: unknown share argument: --read-onlyy\n");
+    CHECK(parse_share_cli_args("add", {"--vm"}).error ==
+          "Error: unknown share argument: --vm\n");
+    CHECK(parse_share_cli_args("remove", {"--vm=OtherVM"})
+              .error ==
+          "Error: unknown share argument: --vm=OtherVM\n");
+  }
+
   fs::remove_all(base, ec);
   if (failures) { std::cerr << failures << " failure(s)\n"; return 1; }
   std::cout << "lsm_shared_folders_tests: all checks passed\n";
