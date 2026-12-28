@@ -8951,6 +8951,37 @@ Linux packaging scripts only.
     fallback. Pinned by a
     contract test. Resume
     past Stage 7 🔬.
+241. ✅ OpenCore picker
+    detection at the 880x496
+    headless setup frame. The
+    selection rectangle there
+    measures only 82 of 6820
+    sampled pixels (gray
+    1.20%, lit 2.6%, cx
+    0.457, Macintosh HD
+    selected; DESKTOP-AQUBLRL
+    Tahoe Stage 7,
+    2026-12-28), under the
+    old gray>=2% floor in
+    both provisioners, so
+    Recovery selection
+    retried forever. The
+    floor is now gray>=1% of
+    samples (lit<10%
+    unchanged): a black
+    screen has no gray, the
+    Apple-logo screen's white
+    logo is above the
+    80-180 gray band and its
+    progress bar is well
+    under 1%, and normal UI
+    is lit far past 10%.
+    Pinned by 880x496
+    synthetic picker / black
+    / lit / logo-screen
+    cases in the Linux
+    tests. Real-hardware
+    Stage 7 pass 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
