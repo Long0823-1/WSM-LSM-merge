@@ -483,6 +483,10 @@ ProvPlan Provisioner::plan() const {
     ProvPlan p;
     const auto whpx = lsm::core::probe_whpx(true);
     p.whpx_ready = whpx.hypervisor_present && whpx.partition_create_verified;
+    const auto gpu = lsm::core::probe_primary_gpu();
+    p.vulkan_ready = lsm::core::gpu_vulkan_ready(gpu);
+    p.vulkan_api = lsm::core::vulkan_api_string(gpu);
+    p.gpu_name = gpu.name;
     std::error_code ec;
     fs::path inst = fs::path(root_) / "runtime" / "reims-ctl" / "installers";
     for (auto& e : fs::directory_iterator(inst, ec)) {
@@ -2587,6 +2591,24 @@ void Provisioner::run() {
         log("WHPX preflight failed: " + whpx.error_detail);
         fail("Windows Hypervisor Platform is not available. Turn it on in Windows Features and restart Windows. If the problem remains, check that hardware virtualization is enabled in BIOS/UEFI and the Windows hypervisor can start.");
         return;
+    }
+    // Parity item 230: stop at preflight, before the macOS
+    // download, when no GPU meets the Vulkan 1.3 floor. The old
+    // preflight never looked, so a Vulkan 1.1 driver downloaded
+    // ~18 GB and only failed when the installer QEMU refused the
+    // device. A VM already running is already displaying on
+    // this GPU, so a resume of it is not gated (as with the
+    // memory check below).
+    if (!vm_running()) {
+        const auto gpu = lsm::core::probe_primary_gpu();
+        if (!lsm::core::gpu_vulkan_ready(gpu)) {
+            log("Vulkan preflight failed: " +
+                lsm::core::vulkan_requirement_message(gpu));
+            fail(lsm::core::vulkan_requirement_message(gpu) +
+                 " Setup stopped before downloading or starting macOS; "
+                 "any downloaded installer files are kept.");
+            return;
+        }
     }
     MEMORYSTATUSEX memory{}; memory.dwLength = sizeof(memory);
     if (!vm_running() && GlobalMemoryStatusEx(&memory)) {

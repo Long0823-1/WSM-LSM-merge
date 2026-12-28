@@ -26,7 +26,16 @@
 // keeps its real drive_kind /
 // fast_drive values, where Linux
 // answers the empty kind and no
-// fast drive.
+// fast drive. Parity item 230
+// adds vulkan_ready / vulkan_api
+// / gpu_name after kvm_ready:
+// Windows probes the Vulkan 1.3
+// floor so the review screen can
+// stop before the download;
+// Linux does not gate on a probed
+// API version and answers the
+// ready default with empty
+// strings.
 #include <cstdint>
 #include <sstream>
 #include <string>
@@ -54,6 +63,12 @@ struct SetupPlanAnswer {
     // Reported as both whpx_ready
     // and kvm_ready, as on Linux.
     bool hypervisor_ready = false;
+    // Parity item 230. The ready
+    // default is the Linux answer
+    // (unprobed, not gated).
+    bool vulkan_ready = true;
+    std::string vulkan_api;
+    std::string gpu_name;
     std::string macos_name;
     uint64_t download_bytes = 0;
     uint64_t disk_needed_bytes = 0;
@@ -92,7 +107,16 @@ inline std::string setup_plan_json(
       << ",\"kvm_ready\":"
       << (p.hypervisor_ready ? "true"
                              : "false")
-      << ",\"macos_name\":\""
+      << ",\"vulkan_ready\":"
+      << (p.vulkan_ready ? "true"
+                         : "false")
+      << ",\"vulkan_api\":\""
+      << setup_plan_json_escape(
+             p.vulkan_api)
+      << "\",\"gpu_name\":\""
+      << setup_plan_json_escape(
+             p.gpu_name)
+      << "\",\"macos_name\":\""
       << setup_plan_json_escape(
              p.macos_name)
       << "\",\"download_bytes\":"

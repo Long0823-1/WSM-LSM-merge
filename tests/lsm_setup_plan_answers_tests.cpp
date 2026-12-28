@@ -74,6 +74,12 @@ int main() {
         "{\"reuse_installer\":true,"
         "\"whpx_ready\":true,"
         "\"kvm_ready\":true,"
+        // Parity item 230: Linux
+        // answers the ready
+        // default, unprobed.
+        "\"vulkan_ready\":true,"
+        "\"vulkan_api\":\"\","
+        "\"gpu_name\":\"\","
         "\"macos_name\":\"macOS Tahoe\","
         "\"download_bytes\":19700000000,"
         "\"disk_needed_bytes\":"
@@ -102,6 +108,14 @@ int main() {
     // escapes the Linux way.
     SetupPlanAnswer win;
     win.hypervisor_ready = false;
+    // Parity item 230: a probed
+    // Vulkan 1.1 GPU answers not
+    // ready, with the version and
+    // name the review screen
+    // shows.
+    win.vulkan_ready = false;
+    win.vulkan_api = "1.1.95";
+    win.gpu_name = "Intel UHD Graphics 620";
     win.macos_name = "macOS Tahoe";
     win.drive = "C:\\";
     win.drive_kind = "hdd";
@@ -121,6 +135,10 @@ int main() {
         "{\"reuse_installer\":false,"
         "\"whpx_ready\":false,"
         "\"kvm_ready\":false,"
+        "\"vulkan_ready\":false,"
+        "\"vulkan_api\":\"1.1.95\","
+        "\"gpu_name\":\"Intel UHD "
+        "Graphics 620\","
         "\"macos_name\":\"macOS Tahoe\","
         "\"download_bytes\":0,"
         "\"disk_needed_bytes\":0,"

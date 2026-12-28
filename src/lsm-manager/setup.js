@@ -780,6 +780,18 @@ const VIEWS = {
         retry.onclick = async () => { S.env = null; await go("review"); };
         box.appendChild(retry);
       }
+      if (e.vulkan_ready === false) {
+        const w = document.createElement("div"); w.className = "err";
+        const found = e.vulkan_api && e.vulkan_api !== "0.0.0"
+          ? `The GPU${e.gpu_name ? ` "${e.gpu_name}"` : ""} provides Vulkan ${e.vulkan_api}, but WSM needs Vulkan 1.3 or newer to display macOS.`
+          : "No Vulkan 1.3 GPU was found on this PC. WSM needs a GPU and graphics driver with Vulkan 1.3 or newer to display macOS.";
+        w.textContent = `${found} Update the graphics driver, then check again. Setup has not downloaded anything yet.`;
+        box.appendChild(w);
+        const retry = document.createElement("button");
+        retry.className = "btn"; retry.type = "button"; retry.textContent = "Check again";
+        retry.onclick = async () => { S.env = null; await go("review"); };
+        box.appendChild(retry);
+      }
       if (lowSpace) {
         const w = document.createElement("div"); w.className = "err";
         w.textContent = `There isn't enough free space at the chosen storage location: setup needs about ${gb(e.disk_needed_bytes || 40e9)} and ${gb(free)} is free. Free some space or choose another storage location.`;
@@ -790,7 +802,7 @@ const VIEWS = {
         w.textContent = "Your macOS account has not been entered yet. Go back to Account before installing.";
         box.appendChild(w);
       }
-      footEl.querySelector(".primary").disabled = lowSpace || e.whpx_ready === false;
+      footEl.querySelector(".primary").disabled = lowSpace || e.whpx_ready === false || e.vulkan_ready === false;
     };
     bindStorage(async () => {
       // Free space / drive facts follow the newly applied location.

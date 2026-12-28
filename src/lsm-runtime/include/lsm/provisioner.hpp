@@ -62,6 +62,12 @@ struct ProvSnapshot {
 struct ProvPlan {
     bool reuse_installer = false;
     bool whpx_ready = false;
+    // Parity item 230: the GPU meets the Vulkan 1.3 floor.
+    // Windows probes it; Linux does not gate setup on a probed
+    // API version, so the default stays ready there.
+    bool vulkan_ready = true;
+    std::string vulkan_api;  // probed "major.minor.patch", "" if unprobed
+    std::string gpu_name;
     std::string installer_path, macos_name = "macOS Tahoe";
     uint64_t download_bytes = 0, disk_needed_bytes = 0, free_bytes = 0;
     std::string drive;
