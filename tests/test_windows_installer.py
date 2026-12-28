@@ -9587,5 +9587,66 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 222", self.docs)
 
 
+    def test_fs_open_answers_only_dispatched_open(self):
+        # Parity item 224: Linux decides POST
+        # /api/fs/open synchronously (200 once
+        # dispatched, 409 naming an unavailable
+        # xdg-open); Windows answered 200 at
+        # once and a detached thread silently
+        # discarded the request when the guest
+        # watcher never came up within 60 s.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "fs_open_answers.hpp")
+        self.assertIn("Parity item 224", header)
+        self.assertIn("fs_open_answer", header)
+        self.assertIn(
+            "kFsOpenGuestWaitSeconds = 60", header)
+        # Windows: the wait and the reveal run
+        # in the request, in share/start/wait/
+        # reveal order, and the answer comes
+        # from the shared decision; no detached
+        # thread discards the request.
+        route = self.daemon.split(
+            'path == "/api/fs/open"')[1].split(
+            'path == "/api/dialog/pick-app"')[0]
+        self.assertIn("fs_open_answer(outcome)", route)
+        self.assertIn("kFsOpenGuestWaitSeconds", route)
+        self.assertIn("reveal_windows_drives()", route)
+        self.assertNotIn("std::thread", route)
+        self.assertLess(
+            route.index("share.enabled()"),
+            route.index("runtime.ensure_running"))
+        self.assertLess(
+            route.index("runtime.ensure_running"),
+            route.index("streamer.watching()"))
+        self.assertLess(
+            route.index("streamer.watching()"),
+            route.index("reveal_windows_drives()"))
+        # The reveal reports its result instead
+        # of discarding the guest exit code.
+        streamer = read(
+            "src/lsm-runtime/src/window_streamer.cpp")
+        self.assertIn(
+            "bool WindowStreamer::"
+            "reveal_windows_drives()", streamer)
+        # Linux keeps its synchronous decision,
+        # through the same shared answer.
+        linux_daemon = read(
+            "src/lsm-runtime/src/lsmd_linux.cpp")
+        self.assertIn("fs_open_answer(", linux_daemon)
+        self.assertIn(
+            "FsOpenOutcome::OpenerUnavailable",
+            linux_daemon)
+        self.assertIn(
+            "Parity item 224",
+            read("tests/lsm_fs_open_answers_tests.cpp"))
+        self.assertIn(
+            "224. \u2705 Windows fs/open answers",
+            self.parity)
+        self.assertIn(
+            "parity item 224", self.docs)
+
+
 if __name__ == "__main__":
     unittest.main()
