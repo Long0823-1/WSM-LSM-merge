@@ -73,6 +73,211 @@ function Get-Sha256Hex($path) {
 }
 
 
+# --- Staging safety and bundled-executable verification ----------------------
+# The staging folder is deleted recursively before every build, so a
+# mistyped -StageDir must never be able to take the repo, the build
+# output, the installer output, or an unrelated folder with it.
+function Test-PathAtOrUnder($path, $ancestor) {
+    $p = [IO.Path]::GetFullPath($path).TrimEnd("\")
+    $a = [IO.Path]::GetFullPath($ancestor).TrimEnd("\")
+    return ($p -ieq $a) -or
+        $p.StartsWith($a + "\", [StringComparison]::OrdinalIgnoreCase)
+}
+
+function Assert-StageDirSafe($stageDir, $outputDir, $buildDir, $repoDir) {
+    if (Test-PathAtOrUnder $repoDir $stageDir) {
+        throw "refusing StageDir '$stageDir': it is the repository root or an ancestor of it ($repoDir); the staging folder is deleted recursively"
+    }
+    if ((Test-PathAtOrUnder $stageDir $outputDir) -or
+        (Test-PathAtOrUnder $outputDir $stageDir)) {
+        throw "refusing StageDir '$stageDir': it overlaps OutputDir '$outputDir' (one contains the other); staging is deleted recursively and would take the installer output with it"
+    }
+    if ((Test-PathAtOrUnder $stageDir $buildDir) -or
+        (Test-PathAtOrUnder $buildDir $stageDir)) {
+        throw "refusing StageDir '$stageDir': it overlaps BuildDir '$buildDir' (one contains the other); staging is deleted recursively and would take the built executables with it"
+    }
+    if (-not (Test-Path -LiteralPath $stageDir)) { return }
+    $item = Get-Item -LiteralPath $stageDir -Force
+    if (-not $item.PSIsContainer) {
+        throw "refusing StageDir '$stageDir': it exists and is not a directory"
+    }
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw "refusing StageDir '$stageDir': it is a reparse point (junction/symlink); recursive deletion through it could delete the target's contents"
+    }
+    $children = @(Get-ChildItem -LiteralPath $stageDir -Force -ErrorAction SilentlyContinue)
+    if ($children.Count -eq 0) { return }
+    # Marker: a staging folder from a previous run of this script
+    # carries payload-manifest.txt with this header (written before
+    # any payload copy, rewritten with the hashes at the end). A
+    # non-empty folder without the marker is not ours to delete.
+    $manifest = Join-Path $stageDir "payload-manifest.txt"
+    $markerOk = $false
+    if (Test-Path -LiteralPath $manifest -PathType Leaf) {
+        try {
+            $firstLine = [IO.File]::ReadLines($manifest) |
+                Select-Object -First 1
+            $markerOk = ($firstLine -match
+                "^WSM .+ payload manifest \(SHA-256\)$")
+        } catch { $markerOk = $false }
+    }
+    if (-not $markerOk) {
+        throw "refusing to recursively delete StageDir '$stageDir': it is not empty and has no WSM payload-manifest.txt marker, so it does not look like a staging folder from this script. Pass a new or empty -StageDir, or delete that folder yourself if it really is disposable."
+    }
+}
+
+function Convert-PeRvaToOffset($rva, $sections, $fileLength, $path) {
+    foreach ($section in $sections) {
+        $span = [Math]::Max($section.VirtualSize, $section.RawSize)
+        if ($rva -ge $section.VirtualAddress -and
+            $rva -lt ($section.VirtualAddress + $span)) {
+            return $section.RawPointer + ($rva - $section.VirtualAddress)
+        }
+    }
+    if ($rva -lt $fileLength) { return $rva }
+    throw "malformed PE file $path : RVA 0x$($rva.ToString('X')) is outside every section"
+}
+
+function Read-PeAsciiZ($bytes, $offset, $path) {
+    if ($offset -lt 0 -or $offset -ge $bytes.Length) {
+        throw "malformed PE file $path : string offset $offset is outside the file"
+    }
+    $end = $offset
+    while ($end -lt $bytes.Length -and $bytes[$end] -ne 0) { $end++ }
+    if ($end -ge $bytes.Length) {
+        throw "malformed PE file $path : unterminated string at offset $offset"
+    }
+    return [Text.Encoding]::ASCII.GetString($bytes, $offset, $end - $offset)
+}
+
+# Parses just enough of the PE headers to prove the bundled
+# executables are x64 and to list their imported DLLs (normal and
+# delay-loaded), so a Debug build or a 32-bit build can never be
+# staged silently.
+function Get-PeInfo($path) {
+    $bytes = [IO.File]::ReadAllBytes($path)
+    if ($bytes.Length -lt 64 -or $bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) {
+        throw "$path is not a PE executable (no MZ header)"
+    }
+    $peOffset = [BitConverter]::ToInt32($bytes, 0x3C)
+    if ($peOffset -lt 0 -or ($peOffset + 24) -gt $bytes.Length -or
+        $bytes[$peOffset] -ne 0x50 -or $bytes[$peOffset + 1] -ne 0x45 -or
+        $bytes[$peOffset + 2] -ne 0 -or $bytes[$peOffset + 3] -ne 0) {
+        throw "$path is not a PE executable (no PE signature)"
+    }
+    $machine = [BitConverter]::ToUInt16($bytes, $peOffset + 4)
+    $sectionCount = [BitConverter]::ToUInt16($bytes, $peOffset + 6)
+    $optionalSize = [BitConverter]::ToUInt16($bytes, $peOffset + 20)
+    $optional = $peOffset + 24
+    if (($optional + $optionalSize) -gt $bytes.Length) {
+        throw "malformed PE file $path : optional header runs past the file"
+    }
+    $magic = [BitConverter]::ToUInt16($bytes, $optional)
+    $sections = @()
+    $sectionTable = $optional + $optionalSize
+    for ($i = 0; $i -lt $sectionCount; $i++) {
+        $entry = $sectionTable + ($i * 40)
+        if (($entry + 40) -gt $bytes.Length) {
+            throw "malformed PE file $path : section table runs past the file"
+        }
+        $sections += @{
+            VirtualSize = [BitConverter]::ToUInt32($bytes, $entry + 8)
+            VirtualAddress = [BitConverter]::ToUInt32($bytes, $entry + 12)
+            RawSize = [BitConverter]::ToUInt32($bytes, $entry + 16)
+            RawPointer = [BitConverter]::ToUInt32($bytes, $entry + 20)
+        }
+    }
+    $imports = New-Object Collections.ArrayList
+    if ($magic -eq 0x20B -and $optionalSize -ge 112) {
+        # PE32+ data directories start 112 bytes into the optional
+        # header; import table is index 1, delay imports index 13.
+        $directoryCount = [BitConverter]::ToUInt32($bytes, $optional + 108)
+        $directories = @(
+            @{ Index = 1; EntrySize = 20; NameOffset = 12 },
+            @{ Index = 13; EntrySize = 32; NameOffset = 4 })
+        foreach ($directory in $directories) {
+            $index = $directory.Index
+            if ($directoryCount -le $index) { continue }
+            $dirEntry = $optional + 112 + ($index * 8)
+            if (($dirEntry + 8) -gt ($optional + $optionalSize)) { continue }
+            $dirRva = [BitConverter]::ToUInt32($bytes, $dirEntry)
+            if ($dirRva -eq 0) { continue }
+            $descriptor = Convert-PeRvaToOffset $dirRva $sections `
+                $bytes.Length $path
+            for ($n = 0; $n -lt 512; $n++) {
+                $entry = $descriptor + ($n * $directory.EntrySize)
+                if (($entry + $directory.EntrySize) -gt $bytes.Length) {
+                    throw "malformed PE file $path : import descriptor runs past the file"
+                }
+                $nameRva = [BitConverter]::ToUInt32(
+                    $bytes, $entry + $directory.NameOffset)
+                if ($nameRva -eq 0) { break }
+                $nameOffset = Convert-PeRvaToOffset $nameRva $sections `
+                    $bytes.Length $path
+                [void]$imports.Add((Read-PeAsciiZ $bytes $nameOffset $path))
+            }
+        }
+    }
+    return @{ Machine = $machine; Magic = $magic; Imports = $imports;
+              Bytes = $bytes }
+}
+
+function Assert-BundledExecutable($path, $version) {
+    $name = Split-Path $path -Leaf
+    $info = Get-PeInfo $path
+    if ($info.Machine -ne 0x8664 -or $info.Magic -ne 0x20B) {
+        throw "$name is not an x64 PE32+ executable (machine 0x$($info.Machine.ToString('X4')), optional-header magic 0x$($info.Magic.ToString('X'))); build the x64 Release targets first"
+    }
+    $debugCrt = @($info.Imports | Where-Object {
+        $_ -match "(?i)^(msvcr|msvcp|vcruntime|concrt|vcomp)\d+d\.dll$" -or
+        $_ -ieq "ucrtbased.dll" })
+    if ($debugCrt.Count -gt 0) {
+        throw "$name imports the debug C runtime ($($debugCrt -join ', ')); it is a Debug build and would not run on a user machine. Build the Release configuration."
+    }
+    # Version consistency, from every signal the executable carries:
+    # a VERSIONINFO resource when present, `lsm.exe --version`, and
+    # the embedded kLsmVersion string in lsmd.exe. LsmManager.exe
+    # and lsmlaunch.exe carry no version signal today (no
+    # VERSIONINFO resource in lsm.rc), so for them only the
+    # architecture/CRT checks above can run; that is stated, not
+    # silently assumed.
+    $versionInfo = [Diagnostics.FileVersionInfo]::GetVersionInfo($path)
+    $hasVersionSignal = $false
+    foreach ($candidate in $versionInfo.ProductVersion,
+                           $versionInfo.FileVersion) {
+        if ($candidate -and $candidate -match "^(\d+\.\d+\.\d+)") {
+            $hasVersionSignal = $true
+            if ($Matches[1] -ne $version) {
+                throw "$name version resource says $($Matches[1]) but the installer version is $version; rebuild the executables from this source tree"
+            }
+        }
+    }
+    if ($name -ieq "lsm.exe") {
+        $reported = ""
+        try {
+            $reported = (& $path --version 2>&1 | Out-String).Trim()
+        } catch {
+            $reported = $_.Exception.Message
+        }
+        if ($LASTEXITCODE -ne 0 -or $reported -ne $version) {
+            throw "lsm.exe --version reported '$reported' (exit $LASTEXITCODE) but the installer version is $version; rebuild the executables from this source tree"
+        }
+        $hasVersionSignal = $true
+    }
+    if ($name -ieq "lsmd.exe") {
+        $text = [Text.Encoding]::ASCII.GetString($info.Bytes)
+        $pattern = "(?<![0-9.])" + [regex]::Escape($version) + "(?![0-9.])"
+        if ($text -notmatch $pattern) {
+            throw "lsmd.exe does not contain the version string $version; it was built from a different source version. Rebuild the executables from this source tree."
+        }
+        $hasVersionSignal = $true
+    }
+    if ($hasVersionSignal) {
+        Say "verified $name : x64, no debug CRT import, version $version"
+    } else {
+        Say "verified $name : x64, no debug CRT import (no version resource/signal to check against $version)"
+    }
+}
+
 # Defined before the signing-configuration validation below: the trap
 # fires for throws anywhere in this scope (including the early
 # validation throws, parity item 39), so the cleanup function it calls
@@ -376,6 +581,14 @@ foreach ($exe in "lsm.exe", "lsmd.exe", "LsmManager.exe", "lsmlaunch.exe") {
     }
 }
 Say "binaries: $BuildDir"
+# Fail before staging (and before deleting any previous stage) when
+# the staging folder is unsafe to delete recursively or a bundled
+# executable is the wrong architecture, a Debug build, or from a
+# different version than the installer being built.
+Assert-StageDirSafe $StageDir $OutputDir $BuildDir $repo
+foreach ($exe in "lsm.exe", "lsmd.exe", "LsmManager.exe", "lsmlaunch.exe") {
+    Assert-BundledExecutable (Join-Path $BuildDir $exe) $Version
+}
 
 # --- Stage the payload ---------------------------------------------------
 # Layout contract (see src/lsm-core/include/lsm/paths.hpp and
@@ -387,8 +600,14 @@ Say "binaries: $BuildDir"
 #                        guest/ and guest-agent/ assets (WindowMode /
 #                        rootless guest agent included, never dropped)
 #   assets\brand\lsm.ico WSM standard icon for installer/shortcuts
-if (Test-Path $StageDir) { Remove-Item $StageDir -Recurse -Force }
+if (Test-Path -LiteralPath $StageDir) { Remove-Item -LiteralPath $StageDir -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $StageDir, $OutputDir | Out-Null
+# Marker first (see Assert-StageDirSafe): even an interrupted build
+# leaves a staging folder the next run may delete recursively. The
+# placeholder is rewritten with the real hashes at the end and is
+# excluded from its own manifest listing.
+[IO.File]::WriteAllLines((Join-Path $StageDir "payload-manifest.txt"),
+    @("WSM $Version payload manifest (SHA-256)", ""))
 
 function Copy-Payload($source, $destRelative) {
     $dest = Join-Path $StageDir $destRelative
@@ -403,9 +622,50 @@ function Copy-PayloadDir($sourceDir, $destRelative, $filter = "*") {
     foreach ($item in $items) { Copy-Item $item.FullName $dest -Force }
 }
 function Copy-PayloadTree($sourceDir, $destRelative) {
+    # Enumerated copy, not Copy-Item -Recurse: developer-machine
+    # debris (__pycache__, *.pyc, .DS_Store and friends) must never
+    # reach the installer payload just because it sat in a source
+    # tree on the build machine.
+    if (-not (Test-Path -LiteralPath $sourceDir -PathType Container)) {
+        throw "payload tree source is missing: $sourceDir"
+    }
     $dest = Join-Path $StageDir $destRelative
     New-Item -ItemType Directory -Force -Path $dest | Out-Null
-    Copy-Item (Join-Path $sourceDir "*") $dest -Recurse -Force
+    $sourceFull = [IO.Path]::GetFullPath($sourceDir).TrimEnd("\")
+    $excludedDirs = @("__pycache__", ".git", ".svn", ".hg")
+    $excludedFiles = @(".DS_Store", "Thumbs.db", "desktop.ini")
+    $copied = 0
+    foreach ($dir in @(Get-ChildItem -LiteralPath $sourceFull -Recurse -Directory `
+            -Force -ErrorAction SilentlyContinue)) {
+        $relative = $dir.FullName.Substring($sourceFull.Length).TrimStart("\")
+        $segments = $relative -split "\\"
+        if (@($segments | Where-Object { $excludedDirs -contains $_ }).Count -gt 0) {
+            continue
+        }
+        New-Item -ItemType Directory -Force `
+            -Path (Join-Path $dest $relative) | Out-Null
+    }
+    foreach ($file in @(Get-ChildItem -LiteralPath $sourceFull -Recurse -File `
+            -Force -ErrorAction SilentlyContinue)) {
+        $relative = $file.FullName.Substring($sourceFull.Length).TrimStart("\")
+        $segments = $relative -split "\\"
+        if (@($segments | Where-Object { $excludedDirs -contains $_ }).Count -gt 0) {
+            continue
+        }
+        if ($excludedFiles -contains $file.Name -or
+            $file.Extension -in ".pyc", ".pyo", ".swp" -or
+            $file.Name -like "*~") {
+            continue
+        }
+        $target = Join-Path $dest $relative
+        New-Item -ItemType Directory -Force `
+            -Path (Split-Path $target) | Out-Null
+        Copy-Item -LiteralPath $file.FullName $target -Force
+        $copied++
+    }
+    if ($copied -eq 0) {
+        throw "no payload files copied from $sourceDir (after exclusions)"
+    }
 }
 
 foreach ($exe in "lsm.exe", "lsmd.exe", "LsmManager.exe", "lsmlaunch.exe") {
@@ -484,8 +744,14 @@ New-Item -ItemType Directory -Force -Path (Join-Path $StageDir "share\lsm") | Ou
 # the fetch script, and say explicitly when it is absent (ARM apps
 # then report the missing toolchain instead of failing obscurely).
 $haoTarball = ""
-if ($env:WSM_HAO_TOOLCHAIN_TARBALL -and
-    (Test-Path $env:WSM_HAO_TOOLCHAIN_TARBALL)) {
+if ($env:WSM_HAO_TOOLCHAIN_TARBALL) {
+    # Explicitly configured but missing is a misconfiguration, not
+    # the documented "not staged" case: fail instead of silently
+    # shipping an installer without the toolchain the operator
+    # meant to include.
+    if (-not (Test-Path $env:WSM_HAO_TOOLCHAIN_TARBALL -PathType Leaf)) {
+        throw "WSM_HAO_TOOLCHAIN_TARBALL is set to '$($env:WSM_HAO_TOOLCHAIN_TARBALL)' but that file does not exist; fix the path or unset it to build without the hao-embed toolchain"
+    }
     $haoTarball = $env:WSM_HAO_TOOLCHAIN_TARBALL
 } elseif (Test-Path (Join-Path $repo "src\lsm-guest\arm64\prebuilt\hao-embed-toolchain.tar.gz")) {
     $haoTarball = Join-Path $repo "src\lsm-guest\arm64\prebuilt\hao-embed-toolchain.tar.gz"
@@ -531,6 +797,18 @@ foreach ($required in "bin\lsm.exe", "bin\lsmd.exe", "bin\LsmManager.exe",
     }
 }
 
+# Developer-machine debris must not ship, whichever copy path it
+# arrived by (Copy-PayloadTree already excludes it; this is the
+# backstop for the single-file and filtered copies).
+$debris = @(Get-ChildItem -LiteralPath $StageDir -Recurse -Force `
+    -ErrorAction SilentlyContinue | Where-Object {
+        $_.Name -eq "__pycache__" -or
+        $_.Name -in ".DS_Store", "Thumbs.db", "desktop.ini" -or
+        (-not $_.PSIsContainer -and $_.Extension -in ".pyc", ".pyo") })
+if ($debris.Count -gt 0) {
+    throw "staged payload contains developer-machine debris that must not ship: $($debris[0].FullName) (and $($debris.Count - 1) more); remove it from the source tree and re-stage"
+}
+
 # Sign the staged payload before the manifest is written, so the
 # manifest hashes describe the signed files users actually install.
 # Scope: every staged .exe/.dll (today the four bin\ executables; the
@@ -546,7 +824,11 @@ if ($script:SigningEnabled) {
 }
 
 $manifestLines = @("WSM $Version payload manifest (SHA-256)", "")
-$files = Get-ChildItem $StageDir -Recurse -File | Sort-Object FullName
+# The manifest placeholder was written before copying (staging
+# marker); the manifest never lists itself.
+$files = Get-ChildItem $StageDir -Recurse -File |
+    Where-Object { $_.FullName -ine (Join-Path $StageDir "payload-manifest.txt") } |
+    Sort-Object FullName
 foreach ($file in $files) {
     $relative = $file.FullName.Substring($StageDir.Length).TrimStart("\")
     $hash = Get-Sha256Hex $file.FullName
@@ -569,17 +851,20 @@ function Find-Iscc {
     # location, the uninstall registry, and PATH; assuming Program
     # Files after a winget install is what made -InstallInno throw on
     # machines where winget had in fact succeeded.
+    # Inno Setup 6 only: packaging\windows\wsm.iss uses Inno 6
+    # facilities (ExecAsOriginalUser, runasoriginaluser), so an
+    # Inno Setup 5 compiler is never a usable fallback.
     $candidates = @(
         "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
         "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
-        "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
-        "${env:ProgramFiles(x86)}\Inno Setup 5\ISCC.exe",
-        "$env:LOCALAPPDATA\Programs\Inno Setup 5\ISCC.exe")
+        "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe")
     foreach ($candidate in $candidates) {
-        if ($candidate -and (Test-Path $candidate)) { return $candidate }
+        if ($candidate -and (Test-Path $candidate -PathType Leaf)) {
+            return $candidate
+        }
     }
     foreach ($hive in "HKCU:", "HKLM:") {
-        foreach ($key in "Inno Setup 6_is1", "Inno Setup 5_is1") {
+        foreach ($key in "Inno Setup 6_is1") {
             $props = Get-ItemProperty `
                 "$hive\Software\Microsoft\Windows\CurrentVersion\Uninstall\$key" `
                 -ErrorAction SilentlyContinue
@@ -593,9 +878,63 @@ function Find-Iscc {
     if ($onPath) { return $onPath.Source }
     return ""
 }
+function Assert-IsccVersion6($path) {
+    # ISCC.exe carries no usable version resource (0.0.0.0), so the
+    # version is read from its own banner when the resource says
+    # nothing. Running the explicitly configured compiler with /?
+    # is the same trust as running it to compile.
+    $versionInfo = [Diagnostics.FileVersionInfo]::GetVersionInfo($path)
+    $reported = $versionInfo.ProductVersion
+    if (-not $reported -or $reported -match "^0\.") {
+        $reported = $versionInfo.FileVersion
+    }
+    $major = 0
+    if ($reported -and $reported -match "^(\d+)\.") {
+        $major = [int]$Matches[1]
+    }
+    if ($major -eq 0) {
+        # Start-Process with file redirection, not & $path "/?" 2>&1:
+        # Windows PowerShell 5.1 wraps native stderr in ErrorRecords
+        # and, with ErrorActionPreference Stop, throws instead of
+        # returning the banner (observed in CI's PFX step, which
+        # runs under powershell.exe while the main build uses pwsh).
+        $banner = ""
+        $bannerOut = [IO.Path]::GetTempFileName()
+        $bannerErr = [IO.Path]::GetTempFileName()
+        try {
+            Start-Process -FilePath $path -ArgumentList "/?" -Wait `
+                -WindowStyle Hidden -RedirectStandardOutput $bannerOut `
+                -RedirectStandardError $bannerErr | Out-Null
+            $banner = [IO.File]::ReadAllText($bannerOut) +
+                [IO.File]::ReadAllText($bannerErr)
+        } catch {
+            $banner = $_.Exception.Message
+        } finally {
+            Remove-Item $bannerOut, $bannerErr -Force `
+                -ErrorAction SilentlyContinue
+        }
+        if ($banner -match "Inno Setup (\d+)") {
+            $major = [int]$Matches[1]
+            $reported = "$major (ISCC banner)"
+        }
+    }
+    if ($major -eq 0) {
+        throw "cannot determine the Inno Setup version of $path (version resource: '$reported'); Inno Setup 6 is required"
+    }
+    if ($major -ne 6) {
+        throw "$path is Inno Setup $reported, but Inno Setup 6 is required (packaging\windows\wsm.iss uses Inno 6 facilities; Inno Setup 5 is not supported). Install Inno Setup 6 or point -IsccPath at its ISCC.exe."
+    }
+}
+# An explicitly configured compiler (-IsccPath or $env:ISCC) that
+# does not exist is an error, never a silent fallback to whatever
+# ISCC happens to be installed.
+$explicitIscc = ($IsccPath -ne "" -or [bool]$env:ISCC)
 if ($IsccPath -eq "" -and $env:ISCC) { $IsccPath = $env:ISCC }
-if ($IsccPath -eq "" -or -not (Test-Path $IsccPath)) { $IsccPath = Find-Iscc }
-if (($IsccPath -eq "" -or -not (Test-Path $IsccPath)) -and $InstallInno) {
+if ($explicitIscc -and -not (Test-Path $IsccPath -PathType Leaf)) {
+    throw "-IsccPath '$IsccPath' does not exist; refusing to fall back to another ISCC.exe. Fix the path or omit -IsccPath (and clear ISCC) to auto-detect Inno Setup 6."
+}
+if (-not $explicitIscc) { $IsccPath = Find-Iscc }
+if (($IsccPath -eq "" -or -not (Test-Path $IsccPath -PathType Leaf)) -and $InstallInno) {
     if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
         throw "Inno Setup is missing and winget is too: install Inno Setup 6 yourself, then run this again"
     }
@@ -611,9 +950,10 @@ if (($IsccPath -eq "" -or -not (Test-Path $IsccPath)) -and $InstallInno) {
         throw "winget could not install Inno Setup (exit $wingetExit) and ISCC.exe was not found afterwards"
     }
 }
-if ($IsccPath -eq "" -or -not (Test-Path $IsccPath)) {
+if ($IsccPath -eq "" -or -not (Test-Path $IsccPath -PathType Leaf)) {
     throw "ISCC.exe (Inno Setup 6) not found: install Inno Setup 6, pass -IsccPath, or re-run with -InstallInno"
 }
+Assert-IsccVersion6 $IsccPath
 Say "Inno Setup compiler: $IsccPath"
 $iss = Join-Path $repo "packaging\windows\wsm.iss"
 $isccArgs = @("/DStageDir=$StageDir", "/DAppVersion=$Version",
@@ -629,9 +969,15 @@ if ($script:SigningEnabled) {
         $fso = New-Object -ComObject Scripting.FileSystemObject
         $signToolForInno = $fso.GetFile($script:SignToolExe).ShortPath
     } catch {
-        # No 8.3 short path (disabled on this volume): fall back to
-        # the quoted full path; pwsh passes it through correctly.
-        $signToolForInno = "`"$($script:SignToolExe)`""
+        $signToolForInno = $script:SignToolExe
+    }
+    if (-not $signToolForInno) { $signToolForInno = $script:SignToolExe }
+    if ($signToolForInno -match "\s") {
+        # ShortPath is the long path unchanged when 8.3 names are
+        # disabled on the volume; unquoted, its spaces would split
+        # Inno Setup's SignTool command. Quote it (escaping any
+        # embedded quote) whenever whitespace remains.
+        $signToolForInno = '"' + ($signToolForInno -replace '"', '\"') + '"'
     }
     $innoSignCmd = "$signToolForInno sign /fd sha256 " +
         "/sha1 $($script:SignCertThumbprint)"
