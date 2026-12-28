@@ -7233,6 +7233,59 @@ Linux packaging scripts only.
     `sh`/WSL2 added. Real-hardware
     `lsm share` argument refusal 🔬.
 
+209. ✅ Windows template save refuses
+    what it cannot copy consistently
+    (endpoint/CLI audit, continuing
+    items 42-208). `POST
+    /api/template/save` is Windows-only
+    (Linux has no such route; the
+    template is only read back as
+    telemetry `has_template` and no
+    Manager/CLI caller uses it, but
+    item 44 kept the route on purpose,
+    so it is gated, not retired). The
+    daemon copied the served VM's
+    disk/NVRAM over
+    `runtime\templates\macos-base.qcow2`
+    / `OVMF_VARS.fd` with `Copy-Item
+    -Force` and no gate at all: a
+    running macOS (an inconsistent
+    copy -- the Linux export and
+    compact gates refuse exactly that,
+    items 118/206), a busy
+    setup/import/app-install, a
+    missing disk/NVRAM, or a legacy
+    job already running all still
+    started the overwrite, a copy that
+    could not even start answered 200
+    `{"ok":false}` with no error text,
+    and paths embedded in PowerShell
+    single quotes unescaped broke on a
+    root containing `'`. The shared
+    header-only
+    `lsm/template_save_answers.hpp`
+    now carries the gate (running --
+    the export wording adapted to
+    saving a template, VM named --
+    then busy with the item 206
+    wording, then missing disk/NVRAM,
+    then the legacy job, all 409
+    `{"ok":false,"error":...}` before
+    the template directory is created
+    or the copy started; a start
+    failure is the same 409 shape
+    instead of the bare 200) and the
+    copy command with every path
+    single-quoted and `'` doubled.
+    The success answer 200
+    `{"ok":true}` is unchanged.
+    Pinned by both-OS
+    `lsm_template_save_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added. Real-hardware
+    template-save refusal 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

@@ -70,6 +70,7 @@
 #include "lsm/updater.hpp"
 #include "lsm/update_install_answers.hpp"
 #include "lsm/vm_compact_answers.hpp"
+#include "lsm/template_save_answers.hpp"
 #include "lsm/version.hpp"
 #include "lsm/disk_import.hpp"
 #include "lsm/smbios.hpp"
@@ -6530,13 +6531,39 @@ int main(int argc, char** argv) {
             resp = http_response(200, oss.str());
         } else if (method == "POST" && path == "/api/template/save") {
             // Template source is the served VM (parity item 44), not
-            // a hardcoded lsm-default disk/NVRAM.
+            // a hardcoded lsm-default disk/NVRAM. The copy is gated
+            // (parity item 209, shared gate): a running macOS, a busy
+            // setup/import/app-install, a missing disk/NVRAM or a
+            // legacy job already running refuses 409 before anything
+            // is overwritten, and a copy that cannot start is a 409
+            // with the error instead of 200 {"ok":false}.
             const auto served = lsm::runtime::diagnostic_vm_paths(
                 std::filesystem::path(lsm::core::resolve_lsm_root()), current_vm);
-            std::filesystem::create_directories(lsm::core::resolve_lsm_root() + "\\runtime\\templates");
-            std::string cmd = "powershell.exe -NoProfile -Command \"Copy-Item '" + served.disk.string() + "' '" + lsm::core::resolve_lsm_root() + "\\runtime\\templates\\macos-base.qcow2' -Force; Copy-Item '" + served.ovmf_vars.string() + "' '" + lsm::core::resolve_lsm_root() + "\\runtime\\templates\\OVMF_VARS.fd' -Force; Write-Host 'Reusable runtime template saved to " + lsm::core::resolve_lsm_root() + "\\runtime\\templates'\"";
-            bool ok = provision.start_command(cmd, "Saving reusable macOS runtime template from " + current_vm + " to " + lsm::core::resolve_lsm_root() + "\\runtime\\templates...");
-            resp = http_response(200, std::string("{\"ok\":") + (ok ? "true" : "false") + "}");
+            const auto gate = lsm::runtime::template_save_gate(
+                current_vm, vm_running(current_vm),
+                provisioner.busy() || installer.busy() ||
+                    import_running(),
+                std::filesystem::exists(served.disk),
+                std::filesystem::exists(served.ovmf_vars),
+                provision.legacy_status().running);
+            if (!gate.proceed) {
+                resp = http_response(gate.code, err_json(gate.error));
+            } else {
+                const std::string template_dir =
+                    lsm::core::resolve_lsm_root() + "\\runtime\\templates";
+                std::error_code ec;
+                std::filesystem::create_directories(template_dir, ec);
+                const std::string cmd = lsm::runtime::template_save_command(
+                    served.disk.string(), served.ovmf_vars.string(),
+                    template_dir);
+                const bool ok = !ec && provision.start_command(
+                    cmd, "Saving reusable macOS runtime template from " +
+                             current_vm + " to " + template_dir + "...");
+                resp = ok ? http_response(200, "{\"ok\":true}")
+                          : http_response(
+                                lsm::runtime::kTemplateSaveRefusalHttpCode,
+                                err_json(lsm::runtime::kTemplateSaveStartError));
+            }
         } else if (method == "POST" && path == "/api/provision/stop") {
             provision.cancel();
             resp = http_response(200, "{\"ok\":true}");
