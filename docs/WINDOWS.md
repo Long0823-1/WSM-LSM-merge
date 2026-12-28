@@ -231,7 +231,8 @@ each piece first and skipping what is already present:
    (Git is installed via winget where missing; an existing checkout
    is kept as-is, never overwritten) and builds/places it with the
    existing `scripts\build-wsm-runtime.ps1` (MSYS2 CLANG64, MSYS2 via
-   winget where missing; 30 GB free required). Placement is verified:
+   winget where missing, pacman keyring initialised where fresh;
+   30 GB free required). Placement is verified:
    the QEMU must list both `whpx` and `reims-graphics-pci`. If a
    verified runtime is already placed, this step is skipped, which
    also makes the post-reboot resume cheap.
@@ -297,7 +298,17 @@ powershell -ExecutionPolicy Bypass -File scripts\build-wsm-runtime.ps1 `
 ```
 
 This runs the upstream build in MSYS2's CLANG64 shell (MSYS2 is
-installed with winget where missing) and verifies the result:
+installed with winget where missing) and verifies the result.
+Where the MSYS2 pacman keyring has never been initialised -- a
+fresh winget install, or an existing MSYS2 never set up -- the
+script first runs `pacman-key --init` and
+`pacman-key --populate msys2` in the MSYS shell, judged by
+`etc\pacman.d\gnupg\pubring.gpg` being missing or under 16 KiB
+(a populated keyring is ~44 KB); an already-populated keyring is
+left alone, and a keyring failure stops the script with a named
+error instead of a package signature failure inside the build
+(parity item 219; `-DryRun` prints which it would do). A
+from-scratch MSYS2 re-run on real hardware is 🔬:
 `qemu-system-x86_64.exe` must list both the `whpx` accelerator and
 the `reims-graphics-pci` device, or the script fails. Layout under
 the WSM root:

@@ -17,7 +17,12 @@
 #   runtime\reims-ctl\prebuilt\...
 #
 # The build runs in MSYS2's CLANG64 shell. MSYS2 is installed with
-# winget where missing. Capacity: MSYS2 + packages, Rust, the QEMU
+# winget where missing, and its pacman keyring is initialised
+# (pacman-key --init + --populate msys2) where that has not happened
+# yet: a fresh winget install has no keyring, so the first pacman
+# run inside install-ctl.sh failed every package signature check
+# (measured on a clean machine, 2026-12-28; parity item 219).
+# Capacity: MSYS2 + packages, Rust, the QEMU
 # build tree and the installed runtime peak at roughly 20 GB, so the
 # script refuses to start with less than 30 GB free (reserve incl.).
 param(
@@ -79,6 +84,20 @@ if ($ReimsCheckout -eq "") {
     $ReimsCheckout = Join-Path $WsmRoot "upstream\reims-vgpu"
 }
 $bash = Join-Path $Msys2Dir "usr\bin\bash.exe"
+# pacman keyring state (parity item 219). A populated keyring's
+# pubring.gpg holds the MSYS2 master/packager keys plus the local
+# key (44,079 bytes measured after initialisation on a clean
+# machine, 2026-12-28); --init alone leaves only the local key, a
+# few KB, and a fresh winget install has no pubring at all. Below
+# the threshold the keyring counts as uninitialised and is set up
+# before install-ctl.sh runs pacman; at or above it, nothing is
+# re-initialised.
+$keyringPubring = Join-Path $Msys2Dir "etc\pacman.d\gnupg\pubring.gpg"
+$keyringMinBytes = 16384
+function Test-Msys2KeyringReady {
+    if (-not (Test-Path $keyringPubring)) { return $false }
+    return ((Get-Item $keyringPubring).Length -ge $keyringMinBytes)
+}
 $qemuExe = Join-Path $WsmRoot "runtime\reims-ctl\qemu\current\bin\qemu-system-x86_64.exe"
 $ctlExe = Join-Path $WsmRoot "cache\cargo\bin\reims-ctl.exe"
 
@@ -92,6 +111,11 @@ Say "MSYS2: $Msys2Dir"
 
 if ($DryRun) {
     if (-not (Test-Path $bash)) { Say "would install MSYS2: winget install --id MSYS2.MSYS2 -e" }
+    if (Test-Msys2KeyringReady) {
+        Say "MSYS2 pacman keyring already initialised ($keyringPubring); would not re-initialise it"
+    } else {
+        Say "would initialise the MSYS2 pacman keyring in the MSYS shell: pacman-key --init, then pacman-key --populate msys2 (pubring missing or under $keyringMinBytes bytes: $keyringPubring)"
+    }
     if (-not (Test-Path (Join-Path $ReimsCheckout "scripts\install-ctl.sh"))) {
         Say "would need the upstream reims-vgpu checkout at $ReimsCheckout (not present)"
     }
@@ -117,8 +141,38 @@ if (-not (Test-Path $bash)) {
 New-Item -ItemType Directory -Force -Path `
     (Join-Path $WsmRoot "runtime"), (Join-Path $WsmRoot "cache\tmp") | Out-Null
 
-$env:MSYSTEM = "CLANG64"
+# Initialise the pacman keyring before install-ctl.sh runs pacman
+# (parity item 219). This covers both a just-installed MSYS2 and an
+# existing one that was never initialised; an already-populated
+# keyring is left alone. pacman-key is an MSYS-environment tool
+# (the keyring under etc\pacman.d is shared by every MSYSTEM), so
+# it runs in the MSYS shell, not CLANG64. The inner script goes
+# through a file for the same PowerShell 5.1 quoting reason as the
+# build script below.
 $env:CHERE_INVOKING = "1"
+if (Test-Msys2KeyringReady) {
+    Say "MSYS2 pacman keyring already initialised; not re-initialising"
+} else {
+    Say "initialising the MSYS2 pacman keyring (pacman-key --init + --populate msys2)"
+    $keyringInner = @'
+set -e
+pacman-key --init
+pacman-key --populate msys2
+'@
+    $keyringInnerPath = Join-Path $WsmRoot "cache\tmp\build-wsm-runtime-keyring.sh"
+    [IO.File]::WriteAllText($keyringInnerPath, $keyringInner.Replace("`r`n", "`n"))
+    $env:MSYSTEM = "MSYS"
+    & $bash -l $keyringInnerPath
+    if ($LASTEXITCODE -ne 0) {
+        throw "MSYS2 pacman keyring initialisation failed (pacman-key exit $LASTEXITCODE); the runtime build cannot verify package signatures without it"
+    }
+    if (-not (Test-Msys2KeyringReady)) {
+        throw "pacman-key ran but $keyringPubring is still missing or under $keyringMinBytes bytes; refusing to build with an uninitialised MSYS2 keyring"
+    }
+    Say "MSYS2 pacman keyring initialised ($keyringPubring, $((Get-Item $keyringPubring).Length) bytes)"
+}
+
+$env:MSYSTEM = "CLANG64"
 $env:WSM_ROOT_WIN = $WsmRoot
 $env:REIMS_CHECKOUT_WIN = $ReimsCheckout
 # Paths cross into MSYS2 through cygpath; no drive letter is assumed.

@@ -7763,6 +7763,56 @@ Linux packaging scripts only.
     Real-hardware Manager
     running-apps / stream-status /
     guest-session read-back 🔬.
+219. ✅ Windows runtime build
+    initialises a fresh MSYS2 pacman
+    keyring (clean-machine install
+    defect, ahead of the audit
+    queue). On a machine where setup
+    installed MSYS2 with winget and
+    immediately ran the reims-vgpu
+    build, `scripts/install-ctl.sh`
+    ran pacman against a keyring that
+    had never been initialised, so
+    package signature verification
+    failed and the QEMU runtime build
+    could not complete on first
+    install; running
+    `pacman-key --init` and
+    `pacman-key --populate msys2` by
+    hand and re-running setup
+    succeeded (measured 2026-12-28).
+    `scripts/build-wsm-runtime.ps1`
+    -- the single path first-run
+    setup and the legacy
+    `build-lsm-runtime.ps1` wrapper
+    both take -- now checks
+    `etc\pacman.d\gnupg\pubring.gpg`
+    before the build: missing or
+    under 16 KiB counts as
+    uninitialised (a populated
+    keyring measured 44,079 bytes;
+    `--init` alone leaves only the
+    local key, a few KB) and runs
+    `pacman-key --init` then
+    `--populate msys2` in the MSYS
+    shell (the keyring is shared by
+    every MSYSTEM; the build itself
+    stays CLANG64), for a
+    just-installed and an existing
+    uninitialised MSYS2 alike. An
+    already-populated keyring is not
+    re-initialised. A pacman-key
+    failure, or a pubring still
+    missing/small afterwards, stops
+    the script with a named error
+    instead of falling into the
+    signature failure, and `-DryRun`
+    prints which of the two it would
+    do. Pinned by a contract test.
+    Linux behaviour/strings
+    unchanged, no host `sh`/WSL2
+    added. A from-scratch MSYS2
+    re-run on real hardware 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
