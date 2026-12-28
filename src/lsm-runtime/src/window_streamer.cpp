@@ -1,5 +1,6 @@
 #include "lsm/child_processes.hpp"
 #include "lsm/window_streamer.hpp"
+#include "lsm/window_host_sync.hpp"
 #include "lsm/setup_assistant.hpp"
 #include "lsm/ssh_private_key.hpp"
 #include "lsm/ssh_tools.hpp"
@@ -1049,7 +1050,15 @@ void WindowStreamer::apply_window_list(const std::string& list) {
             GuestWin& g = it->second;
             bool moved = g.x != s.x || g.y != s.y || g.w != s.w || g.h != s.h;
             g.x = s.x; g.y = s.y; g.w = s.w; g.h = s.h; g.layer = s.layer; g.z = s.z;
-            if (moved) { g.last_hash = 0; g.changed_ms = now_ms(); sync_host_window(g); }
+            // Parity item 228: also re-sync when the last sync never
+            // went through, so a failed create is retried on this
+            // list instead of waiting for a guest move that may
+            // never come (Linux retries via the descriptor
+            // heartbeat after a failed create).
+            if (window_host_sync_due(g.host_sync, moved)) {
+                if (moved) { g.last_hash = 0; g.changed_ms = now_ms(); }
+                sync_host_window(g);
+            }
         }
     }
 }
@@ -1063,7 +1072,12 @@ void WindowStreamer::sync_host_window(GuestWin& g) {
         d.style_flags = (1u << 3) | (1u << 6);   // guest-drawn, menu-like (no focus, topmost)
         d.bounds = {g.x + menubar_off_.first, g.y + menubar_off_.second, g.w, g.h};
         d.visible = 1;
-        compositor_.create_or_update_window(d, g.wid == kMenuBarWid ? "Menu bar" : g.owner);
+        // Parity item 228: record whether the sync went through;
+        // a failed menu-bar/menu sync is retried (the bar through
+        // menubar_loop's gate, a menu through the next window
+        // list) instead of being marked created.
+        window_host_sync_record(g.host_sync, compositor_.create_or_update_window(
+            d, g.wid == kMenuBarWid ? "Menu bar" : g.owner));
         return;
     }
     auto off = pid_offset_.find(g.pid);
@@ -1089,9 +1103,13 @@ void WindowStreamer::sync_host_window(GuestWin& g) {
     d.style_flags = (1u << 3) | (!app_layer(g.layer) ? (1u << 6) : 0u);
     d.bounds = {g.x + off->second.first, g.y + off->second.second, g.w, g.h};
     d.visible = 1;
-    compositor_.create_or_update_window(d, g.owner);
-    if (!g.created) {
-        g.created = true;
+    // Parity item 228: only a sync that went through counts as
+    // created. A failed one (compositor not running yet, full
+    // message queue) stays unsynced and the next window list
+    // retries it; the identity thread starts on the first
+    // successful sync, not for a window that does not exist.
+    if (window_host_sync_record(g.host_sync,
+                                compositor_.create_or_update_window(d, g.owner))) {
         std::string bundle = g.bundle, owner = g.owner, icon = app_icon_cache_path(root_, g.bundle, ".ico");
         uint64_t id = d.window_id;
         // The HWND is created asynchronously on the compositor thread.
@@ -1974,7 +1992,11 @@ void WindowStreamer::menubar_loop() {
         const std::pair<int, int> want_off{bar_x - menubar_x0_, bar_y};
         auto bar = wins_.find(kMenuBarWid);
         const bool changed = bar == wins_.end() || menubar_pid_ != g.pid || menubar_off_ != want_off ||
-                             bar->second.x != menubar_x0_ || bar->second.w != width || bar->second.h != menubar_h_;
+                             bar->second.x != menubar_x0_ || bar->second.w != width || bar->second.h != menubar_h_ ||
+                             // Parity item 228: a bar whose sync failed is
+                             // retried here instead of waiting for a
+                             // geometry change that may never come.
+                             window_host_sync_due(bar->second.host_sync, false);
         if (!changed) continue;
         if (menubar_pid_ != g.pid && shown) { compositor_.destroy_window(kIdBase | kMenuBarWid); wins_.erase(kMenuBarWid); }
         menubar_pid_ = g.pid;

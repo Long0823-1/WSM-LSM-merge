@@ -9727,5 +9727,84 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 227", self.docs)
 
 
+    def test_streamed_window_retries_failed_host_sync(self):
+        # Parity item 228: Linux
+        # retries a failed host
+        # window create via the
+        # guest descriptor heartbeat
+        # (a failed create erases
+        # the compositor entry), but
+        # the Windows streamer
+        # discarded the
+        # create_or_update_window
+        # result, marked the window
+        # created, and only
+        # re-synced on a guest move,
+        # so a window that never
+        # moved never appeared.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "window_host_sync.hpp")
+        self.assertIn("Parity item 228", header)
+        for fn in ("window_host_sync_due",
+                   "window_host_sync_record"):
+            self.assertIn(fn, header)
+        streamer = read(
+            "src/lsm-runtime/src/"
+            "window_streamer.cpp")
+        # The next window list
+        # retries an unsynced
+        # window without a move.
+        self.assertIn(
+            "window_host_sync_due("
+            "g.host_sync, moved)",
+            streamer)
+        # Both sync branches record
+        # whether the request went
+        # through; identity starts
+        # only on the first success.
+        self.assertEqual(
+            streamer.count(
+                "window_host_sync_record("), 2)
+        self.assertNotIn("g.created", streamer)
+        # The menu bar gate retries
+        # a bar whose sync failed.
+        self.assertIn(
+            "window_host_sync_due("
+            "bar->second.host_sync, false)",
+            streamer)
+        # A failed post frees its
+        # payload, so per-list
+        # retries cannot leak.
+        comp = read(
+            "src/lsm-compositor/src/"
+            "compositor.cpp")
+        create = comp.split(
+            "bool RootlessCompositor::"
+            "create_or_update_window")[1].split(
+            "bool RootlessCompositor::"
+            "destroy_window")[0]
+        self.assertIn("delete payload;", create)
+        # Linux keeps its heartbeat
+        # retry unchanged: a failed
+        # create erases the entry.
+        linux_comp = read(
+            "src/lsm-compositor/src/"
+            "compositor_linux.cpp")
+        self.assertIn(
+            "impl_->wins.erase(desc.window_id);"
+            "return false;",
+            linux_comp)
+        self.assertIn(
+            "Parity item 228",
+            read("tests/"
+                 "lsm_window_host_sync_tests.cpp"))
+        self.assertIn(
+            "228. \u2705 Windows streamed windows",
+            self.parity)
+        self.assertIn(
+            "parity item 228", self.docs)
+
+
 if __name__ == "__main__":
     unittest.main()
