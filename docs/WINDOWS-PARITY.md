@@ -7336,6 +7336,56 @@ Linux packaging scripts only.
     host `sh`/WSL2 added. Real-hardware
     extra-argument refusal 🔬.
 
+211. ✅ Windows setup click/key validate
+    before touching QMP
+    (endpoint/CLI audit, continuing
+    items 42-210). `POST
+    /api/setup/click` and `POST
+    /api/setup/key` are Windows-only
+    (Linux has no such routes and no
+    Manager/CLI caller uses them; with
+    `GET /api/setup/frame` they are the
+    manual setup-assist trio driving
+    the provisioner VM over QMP). The
+    daemon acted before it validated:
+    a click body with no comma, or
+    non-numeric halves, fell through
+    `atoi` to a real click at 0,0 --
+    the top-left corner of the
+    installer screen -- and
+    out-of-range coordinates went to
+    QMP unchecked; a key body was
+    embedded raw into the QMP
+    input-send-event JSON, so a quote
+    or brace in it broke (or bent) the
+    command; and a failed click or key
+    still answered 200 `{"ok":false}`
+    with no error text, the shape items
+    89/206/209 retired elsewhere. The
+    shared header-only
+    `lsm/setup_input_answers.hpp` now
+    carries the parsing (click exactly
+    `<x>,<y>` within the QMP
+    absolute-axis range 0..32767, key
+    exactly one QEMU qcode, surrounding
+    whitespace trimmed as in item 100)
+    and the refusal wording: a
+    malformed body is a 400
+    `invalid setup click coordinates` /
+    `invalid setup key` before QMP is
+    touched, and an undeliverable
+    request is a 409 `could not send
+    the setup click` / `could not send
+    the setup key` instead of the bare
+    200. The success answer 200
+    `{"ok":true}` is unchanged. Pinned
+    by both-OS
+    `lsm_setup_input_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added. Real-hardware
+    setup click/key refusal 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
