@@ -77,6 +77,36 @@ int main() {
     assert(near(o.p50_us, 42.0));
     assert(near(o.p99_us, 42.0));
 
+    // Parity item 234: the Linux
+    // benchmark (60 frames) records
+    // through the same predicate.
+    // An all-failed pass is zero
+    // frames and zero figures --
+    // bench_exit_code answers 1 --
+    // not the 60 frames the loop
+    // used to claim; a partial
+    // pass counts only the frames
+    // that presented.
+    std::vector<double> linux_all_fail;
+    for (int i = 0; i < 60; ++i)
+        bench_record_sample(
+            linux_all_fail, false, 5.0);
+    BenchMetrics lf =
+        bench_metrics(linux_all_fail);
+    assert(lf.frames == 0);
+    assert(lf.avg_us == 0.0);
+    assert(lf.p50_us == 0.0);
+    assert(lf.p99_us == 0.0);
+    std::vector<double> linux_partial;
+    for (int i = 0; i < 60; ++i)
+        bench_record_sample(
+            linux_partial, i % 2 == 0,
+            static_cast<double>(i + 1));
+    BenchMetrics lp =
+        bench_metrics(linux_partial);
+    assert(lp.frames == 30);
+    assert(near(lp.avg_us, 30.0));
+
     std::cout << "lsm_bench_metrics_tests ok\n";
     return 0;
 }

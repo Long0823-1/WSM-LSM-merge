@@ -31,6 +31,14 @@
 // index); fps stays with the
 // caller, whose denominator
 // differs per pass.
+// Parity item 234: the Linux
+// benchmark now records through
+// the same predicate; it used
+// to discard every present
+// result and count the loop
+// iterations, so an all-failed
+// Linux pass claimed its full
+// frame count and exited 0.
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>

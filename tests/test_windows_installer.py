@@ -10199,5 +10199,68 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 232", self.docs)
 
 
+    def test_linux_bench_counts_only_presented(self):
+        # Parity item 234: item 227
+        # made the Windows benchmark
+        # count only presented
+        # frames, but the Linux
+        # benchmark still discarded
+        # every present_bgra_frame
+        # result and recorded a
+        # sample unconditionally, so
+        # an all-failed 60-frame pass
+        # claimed 60 frames, printed
+        # latency figures for
+        # presents that never
+        # happened, and exited 0
+        # despite item 151.
+        header = read(
+            "src/lsm-compositor/include/lsm/"
+            "bench_metrics.hpp")
+        self.assertIn(
+            "Parity item 234", header)
+        linux_comp = read(
+            "src/lsm-compositor/src/"
+            "compositor_linux.cpp")
+        self.assertIn(
+            '#include "lsm/bench_metrics.hpp"',
+            linux_comp)
+        bench = linux_comp.split(
+            "benchmark_present")[1].split(
+            "clear_windows")[0]
+        # Create failure still
+        # answers zero frames.
+        self.assertIn(
+            'if(!create_or_update_window(d,'
+            '"LSM benchmark"))return m;',
+            bench)
+        self.assertIn(
+            "bool presented="
+            "present_bgra_frame(", bench)
+        self.assertIn(
+            "bench_record_sample(times,"
+            "presented,", bench)
+        self.assertIn(
+            "bench_metrics(times)", bench)
+        self.assertNotIn(
+            "times.push_back", bench)
+        self.assertNotIn(
+            "m.frames=times.size()", bench)
+        # fps keeps the Linux
+        # denominator (1e6/avg).
+        self.assertIn(
+            "m.fps=m.avg_us>0?1e6/m.avg_us:0",
+            bench)
+        self.assertIn(
+            "Parity item 234",
+            read("tests/"
+                 "lsm_bench_metrics_tests.cpp"))
+        self.assertIn(
+            "234. \u2705 Linux `bench` counts only",
+            self.parity)
+        self.assertIn(
+            "parity item 234", self.docs)
+
+
 if __name__ == "__main__":
     unittest.main()
