@@ -1,4 +1,5 @@
 #include "lsm/compositor.hpp"
+#include "lsm/bench_metrics.hpp"
 #include "lsm/window_viewport.hpp"
 
 #include <windows.h>
@@ -1084,41 +1085,50 @@ RootlessCompositor::PerfMetrics RootlessCompositor::benchmark_present(uint32_t w
     desc.pid = GetCurrentProcessId();
     desc.bounds = {40, 40, static_cast<int32_t>(width), static_cast<int32_t>(height)};
     desc.visible = 1;
-    create_or_update_window(desc, "LSM DirectComposition Benchmark");
+    // Parity item 227: like the Linux
+    // benchmark, a window that cannot
+    // be created presented no frame;
+    // report zero frames (bench then
+    // exits 1, item 151) instead of
+    // timing presents against a
+    // window that does not exist.
+    if (!create_or_update_window(desc, "LSM DirectComposition Benchmark")) return m;
     Sleep(150);
 
     std::vector<uint8_t> pixels(static_cast<size_t>(width) * height * 4u, 0xCC);
     std::vector<double> samples_us;
     samples_us.reserve(frame_count);
 
-    // Warmup frame
+    // Warmup frame (not a sample).
     present_bgra_frame(bench_wid, width, height, width * 4u, pixels.data());
 
     auto t_start = std::chrono::steady_clock::now();
     for (uint32_t i = 0; i < frame_count; ++i) {
         auto t0 = std::chrono::steady_clock::now();
-        if (dirty_rect_only) {
-            present_bgra_frame(bench_wid, width, height, width * 4u, pixels.data(), 64, 64, 128, 64);
-        } else {
-            present_bgra_frame(bench_wid, width, height, width * 4u, pixels.data());
-        }
+        bool presented = dirty_rect_only
+            ? present_bgra_frame(bench_wid, width, height, width * 4u, pixels.data(), 64, 64, 128, 64)
+            : present_bgra_frame(bench_wid, width, height, width * 4u, pixels.data());
         auto t1 = std::chrono::steady_clock::now();
-        samples_us.push_back(std::chrono::duration<double, std::micro>(t1 - t0).count());
+        // Parity item 227: only a
+        // present that succeeded is a
+        // presented frame; a failed
+        // present is not a sample and
+        // does not count toward
+        // `frames`.
+        bench_record_sample(samples_us, presented,
+                            std::chrono::duration<double, std::micro>(t1 - t0).count());
     }
     auto t_end = std::chrono::steady_clock::now();
 
     destroy_window(bench_wid);
     Sleep(50);
 
-    std::sort(samples_us.begin(), samples_us.end());
-    double sum = 0.0;
-    for (double v : samples_us) sum += v;
     double total_sec = std::chrono::duration<double>(t_end - t_start).count();
-
-    m.frames = samples_us.size();
-    m.avg_us = sum / static_cast<double>(samples_us.size());
-    m.p50_us = samples_us[samples_us.size() / 2];
-    m.p99_us = samples_us[(samples_us.size() * 99) / 100];
+    BenchMetrics agg = bench_metrics(samples_us);
+    m.frames = agg.frames;
+    m.avg_us = agg.avg_us;
+    m.p50_us = agg.p50_us;
+    m.p99_us = agg.p99_us;
     m.fps = total_sec > 0.0 ? static_cast<double>(m.frames) / total_sec : 0.0;
     return m;
 }
