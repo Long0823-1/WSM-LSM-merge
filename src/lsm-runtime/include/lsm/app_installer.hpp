@@ -9,6 +9,7 @@
 //   4. fetches each installed app's icon as Finder renders it and converts it to .ico,
 //   5. records the app in the library (no shortcut; parity item 156) and opens it.
 // One job runs at a time; status() reports its stage for the UI and the Explorer handler.
+#include "lsm/app_install_status.hpp"
 #include "lsm/app_registry.hpp"
 #include "lsm/runtime_host.hpp"
 #include "lsm/window_streamer.hpp"
@@ -45,7 +46,9 @@ public:
     uint64_t start(const std::string& path, bool open_after = true);
     // Adds an app that ships with macOS (e.g. "/Applications/Safari.app") to the library:
     // nothing is copied and no shortcut is made (parity item 156); only its icon is fetched.
-    uint64_t start_builtin(const std::string& guest_app_path, bool open_after = true);
+    // The outcome distinguishes an invalid guest path from a busy installer (parity item 212);
+    // the job id is set only when the outcome is Started.
+    AppBuiltinStartResult start_builtin(const std::string& guest_app_path, bool open_after = true);
     InstallStatus status() const;
     bool busy() const { return busy_.load(); }
     std::string status_json() const;

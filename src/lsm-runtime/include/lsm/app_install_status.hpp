@@ -69,6 +69,32 @@
 // it; Linux behaviour/strings are unchanged,
 // and the Windows busy refusal and guest-path
 // vetting are kept, not loosened.
+//
+// Parity item 212: the Windows add-builtin
+// start names its refusal. Linux runs
+// install/import/add-builtin through one
+// handler with no guest-path vetting and no
+// busy refusal -- any non-empty body starts a
+// job that registers the path as a built-in --
+// while Windows keeps its guest-path vetting
+// and one-job busy refusal (item 163). But
+// start_builtin returned 0 for both refusals,
+// so the daemon answered an invalid guest
+// path with the busy 409 "LSM is busy adding
+// another app." even when nothing was
+// running, and a caller could not tell a bad
+// path (never retryable) from a busy installer
+// (retryable). The start outcome and its
+// answers live here so both OSes pin them: an
+// invalid guest path is a 400 naming the path
+// problem (the common 400-invalid / 409-busy
+// contract of the other routes; Linux has no
+// such refusal to copy), decided before the
+// busy state so it is the same answer whether
+// or not a job is running, and the busy 409
+// wording is the previous Windows answer
+// verbatim. Linux behaviour/strings are
+// unchanged.
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -175,6 +201,49 @@ inline bool app_install_body_missing(
 // explicit per-app operation creates a shortcut.
 inline bool app_install_creates_shortcut() {
     return false;
+}
+
+// The Windows add-builtin start outcome
+// (parity item 212): the guest path is vetted
+// before the busy state, so an invalid path is
+// refused as invalid even while a job runs,
+// and only a vetted path can be refused as
+// busy.
+enum class AppBuiltinStart {
+    Started,
+    InvalidPath,
+    Busy,
+};
+inline AppBuiltinStart app_builtin_start_gate(
+    bool guest_path_valid, bool busy) {
+    if (!guest_path_valid)
+        return AppBuiltinStart::InvalidPath;
+    if (busy) return AppBuiltinStart::Busy;
+    return AppBuiltinStart::Started;
+}
+struct AppBuiltinStartResult {
+    AppBuiltinStart outcome = AppBuiltinStart::Busy;
+    uint64_t job = 0;  // set only when Started
+};
+inline int app_builtin_start_http_code(
+    AppBuiltinStart outcome) {
+    switch (outcome) {
+        case AppBuiltinStart::Started: return 200;
+        case AppBuiltinStart::InvalidPath: return 400;
+        case AppBuiltinStart::Busy: return 409;
+    }
+    return 409;
+}
+// The invalid-guest-path answer, in the shape
+// of the other 400 answers ("invalid VM name").
+inline const char* app_builtin_invalid_path_json() {
+    return "{\"ok\":false,\"error\":"
+           "\"invalid guest app path\"}";
+}
+// The busy answer, the previous Windows daemon
+// wording verbatim.
+inline const char* app_builtin_busy_json() {
+    return "{\"ok\":false,\"error\":\"LSM is busy adding another app. Try again when it finishes.\"}";
 }
 
 // The stage while the installed apps are recorded

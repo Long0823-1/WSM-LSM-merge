@@ -154,8 +154,17 @@ uint64_t AppInstaller::start(const std::string& raw, bool open_after) {
     return job;
 }
 
-uint64_t AppInstaller::start_builtin(const std::string& a, bool open_after) {
-    if (!is_guest_app_path(a) || busy_.exchange(true)) return 0;
+AppBuiltinStartResult AppInstaller::start_builtin(const std::string& a, bool open_after) {
+    // Parity item 212: vet the guest path before claiming the
+    // busy flag, so an invalid path is refused as invalid (and
+    // never marks the installer busy) instead of being reported
+    // as a busy installer.
+    if (app_builtin_start_gate(is_guest_app_path(a), busy_.load()) ==
+        AppBuiltinStart::InvalidPath)
+        return {AppBuiltinStart::InvalidPath, 0};
+    // The exchange is the authoritative busy claim; a job that
+    // finished since the gate read lets this start proceed.
+    if (busy_.exchange(true)) return {AppBuiltinStart::Busy, 0};
     uint64_t job = next_job_.fetch_add(1);
     {
         std::lock_guard<std::mutex> lk(mu_);
@@ -168,7 +177,7 @@ uint64_t AppInstaller::start_builtin(const std::string& a, bool open_after) {
     }
     if (worker_.joinable()) worker_.join();
     worker_ = std::thread(&AppInstaller::run, this, job, a, open_after, true);
-    return job;
+    return {AppBuiltinStart::Started, job};
 }
 
 InstallStatus AppInstaller::status() const {
