@@ -10760,6 +10760,16 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn("parity item 239", self.docs)
 
 
+    def test_provisioner_reims_env_keeps_registry(self):
+        # Parity item 240: the child-only env block must come from
+        # the Win32 environment; _environ never sees
+        # REIMS_CTL_CONFIG_DIR set via SetEnvironmentVariableA.
+        prov = read("src/lsm-runtime/src/provisioner.cpp")
+        self.assertIn("GetEnvironmentStringsA", prov)
+        self.assertIn("REIMS_CTL_CONFIG_DIR", prov)
+        self.assertIn("240. \u2705", self.parity)
+        self.assertIn("parity item 240", self.docs)
+
 
 if __name__ == "__main__":
     unittest.main()
