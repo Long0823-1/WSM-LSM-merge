@@ -7534,6 +7534,56 @@ Linux packaging scripts only.
     host `sh`/WSL2 added.
     Real-hardware stream-key refusal
     🔬.
+215. ✅ Windows stream dump validates its
+    window id before lookup
+    (endpoint/CLI audit, continuing
+    items 42-214).
+    `POST /api/stream/dump` is
+    Windows-only diagnostics (Linux
+    has no such route and no
+    Manager/CLI caller uses it; a
+    script posts a runtime window id
+    and the daemon saves the frame
+    last presented for it as a .bmp).
+    The body went through `strtoul`
+    unchecked: an empty or
+    non-numeric body became window id
+    0 and answered 404 `{"ok":false}`
+    with no error text, `123abc` was
+    truncated to 123 and could dump
+    a different window than the one
+    named, `-1` wrapped to the
+    largest id, and an id past the
+    32-bit range saturated onto it --
+    the validation-before-answer
+    shape items 211/214 retired. The
+    shared
+    `lsm/stream_dump_answers.hpp`
+    now refuses anything that is not
+    one uint32 window id (decimal
+    digits only, surrounding
+    whitespace trimmed, no sign, the
+    whole uint32 range well-formed
+    because the menu-bar strip id is
+    0xFFFFFF01; zero stays
+    well-formed and keeps the
+    previous 404, since it names no
+    window rather than no id) with a
+    400 `invalid stream dump window
+    id` before any frame is looked up
+    or written. A well-formed id
+    keeps the previous answers byte
+    for byte: 200 `{"ok":true}` when
+    the frame was saved, 404
+    `{"ok":false}` when no presented
+    frame is held for it.
+    Pinned by both-OS
+    `lsm_stream_dump_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added.
+    Real-hardware stream-dump
+    refusal 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

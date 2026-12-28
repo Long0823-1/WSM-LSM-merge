@@ -9070,5 +9070,60 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 214", self.docs)
 
+    def test_stream_dump_validates_window_id(self):
+        # Parity item 215: the Windows-only
+        # POST /api/stream/dump fed its
+        # body to strtoul unchecked: empty
+        # or non-numeric became window id
+        # 0 (404 {"ok":false}, no error
+        # text), "123abc" truncated to a
+        # different window, "-1" wrapped
+        # to the largest id, and an id
+        # past the 32-bit range saturated
+        # onto it. A malformed body is now
+        # a 400 before any lookup; a
+        # well-formed id keeps the
+        # previous 200/404 answers.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "stream_dump_answers.hpp")
+        self.assertIn("Parity item 215", header)
+        for fn in ("parse_stream_dump_body",
+                   "kStreamDumpInvalidHttpCode",
+                   "kStreamDumpInvalidError",
+                   "kStreamDumpNotFoundHttpCode"):
+            self.assertIn(fn, header)
+        self.assertIn(
+            '"invalid stream dump window id"',
+            header)
+        self.assertIn(
+            '#include "lsm/'
+            'stream_dump_answers.hpp"',
+            self.daemon)
+        route_at = self.daemon.index(
+            'path == "/api/stream/dump"')
+        route = self.daemon[route_at:route_at + 1400]
+        self.assertIn(
+            "parse_stream_dump_body(", route)
+        self.assertIn(
+            "kStreamDumpInvalidError", route)
+        # Validation precedes the lookup,
+        # and the raw body no longer goes
+        # through strtoul.
+        self.assertLess(
+            route.index("parse_stream_dump_body("),
+            route.index("streamer.debug_dump_frame("))
+        self.assertNotIn("std::strtoul", route)
+        tests = read(
+            "tests/"
+            "lsm_stream_dump_answers_tests.cpp")
+        self.assertIn("item 215", tests)
+        self.assertIn(
+            "215. \u2705 Windows stream dump "
+            "validates its",
+            self.parity)
+        self.assertIn(
+            "parity item 215", self.docs)
+
 if __name__ == "__main__":
     unittest.main()
