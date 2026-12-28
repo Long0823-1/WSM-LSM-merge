@@ -44,6 +44,7 @@
 #include "lsm/windows_cli_exit.hpp"
 #include "lsm/windows_cli_args.hpp"
 #include "lsm/cli_usage_answers.hpp"
+#include "lsm/cli_daemon_autostart.hpp"
 #include "lsm/cli_opt_scan.hpp"
 #include "lsm/served_vm.hpp"
 #include "lsm/version.hpp"
@@ -412,6 +413,10 @@ static int run_disk_cli(int argc, char** argv) {
 static bool daemon_http(const std::string& method, const std::string& path,
                         const std::string& body, std::string& resp_body,
                         bool quiet = false, DWORD timeout_ms = 5000);
+// Parity item 216: auto-start lsmd.exe for the eight
+// commands Linux ensure_daemon() covers; defined with
+// daemon_http below.
+static bool cli_ensure_daemon();
 static std::string quote_arg(const std::string& a);
 static int run_process_wait(const std::string& cmdline, std::string* capture);
 // reims-ctl passthrough with the daemon's registry isolation
@@ -749,6 +754,18 @@ static int run_vm_cli(int argc, char** argv) {
         if (has_account || kind == VmOsKind::GoldenGate) {
             if (int rc = cli_finish_account_settings(settings)) return rc;
             has_account = true;
+        }
+        // Parity item 216: like Linux, auto-start the
+        // daemon after the password prompt, before the
+        // request body is built; a failed start wipes
+        // the held password and answers in Linux's
+        // words.
+        if (!cli_ensure_daemon()) {
+            settings.wipe_password();
+            std::cerr << lsm::runtime::
+                             kCliDaemonAutostartFailureMessage;
+            return lsm::runtime::
+                kCliDaemonAutostartFailureExitCode;
         }
         std::string body = "{\"os\":\"" + std::string(vm_os_kind_id(kind)) +
                            "\",\"vm_name\":\"" + cli_json_esc(name) +
@@ -1236,9 +1253,14 @@ static int run_share_cli(int argc, char** argv) {
     std::cerr << "usage: lsm share list|add <folder> [--read-only]|remove <id> [--vm NAME]\n";
     return 2;
 }
-// HTTP to the running lsmd (same endpoints the Linux CLI uses). The
-// daemon is not auto-started here: on Windows the Manager owns its
-// lifecycle, so a refused connection is a clear error, not a spawn.
+// HTTP to the running lsmd (same endpoints the Linux CLI uses).
+// This helper never spawns the daemon: parity item 216
+// auto-starts lsmd.exe only at the eight explicit command
+// sites Linux ensure_daemon() covers (shared
+// lsm/cli_daemon_autostart.hpp), so the quiet probes below
+// (served-VM reads, vm sip, vm delete) and setup-progress
+// keep the Linux no-spawn behaviour and a refused
+// connection stays a clear error for them.
 static bool daemon_http(const std::string& method, const std::string& path,
                         const std::string& body, std::string& resp_body,
                         bool quiet, DWORD timeout_ms) {
@@ -1274,6 +1296,55 @@ static bool daemon_http(const std::string& method, const std::string& path,
     auto pos = resp.find("\r\n\r\n");
     resp_body = pos == std::string::npos ? resp : resp.substr(pos + 4);
     return true;
+}
+// Parity item 216: the Linux ensure_daemon() contract
+// for the eight commands that call it (setup, vm
+// install, launch, guest-agent offline-repair, usb
+// list|attach|detach, display-mode, display-backend,
+// display-scale). lsmd.exe beside this CLI is spawned
+// detached with no window and no arguments, the exe
+// folder as working directory -- the lsmlaunch.exe
+// ensure_service() route, which is how the daemon is
+// already started without the Manager; lsmd resolves
+// its own root. The wait polls /api/health with the
+// Linux predicate, so something else listening on the
+// port is not mistaken for lsmd.
+static bool cli_daemon_up() {
+    std::string health;
+    return daemon_http("GET", "/api/health", "", health,
+                       true, 1000) &&
+           lsm::runtime::cli_daemon_health_answers(health);
+}
+static bool cli_ensure_daemon() {
+    if (cli_daemon_up()) return true;
+    wchar_t buf[MAX_PATH] = {};
+    if (GetModuleFileNameW(nullptr, buf, MAX_PATH) == 0)
+        return false;
+    const std::filesystem::path dir =
+        std::filesystem::path(buf).parent_path();
+    const std::filesystem::path lsmd = dir / L"lsmd.exe";
+    std::error_code ec;
+    if (!std::filesystem::exists(lsmd, ec)) return false;
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(lsmd.c_str(), nullptr, nullptr,
+                        nullptr, FALSE,
+                        CREATE_NO_WINDOW |
+                            DETACHED_PROCESS,
+                        nullptr, dir.c_str(), &si, &pi))
+        return false;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    for (int i = 0;
+         i < lsm::runtime::
+                 kCliDaemonAutostartWaitAttempts;
+         ++i) {
+        Sleep(lsm::runtime::
+                  kCliDaemonAutostartWaitIntervalMs);
+        if (cli_daemon_up()) return true;
+    }
+    return false;
 }
 // The persisted current VM (selected-vm), read the way
 // resolve_vm_name reads it -- trimmed, a valid name, and a
@@ -1353,6 +1424,15 @@ static std::string cli_launch_vm() {
         cli_explicit_vm());
 }
 static int run_launch_cli(const std::string& bundle_id) {
+    // Parity item 216: auto-start the daemon first, as
+    // Linux does, so the served-VM probe below reads a
+    // live daemon instead of falling back.
+    if (!cli_ensure_daemon()) {
+        std::cerr << lsm::runtime::
+                         kCliDaemonAutostartFailureMessage;
+        return lsm::runtime::
+            kCliDaemonAutostartFailureExitCode;
+    }
     std::string body;
     if (!daemon_http("POST",
                      lsm::runtime::launch_cli_path(cli_launch_vm()),
@@ -1363,15 +1443,25 @@ static int run_launch_cli(const std::string& bundle_id) {
 }
 // WindowMode (rootless app windows, the LSM implementation standard)
 // vs the full macOS desktop. Same daemon endpoint and responses as
-// Linux; the daemon is not auto-started here (Manager owns it).
+// Linux; parity item 216 auto-starts the daemon once the
+// argument is well-formed, as Linux ensure_daemon() does.
 static int run_display_mode_cli(int argc, char** argv) {
     std::string body;
+    std::string mode;
     if (argc >= 3) {
-        std::string mode = argv[2];
+        mode = argv[2];
         if (mode != "window" && mode != "desktop") {
             std::cerr << "Error: display mode must be window or desktop\n";
             return 2;
         }
+    }
+    if (!cli_ensure_daemon()) {
+        std::cerr << lsm::runtime::
+                         kCliDaemonAutostartFailureMessage;
+        return lsm::runtime::
+            kCliDaemonAutostartFailureExitCode;
+    }
+    if (argc >= 3) {
         if (!daemon_http("POST", "/api/settings/display-mode", mode, body)) return 1;
         std::cout << body << "\n";
         return body.find("\"ok\":true") != std::string::npos ? 0 : 1;
@@ -1387,6 +1477,15 @@ static int run_display_mode_cli(int argc, char** argv) {
 // serial/port), so a duplicate vendor:product is never
 // auto-attached.
 static int run_display_scale_cli(int argc, char** argv) {
+    // Parity item 216: auto-start the daemon, as Linux
+    // ensure_daemon() does (the value itself is the
+    // daemon's to validate, as on Linux).
+    if (!cli_ensure_daemon()) {
+        std::cerr << lsm::runtime::
+                         kCliDaemonAutostartFailureMessage;
+        return lsm::runtime::
+            kCliDaemonAutostartFailureExitCode;
+    }
     std::string body;
     if (argc >= 3) {
         if (!daemon_http("POST", "/api/settings/display-scale", argv[2], body)) return 1;
@@ -1400,18 +1499,28 @@ static int run_display_scale_cli(int argc, char** argv) {
 // Rootless display backend, mirroring the Linux CLI (parity item
 // 77): same validation message/exit code and daemon endpoint.
 // "auto" is DirectComposition on Windows; x11/wayland are refused
-// by the daemon with 409. The daemon is not auto-started here
-// (Manager owns it), like display-mode/display-scale.
+// by the daemon with 409. Parity item 216 auto-starts the
+// daemon once the argument is well-formed, like
+// display-mode/display-scale.
 static int run_display_backend_cli(int argc, char** argv) {
     std::string body;
+    std::string backend;
     if (argc >= 3) {
-        std::string backend = argv[2];
+        backend = argv[2];
         if (backend != "auto" && backend != "x11" &&
             backend != "wayland") {
             std::cerr << "Error: display backend must be auto, x11 "
                          "or wayland\n";
             return 2;
         }
+    }
+    if (!cli_ensure_daemon()) {
+        std::cerr << lsm::runtime::
+                         kCliDaemonAutostartFailureMessage;
+        return lsm::runtime::
+            kCliDaemonAutostartFailureExitCode;
+    }
+    if (argc >= 3) {
         if (!daemon_http("POST", "/api/settings/display-backend",
                          backend, body))
             return 1;
@@ -1469,6 +1578,17 @@ static int run_setup_cli(int argc, char** argv) {
     // historical fixed-account setup body is sent unchanged.
     if (has_account) {
         if (int rc = cli_finish_account_settings(settings)) return rc;
+    }
+    // Parity item 216: like Linux, auto-start the
+    // daemon after the password prompt, before the
+    // request body is built; a failed start wipes the
+    // held password and answers in Linux's words.
+    if (!cli_ensure_daemon()) {
+        settings.wipe_password();
+        std::cerr << lsm::runtime::
+                         kCliDaemonAutostartFailureMessage;
+        return lsm::runtime::
+            kCliDaemonAutostartFailureExitCode;
     }
     std::string request = "{\"license_accepted\":true" +
                           (has_account ? cli_account_json_fields(settings) : "") + "}";
@@ -1655,6 +1775,18 @@ static int run_usb_cli(int argc, char** argv) {
     if (usb_cli_missing_selector(sub, argc >= 4)) {
         std::cerr << usb_cli_selector_usage(sub);
         return 2;
+    }
+    // Parity item 216: auto-start the daemon for the
+    // three daemon subcommands, as Linux
+    // ensure_daemon() does; grant-permission and usage
+    // errors above start nothing.
+    if (lsm::runtime::cli_daemon_autostart_usb_subcommand(
+            sub) &&
+        !cli_ensure_daemon()) {
+        std::cerr << lsm::runtime::
+                         kCliDaemonAutostartFailureMessage;
+        return lsm::runtime::
+            kCliDaemonAutostartFailureExitCode;
     }
     // Parity item 187: only `list` fetches the device list.
     // Attach/detach post the selector raw, as on Linux; the
@@ -1845,6 +1977,14 @@ static int run_guest_agent_cli(int argc, char** argv) {
                 std::cerr << "usage: lsm guest-agent offline-repair [--user USER]\n";
                 return 2;
             }
+        }
+        // Parity item 216: auto-start the daemon, as
+        // Linux ensure_daemon() does.
+        if (!cli_ensure_daemon()) {
+            std::cerr << lsm::runtime::
+                             kCliDaemonAutostartFailureMessage;
+            return lsm::runtime::
+                kCliDaemonAutostartFailureExitCode;
         }
         const std::string body = user.empty()
             ? "{}" : "{\"user\":\"" + user + "\"}";

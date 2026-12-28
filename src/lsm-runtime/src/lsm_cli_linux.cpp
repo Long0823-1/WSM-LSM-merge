@@ -7,6 +7,7 @@
 #include "lsm/qmp_type_cli.hpp"
 #include "lsm/reims_ctl_lookup.hpp"
 #include "lsm/cli_usage_answers.hpp"
+#include "lsm/cli_daemon_autostart.hpp"
 #include "lsm/cli_opt_scan.hpp"
 #include "lsm/cli_result_lines.hpp"
 #include "lsm/qmp_unix.hpp"
@@ -66,7 +67,7 @@ std::string http_request(const std::string& method,const std::string& path,const
  std::string resp;char buf[8192];ssize_t n;while((n=::recv(s,buf,sizeof(buf),0))>0)resp.append(buf,static_cast<size_t>(n));::close(s);
  auto p=resp.find("\r\n\r\n");return p==std::string::npos?resp:resp.substr(p+4);
 }
-bool daemon_up(){return http_request("GET","/api/health").find("\"ok\"")!=std::string::npos||http_request("GET","/api/health").find("lsmd")!=std::string::npos;}
+bool daemon_up(){return lsm::runtime::cli_daemon_health_answers(http_request("GET","/api/health"))||lsm::runtime::cli_daemon_health_answers(http_request("GET","/api/health"));}
 bool ensure_daemon(){
  if(daemon_up())return true;
  fs::path lsmd=exe_dir()/(fs::exists(exe_dir()/"lsmd")?"lsmd":"lsmd");if(!fs::exists(lsmd))return false;
@@ -285,7 +286,7 @@ int main(int argc,char** argv){
  std::string prog=argc>0?fs::path(argv[0]).filename().string():"lsm";
  if(prog=="lsmlaunch"||prog=="wsmlaunch"){
    if(argc<2){std::cerr<<"usage: lsmlaunch <bundle_id>\n";return 2;}
-   if(!ensure_daemon()){std::cerr<<"lsmd could not be started\n";return 1;}
+   if(!ensure_daemon()){std::cerr<<lsm::runtime::kCliDaemonAutostartFailureMessage;return 1;}
    std::string resp=http_request("POST","/api/apps/launch",argv[1]);std::cout<<resp<<"\n";
    return resp.find("\"ok\":true")!=std::string::npos?0:1;
  }
@@ -324,7 +325,7 @@ int main(int argc,char** argv){
    std::string err;
    if(!lsm::runtime::validate_fresh_install_settings(settings,err)){
      settings.wipe_password();std::cerr<<"Error: "<<err<<"\n";return 2;}
-   if(!ensure_daemon()){settings.wipe_password();std::cerr<<"lsmd could not be started\n";return 1;}
+   if(!ensure_daemon()){settings.wipe_password();std::cerr<<lsm::runtime::kCliDaemonAutostartFailureMessage;return 1;}
    std::string body="{\"license_accepted\":true,\"username\":\""+json_esc(settings.username)
      +"\",\"display_name\":\""+json_esc(settings.display_name)
      +"\",\"password\":\""+json_esc(settings.password)
@@ -432,7 +433,7 @@ int main(int argc,char** argv){
    std::cout<<"Desktop shortcut: "<<out<<"\n";return 0;
  }
  if(cmd=="launch"&&argc>=3){
-   if(!ensure_daemon()){std::cerr<<"lsmd could not be started\n";return 1;}
+   if(!ensure_daemon()){std::cerr<<lsm::runtime::kCliDaemonAutostartFailureMessage;return 1;}
    std::string root=lsm::core::resolve_lsm_root();
    std::string vm=cli_vm_name(root);
    http_request("POST","/api/vm/select?name="+vm,"{}");
@@ -749,7 +750,7 @@ int main(int argc,char** argv){
        if(!validate_fresh_install_settings(settings,err)){
          settings.wipe_password();std::cerr<<"Error: "<<err<<"\n";return 2;}
      }
-     if(!ensure_daemon()){settings.wipe_password();std::cerr<<"lsmd could not be started\n";return 1;}
+     if(!ensure_daemon()){settings.wipe_password();std::cerr<<lsm::runtime::kCliDaemonAutostartFailureMessage;return 1;}
      std::string body="{\"os\":\""+std::string(vm_os_kind_id(kind))
        +"\",\"vm_name\":\""+json_esc(name)
        +"\",\"license_accepted\":true,\"username\":\""+json_esc(settings.username)
@@ -1122,7 +1123,7 @@ int main(int argc,char** argv){
        if(a=="--user"&&i+1<argc)user=argv[++i];
        else {std::cerr<<"usage: lsm guest-agent offline-repair [--user USER]\n";return 2;}
      }
-     if(!ensure_daemon()){std::cerr<<"lsmd could not be started\n";return 1;}
+     if(!ensure_daemon()){std::cerr<<lsm::runtime::kCliDaemonAutostartFailureMessage;return 1;}
      std::string body=user.empty()?"{}":"{\"user\":\""+user+"\"}";
      std::string resp=http_request("POST","/api/guest/offline-repair",body);
      std::cout<<resp<<"\n";
@@ -1327,7 +1328,7 @@ int main(int argc,char** argv){
    if(sub!="list"&&sub!="attach"&&sub!="detach"){
      std::cerr<<"usage: lsm usb list|attach <key|vvvv:pppp|bus:address>|detach <key|vvvv:pppp|bus:address>|grant-permission\n";
      return 2;}
-   if(!ensure_daemon()){std::cerr<<"lsmd could not be started\n";return 1;}
+   if(!ensure_daemon()){std::cerr<<lsm::runtime::kCliDaemonAutostartFailureMessage;return 1;}
    if(sub=="list"){
      std::string j=http_request("GET","/api/usb/devices");
      if(j.find("\"ok\":true")==std::string::npos){std::cout<<j<<"\n";return 1;}
@@ -1377,7 +1378,7 @@ int main(int argc,char** argv){
  }
 
  if(cmd=="display-mode"){
-   if(!ensure_daemon()){std::cerr<<"lsmd could not be started\n";return 1;}
+   if(!ensure_daemon()){std::cerr<<lsm::runtime::kCliDaemonAutostartFailureMessage;return 1;}
    if(argc>=3){
      std::string mode=argv[2];
      if(mode!="window"&&mode!="desktop"){
@@ -1389,7 +1390,7 @@ int main(int argc,char** argv){
    std::cout<<http_request("GET","/api/settings/display-mode")<<"\n";return 0;
  }
  if(cmd=="display-backend"){
-   if(!ensure_daemon()){std::cerr<<"lsmd could not be started\n";return 1;}
+   if(!ensure_daemon()){std::cerr<<lsm::runtime::kCliDaemonAutostartFailureMessage;return 1;}
    if(argc>=3){
      std::string backend=argv[2];
      if(backend!="auto"&&backend!="x11"&&backend!="wayland"){
@@ -1401,7 +1402,7 @@ int main(int argc,char** argv){
    std::cout<<http_request("GET","/api/settings/display-backend")<<"\n";return 0;
  }
  if(cmd=="display-scale"){
-   if(!ensure_daemon()){std::cerr<<"lsmd could not be started\n";return 1;}
+   if(!ensure_daemon()){std::cerr<<lsm::runtime::kCliDaemonAutostartFailureMessage;return 1;}
    if(argc>=3){
      std::string resp=http_request("POST","/api/settings/display-scale",argv[2]);
      std::cout<<resp<<"\n";

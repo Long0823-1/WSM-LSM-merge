@@ -9125,5 +9125,90 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 215", self.docs)
 
+    def test_cli_daemon_autostart(self):
+        # Parity item 216: Linux
+        # auto-starts lsmd for setup,
+        # vm install, launch,
+        # guest-agent offline-repair,
+        # usb list|attach|detach,
+        # display-mode, display-backend
+        # and display-scale; the Windows
+        # CLI failed every one with
+        # "start WSM Manager first"
+        # exit 1 when no daemon ran.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "cli_daemon_autostart.hpp")
+        self.assertIn("Parity item 216", header)
+        for fn in (
+                "CliDaemonAutostartRoute",
+                "kCliDaemonAutostartRouteCount",
+                "kCliDaemonAutostartFailureMessage",
+                "kCliDaemonAutostartFailureExitCode",
+                "cli_daemon_health_answers",
+                "cli_daemon_autostart_usb_subcommand"):
+            self.assertIn(fn, header)
+        self.assertIn(
+            '"lsmd could not be started\\n"', header)
+        # Both CLIs use the shared
+        # contract; Linux keeps its
+        # behaviour/strings.
+        linux_cli = read(
+            "src/lsm-runtime/src/lsm_cli_linux.cpp")
+        self.assertIn(
+            '#include "lsm/'
+            'cli_daemon_autostart.hpp"', linux_cli)
+        self.assertIn(
+            "cli_daemon_health_answers(", linux_cli)
+        self.assertEqual(
+            linux_cli.count(
+                "kCliDaemonAutostartFailureMessage"), 9)
+        self.assertIn(
+            '#include "lsm/'
+            'cli_daemon_autostart.hpp"', self.cli)
+        # Eight explicit call sites
+        # (plus the forward declaration
+        # and the definition); the HTTP
+        # helper itself never spawns.
+        self.assertEqual(
+            self.cli.count("cli_ensure_daemon()"), 10)
+        helper_at = self.cli.index(
+            "static bool daemon_http(",
+            self.cli.index("cli_daemon_up"))
+        self.assertNotIn(
+            "CreateProcessW",
+            self.cli[helper_at:helper_at + 2000])
+        # The spawn is the lsmlaunch
+        # route: lsmd.exe beside the
+        # CLI, detached, no window.
+        ensure_at = self.cli.index(
+            "static bool cli_ensure_daemon() {")
+        ensure = self.cli[ensure_at:ensure_at + 1600]
+        self.assertIn('L"lsmd.exe"', ensure)
+        self.assertIn("DETACHED_PROCESS", ensure)
+        self.assertIn("CREATE_NO_WINDOW", ensure)
+        self.assertIn(
+            "cli_daemon_health_answers", self.cli)
+        # setup / vm install ensure
+        # after the password prompt,
+        # before the request body.
+        for marker in ('"/api/setup/begin"',
+                       '"/api/vm/install"'):
+            at = self.cli.index(marker)
+            before = self.cli[:at]
+            self.assertLess(
+                before.rindex(
+                    "cli_finish_account_settings"),
+                before.rindex("cli_ensure_daemon()"))
+        tests = read(
+            "tests/"
+            "lsm_cli_daemon_autostart_tests.cpp")
+        self.assertIn("item 216", tests)
+        self.assertIn(
+            "216. \u2705 Windows CLI auto-starts",
+            self.parity)
+        self.assertIn(
+            "parity item 216", self.docs)
+
 if __name__ == "__main__":
     unittest.main()

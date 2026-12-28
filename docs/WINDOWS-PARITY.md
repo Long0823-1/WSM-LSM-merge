@@ -7584,6 +7584,73 @@ Linux packaging scripts only.
     host `sh`/WSL2 added.
     Real-hardware stream-dump
     refusal 🔬.
+216. ✅ Windows CLI auto-starts the
+    daemon for the eight Linux
+    ensure_daemon commands
+    (endpoint/CLI audit, continuing
+    items 42-215). On Linux `setup`,
+    `vm install`, `launch`,
+    `guest-agent offline-repair`,
+    `usb list|attach|detach`,
+    `display-mode`, `display-backend`
+    and `display-scale` call
+    ensure_daemon() before talking
+    to lsmd, so they work with no
+    daemon running (the ninth call
+    site is the lsmlaunch argv0 form,
+    which Windows lsmlaunch.exe
+    already covers with
+    ensure_service()). The Windows
+    CLI spawned nothing: every one
+    of those commands failed with
+    `Error: lsmd is not running on
+    127.0.0.1:<port>; start WSM
+    Manager first.` exit 1, so a
+    script -- or a fresh install that
+    has not opened the Manager yet --
+    could not use them at all. The
+    shared
+    `lsm/cli_daemon_autostart.hpp`
+    now carries the Linux contract
+    (the eight routes, the
+    /api/health predicate, the
+    `lsmd could not be started`
+    exit-1 failure answer) and both
+    CLIs use it: the Windows CLI
+    spawns lsmd.exe beside itself
+    detached with no window and no
+    arguments, the exe folder as
+    working directory -- the
+    lsmlaunch.exe ensure_service()
+    route; lsmd resolves its own
+    root -- and waits on /api/health
+    with the Linux predicate for the
+    lsmlaunch budget (100 tries,
+    100 ms apart), so something else
+    listening on the port is not
+    mistaken for lsmd. The spawn sits
+    at the eight explicit command
+    sites only, never inside the
+    shared HTTP helper, so the quiet
+    probes (served-VM reads, `vm
+    sip`, `vm delete`) and
+    `setup-progress` keep the Linux
+    no-spawn behaviour; it happens
+    only once the command is
+    well-formed and, for `setup` /
+    `vm install`, after the account
+    password prompt and validation
+    (the Linux order), with the held
+    password wiped on a failed start,
+    so a usage error or a refused
+    password starts nothing. Pinned
+    by both-OS
+    `lsm_cli_daemon_autostart_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added.
+    Real-hardware CLI daemon
+    auto-start 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
