@@ -9011,5 +9011,64 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 213", self.docs)
 
+    def test_stream_key_validates_before_queueing(self):
+        # Parity item 214: the Windows-only
+        # POST /api/stream/key answered 200
+        # {"ok":true} before it validated:
+        # debug_key silently did nothing
+        # for a malformed body (a trailing
+        # newline included), an empty body
+        # queued an empty qcode press and
+        # release, and an uppercase body
+        # was queued for QMP to reject. The
+        # shared item 211 qcode parser now
+        # refuses a malformed body with a
+        # 400 before anything is queued;
+        # delivery stays asynchronous, so
+        # there is no failure code.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "stream_key_answers.hpp")
+        self.assertIn("Parity item 214", header)
+        for fn in ("parse_stream_key_body",
+                   "kStreamKeyInvalidHttpCode",
+                   "kStreamKeyInvalidError"):
+            self.assertIn(fn, header)
+        self.assertIn(
+            "parse_setup_key_body(body)",
+            header)
+        self.assertIn(
+            '"invalid stream key"', header)
+        self.assertIn(
+            '#include "lsm/'
+            'stream_key_answers.hpp"',
+            self.daemon)
+        route_at = self.daemon.index(
+            'path == "/api/stream/key"')
+        route = self.daemon[route_at:route_at + 1200]
+        self.assertIn(
+            "parse_stream_key_body(", route)
+        self.assertIn(
+            "kStreamKeyInvalidError", route)
+        # Validation precedes the queue,
+        # and the raw body no longer goes
+        # straight to debug_key.
+        self.assertLess(
+            route.index("parse_stream_key_body("),
+            route.index("streamer.debug_key("))
+        self.assertNotIn(
+            "debug_key(extract_http_body(req))",
+            route)
+        tests = read(
+            "tests/"
+            "lsm_stream_key_answers_tests.cpp")
+        self.assertIn("item 214", tests)
+        self.assertIn(
+            "214. \u2705 Windows stream key "
+            "validates before",
+            self.parity)
+        self.assertIn(
+            "parity item 214", self.docs)
+
 if __name__ == "__main__":
     unittest.main()

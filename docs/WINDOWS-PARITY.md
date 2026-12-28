@@ -7480,6 +7480,60 @@ Linux packaging scripts only.
     behaviour/strings unchanged, no host
     `sh`/WSL2 added. Real-hardware
     provision-stop refusal 🔬.
+
+214. ✅ Windows stream key validates before
+    queueing (endpoint/CLI audit,
+    continuing items 42-213).
+    `POST /api/stream/key` is
+    Windows-only diagnostics (Linux
+    has no such route and no
+    Manager/CLI caller uses it; the
+    Linux input diagnostics route is
+    `POST /api/stream/input-test`, a
+    different JSON shape). The body is
+    one QEMU qcode pressed through the
+    real rootless input path, but the
+    daemon answered 200 `{"ok":true}`
+    before it validated: `debug_key`
+    silently did nothing for a body
+    with any non-alphanumeric
+    character (a script's trailing
+    newline included), an empty body
+    queued an empty qcode press and
+    release, and an uppercase body
+    was queued verbatim for QMP to
+    reject -- every one reported as
+    success, the shape item 211
+    retired for `POST /api/setup/key`.
+    The shared
+    `lsm/stream_key_answers.hpp` now
+    refuses anything that is not one
+    qcode with a 400 `invalid stream
+    key` before anything is queued,
+    reusing the item 211 qcode parser
+    (lowercase letters, digits and
+    underscores, surrounding
+    whitespace trimmed, so `esc\n`
+    now presses Esc instead of doing
+    nothing). There is no 409
+    counterpart: delivery runs through
+    the streamer's asynchronous input
+    queue (the input loop retries,
+    logs and drops an undeliverable
+    event), so the route can decide
+    the body's validity, not its
+    delivery, and gating on the SSH
+    watcher would refuse boot-time
+    diagnostics QMP could still
+    deliver. The success answer 200
+    `{"ok":true}` is unchanged.
+    Pinned by both-OS
+    `lsm_stream_key_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added.
+    Real-hardware stream-key refusal
+    🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

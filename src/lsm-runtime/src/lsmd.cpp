@@ -73,6 +73,7 @@
 #include "lsm/template_save_answers.hpp"
 #include "lsm/setup_input_answers.hpp"
 #include "lsm/provision_stop_answers.hpp"
+#include "lsm/stream_key_answers.hpp"
 #include "lsm/version.hpp"
 #include "lsm/disk_import.hpp"
 #include "lsm/smbios.hpp"
@@ -7341,8 +7342,20 @@ int main(int argc, char** argv) {
             resp = http_response(200, streamer.latency_json());
         } else if (method == "POST" && path == "/api/stream/key") {
             // Diagnostics: body = QEMU qcode ("a", "ret"); pressed through the same path as a real key.
-            streamer.debug_key(extract_http_body(req));
-            resp = http_response(200, "{\"ok\":true}");
+            // Validated before anything is queued (parity item 214,
+            // shared item 211 qcode parser): debug_key silently did
+            // nothing for a malformed body, an empty body queued an
+            // empty qcode, and both still answered 200 {"ok":true}.
+            const std::string qcode = lsm::runtime::parse_stream_key_body(
+                extract_http_body(req));
+            if (qcode.empty()) {
+                resp = http_response(
+                    lsm::runtime::kStreamKeyInvalidHttpCode,
+                    err_json(lsm::runtime::kStreamKeyInvalidError));
+            } else {
+                streamer.debug_key(qcode);
+                resp = http_response(200, "{\"ok\":true}");
+            }
         } else if (lsm::runtime::window_list_endpoint(path) &&
                    lsm::runtime::daemon_route_reads_with_method(path, method)) {
             // Linux contract (parity item 133):
