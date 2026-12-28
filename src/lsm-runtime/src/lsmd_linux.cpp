@@ -5,6 +5,7 @@
 #include "lsm/daemon_diagnostic_answers.hpp"
 #include "lsm/vm_power_answers.hpp"
 #include "lsm/window_list_answers.hpp"
+#include "lsm/guest_connected_answers.hpp"
 #include "lsm/stream_status_answers.hpp"
 #include "lsm/vm_list_answers.hpp"
 #include "lsm/vm_folder_listing.hpp"
@@ -1012,7 +1013,7 @@ struct Daemon{
    // (asserted in tests/lsm_guest_session_tests.cpp).
    auto hs=lsm::runtime::guest_session_host_status(root,cfg.ssh_forward_port);
    return lsm::runtime::guest_session_verify(
-       bridge.is_connected(),hs,lsm::runtime::guest_session_user_from_env(),
+       lsm::runtime::guest_connected_answer(bridge.is_connected(),false),hs,lsm::runtime::guest_session_user_from_env(),
        lsm::runtime::guest_session_run_capture,err);
  }
  bool send_launch_app(const lsm::runtime::AppBundleInfo& info){
@@ -1213,7 +1214,7 @@ struct Daemon{
    return false;
  }
  bool bridge_for(const std::string& name)const{
-   return bridge_vm_name==name&&bridge.is_connected();
+   return lsm::runtime::guest_connected_for_vm(bridge_vm_name==name,bridge.is_connected(),false);
  }
  int vm_ssh_port(const std::string& name){
    long long port=0;
@@ -3595,9 +3596,9 @@ struct Daemon{
    }
 
    if(method=="GET"&&path=="/api/guest-session/status"){
-     auto st=vm.status(bridge.is_connected());
+     auto st=vm.status(lsm::runtime::guest_connected_answer(bridge.is_connected(),false));
      auto hs=lsm::runtime::guest_session_host_status(root,cfg.ssh_forward_port);
-     return lsm::runtime::guest_session_status_json(hs,bridge.is_connected(),st.pid,vm_state_name(st.state));
+     return lsm::runtime::guest_session_status_json(hs,lsm::runtime::guest_connected_answer(bridge.is_connected(),false),st.pid,vm_state_name(st.state));
    }
    if(method=="POST"&&(path=="/api/guest-session/enable"||path=="/api/guest-session/disable")){
      // Deliberately no password/body handling here: enable/disable must run
@@ -4071,7 +4072,7 @@ struct Daemon{
      double now_secs=std::chrono::duration<double>(
        std::chrono::steady_clock::now().time_since_epoch()).count();
      lsm::runtime::StreamStatus st;
-     st.guest_connected=bridge.is_connected();
+     st.guest_connected=lsm::runtime::guest_connected_answer(bridge.is_connected(),false);
      st.compositor_running=compositor.is_running();
      st.display_mode=settings.display_mode;
      st.rootless_visible=compositor.windows_visible();
