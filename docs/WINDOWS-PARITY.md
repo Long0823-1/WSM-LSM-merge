@@ -8924,6 +8924,33 @@ Linux packaging scripts only.
     `sh`/WSL2 added.
     Real-hardware picker /
     fresh install / import 🔬.
+240. ✅ Windows provisioner
+    reims-ctl children keep
+    the isolated registry.
+    The child-only environment
+    block (item 235) was built
+    from the CRT `_environ`
+    copy, which never sees
+    `REIMS_CTL_CONFIG_DIR`
+    set by lsmd through
+    `SetEnvironmentVariableA`,
+    so after an lsmd restart
+    mid-install every
+    reims-ctl call talked to
+    the shared registry and
+    Stage 7/10 failed with
+    "no VM named lsm-default"
+    after macOS had installed
+    (DESKTOP-AQUBLRL
+    2026-12-28). The block is
+    now built from the Win32
+    environment
+    (`GetEnvironmentStringsA`,
+    resolved dynamically),
+    `_environ` only as a
+    fallback. Pinned by a
+    contract test. Resume
+    past Stage 7 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

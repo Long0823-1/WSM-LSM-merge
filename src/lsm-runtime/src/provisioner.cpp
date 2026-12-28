@@ -686,14 +686,45 @@ int Provisioner::reims(const std::string& args, std::string* out) const {
                     static_cast<unsigned char>(c)));
             return key == "XDG_DATA_HOME" || key == "XDG_CACHE_HOME";
         };
-        // _environ is the CRT copy of this process's environment;
-        // GetEnvironmentStringsA is not declared by the SDK headers
-        // this build uses.
-        for (char** e = _environ; e && *e; ++e) {
-            std::string entry(*e);
-            if (is_override(entry)) continue;
-            env_block += entry;
-            env_block.push_back('\0');
+        // The block must come from the Win32 environment, not the
+        // CRT's _environ copy: lsmd sets REIMS_CTL_CONFIG_DIR (the
+        // isolated reims-ctl registry holding this root's VM) with
+        // SetEnvironmentVariableA, which never updates _environ.
+        // Building the block from _environ dropped it, so every
+        // reims-ctl child talked to the shared registry and Stage
+        // 7 failed with "no VM named lsm-default" after macOS had
+        // installed (DESKTOP-AQUBLRL, 2026-12-28). Resolve
+        // GetEnvironmentStringsA dynamically; the SDK headers this
+        // build uses do not declare it.
+        using GetEnvStringsFn = char* (WINAPI*)();
+        using FreeEnvStringsFn = BOOL (WINAPI*)(char*);
+        const HMODULE kernel32 = GetModuleHandleA("kernel32.dll");
+        const auto get_env_strings = kernel32
+            ? reinterpret_cast<GetEnvStringsFn>(GetProcAddress(
+                  kernel32, "GetEnvironmentStringsA"))
+            : nullptr;
+        const auto free_env_strings = kernel32
+            ? reinterpret_cast<FreeEnvStringsFn>(GetProcAddress(
+                  kernel32, "FreeEnvironmentStringsA"))
+            : nullptr;
+        if (get_env_strings) {
+            if (char* block = get_env_strings()) {
+                for (const char* p = block; *p; p += std::strlen(p) + 1) {
+                    std::string entry(p);
+                    if (is_override(entry)) continue;
+                    env_block += entry;
+                    env_block.push_back('\0');
+                }
+                if (free_env_strings) free_env_strings(block);
+            }
+        }
+        if (env_block.empty()) {
+            for (char** e = _environ; e && *e; ++e) {
+                std::string entry(*e);
+                if (is_override(entry)) continue;
+                env_block += entry;
+                env_block.push_back('\0');
+            }
         }
         env_block += "XDG_DATA_HOME=" + env_data;
         env_block.push_back('\0');
