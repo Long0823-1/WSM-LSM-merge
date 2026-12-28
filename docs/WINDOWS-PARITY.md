@@ -8402,6 +8402,67 @@ Linux packaging scripts only.
     shadowing) and a contract
     test. Real-hardware resume
     past Stage 4/10 🔬.
+233. ✅ Windows shortcut icon
+    conversion failures are
+    reported instead of
+    swallowed. Linux shortcuts
+    name `icon_path` itself, so
+    there is no conversion step
+    to fail: an existing icon
+    shows, and no icon at all
+    still creates an iconless
+    shortcut. Windows must
+    convert `icon_path` to a
+    cached `.ico` first, and
+    `lsm relink-shortcuts`,
+    `lsm app-shortcut` and the
+    daemon `POST /api/apps/shortcut`
+    route all discarded the
+    conversion result, so an
+    app whose source icon
+    exists but does not convert
+    (a corrupt cached PNG or
+    `.icns`, an unwritable icon
+    cache) got an iconless
+    shortcut reported as
+    "linked" / exit 0 / 200
+    created. A needed
+    conversion that fails with
+    no usable `.ico` left is
+    now judged by the shared
+    header-only
+    `lsm/app_icon_convert.hpp`
+    (`app_icon_shortcut_icon` /
+    `app_icon_ico_usable` /
+    `app_icon_conversion_failure_message`):
+    `app-shortcut` refuses by
+    name (`Error: could not
+    convert app icon.`, exit 1)
+    and the daemon answers 500
+    `could not convert app
+    icon`
+    (`apps_shortcut_icon_failed_json`)
+    before any shortcut is
+    created, while
+    `relink-shortcuts` still
+    recreates the shortcut but
+    counts the app FAILED
+    (exit 1) so an upgrade does
+    not drop the launcher. A
+    stale `.ico` kept as the
+    item 201 fallback and the
+    no-source-icon iconless
+    shortcut are unchanged.
+    Pinned by both-OS
+    `lsm_app_icon_convert_tests`
+    and
+    `lsm_apps_shortcut_remove_answers_tests`
+    and a contract test. Linux
+    behaviour/strings
+    unchanged, no host
+    `sh`/WSL2 added.
+    Real-hardware shortcut
+    icon answers 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

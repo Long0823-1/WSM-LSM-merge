@@ -132,6 +132,32 @@ int main() {
     assert(!app_icon_ico_needs_refresh(false, 0, false, false));
     assert(!app_icon_ico_needs_refresh(true, 100, false, true));
 
+    // Parity item 233: a needed conversion that fails with
+    // no usable .ico left is a named failure, not an
+    // iconless shortcut reported as success. A stale .ico
+    // fallback, a successful conversion, and no refresh
+    // (current .ico or no source icon, the Linux iconless
+    // case) all stay ready.
+    using Icon = AppIconShortcutIcon;
+    assert(app_icon_shortcut_icon(true, false, false) ==
+           Icon::ConversionFailed);
+    assert(app_icon_shortcut_icon(true, false, true) ==
+           Icon::Ready);
+    assert(app_icon_shortcut_icon(true, true, false) ==
+           Icon::Ready);
+    assert(app_icon_shortcut_icon(true, true, true) ==
+           Icon::Ready);
+    assert(app_icon_shortcut_icon(false, false, false) ==
+           Icon::Ready);
+    assert(app_icon_shortcut_icon(false, true, false) ==
+           Icon::Ready);
+    assert(std::string(app_icon_conversion_failure_message()) ==
+           "could not convert app icon");
+    assert(!app_icon_ico_usable(""));
+    assert(!app_icon_ico_usable(
+        (fs::temp_directory_path() /
+         "lsm-app-icon-convert-tests-missing.ico").string()));
+
     // File form + mtime staleness, in a scratch directory.
     const fs::path dir = fs::temp_directory_path() /
                          "lsm-app-icon-convert-tests";
@@ -146,7 +172,13 @@ int main() {
                 static_cast<std::streamsize>(png.size()));
     }
     assert(app_icon_ico_refresh_needed(ico.string(), src.string()));
+    assert(!app_icon_ico_usable(ico.string()));
     assert(app_icon_convert_file(src.string(), ico.string()));
+    assert(app_icon_ico_usable(ico.string()));
+    // An empty .ico is not a usable fallback (item 233).
+    const fs::path empty_ico = dir / "empty.ico";
+    { std::ofstream f(empty_ico, std::ios::binary); }
+    assert(!app_icon_ico_usable(empty_ico.string()));
     {
         std::ifstream f(ico, std::ios::binary);
         const std::vector<uint8_t> bytes(

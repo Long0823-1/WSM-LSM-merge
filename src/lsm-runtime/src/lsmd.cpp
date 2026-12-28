@@ -6874,11 +6874,25 @@ int main(int argc, char** argv) {
                     // Parity item 201: as the CLI -- a stale
                     // .ico is rebuilt from the current
                     // icon_path.
-                    if (lsm::runtime::app_icon_ico_refresh_needed(ico, info.icon_path))
+                    // Parity item 233: a conversion that
+                    // fails with no usable .ico left is a
+                    // named 500 before any shortcut is
+                    // created, instead of a 200 over an
+                    // iconless shortcut; no source icon
+                    // keeps the Linux iconless shortcut.
+                    const bool refresh =
+                        lsm::runtime::app_icon_ico_refresh_needed(ico, info.icon_path);
+                    const bool converted = !refresh ||
                         lsm::runtime::convert_icns_to_ico(info.icon_path, ico);
                     if (!std::filesystem::exists(ico)) ico.clear();
                     std::string lnk;
-                    if (!lsm::runtime::create_app_desktop_shortcut(
+                    if (lsm::runtime::app_icon_shortcut_icon(
+                            refresh, converted,
+                            lsm::runtime::app_icon_ico_usable(ico)) ==
+                        lsm::runtime::AppIconShortcutIcon::ConversionFailed) {
+                        resp = http_response(500,
+                            lsm::runtime::apps_shortcut_icon_failed_json());
+                    } else if (!lsm::runtime::create_app_desktop_shortcut(
                             info.name, info.id, ico, lnk, vm_name)) {
                         resp = http_response(500,
                             lsm::runtime::apps_shortcut_create_failed_json());

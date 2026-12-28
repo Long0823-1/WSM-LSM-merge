@@ -85,6 +85,24 @@ apps_shortcut_create_failed_json() {
            "shortcut\"}";
 }
 
+// POST /api/apps/shortcut when
+// the app's icon exists but
+// cannot be converted to the
+// cached .ico (parity item
+// 232). Windows-only: Linux
+// names icon_path itself, so
+// it has no conversion step
+// and no such refusal; the
+// error wording is shared with
+// the CLI through
+// lsm/app_icon_convert.hpp.
+inline std::string
+apps_shortcut_icon_failed_json() {
+    return "{\"ok\":false,\"error\":"
+           "\"could not convert app "
+           "icon\"}";
+}
+
 // POST /api/apps/shortcut, in
 // the Linux field order.
 inline std::string
