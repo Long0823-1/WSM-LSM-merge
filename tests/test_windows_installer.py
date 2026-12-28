@@ -9410,5 +9410,71 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 219", self.docs)
 
+    def test_apps_remove_cleans_up_only_after_registry_removal(self):
+        # Parity item 220: Linux removes the registry entry
+        # first and the shortcuts only when that succeeded.
+        # The Windows daemon deleted shortcuts, the cached
+        # icon and the guest bundle itself before touching
+        # the registry, so a failed registry save answered
+        # ok:false with the app already destroyed. Both
+        # daemons now decide the cleanup in the shared
+        # header, after the removal.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "apps_shortcut_remove_answers.hpp")
+        self.assertIn("Parity item 220", header)
+        self.assertIn("apps_remove_cleanup", header)
+        self.assertIn(
+            "apps_remove_guest_bundle_removable", header)
+        self.assertIn(
+            "if (!registry_removed) return cleanup;",
+            header)
+        # Windows: registry removal before every deletion,
+        # and each deletion gated on the shared decision.
+        route = self.daemon[
+            self.daemon.index('"/api/apps/remove"'):]
+        route = route[:route.index('"/api/apps/add-builtin"')]
+        self.assertLess(
+            route.index("reg.remove_app(app_id)"),
+            route.index("remove_app_shortcuts"))
+        self.assertLess(
+            route.index("reg.remove_app(app_id)"),
+            route.index("sudo rm -rf"))
+        self.assertLess(
+            route.index("reg.remove_app(app_id)"),
+            route.index("app_icon_cache_path"))
+        self.assertIn("cleanup.shortcuts", route)
+        self.assertIn("cleanup.guest_bundle", route)
+        self.assertIn("cleanup.icon_cache", route)
+        self.assertIn("cleanup.record_hidden", route)
+        self.assertIn("apps_remove_cleanup(", route)
+        # The inline bundle guard moved to the header; the
+        # daemon no longer re-decides it.
+        self.assertNotIn('gone.id.rfind("com.apple."', route)
+        # Linux keeps its order and bytes, through the same
+        # shared decision.
+        linux_daemon = read(
+            "src/lsm-runtime/src/lsmd_linux.cpp")
+        linux_route = linux_daemon[
+            linux_daemon.index('"/api/apps/remove"'):]
+        linux_route = linux_route[
+            :linux_route.index('"/api/dialog/pick-app"')]
+        self.assertLess(
+            linux_route.index("reg.remove_app(app_id)"),
+            linux_route.index("remove_app_shortcuts"))
+        self.assertIn(
+            "apps_remove_cleanup(ok,ok,true,false,false)",
+            linux_route)
+        tests = read(
+            "tests/"
+            "lsm_apps_shortcut_remove_answers_tests.cpp")
+        self.assertIn("item 220", tests)
+        self.assertIn(
+            "220. \u2705 Windows apps/remove",
+            self.parity)
+        self.assertIn(
+            "parity item 220", self.docs)
+
+
 if __name__ == "__main__":
     unittest.main()

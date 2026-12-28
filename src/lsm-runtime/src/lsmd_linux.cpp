@@ -3735,7 +3735,11 @@ struct Daemon{
      // body is the app id literally, as before.
      std::string app_id=lsm::runtime::apps_body_app_id(body);
      {std::lock_guard<std::recursive_mutex> lk(mu);auto reg=apps_for(name);reg.load();ok=reg.remove_app(app_id);}
-     if(ok)lsm::runtime::remove_app_shortcuts("",app_id,name);
+     // Shared cleanup decision (parity item 220): the
+     // shortcuts go only after a successful registry
+     // removal, as before; a removed entry was found.
+     if(lsm::runtime::apps_remove_cleanup(ok,ok,true,false,false).shortcuts)
+       lsm::runtime::remove_app_shortcuts("",app_id,name);
      return lsm::runtime::apps_remove_json(ok,name);
    }
    if(method=="POST"&&path=="/api/dialog/pick-app"){
