@@ -25,6 +25,8 @@ using lsm::runtime::apps_remove_json;
 using lsm::runtime::
     apps_shortcut_create_failed_json;
 using lsm::runtime::
+    apps_shortcut_icon_failed_json;
+using lsm::runtime::
     apps_shortcut_created_json;
 using lsm::runtime::
     apps_shortcut_not_registered_json;
@@ -72,6 +74,15 @@ int main() {
            "\"could not create desktop "
            "shortcut\"}",
            "shortcut create failed");
+
+    // Parity item 233: the
+    // Windows-only icon
+    // conversion refusal.
+    expect(apps_shortcut_icon_failed_json(),
+           "{\"ok\":false,\"error\":"
+           "\"could not convert app "
+           "icon\"}",
+           "shortcut icon failed");
 
     expect(apps_shortcut_created_json(
                "C:\\Users\\x\\Desktop\\"

@@ -10053,6 +10053,102 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 231", self.docs)
 
+    def test_shortcut_icon_conversion_failure_reported(self):
+        # Parity item 233: Windows
+        # relink-shortcuts,
+        # app-shortcut and the
+        # daemon shortcut route
+        # discarded the icon
+        # conversion result, so an
+        # app whose source icon
+        # exists but does not
+        # convert got an iconless
+        # shortcut reported as
+        # linked / exit 0 / 200.
+        # Linux names icon_path
+        # itself; no conversion
+        # step exists there.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_icon_convert.hpp")
+        self.assertIn("Parity item 233", header)
+        for fn in (
+                "app_icon_shortcut_icon",
+                "app_icon_ico_usable",
+                "app_icon_conversion_"
+                "failure_message",
+                "ConversionFailed"):
+            self.assertIn(fn, header)
+        cli = read(
+            "src/lsm-runtime/src/lsm_cli.cpp")
+        relink = cli.split(
+            'if (cmd == '
+            '"relink-shortcuts")')[1].split(
+            'if (cmd == '
+            '"hide-runtime-windows")')[0]
+        self.assertIn(
+            "app_icon_shortcut_icon(", relink)
+        self.assertIn("!icon_failed", relink)
+        shortcut = cli.split(
+            'if (cmd == "app-shortcut"'
+        )[1].split(
+            'if ((cmd == "import"')[0]
+        self.assertIn(
+            "app_icon_shortcut_icon(", shortcut)
+        self.assertIn(
+            "app_icon_conversion_"
+            "failure_message()", shortcut)
+        daemon = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        route = daemon.split(
+            'path == "/api/apps/shortcut"'
+        )[1].split(
+            'path == "/api/apps/launch"')[0]
+        self.assertIn(
+            "app_icon_shortcut_icon(", route)
+        self.assertIn(
+            "apps_shortcut_icon_"
+            "failed_json()", route)
+        # The discarded-result form
+        # is gone from all three
+        # sites (import/open keep
+        # the Linux best-effort
+        # conversion).
+        for block in (relink, shortcut, route):
+            self.assertIn(
+                "const bool converted = "
+                "!refresh ||", block)
+            self.assertNotIn(
+                "app_icon_ico_refresh_"
+                "needed(ico, info.icon_path))\n"
+                "                lsm::runtime::"
+                "convert_icns_to_ico",
+                block)
+            self.assertNotIn(
+                "app_icon_ico_refresh_"
+                "needed(ico, a.icon_path))\n"
+                "                lsm::runtime::"
+                "convert_icns_to_ico",
+                block)
+        # Linux keeps naming
+        # icon_path directly.
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsm_cli_linux.cpp")
+        self.assertIn(
+            "std::string icon=info.icon_path;",
+            linux)
+        self.assertIn(
+            "Parity item 233",
+            read("tests/"
+                 "lsm_app_icon_convert_"
+                 "tests.cpp"))
+        self.assertIn(
+            "233. \u2705 Windows",
+            self.parity)
+        self.assertIn(
+            "parity item 233", self.docs)
+
 
 
     def test_guest_scripts_resolve_from_dev_build(self):

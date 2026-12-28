@@ -2399,10 +2399,23 @@ int main(int argc, char** argv) {
             // Parity item 201: rebuild a missing/empty/stale
             // .ico from the current icon_path (usually the
             // apps-sync cached PNG), not only a missing one.
-            if (lsm::runtime::app_icon_ico_refresh_needed(ico, a.icon_path))
+            // Parity item 233: a conversion that fails with
+            // no usable .ico left makes the app FAILED (the
+            // shortcut is still recreated, iconless, so an
+            // upgrade does not drop the launcher) instead of
+            // "linked" over an iconless shortcut.
+            const bool refresh =
+                lsm::runtime::app_icon_ico_refresh_needed(ico, a.icon_path);
+            const bool converted = !refresh ||
                 lsm::runtime::convert_icns_to_ico(a.icon_path, ico);
+            const bool icon_failed =
+                lsm::runtime::app_icon_shortcut_icon(
+                    refresh, converted,
+                    lsm::runtime::app_icon_ico_usable(ico)) ==
+                lsm::runtime::AppIconShortcutIcon::ConversionFailed;
             std::string lnk;
-            bool ok = lsm::runtime::create_app_start_menu_shortcut(a.name, a.id, ico, lnk, vm);
+            bool ok = lsm::runtime::create_app_start_menu_shortcut(a.name, a.id, ico, lnk, vm) &&
+                      !icon_failed;
             if (!ok) ++failed;
             std::cout << (ok ? "linked  " : "FAILED  ") << a.name << "  " << lnk << "\n";
         }
@@ -2623,8 +2636,24 @@ int main(int argc, char** argv) {
             lsm::core::resolve_lsm_root(), info.id, ".ico");
         // Parity item 201: as relink-shortcuts -- a stale
         // .ico is rebuilt from the current icon_path.
-        if (lsm::runtime::app_icon_ico_refresh_needed(ico, info.icon_path))
+        // Parity item 233: a conversion that fails with no
+        // usable .ico left is refused by name, exit 1,
+        // before any shortcut is created, instead of an
+        // iconless shortcut reported as success; no source
+        // icon keeps the Linux iconless shortcut.
+        const bool refresh =
+            lsm::runtime::app_icon_ico_refresh_needed(ico, info.icon_path);
+        const bool converted = !refresh ||
             lsm::runtime::convert_icns_to_ico(info.icon_path, ico);
+        if (lsm::runtime::app_icon_shortcut_icon(
+                refresh, converted,
+                lsm::runtime::app_icon_ico_usable(ico)) ==
+            lsm::runtime::AppIconShortcutIcon::ConversionFailed) {
+            std::cerr << "Error: "
+                      << lsm::runtime::app_icon_conversion_failure_message()
+                      << ".\n";
+            return 1;
+        }
         if (!std::filesystem::exists(ico)) ico.clear();
         std::string out;
         if (!lsm::runtime::create_app_desktop_shortcut(

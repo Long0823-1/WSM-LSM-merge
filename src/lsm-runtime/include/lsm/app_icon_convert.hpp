@@ -159,4 +159,44 @@ inline bool app_icon_ico_refresh_needed(const std::string& ico_path,
                                       source_exists, source_newer);
 }
 
+// Parity item 233: a failed icon conversion is reported,
+// not swallowed. Linux shortcuts name icon_path itself, so
+// there is no conversion step to fail: an existing icon
+// shows, and no icon at all still creates an iconless
+// shortcut. Windows must convert icon_path to a cached
+// .ico first, and `lsm relink-shortcuts`,
+// `lsm app-shortcut` and the daemon shortcut route all
+// discarded the conversion result, so an app whose source
+// icon exists but does not convert (a corrupt cached PNG
+// or .icns, an unwritable icon cache) got an iconless
+// shortcut reported as "linked" / exit 0 / 200 created.
+// The conversion only counts as failed when a refresh was
+// needed, it did not succeed, and no usable .ico remains:
+// a stale .ico kept as the item 201 fallback still gives
+// the shortcut its (old) icon, and no source icon keeps
+// the Linux iconless-shortcut behaviour.
+enum class AppIconShortcutIcon { Ready, ConversionFailed };
+
+inline AppIconShortcutIcon app_icon_shortcut_icon(
+    bool refresh_needed, bool convert_ok, bool ico_usable) {
+    return refresh_needed && !convert_ok && !ico_usable
+               ? AppIconShortcutIcon::ConversionFailed
+               : AppIconShortcutIcon::Ready;
+}
+
+inline bool app_icon_ico_usable(const std::string& ico_path) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    return !ico_path.empty() && fs::is_regular_file(ico_path, ec) &&
+           fs::file_size(ico_path, ec) > 0 && !ec;
+}
+
+// The named refusal for the CLI (after "Error: ", with a
+// full stop) and the daemon shortcut route's error field;
+// no Linux wording exists to copy, as Linux has no
+// conversion step (see above).
+inline const char* app_icon_conversion_failure_message() {
+    return "could not convert app icon";
+}
+
 } // namespace lsm::runtime
