@@ -10414,6 +10414,118 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn(
             "parity item 236", self.docs)
+    def test_fresh_install_audit_c_setup_runtime(self):
+        # Parity item 237: fresh-install audit C (setup/runtime).
+        setup = self.setup
+        runtime = read("scripts/build-wsm-runtime.ps1")
+        # (1) WHPX unknown vs disabled without elevation, dll /
+        # HypervisorPresent / doctor fallbacks, feature-only
+        # self-elevation.
+        for needle in ("function Get-WhpxState",
+                       "enabled-not-presenting",
+                       "WinHvPlatform.dll",
+                       "HypervisorPresent",
+                       '"dll_present"',
+                       '"hypervisor_present"',
+                       "function Invoke-ElevatedWindowsOperation",
+                       '-Verb RunAs',
+                       "elevating only the HypervisorPlatform"):
+            self.assertIn(needle, setup)
+        self.assertNotIn("re-run WSM Setup as administrator", setup)
+        # (2) Store python stub rejected, --version verified.
+        for needle in ("function Test-RealTool",
+                       "WindowsApps",
+                       "'Python 3\\.'",
+                       "Get-Command $n -All"):
+            self.assertIn(needle, setup)
+        # (3) WSL array unrolling bug.
+        self.assertIn("return ,$names", setup)
+        self.assertIn("return ,@()", setup)
+        # (4) Per-user context: other-profile root refused,
+        # writability verified before pinning, pin failure fails.
+        for needle in ('Add-Result "user-context"',
+                       "inside $($Matches[1])'s profile",
+                       "function Test-WritableDir",
+                       "could not pin the data root",
+                       "read-back"):
+            self.assertIn(needle, setup)
+        # (5) Clone recovery + stale-pin runtime rebuild.
+        for needle in ("fetch origin",
+                       "checkout -f $ReimsRef",
+                       "clone --no-checkout",
+                       "moving interrupted clone without .git aside",
+                       "wsm-runtime-pin.txt",
+                       "placed runtime was built from",
+                       "-ExpectedRef $ReimsRef"):
+            self.assertIn(needle, setup)
+        for needle in ("[string]$ExpectedRef",
+                       "wsm-runtime-pin.txt",
+                       "expected pinned reference"):
+            self.assertIn(needle, runtime)
+        # (6) Capacity per drive, existing bytes subtracted,
+        # dry-run reports only, UNC refused.
+        for needle in ("function Get-BuildCapacityProblem",
+                       "reported only in check-only/dry-run",
+                       "function Test-UncPath",
+                       "UNC paths are not supported"):
+            self.assertIn(needle, setup)
+        for needle in ("function Get-CapacityProblem",
+                       "reported only in -DryRun",
+                       "UNC paths are not supported"):
+            self.assertIn(needle, runtime)
+        # (7) Resume serializes every parameter.
+        for needle in ("-SkipWebView2", "-SkipVcRedist",
+                       "-SkipOpenSsh", "-WslDistro",
+                       "-ReimsRepo", "-ReimsRef", "-ForceRoot"):
+            resume = setup.split("Serialize every parameter")[1]
+            self.assertIn(needle, resume.split("RunOnce")[0]
+                          if "RunOnce" in resume else resume)
+        # (8) MSYS2 discovery + -Msys2Dir pass-through, winget
+        # preflight explicit.
+        for needle in ("function Find-Msys2Dir",
+                       "-Msys2Dir $(ConvertTo-QuotedArg $msys2Dir)",
+                       'Add-Result "winget"',
+                       "winget is unavailable and"):
+            self.assertIn(needle, setup)
+        self.assertIn("function Find-Msys2Dir", runtime)
+        self.assertIn("winget is unavailable", runtime)
+        # (9) Timeouts, GIT_TERMINAL_PROMPT=0, single-instance
+        # mutex in both scripts.
+        for text in (setup, runtime):
+            self.assertIn('GIT_TERMINAL_PROMPT = "0"', text)
+            self.assertIn("Threading.Mutex", text)
+            self.assertIn("Invoke-ConsoleWithTimeout", text)
+            self.assertIn("Invoke-WithTimeout", text)
+        self.assertIn("another WSM Setup is already running", setup)
+        # (10) Relative paths absolutized in both scripts.
+        for text in (setup, runtime):
+            self.assertIn("function ConvertTo-AbsolutePath", text)
+        self.assertIn("$WsmRoot = ConvertTo-AbsolutePath $WsmRoot",
+                      setup)
+        # (11) WebView2 / VC++ minimum versions.
+        for needle in ("WebView2MinVersion", "VcRedistMinVersion",
+                       "function Test-VersionAtLeast",
+                       "below minimum"):
+            self.assertIn(needle, setup)
+        # (12) QEMU probes timed out, no cmd /c invocation.
+        for text in (setup, runtime):
+            self.assertNotIn('cmd /c "', text)
+            self.assertIn('"-device help" 30000', text)
+            self.assertIn('"-accel help" 30000', text)
+        # (13) -Strict covers every item centrally + doctor.
+        self.assertIn(
+            '$status -in @("missing", "action-required", "failed")',
+            setup)
+        self.assertIn("strict: lsm doctor did not pass", setup)
+        # (14) Refresh-Path merges instead of overwriting.
+        refresh = setup.split("function Refresh-Path")[1].split(
+            "function Invoke-WithTimeout")[0]
+        self.assertIn("Merge, never overwrite", refresh)
+        self.assertIn("$env:Path,", refresh)
+        # Docs record the item.
+        self.assertIn("237. \u2705 Fresh-install audit C",
+                      self.parity)
+        self.assertIn("parity item 237", self.docs)
 
 
 if __name__ == "__main__":

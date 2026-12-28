@@ -28,15 +28,120 @@
 # Capacity: MSYS2 + packages, Rust, the QEMU
 # build tree and the installed runtime peak at roughly 20 GB, so the
 # script refuses to start with less than 30 GB free (reserve incl.).
+#
+# Parity item 237 (fresh-install audit C, setup/runtime): relative
+# paths are absolutized and UNC paths refused; capacity is
+# per-drive (data root 30 GB minus bytes a previous run already
+# placed, plus 8 GB on the MSYS2 drive when MSYS2 is missing) and
+# -DryRun only reports it; MSYS2 is discovered when -Msys2Dir is
+# not given; a missing winget is an explicit preflight failure;
+# winget/pacman-key/the build run with timeouts under a
+# single-instance mutex; QEMU probes run directly with a timeout
+# (no cmd /c); -ExpectedRef verifies the checkout HEAD and the
+# placed runtime records its source reference in
+# runtime\reims-ctl\wsm-runtime-pin.txt so setup can detect a
+# stale-pin runtime and rebuild it.
 param(
     [string]$WsmRoot = "",
-    [string]$Msys2Dir = "C:\msys64",
+    [string]$Msys2Dir = "",
     [string]$ReimsCheckout = "",
+    [string]$ExpectedRef = "",
     [switch]$DryRun
 )
 $ErrorActionPreference = "Stop"
+$env:GIT_TERMINAL_PROMPT = "0"
 
 function Say($m) { Write-Output "==> $m" }
+
+function Invoke-WithTimeout($file, $arguments, $timeoutMs) {
+    $outFile = [IO.Path]::GetTempFileName()
+    $errFile = [IO.Path]::GetTempFileName()
+    try {
+        $proc = Start-Process -FilePath $file -ArgumentList $arguments `
+            -NoNewWindow -PassThru `
+            -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+        $null = $proc.Handle
+        if (-not $proc.WaitForExit($timeoutMs)) {
+            try { $proc.Kill() } catch { }
+            return @{ ExitCode = -1; Output = "timed out after $($timeoutMs / 1000)s" }
+        }
+        $proc.WaitForExit()
+        $text = ""
+        if (Test-Path $outFile) { $text += [IO.File]::ReadAllText($outFile) }
+        if (Test-Path $errFile) { $text += [IO.File]::ReadAllText($errFile) }
+        return @{ ExitCode = $proc.ExitCode; Output = $text }
+    } catch {
+        return @{ ExitCode = -1; Output = $_.Exception.Message }
+    } finally {
+        Remove-Item $outFile, $errFile -Force -ErrorAction SilentlyContinue
+    }
+}
+function Invoke-ConsoleWithTimeout($file, $arguments, $timeoutMs) {
+    # The child keeps this console (build progress stays visible);
+    # only the direct child is killed on timeout.
+    try {
+        $proc = Start-Process -FilePath $file -ArgumentList $arguments `
+            -NoNewWindow -PassThru
+        $null = $proc.Handle
+        if (-not $proc.WaitForExit($timeoutMs)) {
+            try { $proc.Kill() } catch { }
+            return -1
+        }
+        $proc.WaitForExit()
+        return $proc.ExitCode
+    } catch { return -1 }
+}
+function ConvertTo-AbsolutePath($path) {
+    if (-not $path) { return $path }
+    if ([IO.Path]::IsPathRooted($path)) {
+        return [IO.Path]::GetFullPath($path)
+    }
+    return [IO.Path]::GetFullPath((Join-Path (Get-Location).Path $path))
+}
+function Test-UncPath($path) {
+    return $path -match '^\\\\'
+}
+function Get-FreeBytes($path) {
+    try {
+        $root = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($path))
+        return (New-Object IO.DriveInfo($root)).AvailableFreeSpace
+    } catch { return $null }
+}
+function Get-DirBytes($path) {
+    if (-not (Test-Path $path)) { return [int64]0 }
+    try {
+        $sum = (Get-ChildItem $path -Recurse -File -Force `
+            -ErrorAction SilentlyContinue |
+            Measure-Object -Property Length -Sum).Sum
+        if ($null -eq $sum) { return [int64]0 }
+        return [int64]$sum
+    } catch { return [int64]0 }
+}
+function Find-Msys2Dir {
+    # Same discovery as wsm-first-run-setup.ps1 (parity item 237):
+    # an existing MSYS2 is not always C:\msys64.
+    $candidates = @()
+    if ($env:MSYS2_DIR) { $candidates += $env:MSYS2_DIR }
+    foreach ($key in "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*",
+                     "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*",
+                     "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*") {
+        foreach ($app in (Get-ItemProperty $key -ErrorAction SilentlyContinue)) {
+            if ($app.DisplayName -like "MSYS2*" -and $app.InstallLocation) {
+                $candidates += $app.InstallLocation
+            }
+        }
+    }
+    $candidates += @("C:\msys64", "D:\msys64", "C:\tools\msys64",
+        "$env:ProgramFiles\msys64",
+        "$env:LOCALAPPDATA\Programs\msys64",
+        "$env:USERPROFILE\scoop\apps\msys2\current")
+    foreach ($cand in $candidates) {
+        if ($cand -and (Test-Path (Join-Path $cand "usr\bin\bash.exe"))) {
+            return $cand
+        }
+    }
+    return $null
+}
 
 # Windows environment naming: WSM_* is primary and LSM_* the
 # compatibility alias. Empty counts as unset.
@@ -82,9 +187,33 @@ function Resolve-WsmRoot($explicit) {
     return "C:\LSM"
 }
 
-$WsmRoot = Resolve-WsmRoot $WsmRoot
+$WsmRoot = ConvertTo-AbsolutePath (Resolve-WsmRoot $WsmRoot)
 if ($ReimsCheckout -eq "") {
     $ReimsCheckout = Join-Path $WsmRoot "upstream\reims-vgpu"
+}
+$ReimsCheckout = ConvertTo-AbsolutePath $ReimsCheckout
+if ($Msys2Dir -eq "") {
+    $discovered = Find-Msys2Dir
+    $Msys2Dir = if ($discovered) { $discovered } else { "C:\msys64" }
+}
+$Msys2Dir = ConvertTo-AbsolutePath $Msys2Dir
+foreach ($pathToCheck in @($WsmRoot, $ReimsCheckout, $Msys2Dir)) {
+    if (Test-UncPath $pathToCheck) {
+        throw "UNC paths are not supported for the WSM runtime build ($pathToCheck); use a local drive path"
+    }
+}
+# Single-instance mutex: two builds racing the same runtime tree
+# corrupt each other. -DryRun is read-only and never blocks.
+if (-not $DryRun) {
+    $mutexName = "Local\WSMBuildRuntime-" +
+        ($env:USERNAME -replace '[^A-Za-z0-9_.-]', '_')
+    $script:BuildMutex = New-Object Threading.Mutex($false, $mutexName)
+    $acquired = $false
+    try { $acquired = $script:BuildMutex.WaitOne(0) }
+    catch [Threading.AbandonedMutexException] { $acquired = $true }
+    if (-not $acquired) {
+        throw "another build-wsm-runtime.ps1 is already running for this user; wait for it to finish"
+    }
 }
 $bash = Join-Path $Msys2Dir "usr\bin\bash.exe"
 # pacman keyring state (parity item 219). A populated keyring's
@@ -105,15 +234,58 @@ $qemuExe = Join-Path $WsmRoot "runtime\reims-ctl\qemu\current\bin\qemu-system-x8
 $ctlExe = Join-Path $WsmRoot "cache\cargo\bin\reims-ctl.exe"
 $installToml = Join-Path $WsmRoot "runtime\reims-ctl\install.toml"
 
-# Capacity pre-check before moving any bytes.
-$drive = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($WsmRoot))
-$free = (Get-PSDrive -Name $drive.TrimEnd(':\')).Free
-Say "WSM root: $WsmRoot (drive $drive free $([math]::Round($free/1GB,1)) GB; build peak ~20 GB + reserve)"
-if ($free -lt 30GB) { throw "less than 30 GB free on $drive; refusing to build the WSM runtime" }
+# Capacity pre-check before moving any bytes, per drive: 30 GB
+# on the data-root drive minus what a previous run already
+# placed (runtime/cache/checkout), plus 8 GB on the MSYS2 drive
+# when MSYS2 still has to be installed; summed on a shared drive.
+function Get-CapacityProblem {
+    $needs = @{}
+    $rootDrive = [IO.Path]::GetPathRoot($WsmRoot)
+    $existing = (Get-DirBytes (Join-Path $WsmRoot "runtime")) +
+        (Get-DirBytes (Join-Path $WsmRoot "cache")) +
+        (Get-DirBytes $ReimsCheckout)
+    $needs[$rootDrive] = [math]::Max([int64]0, [int64]30GB - $existing)
+    if (-not (Test-Path $bash)) {
+        $msysDrive = [IO.Path]::GetPathRoot($Msys2Dir)
+        $prior = $needs[$msysDrive]
+        if ($null -eq $prior) { $prior = [int64]0 }
+        $needs[$msysDrive] = $prior + [int64]8GB
+    }
+    foreach ($drive in $needs.Keys) {
+        $free = Get-FreeBytes $drive
+        if ($null -eq $free) {
+            return "could not determine free space on $drive"
+        }
+        Say "capacity: drive $drive free $([math]::Round($free/1GB,1)) GB, additional needed $([math]::Round($needs[$drive]/1GB,1)) GB (30 GB peak+reserve minus $([math]::Round($existing/1GB,1)) GB already placed, plus MSYS2 where missing)"
+        if ($free -lt $needs[$drive]) {
+            return "insufficient free space on $drive for the WSM runtime build"
+        }
+    }
+    return $null
+}
+Say "WSM root: $WsmRoot"
 Say "reims-vgpu checkout: $ReimsCheckout"
 Say "MSYS2: $Msys2Dir"
+$capacityProblem = Get-CapacityProblem
+if ($capacityProblem -and -not $DryRun) {
+    throw "$capacityProblem; refusing to build the WSM runtime"
+}
+# winget preflight, explicit before it is needed mid-build.
+if (-not (Test-Path $bash) -and
+    -not (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
+    if ($DryRun) {
+        Say "MSYS2 is missing ($bash) and winget is unavailable: a real run would fail here; install MSYS2 yourself or install winget (App Installer), then run this again"
+    } else {
+        throw "MSYS2 is missing ($bash) and winget is unavailable: install MSYS2 yourself or install winget (App Installer), then run this again"
+    }
+}
 
 if ($DryRun) {
+    if ($capacityProblem) {
+        Say "capacity: $capacityProblem (reported only in -DryRun; a real run would refuse)"
+    } else {
+        Say "capacity: enough free space on every drive involved"
+    }
     if (-not (Test-Path $bash)) { Say "would install MSYS2: winget install --id MSYS2.MSYS2 -e" }
     if (Test-Msys2KeyringReady) {
         Say "MSYS2 pacman keyring already initialised ($keyringPubring); would not re-initialise it"
@@ -131,14 +303,33 @@ if ($DryRun) {
 if (-not (Test-Path (Join-Path $ReimsCheckout "scripts\install-ctl.sh"))) {
     throw "no reims-vgpu checkout at $ReimsCheckout (scripts\install-ctl.sh missing): clone the upstream named in THIRD_PARTY_NOTICES.md there, or pass -ReimsCheckout"
 }
+# Checkout HEAD / expected pin (parity item 237). The HEAD is
+# recorded in the runtime pin marker after a verified build.
+$checkoutHead = ""
+$gitCmd = Get-Command git.exe -ErrorAction SilentlyContinue
+if ($gitCmd -and (Test-Path (Join-Path $ReimsCheckout ".git"))) {
+    $headResult = Invoke-WithTimeout $gitCmd.Source `
+        "-C `"$ReimsCheckout`" rev-parse HEAD" 60000
+    if ($headResult.ExitCode -eq 0) { $checkoutHead = $headResult.Output.Trim() }
+}
+if ($ExpectedRef -and $checkoutHead -and $checkoutHead -ine $ExpectedRef) {
+    throw "reims-vgpu checkout is at $checkoutHead, expected pinned reference $ExpectedRef; fetch and check out the pin (WSM Setup does this), then run this again"
+}
+if ($ExpectedRef -and -not $checkoutHead) {
+    Say "could not read the reims-vgpu checkout HEAD (git missing or no .git); building with -ExpectedRef $ExpectedRef unverified"
+}
 if (-not (Test-Path $bash)) {
     if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
         throw "MSYS2 is missing ($bash) and winget is too: install MSYS2 yourself, then run this again"
     }
     Say "installing MSYS2 with winget (MSYS2.MSYS2)"
-    winget install --id MSYS2.MSYS2 -e `
-        --accept-source-agreements --accept-package-agreements --silent
-    if ($LASTEXITCODE -ne 0) { throw "winget could not install MSYS2 (exit $LASTEXITCODE)" }
+    $wingetExe = (Get-Command winget.exe).Source
+    $wingetResult = Invoke-WithTimeout $wingetExe `
+        "install --id MSYS2.MSYS2 -e --accept-source-agreements --accept-package-agreements --silent" `
+        1800000
+    if ($wingetResult.ExitCode -ne 0) {
+        throw "winget could not install MSYS2 (exit $($wingetResult.ExitCode)): $($wingetResult.Output.Trim())"
+    }
     if (-not (Test-Path $bash)) { throw "MSYS2 installed but $bash is missing; pass its folder with -Msys2Dir" }
 }
 
@@ -166,9 +357,9 @@ pacman-key --populate msys2
     $keyringInnerPath = Join-Path $WsmRoot "cache\tmp\build-wsm-runtime-keyring.sh"
     [IO.File]::WriteAllText($keyringInnerPath, $keyringInner.Replace("`r`n", "`n"))
     $env:MSYSTEM = "MSYS"
-    & $bash -l $keyringInnerPath
-    if ($LASTEXITCODE -ne 0) {
-        throw "MSYS2 pacman keyring initialisation failed (pacman-key exit $LASTEXITCODE); the runtime build cannot verify package signatures without it"
+    $keyringCode = Invoke-ConsoleWithTimeout $bash "-l `"$keyringInnerPath`"" 900000
+    if ($keyringCode -ne 0) {
+        throw "MSYS2 pacman keyring initialisation failed (pacman-key exit $keyringCode; -1 means the 15 min timeout killed it); the runtime build cannot verify package signatures without it"
     }
     if (-not (Test-Msys2KeyringReady)) {
         throw "pacman-key ran but $keyringPubring is still missing or under $keyringMinBytes bytes; refusing to build with an uninitialised MSYS2 keyring"
@@ -197,8 +388,10 @@ $innerPath = Join-Path $WsmRoot "cache\tmp\build-wsm-runtime-inner.sh"
 New-Item -ItemType Directory -Force -Path (Split-Path $innerPath) | Out-Null
 [IO.File]::WriteAllText($innerPath, $inner.Replace("`r`n", "`n"))
 Say "building the WSM runtime (reims-vgpu + custom QEMU + reims-ctl) in MSYS2 CLANG64"
-& $bash -l $innerPath
-if ($LASTEXITCODE -ne 0) { throw "WSM runtime build failed (exit $LASTEXITCODE)" }
+$buildCode = Invoke-ConsoleWithTimeout $bash "-l `"$innerPath`"" 14400000
+if ($buildCode -ne 0) {
+    throw "WSM runtime build failed (exit $buildCode; -1 means the 4 h timeout killed it)"
+}
 
 # Verify placement: a stock QEMU in this path is a failure, not a pass.
 if (-not (Test-Path $qemuExe)) { throw "build finished but $qemuExe is missing" }
@@ -207,13 +400,24 @@ if (-not (Test-Path $ctlExe)) { throw "build finished but $ctlExe is missing" }
 # requires (missing_reims_runtime_assets); verify it here so setup
 # cannot report success and then fail Stage 1 preflight.
 if (-not (Test-Path $installToml)) { throw "build finished but $installToml is missing" }
-Say (& $qemuExe --version | Select-Object -First 1)
-$accel = (& $qemuExe -accel help) -join "`n"
+$versionResult = Invoke-WithTimeout $qemuExe "--version" 30000
+Say (($versionResult.Output -split "`r?`n")[0])
+$accel = (Invoke-WithTimeout $qemuExe "-accel help" 30000).Output
 if ($accel -notmatch "(?m)^whpx$") { throw "placed QEMU has no whpx accelerator" }
 Say "accelerator whpx: present"
-$devices = (& cmd /c "`"$qemuExe`" -device help") -join "`n"
+$devices = (Invoke-WithTimeout $qemuExe "-device help" 30000).Output
 if ($devices -notmatch "reims-graphics-pci") {
     throw "placed QEMU has no reims-graphics-pci device (stock QEMU?): WSM on Windows requires the custom reims-vgpu QEMU"
 }
 Say "device reims-graphics-pci: present"
+# Record the source reference this runtime was built from so
+# setup can detect a stale-pin runtime and rebuild it.
+$pinMarker = Join-Path $WsmRoot "runtime\reims-ctl\wsm-runtime-pin.txt"
+$builtRef = if ($checkoutHead) { $checkoutHead } elseif ($ExpectedRef) { $ExpectedRef } else { "" }
+if ($builtRef) {
+    [IO.File]::WriteAllText($pinMarker, $builtRef + "`r`n")
+    Say "runtime pin marker: $pinMarker ($builtRef)"
+} else {
+    Say "runtime pin marker not written (checkout HEAD unknown); WSM Setup will rebuild once to record the pinned reference"
+}
 Say "done: $qemuExe"

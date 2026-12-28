@@ -8663,6 +8663,82 @@ Linux packaging scripts only.
     `sh`/WSL2 added. Real-hardware
     desktop/open raised / needs_restart
     answers 🔬.
+237. ✅ Fresh-install audit C
+    setup/runtime defects fixed
+    as one bundle (the audit's
+    own grouping). WHPX state is
+    distinguished unknown vs
+    disabled without elevation
+    (feature query, else
+    WinHvPlatform.dll /
+    HypervisorPresent / `lsm
+    doctor` dll_present +
+    hypervisor_present;
+    enabled-but-not-presenting
+    names firmware/reboot), and
+    only the Windows-feature
+    operation (HypervisorPlatform,
+    OpenSSH capability)
+    self-elevates, so per-user
+    state never lands in a
+    different administrator's
+    profile; a data root inside
+    another user's profile is
+    refused and pin-folder/root
+    writability is verified
+    before pinning, a pin
+    failure failing the run. The
+    Microsoft Store python stub
+    under WindowsApps never
+    counts: python/tesseract are
+    verified by `--version`.
+    `Get-WslDistros` returns its
+    array intact (`,$names` /
+    `,@()`). An interrupted
+    reims-vgpu clone recovers
+    (.git present: fetch +
+    checkout the pin; no .git:
+    the partial tree is moved
+    aside and re-cloned) and a
+    placed runtime records its
+    source reference
+    (`wsm-runtime-pin.txt`
+    marker, or a commit in
+    install.toml), a stale or
+    unrecorded pin rebuilding
+    once. Capacity is checked
+    per drive before cloning
+    (30 GB minus bytes already
+    placed, +8 GB on the MSYS2
+    drive when missing, summed
+    on a shared drive), dry-run
+    only reports it, and UNC
+    roots are refused. The
+    RunOnce resume serializes
+    every setup parameter. MSYS2
+    is discovered (registry,
+    scoop/chocolatey/second
+    drive) and passed to the
+    build as -Msys2Dir; a
+    missing winget is an explicit
+    preflight. External tools
+    run with timeouts,
+    GIT_TERMINAL_PROMPT=0, and a
+    single-instance mutex in
+    both scripts. Relative paths
+    are absolutized. WebView2
+    (>=120) and VC++ (>=14.40)
+    have minimum versions, older
+    counting as missing. QEMU
+    probes run directly with a
+    30 s timeout, no cmd /c.
+    -Strict fails on every
+    missing/action-required item
+    including doctor.
+    Refresh-Path merges instead
+    of overwriting. Pinned by a
+    contract test. Real-hardware
+    setup 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
