@@ -47,6 +47,7 @@
 #include "lsm/daemon_http_request.hpp"
 #include "lsm/daemon_http_response.hpp"
 #include "lsm/daemon_http_send.hpp"
+#include "lsm/fs_open_answers.hpp"
 #include "lsm/daemon_args.hpp"
 #include "lsm/daemon_ui_file.hpp"
 #include "lsm/setup_plan_answers.hpp"
@@ -3899,9 +3900,14 @@ struct Daemon{
          ctx,method,path,query,body,code);
    }
    if(method=="POST"&&path=="/api/fs/open"){
+     // Shared with Windows (parity item 224);
+     // the synchronous decision and the
+     // answer bytes are unchanged.
      fs::path shared=fs::path(root)/"fs";std::error_code ec;fs::create_directories(shared,ec);
-     if(has_cmd("xdg-open")){spawn_detached({"xdg-open",shared.string()});return ok_json(true);}
-     code=409;return err_json("xdg-open is not available");
+     if(has_cmd("xdg-open")){spawn_detached({"xdg-open",shared.string()});
+       return ok_json(lsm::runtime::fs_open_answer(lsm::runtime::FsOpenOutcome::Opened).code==200);}
+     auto answer=lsm::runtime::fs_open_answer(lsm::runtime::FsOpenOutcome::OpenerUnavailable);
+     code=answer.code;return err_json(answer.error);
    }
    if(method=="POST"&&path=="/api/diagnostics/export"){
      std::string out=diagnostics();return lsm::runtime::diagnostics_export_json(true,out);

@@ -508,9 +508,11 @@ std::string known_folder_guest(REFKNOWNFOLDERID id) {
 }
 } // namespace
 
-void WindowStreamer::reveal_windows_drives() {
+bool WindowStreamer::reveal_windows_drives() {
     mount_share();
-    quick("mkdir -p ~/Windows; open ~/Windows", nullptr, 15000);
+    // The caller answers from this result (parity item 224): a failed
+    // guest open is a named 409, not a discarded exit code behind a 200.
+    return quick("mkdir -p ~/Windows; open ~/Windows", nullptr, 15000) == 0;
 }
 
 void WindowStreamer::open_dropped_files(uint64_t host_window_id, const std::vector<std::wstring>& paths) {
