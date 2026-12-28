@@ -57,7 +57,7 @@ class WindowsInstallerContract(unittest.TestCase):
         self.assertIn("LsmManager.exe", self.iss)
 
     def test_desktop_shortcut_created_at_initial_install(self):
-        # Parity item 224: the desktopicon task was unchecked by
+        # Parity item 225: the desktopicon task was unchecked by
         # default and first-run setup created no shortcut, so a
         # fresh install left the Manager unfindable. The task now
         # defaults on, unchecking it reaches setup as
@@ -76,8 +76,8 @@ class WindowsInstallerContract(unittest.TestCase):
                        "build\\windows\\bin\\Release\\LsmManager.exe"):
             self.assertIn(needle, self.setup)
         self.assertIn("desktop shortcut created by setup OK", self.ci)
-        self.assertIn("224. \u2705 Desktop shortcut at", self.parity)
-        self.assertIn("parity item 224", self.docs)
+        self.assertIn("225. \u2705 Desktop shortcut at", self.parity)
+        self.assertIn("parity item 225", self.docs)
         self.assertNotIn("plus an optional Desktop", self.docs)
 
     def test_payload_keeps_windowmode_guest_assets(self):
@@ -9609,6 +9609,67 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn(
             "parity item 222", self.docs)
+
+
+    def test_fs_open_answers_only_dispatched_open(self):
+        # Parity item 224: Linux decides POST
+        # /api/fs/open synchronously (200 once
+        # dispatched, 409 naming an unavailable
+        # xdg-open); Windows answered 200 at
+        # once and a detached thread silently
+        # discarded the request when the guest
+        # watcher never came up within 60 s.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "fs_open_answers.hpp")
+        self.assertIn("Parity item 224", header)
+        self.assertIn("fs_open_answer", header)
+        self.assertIn(
+            "kFsOpenGuestWaitSeconds = 60", header)
+        # Windows: the wait and the reveal run
+        # in the request, in share/start/wait/
+        # reveal order, and the answer comes
+        # from the shared decision; no detached
+        # thread discards the request.
+        route = self.daemon.split(
+            'path == "/api/fs/open"')[1].split(
+            'path == "/api/dialog/pick-app"')[0]
+        self.assertIn("fs_open_answer(outcome)", route)
+        self.assertIn("kFsOpenGuestWaitSeconds", route)
+        self.assertIn("reveal_windows_drives()", route)
+        self.assertNotIn("std::thread", route)
+        self.assertLess(
+            route.index("share.enabled()"),
+            route.index("runtime.ensure_running"))
+        self.assertLess(
+            route.index("runtime.ensure_running"),
+            route.index("streamer.watching()"))
+        self.assertLess(
+            route.index("streamer.watching()"),
+            route.index("reveal_windows_drives()"))
+        # The reveal reports its result instead
+        # of discarding the guest exit code.
+        streamer = read(
+            "src/lsm-runtime/src/window_streamer.cpp")
+        self.assertIn(
+            "bool WindowStreamer::"
+            "reveal_windows_drives()", streamer)
+        # Linux keeps its synchronous decision,
+        # through the same shared answer.
+        linux_daemon = read(
+            "src/lsm-runtime/src/lsmd_linux.cpp")
+        self.assertIn("fs_open_answer(", linux_daemon)
+        self.assertIn(
+            "FsOpenOutcome::OpenerUnavailable",
+            linux_daemon)
+        self.assertIn(
+            "Parity item 224",
+            read("tests/lsm_fs_open_answers_tests.cpp"))
+        self.assertIn(
+            "224. \u2705 Windows fs/open answers",
+            self.parity)
+        self.assertIn(
+            "parity item 224", self.docs)
 
 
 if __name__ == "__main__":

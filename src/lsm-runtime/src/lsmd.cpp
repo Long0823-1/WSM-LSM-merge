@@ -75,6 +75,7 @@
 #include "lsm/setup_input_answers.hpp"
 #include "lsm/provision_stop_answers.hpp"
 #include "lsm/stream_dump_answers.hpp"
+#include "lsm/fs_open_answers.hpp"
 #include "lsm/stream_key_answers.hpp"
 #include "lsm/version.hpp"
 #include "lsm/disk_import.hpp"
@@ -6732,18 +6733,39 @@ int main(int argc, char** argv) {
                     lsm::runtime::kDeployAgentRetiredError + "\"}");
         } else if (method == "POST" && path == "/api/fs/open") {
             // Finder at the Windows drives inside macOS (~/Windows/C, ~/Windows/D ...).
+            // The outcome is decided before the answer (parity item 224,
+            // shared fs_open_answer): the guest-watcher wait and the reveal
+            // run in this request, so a watcher that never comes up and a
+            // failed reveal are 409s naming the reason instead of a 200
+            // {"ok":true} whose detached thread silently discarded the
+            // request after 60 s. The share gate, the start refusal and
+            // the success answer are unchanged.
             std::string start_err;
+            lsm::runtime::FsOpenOutcome outcome;
             if (!share.enabled()) {
-                resp = http_response(409, "{\"ok\":false,\"error\":\"Turn on Windows drives in macOS first.\"}");
+                outcome = lsm::runtime::FsOpenOutcome::ShareOff;
             } else if (!runtime.ensure_running(start_err)) {
-                resp = http_response(409, err_json(start_err));
+                outcome = lsm::runtime::FsOpenOutcome::StartFailed;
             } else {
-                std::thread([&streamer] {
-                    for (int i = 0; i < 60 && !streamer.watching(); ++i) Sleep(1000);
-                    if (streamer.watching()) streamer.reveal_windows_drives();
-                }).detach();
-                resp = http_response(200, "{\"ok\":true}");
+                for (int i = 0;
+                     i < lsm::runtime::kFsOpenGuestWaitSeconds &&
+                     !streamer.watching();
+                     ++i)
+                    Sleep(1000);
+                if (!streamer.watching())
+                    outcome =
+                        lsm::runtime::FsOpenOutcome::GuestNotReady;
+                else
+                    outcome = streamer.reveal_windows_drives()
+                        ? lsm::runtime::FsOpenOutcome::Opened
+                        : lsm::runtime::FsOpenOutcome::RevealFailed;
             }
+            const auto answer = lsm::runtime::fs_open_answer(outcome);
+            resp = answer.code == 200
+                ? http_response(200, "{\"ok\":true}")
+                : http_response(answer.code,
+                                err_json(answer.error ? answer.error
+                                                      : start_err));
         } else if (method == "POST" && path == "/api/dialog/pick-app") {
             std::string picked = pick_macos_file_dialog();
             if (picked.empty()) {

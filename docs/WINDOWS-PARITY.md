@@ -7977,7 +7977,61 @@ Linux packaging scripts only.
     in `lsm_vm_import_tests`.
     Real-hardware fresh-install
     continuation 🔬.
-224. ✅ Desktop shortcut at
+224. ✅ Windows fs/open answers only
+    an open that was dispatched.
+    `POST /api/fs/open` is the
+    Manager's "Show in Finder"
+    button. On Linux the answer is
+    decided synchronously: the
+    shared folder is created, and
+    when xdg-open is available the
+    open is dispatched and the
+    answer is 200 {"ok":true}; when
+    it is not, the answer is 409
+    `xdg-open is not available`.
+    The Windows route opens Finder
+    at the Windows drives inside
+    macOS instead, so it first
+    needs the share on and macOS
+    running -- both already 409s
+    naming the reason -- but then
+    it answered 200 {"ok":true} at
+    once and waited in a detached
+    thread for the guest watcher,
+    up to 60 s, silently discarding
+    the request when the watcher
+    never came up: the Manager saw
+    success, no Finder opened, and
+    no error was ever shown, and
+    the reveal's own result was
+    discarded the same way. The
+    outcome is now decided before
+    the answer through the shared
+    header-only
+    `lsm/fs_open_answers.hpp`
+    (`fs_open_answer`): the same 60
+    s guest-watcher wait and the
+    reveal run in the request (like
+    the other-VM restart's 100 s
+    stop wait, item 196), a watcher
+    that never comes up is a 409
+    `macOS did not become ready in
+    time to open Finder.`, a failed
+    reveal is a 409 `could not open
+    Finder at the Windows drives`,
+    and only a dispatched open
+    answers the unchanged 200
+    {"ok":true}; the share-off and
+    start refusals keep their
+    wording and code. Pinned by
+    both-OS
+    `lsm_fs_open_answers_tests` and
+    a contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added.
+    Real-hardware fs/open answers
+    🔬.
+225. ✅ Desktop shortcut at
     initial install. The
     installer's desktopicon
     task was unchecked by

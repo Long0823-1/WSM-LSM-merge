@@ -17,7 +17,7 @@
 ; Silent install (verification / deployment):
 ;   WSM-Setup-<version>-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART ^
 ;       /DIR="C:\Program Files\WSM" /TASKS="desktopicon,addtopath"
-;   The desktop shortcut task is on by default (parity item 224);
+;   The desktop shortcut task is on by default (parity item 225);
 ;   add /MERGETASKS="!desktopicon" to skip it, /MERGETASKS="!setupruntime"
 ;   etc. to skip individual setup steps, and /WSMROOT="D:\WSM-data"
 ;   to choose the data root.
