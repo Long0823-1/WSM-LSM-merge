@@ -1012,7 +1012,14 @@ std::string RootlessCompositor::gpu_adapter_name() const {
 bool RootlessCompositor::create_or_update_window(const proto::WindowDescriptor& desc, const std::string& title, const std::string&) {
     if (!impl_->running.load() || !impl_->control_hwnd) return false;
     auto* payload = new CreateUpdatePayload{desc, title};
-    return PostMessageW(impl_->control_hwnd, WM_LSM_CREATE_OR_UPDATE, 0, reinterpret_cast<LPARAM>(payload)) != 0;
+    if (PostMessageW(impl_->control_hwnd, WM_LSM_CREATE_OR_UPDATE, 0,
+                     reinterpret_cast<LPARAM>(payload)) != 0)
+        return true;
+    // Parity item 228: the streamer now retries a failed sync on
+    // the next window list; a payload leaked per failed post
+    // would grow with every retry.
+    delete payload;
+    return false;
 }
 
 bool RootlessCompositor::destroy_window(uint64_t window_id) {

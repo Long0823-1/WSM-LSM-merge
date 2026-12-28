@@ -13,6 +13,7 @@
 // inside the runtime show whatever is on top there; the macOS menu bar is not mirrored yet.
 #include "lsm/compositor.hpp"
 #include "lsm/protocol.hpp"
+#include "lsm/window_host_sync.hpp"
 
 #include <atomic>
 #include <condition_variable>
@@ -107,7 +108,9 @@ private:
         int z = 0;                // stacking order in the runtime (higher = in front)
         int min_x = 49, min_y = 26;   // macOS minimize ("yellow") button centre, client px
         int zoom_x = 72, zoom_y = 26; // zoom ("green") button centre
-        bool created = false;
+        // Host-window sync state (parity item 228): a failed sync is
+        // retried on the next window list, not only on a guest move.
+        WindowHostSync host_sync;
         int missing = 0;
         bool menubar_child = false;   // a menu opened from LSM's menu bar: placed under it
         int covered_rects = -1;   // diagnostics: rects masked in its last rendered frame          // consecutive window lists without it (activation blips)

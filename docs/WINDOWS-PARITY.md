@@ -8132,6 +8132,57 @@ Linux packaging scripts only.
     no host `sh`/WSL2 added.
     Real-hardware bench answers
     🔬.
+228. ✅ Windows streamed windows
+    retry a failed host-window
+    sync on the next window list.
+    On Linux the guest agent
+    re-sends every window
+    descriptor as a heartbeat
+    (~every 2-4 s) and a failed
+    create erases the compositor
+    entry, so the next heartbeat
+    creates the host window. The
+    Windows streamer discarded
+    the `create_or_update_window`
+    result (compositor not
+    running yet, no control
+    window, or a full message
+    queue), marked the window
+    created anyway, started its
+    taskbar identity thread for
+    a window that did not exist,
+    and only re-synced it when
+    its guest geometry moved: a
+    window that never moved
+    never appeared on the
+    Windows desktop. The menu
+    bar strip had the same hole
+    through its changed-geometry
+    gate. A sync is now due when
+    the window moved or its last
+    sync did not go through
+    (shared header-only
+    `lsm/window_host_sync.hpp`:
+    `window_host_sync_due` /
+    `window_host_sync_record`),
+    only a sync that went
+    through counts as created,
+    the identity thread starts
+    on the first successful sync
+    and is not restarted when a
+    later move sync fails and is
+    retried, and a failed
+    `PostMessageW` no longer
+    leaks its create payload
+    (retries would have grown
+    it per window list). Pinned
+    by both-OS
+    `lsm_window_host_sync_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware WindowMode
+    retry 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
