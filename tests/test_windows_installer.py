@@ -8661,5 +8661,70 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 208", self.docs)
 
+    def test_template_save_is_gated(self):
+        # Parity item 209: the Windows-only
+        # POST /api/template/save refuses a
+        # running macOS, a busy
+        # setup/import/app-install, a
+        # missing disk/NVRAM and a legacy
+        # job already running with 409
+        # before overwriting the template,
+        # and a copy that cannot start is
+        # a 409 with the error, instead of
+        # an ungated Copy-Item -Force and
+        # 200 {"ok":false}.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "template_save_answers.hpp")
+        self.assertIn("Parity item 209", header)
+        for fn in ("template_save_gate",
+                   "template_save_command",
+                   "powershell_single_quoted"):
+            self.assertIn(fn, header)
+        for text in (
+                "before saving a template ",
+                "macOS disk or NVRAM is missing.",
+                "A provisioning job is already ",
+                "could not start saving the "):
+            self.assertIn(text, header)
+        self.assertIn(
+            '#include "lsm/'
+            'template_save_answers.hpp"',
+            self.daemon)
+        save_at = self.daemon.index(
+            'path == "/api/template/save"')
+        save = self.daemon[save_at:save_at + 3000]
+        self.assertIn("template_save_gate(", save)
+        self.assertIn("template_save_command(", save)
+        self.assertIn("kTemplateSaveStartError", save)
+        # The gate is decided before the
+        # template directory is created or
+        # the copy is started, and the old
+        # ungated inline Copy-Item command
+        # (unescaped single-quoted paths,
+        # bare 200 {"ok":false}) is gone.
+        self.assertLess(
+            save.index("template_save_gate("),
+            save.index("create_directories"))
+        self.assertLess(
+            save.index("template_save_gate("),
+            save.index("start_command"))
+        self.assertNotIn("Copy-Item '", save)
+        self.assertNotIn(
+            'http_response(200, std::string('
+            '"{\\"ok\\":") + (ok ? "true" : "false")',
+            save)
+        tests = read(
+            "tests/"
+            "lsm_template_save_answers_tests.cpp")
+        self.assertIn("item 209", tests)
+        self.assertIn(
+            "209. \u2705 Windows template save "
+            "refuses\n"
+            "    what it cannot copy consistently",
+            self.parity)
+        self.assertIn(
+            "parity item 209", self.docs)
+
 if __name__ == "__main__":
     unittest.main()
