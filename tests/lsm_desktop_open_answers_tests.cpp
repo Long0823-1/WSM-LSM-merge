@@ -93,6 +93,14 @@ int main() {
            "Could not stop lsm-default to open "
            "the desktop: boom");
 
+    // Item 221: the not-installed refusal fires
+    // when the disks are not both there (before
+    // any display_mode rewrite).
+    assert(desktop_open_refuses_not_installed(
+        false));
+    assert(!desktop_open_refuses_not_installed(
+        true));
+
     std::cout << "desktop open answers ok\n";
     return 0;
 }

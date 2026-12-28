@@ -7860,6 +7860,58 @@ Linux packaging scripts only.
     no host `sh`/WSL2 added.
     Real-hardware failed-save /
     normal-remove read-back 🔬.
+221. ✅ Windows "installed"
+    means both disks, not
+    vm.toml alone. On Linux a VM
+    is installed when
+    `disk.qcow2` and
+    `opencore.qcow2` are both
+    there (`vm_installed()`):
+    a not-running VM without
+    both answers
+    `state:"not_installed"`, and
+    `POST /api/desktop/open`
+    refuses with the
+    not-installed 409 before
+    rewriting `display_mode`
+    (an app launch likewise,
+    when not running). The
+    Windows served-VM state and
+    those refusals instead
+    gated on RuntimeHost's
+    NotInstalled, which meant
+    only "vm.toml missing" --
+    and reims-ctl writes
+    vm.toml before macOS
+    exists -- so a folder
+    holding vm.toml but no (or
+    one) disk answered
+    `installed:false` with
+    `state:"stopped"`, and the
+    desktop press rewrote
+    `display_mode` to "desktop"
+    before the start failed
+    generically. Both daemons
+    now judge through the
+    shared headers
+    (`vm_disks_installed` /
+    `vm_status_served_state`,
+    `desktop_open_refuses_not_installed`,
+    `app_launch_refuses_not_installed`);
+    a running served VM keeps
+    the Windows runtime
+    vocabulary. Pinned by
+    both-OS
+    `lsm_vm_status_answers_tests`,
+    `lsm_desktop_open_answers_tests`,
+    `lsm_app_launch_status_tests`
+    and a contract test. Linux
+    behaviour/strings
+    unchanged, no host
+    `sh`/WSL2 added.
+    Real-hardware diskless-VM
+    status/desktop/launch
+    read-back 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

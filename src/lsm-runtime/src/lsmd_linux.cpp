@@ -1053,7 +1053,11 @@ struct Daemon{
 
    bool running=show_running(vm_show(cfg.name));
    if(!running){
-     if(!fs::exists(cfg.system_disk)||!fs::exists(cfg.opencore_disk)){
+     if(lsm::runtime::app_launch_refuses_not_installed(
+            running,
+            lsm::runtime::vm_disks_installed(
+                fs::exists(cfg.system_disk),
+                fs::exists(cfg.opencore_disk)))){
        // Shared with Windows (parity item 195);
        // the refusal bytes are unchanged.
        err=lsm::runtime::app_launch_not_installed_error(info.name);
@@ -1203,8 +1207,11 @@ struct Daemon{
  }
  bool vm_installed(const std::string& name)const{
    std::error_code ec;
-   return fs::exists(vm_dir_for(name)/"disk.qcow2",ec)&&
-          fs::exists(vm_dir_for(name)/"opencore.qcow2",ec);
+   // Parity item 221: the shared disk judgement
+   // (both disks; vm.toml alone is not installed).
+   return lsm::runtime::vm_disks_installed(
+       fs::exists(vm_dir_for(name)/"disk.qcow2",ec),
+       fs::exists(vm_dir_for(name)/"opencore.qcow2",ec));
  }
  bool any_vm_installed()const{
    std::error_code ec;
@@ -3485,7 +3492,12 @@ struct Daemon{
    if(path=="/api/vm/cmdline"&&lsm::runtime::daemon_route_any_method(path)){type=lsm::runtime::kDaemonPlainTextContentType;build_cfg();return vm.build_qemu_command(cfg);}
    if(method=="POST"&&path=="/api/desktop/open"){
      build_cfg();
-     if(!fs::exists(cfg.system_disk)||!fs::exists(cfg.opencore_disk)){
+     // Parity item 221: refuse before the
+     // display_mode rewrite below, as always.
+     if(lsm::runtime::desktop_open_refuses_not_installed(
+            lsm::runtime::vm_disks_installed(
+                fs::exists(cfg.system_disk),
+                fs::exists(cfg.opencore_disk)))){
        code=409;return err_json(lsm::runtime::kDesktopOpenNotInstalledError);
      }
      set_display_mode("desktop",true);

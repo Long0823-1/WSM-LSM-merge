@@ -9475,6 +9475,74 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 220", self.docs)
 
+    def test_installed_means_both_disks_not_vm_toml(self):
+        # Parity item 221: Linux judges installed by
+        # disk.qcow2 + opencore.qcow2; Windows gated
+        # the served state and the desktop/launch
+        # refusals on vm.toml alone, so a diskless
+        # VM folder answered "stopped" and the
+        # desktop press rewrote display_mode before
+        # failing generically.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "vm_status_answers.hpp")
+        self.assertIn("Parity item 221", header)
+        self.assertIn("vm_disks_installed", header)
+        self.assertIn("vm_status_served_state", header)
+        desktop = read(
+            "src/lsm-runtime/include/lsm/"
+            "desktop_open_answers.hpp")
+        self.assertIn(
+            "desktop_open_refuses_not_installed",
+            desktop)
+        launch = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_launch_status.hpp")
+        self.assertIn(
+            "app_launch_refuses_not_installed",
+            launch)
+        # Windows: one disk judgement for the served
+        # VM, used by status, both desktop routes
+        # (before the display_mode rewrite) and the
+        # app-launch refusal.
+        self.assertIn("vm_disks_installed_for", self.daemon)
+        self.assertIn("vm_status_served_state(", self.daemon)
+        self.assertEqual(
+            self.daemon.count(
+                "desktop_open_refuses_not_installed("),
+            2)
+        self.assertIn(
+            "app_launch_refuses_not_installed(",
+            self.daemon)
+        route = self.daemon[
+            self.daemon.index('"/api/desktop/open"'):]
+        self.assertLess(
+            route.index(
+                "desktop_open_refuses_not_installed("),
+            route.index('save_vm_setting(current_vm, '
+                        '"display_mode", "desktop")'))
+        # Linux keeps its judgement and order,
+        # through the same shared helpers.
+        linux_daemon = read(
+            "src/lsm-runtime/src/lsmd_linux.cpp")
+        self.assertIn("vm_disks_installed(", linux_daemon)
+        self.assertIn(
+            "desktop_open_refuses_not_installed(",
+            linux_daemon)
+        self.assertIn(
+            "app_launch_refuses_not_installed(",
+            linux_daemon)
+        for name in (
+                "lsm_vm_status_answers_tests.cpp",
+                "lsm_desktop_open_answers_tests.cpp",
+                "lsm_app_launch_status_tests.cpp"):
+            self.assertIn("Item 221", read("tests/" + name))
+        self.assertIn(
+            "221. \u2705 Windows \"installed\"",
+            self.parity)
+        self.assertIn(
+            "parity item 221", self.docs)
+
 
 if __name__ == "__main__":
     unittest.main()

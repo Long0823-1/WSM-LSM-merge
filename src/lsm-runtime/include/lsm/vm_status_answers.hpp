@@ -53,6 +53,39 @@ inline std::string vm_status_state(bool installed,
     return "stopped";
 }
 
+// Parity item 221: "installed" is the two disks, as
+// the Linux daemon always judged it
+// (vm_installed(): disk.qcow2 and opencore.qcow2
+// both present; vm.toml alone proves nothing --
+// reims-ctl writes it before macOS exists). The
+// Windows served-VM status instead took its state
+// from RuntimeHost, whose NotInstalled meant only
+// "vm.toml missing", so a VM folder holding
+// vm.toml but no (or one) disk answered
+// installed:false with state "stopped" where
+// Linux answers "not_installed", and the desktop
+// and app-launch refusals below never fired (the
+// desktop press even rewrote display_mode to
+// "desktop" before the start failed). The disk
+// judgement and the not-running served state live
+// here so both OSes pin them; a running served VM
+// keeps the Windows runtime vocabulary
+// (starting/paused/waiting_for_guest/...), as
+// before.
+inline bool vm_disks_installed(
+    bool system_disk_exists,
+    bool opencore_disk_exists) {
+    return system_disk_exists &&
+           opencore_disk_exists;
+}
+
+inline std::string vm_status_served_state(
+    bool installed, bool running,
+    const std::string& runtime_state) {
+    if (running) return runtime_state;
+    return vm_status_state(installed, false, false);
+}
+
 struct VmStatus {
     std::string state = "stopped";
     std::string vm_name;

@@ -57,6 +57,20 @@ inline constexpr const char*
         "macOS is not installed yet. Finish "
         "setup before opening the desktop.";
 
+// Parity item 221: the refusal fires when the
+// VM's disks are not both there, before any
+// display_mode rewrite, as on Linux (which checks
+// system_disk/opencore_disk first and only then
+// set_display_mode("desktop")). Windows gated
+// only on vm.toml existing, so a diskless VM
+// folder got its display_mode rewritten to
+// "desktop" and then a generic start failure
+// instead of this refusal.
+inline bool desktop_open_refuses_not_installed(
+    bool disks_installed) {
+    return !disks_installed;
+}
+
 // {"ok":true,"display_mode":"desktop",
 //  "action":"<action>"} -- action is an
 // internal constant ("started"/"restarted"),

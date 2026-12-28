@@ -1482,6 +1482,21 @@ int main(int argc, char** argv) {
         return lsm::runtime::process_runs_executable(
             pid, lsm_root + "\\runtime\\reims-ctl\\qemu\\current\\bin\\qemu-system-x86_64.exe");
     };
+    // Parity item 221: installed means both disks
+    // (the Linux vm_installed judgement), not
+    // vm.toml alone.
+    auto vm_disks_installed_for =
+        [&](const std::string& name) {
+            std::error_code ec;
+            return lsm::runtime::vm_disks_installed(
+                std::filesystem::exists(
+                    vm_dir_for(name) + "\\disk.qcow2",
+                    ec),
+                std::filesystem::exists(
+                    vm_dir_for(name) +
+                        "\\opencore.qcow2",
+                    ec));
+        };
     auto vm_display_mode = [&](const std::string& name) {
         if (name == current_vm) return display_mode_setting();
         std::string saved = vm_setting(name, "display_mode");
@@ -4770,7 +4785,15 @@ int main(int argc, char** argv) {
                     }
                 } else {  // desktop, current VM
                     auto rt = runtime.status();
-                    if (rt.state == lsm::runtime::RtState::NotInstalled) {
+                    // Parity item 221: refuse before
+                    // the display_mode rewrite below
+                    // when the disks are not both
+                    // there, as on Linux.
+                    if (rt.state == lsm::runtime::RtState::NotInstalled ||
+                        lsm::runtime::
+                            desktop_open_refuses_not_installed(
+                                vm_disks_installed_for(
+                                    current_vm))) {
                         resp = http_response(409, err_json(
                             lsm::runtime::kDesktopOpenNotInstalledError));
                     } else if (rt.pid) {
@@ -5970,12 +5993,8 @@ int main(int argc, char** argv) {
                                      err_json("invalid VM name"));
             } else {
                 const bool current = name == current_vm;
-                std::error_code iec;
                 const bool installed =
-                    std::filesystem::exists(
-                        vm_dir_for(name) + "\\disk.qcow2", iec) &&
-                    std::filesystem::exists(
-                        vm_dir_for(name) + "\\opencore.qcow2", iec);
+                    vm_disks_installed_for(name);
                 lsm::runtime::VmStatus vs;
                 vs.vm_name = name;
                 vs.current = current;
@@ -5995,6 +6014,16 @@ int main(int argc, char** argv) {
                     std::string state = lsm::runtime::rt_state_name(rt.state);
                     if (rt.state == lsm::runtime::RtState::Running && !streamer.desktop_ready()) state = "waiting_for_guest";
                     if (rt.state == lsm::runtime::RtState::Running && streamer.setup_active() && streamer.setup_needs_attention()) state = "setup_attention";
+                    // Parity item 221: a served VM that
+                    // is not running answers the Linux
+                    // state (not_installed when its
+                    // disks are not both there), not
+                    // RuntimeHost's vm.toml-only
+                    // "stopped".
+                    state = lsm::runtime::
+                        vm_status_served_state(
+                            installed, rt.pid != 0,
+                            state);
                     vs.state = state;
                     vs.pid = rt.pid;
                     vs.exit_code = st.last_exit_code;
@@ -6248,7 +6277,14 @@ int main(int argc, char** argv) {
             // desktop mode and show/start the full desktop window.
             // Same response shape as Linux.
             auto rt = runtime.status();
-            if (rt.state == lsm::runtime::RtState::NotInstalled) {
+            // Parity item 221: refuse before the
+            // display_mode rewrite below when the
+            // disks are not both there, as on Linux.
+            if (rt.state == lsm::runtime::RtState::NotInstalled ||
+                lsm::runtime::
+                    desktop_open_refuses_not_installed(
+                        vm_disks_installed_for(
+                            current_vm))) {
                 resp = http_response(409,
                     err_json(lsm::runtime::kDesktopOpenNotInstalledError));
             } else if (rt.pid) {
@@ -6859,7 +6895,12 @@ int main(int argc, char** argv) {
                         lsm::runtime::app_launch_not_registered_error(
                             current_vm, app_id)));
             } else if (runtime.status().state ==
-                       lsm::runtime::RtState::NotInstalled) {
+                           lsm::runtime::RtState::NotInstalled ||
+                       lsm::runtime::
+                           app_launch_refuses_not_installed(
+                               runtime.status().pid != 0,
+                               vm_disks_installed_for(
+                                   current_vm))) {
                 // Linux contract (parity item 195): a
                 // launch before macOS is installed is
                 // the 409 naming the app, not a queued

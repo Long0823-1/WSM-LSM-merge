@@ -106,6 +106,27 @@ int main() {
            "\"ram_mb\":4096,\"working_set_mb\":0,"
            "\"platform\":\"windows\"}");
 
+    // Item 221: installed is both disks, and a
+    // not-running served VM answers the Linux
+    // state instead of vm.toml-only "stopped".
+    assert(vm_disks_installed(true, true));
+    assert(!vm_disks_installed(true, false));
+    assert(!vm_disks_installed(false, true));
+    assert(!vm_disks_installed(false, false));
+    assert(vm_status_served_state(
+               false, false, "stopped") ==
+           "not_installed");
+    assert(vm_status_served_state(
+               true, false, "not_installed") ==
+           "stopped");
+    // A running served VM keeps the Windows
+    // runtime vocabulary, disks or not.
+    assert(vm_status_served_state(
+               true, true, "waiting_for_guest") ==
+           "waiting_for_guest");
+    assert(vm_status_served_state(
+               false, true, "paused") == "paused");
+
     std::cout << "lsm_vm_status_answers_tests ok\n";
     return 0;
 }
