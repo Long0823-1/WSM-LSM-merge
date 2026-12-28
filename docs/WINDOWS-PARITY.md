@@ -7712,6 +7712,57 @@ Linux packaging scripts only.
     paths (Japanese VM name from the
     Manager, Japanese data root,
     CP932 console output) 🔬.
+218. ✅ Windows daemon guest-connected
+    answers follow the live streamer
+    (endpoint/CLI audit, continuing
+    items 42-217). On Linux the
+    guest-connected signal is the
+    started guest bridge: `/api/windows`
+    lists only while it is connected
+    for the named VM,
+    `/api/stream/status` answers
+    `guest_connected`,
+    `/api/guest-session/status` answers
+    `guest_bridge_connected`, and
+    `/api/guest-session/verify` treats
+    a connected guest as a ready
+    logged-in session. The Windows
+    daemon constructs its GuestBridge
+    but never starts it (WindowMode
+    pixels/input go over QMP, the
+    window list over the streamer's
+    SSH reporter), so those answers
+    read a permanently-false
+    `is_connected()`: `/api/windows`
+    was always empty (the Manager's
+    running-apps set never
+    populated), stream/status
+    `guest_connected` was always
+    false, and guest-session verify
+    never took the connected shortcut.
+    They now read the shared
+    `lsm/guest_connected_answers.hpp`
+    predicate -- bridge or streamer
+    watching (the reporter only runs
+    for the logged-in console user,
+    the signal vm/status, vm/settings
+    and guest/permissions already
+    answered) -- with the named-VM
+    gating kept, so another VM is
+    never reported connected. Linux
+    passes no streamer signal and is
+    unchanged; `agent_version` and the
+    bridge counters in stream/status
+    stay the bridge's (empty/0 on
+    Windows, no other source). Pinned
+    by both-OS
+    `lsm_guest_connected_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added.
+    Real-hardware Manager
+    running-apps / stream-status /
+    guest-session read-back 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

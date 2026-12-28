@@ -32,6 +32,7 @@
 #include "lsm/daemon_diagnostic_answers.hpp"
 #include "lsm/vm_power_answers.hpp"
 #include "lsm/window_list_answers.hpp"
+#include "lsm/guest_connected_answers.hpp"
 #include "lsm/stream_status_answers.hpp"
 #include "lsm/vm_list_answers.hpp"
 #include "lsm/vm_folder_listing.hpp"
@@ -5811,7 +5812,15 @@ int main(int argc, char** argv) {
                     read_file_text(vm_dir_for(current_vm) + "\\vm.toml")));
             resp = http_response(200,
                 lsm::runtime::guest_session_status_json(
-                    hs, guest_bridge.is_connected(), rt.pid,
+                    hs,
+                    // Parity item 218: the bridge is
+                    // never started on Windows; the
+                    // streamer watching its SSH
+                    // reporter is the live signal.
+                    lsm::runtime::guest_connected_answer(
+                        guest_bridge.is_connected(),
+                        streamer.watching()),
+                    rt.pid,
                     lsm::runtime::rt_state_name(rt.state)));
         } else if (method == "POST" &&
                    (path == "/api/guest-session/enable" ||
@@ -5836,7 +5845,15 @@ int main(int argc, char** argv) {
                     read_file_text(vm_dir_for(current_vm) + "\\vm.toml")));
             std::string err;
             if (lsm::runtime::guest_session_verify(
-                    guest_bridge.is_connected(), hs,
+                    // Parity item 218: a watching
+                    // streamer means the reporter
+                    // runs in the logged-in console
+                    // session, as a connected bridge
+                    // does on Linux.
+                    lsm::runtime::guest_connected_answer(
+                        guest_bridge.is_connected(),
+                        streamer.watching()),
+                    hs,
                     lsm::runtime::guest_session_user_from_env(),
                     lsm::runtime::guest_session_run_capture, err)) {
                 resp = http_response(200,
@@ -5968,7 +5985,10 @@ int main(int argc, char** argv) {
                 vs.platform = "windows";
                 std::string extra;
                 if (current) {
-                    auto st = vm.status(guest_bridge.is_connected());
+                    auto st = vm.status(
+                        lsm::runtime::guest_connected_answer(
+                            guest_bridge.is_connected(),
+                            streamer.watching()));
                     auto rt = runtime.status();
                     // Runtime state comes from the single runtime owner (reims-ctl); "ready" additionally
                     // requires the in-guest helper to be connected.
@@ -7166,8 +7186,15 @@ int main(int argc, char** argv) {
                         .time_since_epoch())
                     .count();
             lsm::runtime::StreamStatus st;
+            // Parity item 218: guest_connected
+            // follows the live streamer, not the
+            // never-started bridge (agent_version
+            // and the bridge counters below stay
+            // the bridge's: empty/0 on Windows).
             st.guest_connected =
-                guest_bridge.is_connected();
+                lsm::runtime::guest_connected_answer(
+                    guest_bridge.is_connected(),
+                    streamer.watching());
             st.compositor_running =
                 compositor.is_running();
             st.display_mode = display_mode_setting();
@@ -7382,8 +7409,15 @@ int main(int argc, char** argv) {
             if (lsm::runtime::window_list_shown(
                     display_mode_setting(),
                     compositor.windows_visible(),
-                    vm_name == current_vm &&
-                        guest_bridge.is_connected())) {
+                    // Parity item 218: gate on the
+                    // live streamer for the served
+                    // VM, not the never-started
+                    // bridge, or the list is always
+                    // empty.
+                    lsm::runtime::guest_connected_for_vm(
+                        vm_name == current_vm,
+                        guest_bridge.is_connected(),
+                        streamer.watching()))) {
                 for (const auto& w : compositor.list_windows()) {
                     lsm::runtime::WindowListEntry e;
                     e.window_id = w.window_id;

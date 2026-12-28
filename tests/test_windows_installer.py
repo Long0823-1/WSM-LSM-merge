@@ -9280,5 +9280,68 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 217", self.docs)
 
+    def test_guest_connected_follows_streamer(self):
+        # Parity item 218: the Windows
+        # daemon never starts its guest
+        # bridge, so /api/windows,
+        # stream/status guest_connected
+        # and guest-session status/verify
+        # read the shared predicate with
+        # the streamer watching signal
+        # instead of a permanently-false
+        # is_connected().
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "guest_connected_answers.hpp")
+        self.assertIn("Parity item 218", header)
+        self.assertIn(
+            "guest_connected_answer", header)
+        self.assertIn(
+            "guest_connected_for_vm", header)
+        self.assertIn(
+            "bridge_connected || streamer_watching",
+            header)
+        self.assertIn(
+            '#include "lsm/guest_connected_answers.hpp"',
+            self.daemon)
+        # Every Windows bridge read is
+        # wrapped with the streamer
+        # signal (5 sites: guest-session
+        # status/verify, vm/status,
+        # stream/status, /api/windows).
+        self.assertEqual(
+            self.daemon.count(
+                "guest_connected_answer("), 4)
+        self.assertEqual(
+            self.daemon.count(
+                "guest_connected_for_vm("), 1)
+        self.assertNotIn(
+            "vm_name == current_vm &&\n"
+            "                        guest_bridge.is_connected()",
+            self.daemon)
+        # Linux wires the same predicate
+        # with no streamer signal.
+        linux_daemon = read(
+            "src/lsm-runtime/src/lsmd_linux.cpp")
+        self.assertIn(
+            '#include "lsm/guest_connected_answers.hpp"',
+            linux_daemon)
+        self.assertIn(
+            "guest_connected_answer(bridge.is_connected(),false)",
+            linux_daemon)
+        self.assertIn(
+            "guest_connected_for_vm(bridge_vm_name==name,"
+            "bridge.is_connected(),false)",
+            linux_daemon)
+        tests = read(
+            "tests/"
+            "lsm_guest_connected_answers_tests.cpp")
+        self.assertIn("item 218", tests)
+        self.assertIn(
+            "218. \u2705 Windows daemon guest-connected",
+            self.parity)
+        self.assertIn(
+            "parity item 218", self.docs)
+
 if __name__ == "__main__":
     unittest.main()
