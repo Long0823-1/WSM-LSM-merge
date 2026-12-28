@@ -8726,5 +8726,59 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 209", self.docs)
 
+    def test_windows_only_cli_strict_arguments(self):
+        # Parity item 210: the five
+        # Windows-only CLI commands refuse
+        # an argument past their documented
+        # form with the strict-parse line
+        # every other subcommand uses,
+        # before any side effect, instead
+        # of ignoring it and running --
+        # `relink-shortcuts --dry-run`
+        # deleted and recreated every
+        # shortcut.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "windows_cli_args.hpp")
+        self.assertIn("Parity item 210", header)
+        self.assertIn(
+            "windows_cli_unknown_argument", header)
+        self.assertIn(
+            '"Error: unknown " + cmd + " argument: "',
+            header)
+        # Each command decides through the
+        # shared reading, with its
+        # documented argument count, before
+        # its first side effect.
+        for cmd, expected, side_effect in (
+                ("snap-manager", 1, "FindWindowW"),
+                ("qmp-reset-hold", 2,
+                 "qmp_reset_hold_parse_combo"),
+                ("relink-shortcuts", 0,
+                 "remove_app_shortcuts"),
+                ("hide-runtime-windows", 0,
+                 "CreateToolhelp32Snapshot"),
+                ("qmp-dump", 1,
+                 "capture_screendump_ppm")):
+            at = self.cli.index(
+                'cmd == "%s"' % cmd)
+            block = self.cli[at:at + 6000]
+            call = ("windows_cli_reject_extra_args"
+                    "(cmd, %d, argc, argv)" % expected)
+            self.assertIn(call, block)
+            self.assertLess(
+                block.index(call),
+                block.index(side_effect))
+        tests = read(
+            "tests/lsm_windows_cli_args_tests.cpp")
+        self.assertIn("item 210", tests)
+        self.assertIn(
+            "210. \u2705 Windows-only CLI commands "
+            "refuse\n"
+            "    arguments past their documented form",
+            self.parity)
+        self.assertIn(
+            "parity item 210", self.docs)
+
 if __name__ == "__main__":
     unittest.main()

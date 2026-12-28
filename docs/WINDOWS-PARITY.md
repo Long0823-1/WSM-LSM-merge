@@ -7286,6 +7286,56 @@ Linux packaging scripts only.
     host `sh`/WSL2 added. Real-hardware
     template-save refusal 🔬.
 
+210. ✅ Windows-only CLI commands refuse
+    arguments past their documented form
+    (endpoint/CLI audit, continuing
+    items 42-209). `snap-manager
+    <file>`, `qmp-reset-hold <combo>
+    <seconds>`, `relink-shortcuts`,
+    `hide-runtime-windows` and
+    `qmp-dump <file>` are Windows-only
+    (no Linux counterparts), so the
+    contract is the one every other CLI
+    subcommand follows on both OSes
+    (`vm export`/`delete`/`sip`,
+    `setup`, `vm install`,
+    `guest-session`, `share` since
+    item 208): an unknown argument is
+    refused with `Error: unknown <cmd>
+    argument: X` (exit 2) before any
+    side effect. The five ignored
+    every argument past their form and
+    ran anyway -- `relink-shortcuts
+    --dry-run` still deleted and
+    recreated every shortcut,
+    `qmp-reset-hold meta_l+r 5
+    --dry-run` still reset the
+    runtime, `hide-runtime-windows
+    --list` still moved the QEMU
+    windows off-screen, and an extra
+    word after the snap-manager /
+    qmp-dump output file was silently
+    dropped. The shared header-only
+    `lsm/windows_cli_args.hpp` now
+    carries the fixed-arity reading
+    (`windows_cli_unknown_argument`:
+    the first argument past the
+    documented count is the unknown
+    argument; fewer arguments still
+    fall through the existing guard to
+    the generic usage print) and the
+    Windows CLI decides through it
+    before the window, QMP, the
+    shortcut registry or the output
+    file is touched, so correctly
+    spelled commands answer
+    byte-identically. Pinned by
+    both-OS `lsm_windows_cli_args_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged, no
+    host `sh`/WSL2 added. Real-hardware
+    extra-argument refusal 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

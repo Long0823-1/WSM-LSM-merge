@@ -42,6 +42,7 @@
 #include "lsm/qmp_reset_hold_cli.hpp"
 #include "lsm/reims_ctl_lookup.hpp"
 #include "lsm/windows_cli_exit.hpp"
+#include "lsm/windows_cli_args.hpp"
 #include "lsm/cli_usage_answers.hpp"
 #include "lsm/cli_opt_scan.hpp"
 #include "lsm/served_vm.hpp"
@@ -2053,6 +2054,27 @@ static int run_guest_session_cli(int argc, char** argv) {
     return run_argv_wait(
         guest_session_ssh_argv(st, remote_cmd, user, replace, interactive));
 }
+// Parity item 210: the fixed-arity Windows-only commands
+// (snap-manager, qmp-reset-hold, relink-shortcuts,
+// hide-runtime-windows, qmp-dump) refuse an argument past
+// their documented form with the strict-parse line every
+// other subcommand uses (shared lsm/windows_cli_args.hpp),
+// exit 2, before any side effect -- a `--dry-run` no
+// longer deletes shortcuts or resets the runtime.
+// Returns 0 to proceed, 2 when the command was refused.
+static int windows_cli_reject_extra_args(const std::string& cmd,
+                                         std::size_t expected,
+                                         int argc, char** argv) {
+    std::vector<std::string> args;
+    for (int i = 2; i < argc; ++i) args.emplace_back(argv[i]);
+    const std::string err =
+        lsm::runtime::windows_cli_unknown_argument(cmd, expected,
+                                                   args);
+    if (err.empty()) return 0;
+    std::cerr << err;
+    return 2;
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) {
         print_usage();
@@ -2062,6 +2084,10 @@ int main(int argc, char** argv) {
     std::string cmd = argv[1];
 
     if (cmd == "snap-manager" && argc >= 3) {
+        // Parity item 210: an argument past <file> is
+        // refused before the window is touched.
+        if (int rc = windows_cli_reject_extra_args(cmd, 1, argc, argv))
+            return rc;
         // Dev aid: captures the WSM Manager window (including WebView2 content) to a BMP.
         HWND h = FindWindowW(L"LsmNativeManagerWindow", nullptr);
         if (!h) { std::cerr << "WSM window not found\n"; return 1; }
@@ -2132,6 +2158,12 @@ int main(int argc, char** argv) {
         // press after it, and the success line/exit 0
         // require every press to have been accepted --
         // never a held hotkey that was not held.
+        // Parity item 210: an argument past <seconds> is
+        // refused first, before the combo is even read --
+        // `qmp-reset-hold meta_l+r 5 --dry-run` resets
+        // nothing.
+        if (int rc = windows_cli_reject_extra_args(cmd, 2, argc, argv))
+            return rc;
         std::string combo = argv[2];
         std::vector<std::string> keys;
         uint64_t hold_ms = 0;
@@ -2167,6 +2199,10 @@ int main(int argc, char** argv) {
     }
 
     if (cmd == "relink-shortcuts") {
+        // Parity item 210: any argument is refused before
+        // a shortcut is deleted -- `--dry-run` included.
+        if (int rc = windows_cli_reject_extra_args(cmd, 0, argc, argv))
+            return rc;
         // Re-creates every installed app's Start menu and Desktop shortcuts (used after upgrades).
         const std::string vm = cli_app_library_vm();
         lsm::runtime::AppRegistry reg = cli_apps_registry_for(vm);
@@ -2201,6 +2237,10 @@ int main(int argc, char** argv) {
     }
 
     if (cmd == "hide-runtime-windows") {
+        // Parity item 210: any argument is refused before
+        // a window is moved.
+        if (int rc = windows_cli_reject_extra_args(cmd, 0, argc, argv))
+            return rc;
         // The macOS runtime must never be visible to the user: hide any window owned by QEMU.
         std::vector<DWORD> pids;
         HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -2462,6 +2502,10 @@ int main(int argc, char** argv) {
     }
 
     if (cmd == "qmp-dump" && argc >= 3) {
+        // Parity item 210: an argument past <file> is
+        // refused before QMP is asked for a screendump.
+        if (int rc = windows_cli_reject_extra_args(cmd, 1, argc, argv))
+            return rc;
         lsm::core::QmpUnixClient qmp;
         std::string ppm = lsm::core::resolve_lsm_root() + "\\cache\\tmp\\cli_screendump.ppm";
         std::string err;
