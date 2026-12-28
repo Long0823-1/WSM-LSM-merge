@@ -82,4 +82,84 @@ inline bool snap_manager_capture_ok(int height, bool bitblt_ok,
     return bitblt_ok && dibits_lines == height;
 }
 
+// Parity item 229: `lsm hide-runtime-windows`, the last
+// Windows-only command item 203 missed, counted every QEMU
+// window it visited as hidden and exited 0 without checking
+// a single Win32 result: a failed process snapshot read as
+// "Hidden 0 runtime window(s) across 0 runtime process(es)",
+// and a window whose style write or off-screen move failed
+// -- still visible on the desktop -- was counted hidden.
+// The daemon's own 400 ms parking loop retries, so only the
+// one-shot CLI answer was false. A window counts hidden
+// only when its class was read (so the IME skip is known,
+// not assumed), its extended style was read and written,
+// its rect was read, and the move went through; the caller
+// resolves the Get/SetWindowLongPtrW zero-return ambiguity
+// through GetLastError before passing the bools. A window
+// that no longer exists (ERROR_INVALID_WINDOW_HANDLE) is
+// neither hidden nor failed: nothing is left visible, and a
+// QEMU window closing mid-enumeration must not fail a run
+// that parked everything still standing. No runtime process
+// at all is the honest "Hidden 0 ... across 0" success.
+enum class HideRuntimeWindowOutcome { Hidden, Failed, Gone };
+
+inline HideRuntimeWindowOutcome hide_runtime_window_outcome(
+    bool class_read, bool style_read, bool style_written,
+    bool rect_read, bool moved, bool window_gone) {
+    if (class_read && style_read && style_written &&
+        rect_read && moved)
+        return HideRuntimeWindowOutcome::Hidden;
+    return window_gone ? HideRuntimeWindowOutcome::Gone
+                       : HideRuntimeWindowOutcome::Failed;
+}
+
+struct HideRuntimeWindowsResult {
+    bool processes_enumerated = false;
+    bool windows_enumerated = false;
+    int hidden = 0;
+    int failed = 0;
+};
+
+inline void hide_runtime_windows_record(
+    HideRuntimeWindowsResult& result,
+    HideRuntimeWindowOutcome outcome) {
+    if (outcome == HideRuntimeWindowOutcome::Hidden)
+        ++result.hidden;
+    else if (outcome == HideRuntimeWindowOutcome::Failed)
+        ++result.failed;
+}
+
+// Exit 0 only when both enumerations completed and every
+// runtime window still standing was parked.
+inline int hide_runtime_windows_exit_code(
+    const HideRuntimeWindowsResult& result) {
+    return result.processes_enumerated &&
+                   result.windows_enumerated &&
+                   result.failed == 0
+               ? 0
+               : 1;
+}
+
+// The refusal printed instead of (process enumeration) or
+// after (the rest) the unchanged "Hidden N ..." summary
+// line; empty when the run succeeded.
+inline std::string hide_runtime_windows_failure_message(
+    const HideRuntimeWindowsResult& result) {
+    std::string message;
+    if (!result.processes_enumerated)
+        message +=
+            "Error: could not enumerate runtime "
+            "processes.\n";
+    else if (!result.windows_enumerated)
+        message +=
+            "Error: could not enumerate runtime "
+            "windows.\n";
+    if (result.failed > 0)
+        message += "Error: " +
+                   std::to_string(result.failed) +
+                   " runtime window(s) could not be "
+                   "hidden.\n";
+    return message;
+}
+
 }  // namespace lsm::runtime

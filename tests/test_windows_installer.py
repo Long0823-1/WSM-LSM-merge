@@ -9805,6 +9805,82 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 228", self.docs)
 
+    def test_hide_runtime_windows_counts_only_parked(self):
+        # Parity item 229: the last
+        # Windows-only command item
+        # 203 missed counted every
+        # visited QEMU window as
+        # hidden and exited 0 with
+        # no Win32 result checked,
+        # so a failed snapshot read
+        # as Hidden 0 across 0 and a
+        # window still visible on
+        # the desktop counted as
+        # hidden.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "windows_cli_exit.hpp")
+        self.assertIn("Parity item 229", header)
+        for fn in (
+                "hide_runtime_window_outcome",
+                "hide_runtime_windows_record",
+                "hide_runtime_windows_exit_code",
+                "hide_runtime_windows_"
+                "failure_message"):
+            self.assertIn(fn, header)
+        cli = read(
+            "src/lsm-runtime/src/lsm_cli.cpp")
+        block = cli.split(
+            'if (cmd == '
+            '"hide-runtime-windows")')[1].split(
+            'if (cmd == "doctor")')[0]
+        # The unchecked visit count
+        # and the unconditional
+        # success exit are gone.
+        self.assertNotIn("c->n++", block)
+        self.assertNotIn("return 0;", block)
+        # Both enumerations and the
+        # per-window outcome feed
+        # the shared result; a
+        # partial process list and
+        # a window that closed
+        # mid-enumeration are told
+        # apart from real failures.
+        self.assertIn(
+            "result.processes_enumerated =",
+            block)
+        self.assertIn(
+            "ERROR_NO_MORE_FILES", block)
+        self.assertIn(
+            "result.windows_enumerated =",
+            block)
+        self.assertIn(
+            "ERROR_INVALID_WINDOW_HANDLE",
+            block)
+        self.assertIn(
+            "hide_runtime_windows_record(",
+            block)
+        self.assertIn(
+            "hide_runtime_windows_exit_code("
+            "result)",
+            block)
+        # The summary line is the
+        # unchanged one, now over
+        # the checked hidden count.
+        self.assertIn(
+            '"Hidden " << result.hidden << '
+            '" runtime window(s) across "',
+            block)
+        self.assertIn(
+            "Parity item 229",
+            read("tests/"
+                 "lsm_windows_cli_exit_tests.cpp"))
+        self.assertIn(
+            "229. \u2705 Windows",
+            self.parity)
+        self.assertIn(
+            "parity item 229", self.docs)
+
 
 if __name__ == "__main__":
     unittest.main()
