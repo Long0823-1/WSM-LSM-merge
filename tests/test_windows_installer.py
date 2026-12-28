@@ -8858,5 +8858,85 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 211", self.docs)
 
+    def test_add_builtin_names_its_refusal(self):
+        # Parity item 212: Linux runs
+        # install/import/add-builtin through
+        # one handler with no guest-path
+        # vetting and no busy refusal.
+        # Windows keeps both guards (item
+        # 163) but start_builtin returned 0
+        # for either refusal, so an invalid
+        # guest path was answered with the
+        # busy 409 even when nothing was
+        # running. The outcome now names the
+        # refusal: invalid path 400 before
+        # the busy state, busy 409 wording
+        # unchanged.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_install_status.hpp")
+        self.assertIn("Parity item 212", header)
+        for fn in ("app_builtin_start_gate",
+                   "AppBuiltinStartResult",
+                   "app_builtin_start_http_code",
+                   "app_builtin_invalid_path_json",
+                   "app_builtin_busy_json"):
+            self.assertIn(fn, header)
+        for text in (
+                "invalid guest app path",
+                "LSM is busy adding another app. "
+                "Try again when it finishes."):
+            self.assertIn(text, header)
+        installer_h = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_installer.hpp")
+        self.assertIn(
+            "AppBuiltinStartResult start_builtin",
+            installer_h)
+        installer = read(
+            "src/lsm-runtime/src/"
+            "app_installer.cpp")
+        self.assertIn(
+            "app_builtin_start_gate(", installer)
+        # The path is vetted before the busy
+        # flag is claimed, and the old
+        # combined 0 return is gone.
+        self.assertLess(
+            installer.index(
+                "app_builtin_start_gate("),
+            installer.index("busy_.exchange(true)",
+                            installer.index(
+                                "start_builtin")))
+        self.assertNotIn(
+            "!is_guest_app_path(a) || "
+            "busy_.exchange(true)",
+            installer)
+        route_at = self.daemon.index(
+            'path == "/api/apps/add-builtin"')
+        route = self.daemon[route_at:route_at + 3000]
+        self.assertIn(
+            "app_builtin_start_http_code(", route)
+        self.assertIn(
+            "app_builtin_invalid_path_json()",
+            route)
+        self.assertIn(
+            "app_builtin_busy_json()", route)
+        # The busy wording lives in the
+        # shared header only, not inline in
+        # the route.
+        self.assertNotIn(
+            "LSM is busy adding another app",
+            route)
+        tests = read(
+            "tests/"
+            "lsm_app_install_status_tests.cpp")
+        self.assertIn("Item 212", tests)
+        self.assertIn(
+            "212. \u2705 Windows add-builtin names "
+            "its refusal",
+            self.parity)
+        self.assertIn(
+            "parity item 212", self.docs)
+
 if __name__ == "__main__":
     unittest.main()

@@ -12,7 +12,13 @@
 // per-app operation does), and its recording
 // stage promises none. Parity item 163: the
 // install-job body is the path literally (only
-// a truly empty body is missing).
+// a truly empty body is missing). Parity item
+// 212: the Windows add-builtin start names its
+// refusal -- an invalid guest path is a 400
+// decided before the busy state, only a vetted
+// path can be the busy 409 (previous Windows
+// wording verbatim); Linux has no such refusal
+// (one handler, no vetting, no busy check).
 #include "lsm/app_install_status.hpp"
 
 #include <cassert>
@@ -96,6 +102,33 @@ int main() {
     assert(!app_install_body_missing(" "));
     assert(!app_install_body_missing("\n"));
     assert(!app_install_body_missing("/Applications/Safari.app\n"));
+
+    // Item 212: invalid path beats busy, busy
+    // only refuses a vetted path, and the codes
+    // and answers name the refusal.
+    assert(app_builtin_start_gate(true, false) ==
+           AppBuiltinStart::Started);
+    assert(app_builtin_start_gate(true, true) ==
+           AppBuiltinStart::Busy);
+    assert(app_builtin_start_gate(false, false) ==
+           AppBuiltinStart::InvalidPath);
+    assert(app_builtin_start_gate(false, true) ==
+           AppBuiltinStart::InvalidPath);
+    assert(app_builtin_start_http_code(
+               AppBuiltinStart::Started) == 200);
+    assert(app_builtin_start_http_code(
+               AppBuiltinStart::InvalidPath) == 400);
+    assert(app_builtin_start_http_code(
+               AppBuiltinStart::Busy) == 409);
+    assert(std::string(app_builtin_invalid_path_json()) ==
+           "{\"ok\":false,\"error\":"
+           "\"invalid guest app path\"}");
+    assert(std::string(app_builtin_busy_json()) ==
+           "{\"ok\":false,\"error\":\"LSM is busy "
+           "adding another app. Try again when it "
+           "finishes.\"}");
+    AppBuiltinStartResult refused;
+    assert(refused.job == 0);
 
     std::cout << "lsm_app_install_status_tests: ok\n";
     return 0;

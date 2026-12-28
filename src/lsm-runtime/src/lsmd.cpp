@@ -3636,7 +3636,12 @@ int main(int argc, char** argv) {
                 // and re-seed them over the synced library.
                 { std::lock_guard<std::mutex> lk(apps_mu); apps.load(); have = apps.find(id, known); }
                 if (have) continue;
-                if (installer.start_builtin(path, false)) break;   // one at a time; the rest next round
+                // One at a time; the rest next round. An invalid
+                // seeded path is skipped, a busy installer retries
+                // the remaining paths next round (parity item 212).
+                if (installer.start_builtin(path, false).outcome ==
+                    lsm::runtime::AppBuiltinStart::Started)
+                    break;
             }
         }
     }).detach();
@@ -7001,10 +7006,19 @@ int main(int argc, char** argv) {
                 closesocket(client);
                 continue;
             }
-            uint64_t job = installer.start_builtin(app, true);
-            resp = http_response(job ? 200 : 409,
-                                 job ? lsm::runtime::app_install_start_json(job, current_vm)
-                                     : std::string("{\"ok\":false,\"error\":\"LSM is busy adding another app. Try again when it finishes.\"}"));
+            // Parity item 212: an invalid guest path is a 400
+            // naming the path problem, not the busy 409; only a
+            // vetted path refused by a running job is busy.
+            const lsm::runtime::AppBuiltinStartResult started =
+                installer.start_builtin(app, true);
+            resp = http_response(
+                lsm::runtime::app_builtin_start_http_code(started.outcome),
+                started.outcome == lsm::runtime::AppBuiltinStart::Started
+                    ? lsm::runtime::app_install_start_json(started.job, current_vm)
+                    : std::string(started.outcome ==
+                                          lsm::runtime::AppBuiltinStart::InvalidPath
+                                      ? lsm::runtime::app_builtin_invalid_path_json()
+                                      : lsm::runtime::app_builtin_busy_json()));
         } else if (path == "/api/apps/install/status" &&
                    lsm::runtime::daemon_route_reads_with_method(path, method)) {
             resp = http_response(200, installer.status_json());

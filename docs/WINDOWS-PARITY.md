@@ -7386,6 +7386,51 @@ Linux packaging scripts only.
     host `sh`/WSL2 added. Real-hardware
     setup click/key refusal 🔬.
 
+212. ✅ Windows add-builtin names its refusal
+    (endpoint/CLI audit, continuing
+    items 42-211). Linux runs
+    `POST /api/apps/install`,
+    `/api/apps/import` and
+    `/api/apps/add-builtin` through one
+    handler with no guest-path vetting and
+    no busy refusal: any non-empty body
+    starts a job that registers the path
+    as a built-in. Windows keeps its
+    guest-path vetting and one-job busy
+    refusal (item 163), but
+    `AppInstaller::start_builtin` returned
+    0 for both refusals, so the daemon
+    answered an invalid guest path (a host
+    path, a traversal, a trailing newline
+    under item 163) with the busy 409
+    `LSM is busy adding another app. Try
+    again when it finishes.` even when
+    nothing was running -- a caller could
+    not tell a bad path, which retrying
+    never fixes, from a busy installer,
+    which it does. The shared
+    `lsm/app_install_status.hpp` now
+    carries the start outcome
+    (`app_builtin_start_gate` /
+    `AppBuiltinStartResult`): the path is
+    vetted before the busy state is
+    claimed, an invalid guest path is a
+    400 `invalid guest app path` (the
+    common 400-invalid / 409-busy contract
+    of the other routes; Linux has no such
+    refusal to copy) whether or not a job
+    is running, and only a vetted path
+    refused by a running job is the busy
+    409, wording unchanged. The app-scan
+    seeding loop likewise breaks only on a
+    started job, skipping an invalid
+    seeded path. Pinned by both-OS
+    `lsm_app_install_status_tests` and a
+    contract test. Linux
+    behaviour/strings unchanged, no host
+    `sh`/WSL2 added. Real-hardware
+    add-builtin refusal 🔬.
+
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
