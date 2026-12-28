@@ -161,6 +161,23 @@ int main() {
   make_vm(src_root / "runtime/reims-ctl/vms/beta", "beta", false);
   make_runtime(src_root);
   CHECK(missing_reims_runtime_assets(src_root.string()).empty());
+  {
+    // Clean-Windows root shape (DESKTOP-AQUBLRL, 2026-12-28): the
+    // Windows runtime build places reims-ctl + QEMU + install.toml
+    // but no ambrosia/ (ARM64 UEFI firmware). Fresh-install
+    // preflight must accept it on Windows; Linux still requires
+    // ambrosia because its runtime installer produces it.
+    fs::path clean_root = root / "clean-root";
+    make_runtime(clean_root);
+    fs::remove_all(clean_root / "runtime/reims-ctl/ambrosia");
+    auto clean_missing = missing_reims_runtime_assets(clean_root.string());
+#ifdef _WIN32
+    CHECK(clean_missing.empty());
+#else
+    CHECK(clean_missing.size() == 1 &&
+          clean_missing[0] == "ambrosia firmware");
+#endif
+  }
   uint64_t ext_size = fs::file_size(ext_disk);
 
   std::vector<VmImportCandidate> cands;

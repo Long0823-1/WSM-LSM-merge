@@ -7912,6 +7912,37 @@ Linux packaging scripts only.
     Real-hardware diskless-VM
     status/desktop/launch
     read-back 🔬.
+222. ✅ Clean-Windows fresh
+    install preflight no longer
+    requires ambrosia firmware.
+    ambrosia/ is ARM64 UEFI
+    firmware: the Windows
+    runtime build never
+    produces it and x86_64
+    guests boot via
+    OpenCore/OVMF, yet the
+    Windows
+    `missing_reims_runtime_assets`
+    required it, so a clean
+    machine that setup had
+    fully placed still failed
+    Stage 1/10 preflight
+    (measured DESKTOP-AQUBLRL,
+    2026-12-28). Windows now
+    requires reims-ctl + QEMU +
+    install.toml only (ambrosia
+    still carried from a
+    sibling root when present;
+    Linux unchanged), and
+    `build-wsm-runtime.ps1` /
+    first-run setup verify
+    install.toml too so setup
+    cannot report success and
+    then fail preflight. Pinned
+    by a clean-root regression
+    in `lsm_vm_import_tests`.
+    Real-hardware fresh-install
+    continuation 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
