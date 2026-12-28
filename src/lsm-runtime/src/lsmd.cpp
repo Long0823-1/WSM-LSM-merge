@@ -6947,43 +6947,57 @@ int main(int argc, char** argv) {
                 lsm::runtime::AppRegistry& reg = is_current ? apps : other_reg;
                 if (is_current) apps.load(); else other_reg.load();
                 lsm::runtime::AppBundleInfo gone;
+                const bool found = reg.find(app_id, gone);
                 const bool listed_in_other_vm =
-                    reg.find(app_id, gone) &&
+                    found &&
                     app_listed_in_other_vm(lsm_root, vm_name, gone.id);
-                if (reg.find(app_id, gone)) {
+                // Linux order (parity item 220): the registry
+                // entry goes first, and the shortcuts, guest
+                // bundle and cached icon only follow a
+                // successful removal. A failed registry save
+                // leaves the app exactly as it was instead of
+                // answering ok:false over a destroyed bundle.
+                const bool removed = reg.remove_app(app_id);
+                const auto cleanup =
+                    lsm::runtime::apps_remove_cleanup(
+                        removed, found, is_current,
+                        found &&
+                            lsm::runtime::
+                                apps_remove_guest_bundle_removable(
+                                    gone.id, gone.bundle_path),
+                        // Shared by bundle id across VMs
+                        // (parity item 58): another VM's
+                        // shortcut keeps its icon.
+                        lsm::runtime::app_icon_cache_removable(
+                            listed_in_other_vm));
+                if (cleanup.shortcuts) {
                     lsm::runtime::remove_app_shortcuts(
                         gone.name, gone.id, vm_name,
                         !listed_in_other_vm);
                 }
-                if (is_current && reg.find(app_id, gone)) {
-                    // Remove the app from the runtime too (only bundles LSM installed in /Applications).
-                    // Apps that ship with macOS (Safari, …) are only taken off the library.
-                    if (gone.id.rfind("com.apple.", 0) != 0 &&
-                        gone.bundle_path.rfind("/Applications/", 0) == 0 && gone.bundle_path.find("..") == std::string::npos &&
-                        gone.bundle_path.size() > 18 && gone.bundle_path.find('\'') == std::string::npos) {
-                        std::string b = gone.bundle_path;
-                        std::thread([&streamer, b] {
-                            streamer.quick("pkill -f '" + b + "/Contents/MacOS/'; sudo rm -rf '" + b + "'", nullptr, 60000);
-                        }).detach();
-                    }
-                    // Shared by bundle id across VMs (parity item
-                    // 58): another VM's shortcut keeps its icon.
-                    if (lsm::runtime::app_icon_cache_removable(
-                            listed_in_other_vm)) {
-                        std::error_code rec;
-                        std::filesystem::remove(
-                            lsm::runtime::app_icon_cache_path(
-                                lsm_root, gone.id, ".ico"), rec);
-                        std::filesystem::remove(
-                            lsm::runtime::app_icon_cache_path(
-                                lsm_root, gone.id, ".png"), rec);
-                    }
+                // Remove the app from the runtime too (only
+                // bundles WSM installed in /Applications).
+                // Apps that ship with macOS (Safari, …) are
+                // only taken off the library.
+                if (cleanup.guest_bundle) {
+                    std::string b = gone.bundle_path;
+                    std::thread([&streamer, b] {
+                        streamer.quick("pkill -f '" + b + "/Contents/MacOS/'; sudo rm -rf '" + b + "'", nullptr, 60000);
+                    }).detach();
                 }
-                const bool removed = reg.remove_app(app_id);
+                if (cleanup.icon_cache) {
+                    std::error_code rec;
+                    std::filesystem::remove(
+                        lsm::runtime::app_icon_cache_path(
+                            lsm_root, gone.id, ".ico"), rec);
+                    std::filesystem::remove(
+                        lsm::runtime::app_icon_cache_path(
+                            lsm_root, gone.id, ".png"), rec);
+                }
                 // Taken off on purpose: the app scan/sync mustn't bring
                 // it back in that VM (Apple's apps stay in macOS;
                 // others until their removal there has finished).
-                if (removed)
+                if (cleanup.record_hidden)
                     std::ofstream(lsm::runtime::hidden_apps_path(
                                       lsm_root, vm_name),
                                   std::ios::app)

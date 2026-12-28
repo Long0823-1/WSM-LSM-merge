@@ -147,4 +147,88 @@ inline std::string apps_remove_json(
            "\"}";
 }
 
+// Parity item 220: the cleanup
+// after POST /api/apps/remove
+// follows the Linux order. On
+// Linux the registry entry is
+// removed first and the desktop
+// shortcuts go only when that
+// removal succeeded, so a failed
+// registry save (the entry is
+// still on disk and a reload
+// brings it back) leaves the
+// app, its shortcut and its icon
+// exactly as they were. The
+// Windows daemon deleted the
+// shortcuts, the cached icon and
+// -- irreversibly, in a detached
+// thread -- the guest bundle
+// itself before it touched the
+// registry, so the same failed
+// save answered ok:false with
+// the app already destroyed in
+// the guest and no hidden-apps
+// record to keep the scan from
+// re-adding what was left. Both
+// daemons now decide the cleanup
+// here, after the registry
+// removal: nothing is deleted
+// unless the removal succeeded.
+// Windows keeps its extra
+// cleanup (guest bundle and icon
+// cache, current VM only) and
+// its hidden-apps record, now
+// gated on the same success.
+
+// Only bundles WSM installed in
+// /Applications are removed from
+// the guest; apps that ship with
+// macOS (Safari, ...) are only
+// taken off the library. The
+// path guards are the Windows
+// daemon's, verbatim: the path
+// is embedded in a single-quoted
+// guest shell command, so a
+// quote, a parent reference or a
+// bare /Applications/ prefix
+// never reaches it.
+inline bool
+apps_remove_guest_bundle_removable(
+    const std::string& id,
+    const std::string& bundle_path) {
+    return id.rfind("com.apple.", 0) != 0 &&
+           bundle_path.rfind(
+               "/Applications/", 0) == 0 &&
+           bundle_path.find("..") ==
+               std::string::npos &&
+           bundle_path.size() > 18 &&
+           bundle_path.find('\'') ==
+               std::string::npos;
+}
+
+struct AppsRemoveCleanup {
+    bool shortcuts = false;
+    bool guest_bundle = false;
+    bool icon_cache = false;
+    bool record_hidden = false;
+};
+
+inline AppsRemoveCleanup apps_remove_cleanup(
+    bool registry_removed, bool found,
+    bool is_current_vm,
+    bool guest_bundle_removable,
+    bool icon_cache_removable) {
+    AppsRemoveCleanup cleanup;
+    if (!registry_removed) return cleanup;
+    cleanup.record_hidden = true;
+    if (!found) return cleanup;
+    cleanup.shortcuts = true;
+    if (!is_current_vm) return cleanup;
+    cleanup.guest_bundle =
+        guest_bundle_removable;
+    cleanup.icon_cache =
+        icon_cache_removable;
+    return cleanup;
+}
+
 }  // namespace lsm::runtime

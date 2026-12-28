@@ -7813,6 +7813,53 @@ Linux packaging scripts only.
     unchanged, no host `sh`/WSL2
     added. A from-scratch MSYS2
     re-run on real hardware 🔬.
+220. ✅ Windows apps/remove
+    cleans up only after the
+    registry removal succeeds.
+    On Linux `POST /api/apps/remove`
+    removes the registry entry
+    first and the desktop
+    shortcuts only when that
+    succeeded, so a failed
+    registry save -- the entry is
+    still on disk and a reload
+    brings it back -- leaves the
+    app exactly as it was. The
+    Windows daemon deleted the
+    shortcuts, the cached icon
+    and, irreversibly in a
+    detached thread, the guest
+    bundle itself (`pkill` plus
+    `sudo rm -rf`) before it
+    touched the registry, so the
+    same failed save answered
+    `ok:false` with the app
+    already destroyed in the
+    guest and no hidden-apps
+    record to keep the scan from
+    re-adding what was left. Both
+    daemons now decide the
+    cleanup in the shared
+    `lsm/apps_shortcut_remove_answers.hpp`
+    (`apps_remove_cleanup`) after
+    the registry removal: nothing
+    is deleted unless the removal
+    succeeded. Windows keeps its
+    extra cleanup -- guest bundle
+    (the non-Apple `/Applications/`
+    guard moved to the header
+    verbatim) and icon cache,
+    current VM only, another
+    VM's icon kept -- and its
+    hidden-apps record, now gated
+    on the same success. Pinned
+    by both-OS
+    `lsm_apps_shortcut_remove_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware failed-save /
+    normal-remove read-back 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
