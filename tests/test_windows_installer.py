@@ -9960,7 +9960,7 @@ class WindowsNativeParityContract(unittest.TestCase):
         setup_js = read(
             "src/lsm-manager/setup.js")
         self.assertIn(
-            "e.vulkan_ready === false",
+            "env.vulkan_ready === false",
             setup_js)
         self.assertIn(
             "Parity item 230",
@@ -10526,6 +10526,114 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn("237. \u2705 Fresh-install audit C",
                       self.parity)
         self.assertIn("parity item 237", self.docs)
+    def test_fresh_install_audit_c(self):
+        # Parity item 239: fresh-install audit C (setup UI /
+        # picker / storage / stage contract) defects.
+        setup = read("src/lsm-manager/setup.js")
+        app = read("src/lsm-manager/app.js")
+        index = read("src/lsm-manager/index.html")
+        lsmd = read("src/lsm-runtime/src/lsmd.cpp")
+        launcher = read(
+            "src/lsm-runtime/src/lsm_manager_launcher.cpp")
+        # (1) Windows picker: lsm-dialog capture, native
+        # dialog, ack before modal, result, cancel.
+        self.assertIn("lsm-dialog://", launcher)
+        self.assertIn("add_NavigationStarting", launcher)
+        self.assertIn("CLSID_FileOpenDialog", launcher)
+        self.assertIn("FOS_PICKFOLDERS", launcher)
+        self.assertIn("lsm-dialog-ack", launcher)
+        self.assertIn("lsm-dialog-result", launcher)
+        self.assertIn("g_picker_dialog->Close(E_ABORT)", launcher)
+        self.assertIn("parse_dialog_filter", launcher)
+        self.assertIn("chrome.webview.postMessage", setup)
+        self.assertIn("chrome.webview.postMessage", app)
+        # (2) Selected-storage free space unified.
+        self.assertIn(
+            "inspect_storage_path(\n"
+            "                path_utf8(lsm::runtime::runtime_storage_path(lsm_root))",
+            lsmd)
+        self.assertIn("storage_min_free_bytes(body)", lsmd)
+        self.assertIn("runtime_storage_path(lsm_root)", lsmd)
+        # (3) Plan block + retry, review/low-space re-read.
+        self.assertIn("planBlockMessage", setup)
+        self.assertIn("assets_error", setup)
+        self.assertIn("Check free space again", setup)
+        self.assertIn('S.env = await api("/api/setup/plan");', setup)
+        plan = read(
+            "src/lsm-runtime/include/lsm/setup_plan_answers.hpp")
+        self.assertIn("recorded_settings", plan)
+        self.assertIn("assets_error", plan)
+        # (4) api normalisation, ok===true, poll failures.
+        self.assertIn("without a usable reply", setup)
+        self.assertIn("if (r.ok !== true)", setup)
+        self.assertIn("pollFailures", setup)
+        self.assertIn("Lost contact with the local setup service",
+                      setup)
+        # (5) Storage validate == apply, warning/error shown,
+        # mode-specific floor.
+        self.assertIn("check_runtime_storage", lsmd)
+        self.assertIn("info.warning", setup)
+        self.assertIn("info.error", setup)
+        self.assertIn("required_bytes: S.mode", setup)
+        storage = read("src/lsm-runtime/src/runtime_storage.cpp")
+        self.assertIn("check_runtime_storage", storage)
+        self.assertIn("kFreshInstallStorageMinFreeBytes",
+                      read("src/lsm-runtime/include/lsm/"
+                           "runtime_storage.hpp"))
+        # (6) ~ expansion unified, current storage no-op.
+        home = read("src/lsm-runtime/include/lsm/home_path.hpp")
+        self.assertIn("expand_home_path", home)
+        self.assertIn("expand_home_path", lsmd)
+        self.assertIn("runtime_storage_is_current", lsmd)
+        self.assertIn("runtime_storage_is_current", storage)
+        # (7) Password kept on refusal; daemon-identical UI
+        # validation (reserved, byte lengths, boot_args cap).
+        self.assertIn("Keep the password", setup)
+        self.assertIn('"_mbsetupuser"', setup)
+        self.assertIn("byteLen(S.account.display_name) > 64", setup)
+        self.assertIn("byteLen(pw) > 128", setup)
+        self.assertIn("at most 512 bytes", setup)
+        # (8) Import kind follows the inspected source.
+        self.assertIn("S.syncImportKind", setup)
+        self.assertIn('c.kind = "disk"', setup)
+        # (9) Explicit SIP choice always applies.
+        opts = read("src/lsm-runtime/include/lsm/setup_options.hpp")
+        self.assertIn("explicit_choice", opts)
+        self.assertIn(
+            "options.explicit_choice = true",
+            read("src/lsm-runtime/src/setup_options_sip.cpp"))
+        # (10) Explicit stages, UI name map first, import
+        # bytes tmp/total.
+        self.assertIn('import_set(3, "copy"', lsmd)
+        self.assertIn('import_set(5, "opencore"', lsmd)
+        self.assertIn("phases.find((p) => p.id === stageId)", setup)
+        progress = read(
+            "src/lsm-runtime/include/lsm/setup_progress_answers.hpp")
+        self.assertIn(".importing.", progress)
+        self.assertIn("bytes_total", lsmd)
+        # (11) Done detail by mode; Repair hits the endpoint.
+        self.assertIn("S.doneDetail", setup)
+        self.assertIn('id="runtime-repair"', index)
+        self.assertIn('"/api/setup/repair"', app)
+        self.assertNotIn('<a class="btn" href="/setup">Repair</a>',
+                         index)
+        # (12) WHPX wording / Windows placeholders.
+        self.assertIn("Windows Hypervisor Platform (WHPX)", setup)
+        self.assertIn("homePlaceholder", setup)
+        self.assertIn("Windows folders in macOS", lsmd)
+        # (13) Resume seed from recorded non-secret settings.
+        self.assertIn("recorded_settings", setup)
+        self.assertIn("load_fresh_install_state", lsmd)
+        # (14) Review resources = actual creation values.
+        self.assertIn(
+            "compute_recommended_guest_resources(\n"
+            "                want_cpus, want_memory)", lsmd)
+        # (15) Import VM name pre-validated in the UI.
+        self.assertIn("function validVmName", setup)
+        self.assertIn("validVmName(c.vm_name)", setup)
+        self.assertIn("236. \u2705", self.parity)
+        self.assertIn("parity item 239", self.docs)
+
 
 
 if __name__ == "__main__":

@@ -67,6 +67,7 @@
 #include "lsm/display_mode_answers.hpp"
 #include "lsm/display_scale_answers.hpp"
 #include "lsm/runtime_storage.hpp"
+#include "lsm/home_path.hpp"
 #include "lsm/runtime_idle.hpp"
 #include "lsm/updater.hpp"
 #include "lsm/update_install_answers.hpp"
@@ -343,6 +344,23 @@ std::string wsm_branding(std::string text) {
         {"Enter a Linux folder path", "Enter a Windows folder path"},
         {"in a Linux terminal", "in a Windows terminal"},
         {"returns it to Linux", "returns it to Windows"},
+        // Parity item 239 (audit C): shared-folder and
+        // placeholder wording that still named Linux on
+        // Windows. The guest-side ~/Linux paths are not
+        // phrases here and stay untouched.
+        {"Linux folders in macOS", "Windows folders in macOS"},
+        {"Linux folder path", "Windows folder path"},
+        {"Linux home in macOS", "Windows home in macOS"},
+        {"Your Linux home is", "Your Windows home is"},
+        {"Linux file manager", "Windows file manager"},
+        {"/home/you/Documents", "C:\Users\you\Documents"},
+        {"/home/you/.local/share/lsm", "C:\Users\you\AppData\Local\LSM"},
+        {"/home/you/macos.img.gz", "C:\Users\you\macos.img.gz"},
+        {"KVM is not available. Check /dev/kvm permissions and "
+         "virtualization in BIOS/UEFI.",
+         "Windows Hypervisor Platform (WHPX) is not available. "
+         "Enable virtualization in BIOS/UEFI and the Windows "
+         "Hypervisor Platform feature, then check again."},
     };
     for (const auto& [from, to] : phrases) {
         const std::string f = from, t = to;
@@ -358,6 +376,33 @@ std::string wsm_branding(std::string text) {
         if (prev_ok && next_ok) text.replace(pos, 3, "WSM");
     }
     return text;
+}
+
+// Parity item 239 (audit C): storage validate and apply must
+// judge the same destination by the same conditions. The
+// destination derivation (append LSM-Runtime unless the
+// folder already is one) and the mode-specific free-space
+// floor live here once: fresh needs the full install floor,
+// an import only its required bytes plus slack.
+std::filesystem::path storage_dest_for(const std::string& expanded) {
+    std::filesystem::path dest = std::filesystem::u8path(expanded);
+    if (dest.filename() != "LSM-Runtime" &&
+        !std::filesystem::is_directory(dest / "runtime"))
+        dest /= "LSM-Runtime";
+    return dest;
+}
+uint64_t storage_min_free_bytes(const std::string& body) {
+    if (lsm::runtime::daemon_json_string(body, "mode") == "import") {
+        const long long required =
+            lsm::runtime::daemon_json_ll(body, "required_bytes", 0);
+        return (required > 0 ? static_cast<uint64_t>(required) : 0) +
+               (64ull << 20);
+    }
+    return lsm::runtime::kFreshInstallStorageMinFreeBytes;
+}
+std::string path_utf8(const std::filesystem::path& path) {
+    const auto u8 = path.u8string();
+    return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
 }
 
 // True when another VM's app library still lists this app, so its
@@ -2557,7 +2602,8 @@ int main(int argc, char** argv) {
         const uint64_t bytes_done =
             lsm::runtime::setup_progress_import_bytes_done(
                 import_job.bytes_done,
-                import_job.dest_dir);
+                import_job.dest_dir,
+                import_job.bytes_total);
         const int pct = import_job.ready ? 100
             : lsm::runtime::measured_stage_percent(
                   import_job.stage_index,
@@ -3113,16 +3159,20 @@ int main(int argc, char** argv) {
                              bool csr_temporary = false) {
         save_selected_vm(name);
         save_vm_setting(name, "display_mode", display);
-        import_set(6, "offline-provisioning", "Preparing guest integration",
+        import_set(6, "agent-iso", "Preparing guest integration",
                    agent_iso ? "Building and mounting the guest-agent ISO for first boot"
                              : "Guest-agent ISO skipped by choice");
         const std::string iso_note = agent_iso ? mount_agent_iso(name) : "";
-        import_set(8, "desktop-check", "Checking the VM",
+        import_set(7, "first-boot", "Preparing first boot",
+                   "Registering the imported VM for its first start");
+        import_set(8, "vm-check", "Checking the VM",
                    "Imported VM registered as '" + name + "'");
         // Parity item 79: record the imported origin for this VM,
         // as every Linux import route does.
         { std::string mark_err;
           lsm::runtime::mark_imported_install(lsm_root, name, mark_err); }
+        import_set(9, "guest-sync", "Guest integration",
+                   "Imported VM registered; guest integration runs on first boot");
         {
             std::lock_guard<std::mutex> lk(import_job.mu);
             import_job.running = false;
@@ -3146,8 +3196,12 @@ int main(int argc, char** argv) {
         persist_import_job();
     };
     auto import_capacity_ok = [&](uint64_t required, std::string& error) {
+        // Parity item 239: judged at the selected storage
+        // (runtime_storage_path), as plan/inspect report it.
+        const std::string storage_path = path_utf8(
+            lsm::runtime::runtime_storage_path(lsm_root));
         lsm::runtime::StorageInfo info; std::string e;
-        if (!lsm::runtime::inspect_storage_path(lsm_root, info, e)) {
+        if (!lsm::runtime::inspect_storage_path(storage_path, info, e)) {
             error = "Storage location cannot be used: " + e;
             return false;
         }
@@ -3159,7 +3213,7 @@ int main(int argc, char** argv) {
                 return std::string(buf);
             };
             error = "Not enough free space for this import: needs about " + gb(need) +
-                    " but only " + gb(info.free_bytes) + " is free at " + lsm_root +
+                    " but only " + gb(info.free_bytes) + " is free at " + storage_path +
                     ". Change the storage location to a folder on a disk with enough "
                     "space, then try again. The import was not started.";
             return false;
@@ -3175,7 +3229,7 @@ int main(int argc, char** argv) {
     auto apply_import_csr = [&](const std::string& name,
                                 const lsm::runtime::CsrOptions& csr) {
         if (!lsm::runtime::csr_options_non_default(csr)) return true;
-        import_set(5, "macos-install", "Applying OpenCore options",
+        import_set(5, "opencore", "Applying OpenCore options",
                    csr.temporary
                        ? "csr/boot-args apply temporarily and are restored after first boot"
                        : "csr/boot-args kept by explicit choice");
@@ -3192,7 +3246,16 @@ int main(int argc, char** argv) {
     auto start_import = [&](const std::string& body, std::string& error) {
         std::lock_guard<std::mutex> start_lk(import_start_mu);
         const std::string source_kind = lsm::runtime::daemon_json_string(body, "source_kind");
-        const std::string path = lsm::runtime::daemon_json_string(body, "path");
+        std::string path = lsm::runtime::daemon_json_string(body, "path");
+        {
+            // Parity item 239: the shared ~ expansion, so a
+            // typed ~/... source means the same here as at
+            // inspect.
+            std::string expanded, xerr;
+            if (!path.empty() &&
+                lsm::runtime::expand_home_path(path, expanded, xerr))
+                path = expanded;
+        }
         // Linux contract (parity item 158): the request is
         // validated before a busy setup/import refuses it, in
         // the Linux order (shared vm_import_gate below). The
@@ -3239,7 +3302,8 @@ int main(int argc, char** argv) {
         // gate has passed (below, before each begin_job), as
         // on Linux: joining here would block on a running
         // import instead of refusing the request.
-        auto begin_job = [&](const std::string& kind, const std::string& title) {
+        auto begin_job = [&](const std::string& kind, const std::string& title,
+                             uint64_t bytes_total = 0) {
             {
                 std::lock_guard<std::mutex> lk(import_job.mu);
                 import_job.active = true;
@@ -3259,7 +3323,10 @@ int main(int argc, char** argv) {
                 import_job.input_locked = false;
                 import_job.qemu_visible = false;
                 import_job.bytes_done = 0;
-                import_job.bytes_total = 0;
+                // Parity item 239: the import's total rides
+                // progress from the start, so measured bytes
+                // read as a percentage instead of a bare count.
+                import_job.bytes_total = bytes_total;
                 import_job.source_kind = kind;
                 // Linux dest_dir (parity item
                 // 182): the VM folder, or its
@@ -3318,9 +3385,9 @@ int main(int argc, char** argv) {
             if (vm_running(name)) { error = "Stop VM '" + name + "' before importing into it."; return false; }
             if (!import_capacity_ok(cand.total_bytes, error)) return false;
             if (import_thread.joinable()) import_thread.join();
-            begin_job("vm", "Checking the LSM VM");
+            begin_job("vm", "Checking the LSM VM", cand.total_bytes);
             import_thread = std::thread([&, cand, name, cpus, memory, display, agent_iso, csr] {
-                import_set(4, "installer-prep", "Copying the VM",
+                import_set(3, "copy", "Copying the VM",
                            "Copying disk, OpenCore/SMBIOS, OVMF/NVRAM and settings; the source VM stays unchanged");
                 lsm::runtime::VmImportOptions opt;
                 opt.dest_name = name;
@@ -3329,7 +3396,7 @@ int main(int argc, char** argv) {
                 opt.ssh_port = allocate_ssh_port(name);
                 opt.display_mode = display;
                 opt.progress = [&](const std::string& line) {
-                    import_set(3, "vm-create", "Repairing WSM runtime components", line);
+                    import_set(4, "vm-create", "Repairing WSM runtime components", line);
                 };
                 lsm::runtime::VmImportResult res; std::string err;
                 if (!lsm::runtime::vm_import_copy(cand, lsm_root, opt, res, err)) {
@@ -3377,13 +3444,18 @@ int main(int argc, char** argv) {
             if (!import_capacity_ok(required, error)) return false;
         }
         if (import_thread.joinable()) import_thread.join();
-        begin_job("disk", "Checking the disk image");
+        {
+            uint64_t required = std::max(info.virtual_bytes, info.file_bytes);
+            if (info.gzip_compressed)
+                required = std::max(required, info.uncompressed_bytes);
+            begin_job("disk", "Checking the disk image", required);
+        }
         import_thread = std::thread([&, path, name, cpus, memory, display, agent_iso, csr, info] {
             const std::string vm_dir = vm_dir_for(name);
             const std::string dest = vm_dir + "\\imported";
             std::error_code ec2;
             std::filesystem::create_directories(dest, ec2);
-            import_set(2, "download", "Inspecting the disk image",
+            import_set(2, "inspect", "Inspecting the disk image",
                        info.format + " · " + info.classification + " · source image is never modified");
             lsm::runtime::DiskImportResult res; std::string err;
             const std::string converted = dest + "\\" + name + ".qcow2";
@@ -3392,7 +3464,7 @@ int main(int argc, char** argv) {
                 res.output_path = converted;
                 res.note = "Reusing the previously converted disk (resume).";
             } else {
-                import_set(4, "installer-prep", "Converting the disk image",
+                import_set(3, "convert", "Converting the disk image",
                            "Copy-converting to qcow2; the source image stays unchanged");
                 if (!lsm::runtime::disk_import(path, dest, name,
                         lsm::runtime::DiskImportMode::Auto, res, err)) {
@@ -3407,7 +3479,7 @@ int main(int argc, char** argv) {
             }
             { std::ofstream st(vm_dir + "\\lsm-import-state.conf", std::ios::trunc);
               st << "source=" << path << "\nconverted=" << res.output_path << "\n"; }
-            import_set(3, "vm-create", "Creating the VM",
+            import_set(4, "vm-create", "Creating the VM",
                        "OpenCore, firmware and VM settings for '" + name + "'");
             const int ssh_port = allocate_ssh_port(name);
             if (!std::filesystem::exists(vm_dir + "\\vm.toml")) {
@@ -5525,16 +5597,64 @@ int main(int argc, char** argv) {
             auto p = provisioner.plan();
             const auto storage_utf8 = lsm::runtime::runtime_storage_path(lsm_root).u8string();
             lsm::runtime::StorageInfo sinfo; std::string serr;
-            lsm::runtime::inspect_storage_path(lsm_root, sinfo, serr);
-            long long plan_cpus = 4, plan_memory = 8192;
-            parse_ll(toml_value(current_vm, "cpus"), plan_cpus);
-            parse_ll(toml_value(current_vm, "memory_mib"), plan_memory);
+            // Parity item 239: free space is judged at the
+            // selected storage (runtime_storage_path), the
+            // same place plan.free_bytes measures -- not at
+            // the daemon root, whose drive may differ.
+            lsm::runtime::inspect_storage_path(
+                path_utf8(lsm::runtime::runtime_storage_path(lsm_root)),
+                sinfo, serr);
+            // Review resources match what creation actually
+            // makes (parity item 239): the Linux
+            // recommendation for a new VM, corrected upward
+            // only for an existing definition -- not the old
+            // fixed 4 CPU / 8192 MiB defaults.
+            uint32_t want_cpus = 6, want_memory = 8192;
+            lsm::core::compute_recommended_guest_resources(
+                want_cpus, want_memory);
+            long long plan_cpus = want_cpus, plan_memory = want_memory;
+            long long have_cpus = 0, have_memory = 0;
+            if (parse_ll(toml_value(current_vm, "cpus"), have_cpus) &&
+                have_cpus > plan_cpus)
+                plan_cpus = have_cpus;
+            if (parse_ll(toml_value(current_vm, "memory_mib"),
+                         have_memory) &&
+                have_memory > plan_memory)
+                plan_memory = have_memory;
             // Linux contract (parity item 113):
             // both readiness spellings
             // (whpx_ready and kvm_ready) and the
             // Linux escaping; the real
             // drive_kind/fast_drive values stay.
             lsm::runtime::SetupPlanAnswer plan;
+            // Parity item 239: missing required assets block
+            // at review with a retry, not after begin.
+            plan.ok = p.assets_error.empty();
+            plan.error = p.assets_error;
+            plan.assets_error = p.assets_error;
+            plan.platform = "windows";
+            {
+                // Resume seed: the non-secret settings an
+                // earlier attempt recorded (never the
+                // password, which is not persisted).
+                lsm::runtime::FreshInstallState recorded;
+                if (lsm::runtime::load_fresh_install_state(
+                        lsm_root, current_vm, recorded) &&
+                    !recorded.settings.username.empty()) {
+                    plan.has_recorded_settings = true;
+                    plan.recorded_username =
+                        recorded.settings.username;
+                    plan.recorded_display_name =
+                        recorded.settings.display_name;
+                    plan.recorded_language =
+                        recorded.settings.language;
+                    plan.recorded_region = recorded.settings.region;
+                    plan.recorded_keyboard =
+                        recorded.settings.keyboard;
+                    plan.recorded_timezone =
+                        recorded.settings.timezone;
+                }
+            }
             plan.reuse_installer = p.reuse_installer;
             plan.hypervisor_ready = p.whpx_ready;
             plan.vulkan_ready = p.vulkan_ready;
@@ -5562,31 +5682,73 @@ int main(int argc, char** argv) {
             resp = http_response(
                 200, lsm::runtime::setup_plan_json(plan));
         } else if (method == "POST" && path == "/api/setup/storage/validate") {
-            const std::string selected = lsm::runtime::daemon_json_string(extract_http_body(req), "path");
+            const std::string body = extract_http_body(req);
+            const std::string selected = lsm::runtime::daemon_json_string(body, "path");
             if (selected.empty()) {
                 resp = http_response(400,
                     lsm::runtime::setup_storage_validate_empty_json());
             } else {
-                lsm::runtime::StorageInfo info; std::string err;
-                if (!lsm::runtime::inspect_storage_path(selected, info, err)) {
-                    resp = http_response(400,
+                // Parity item 239: validate judges the very
+                // destination apply would switch to, by the
+                // same conditions (writable, empty, local,
+                // mode-specific free-space floor), with the
+                // shared ~ expansion -- a location validate
+                // calls usable must not fail at apply.
+                std::string expanded, err;
+                lsm::runtime::StorageInfo info;
+                const bool expanded_ok =
+                    lsm::runtime::expand_home_path(selected, expanded, err);
+                const std::filesystem::path dest =
+                    expanded_ok ? storage_dest_for(expanded)
+                                : std::filesystem::path();
+                const bool current =
+                    expanded_ok &&
+                    (lsm::runtime::runtime_storage_is_current(
+                         lsm_root, std::filesystem::u8path(expanded)) ||
+                     lsm::runtime::runtime_storage_is_current(
+                         lsm_root, dest) ||
+                     dest == std::filesystem::u8path(lsm_root));
+                bool ok = expanded_ok &&
+                    lsm::runtime::inspect_storage_path(
+                        path_utf8(dest), info, err);
+                if (ok && !current && (!info.writable || !info.error.empty())) {
+                    ok = false;
+                    err = info.error.empty()
+                        ? "This storage location is not writable."
+                        : info.error;
+                }
+                if (ok && !current &&
+                    !lsm::runtime::check_runtime_storage(
+                        lsm_root, dest,
+                        storage_min_free_bytes(body), err))
+                    ok = false;
+                resp = ok
+                    ? http_response(200,
+                        lsm::runtime::setup_storage_validate_ok_json(
+                            lsm::runtime::storage_info_json(info)))
+                    : http_response(400,
                         lsm::runtime::setup_storage_validate_failed_json(
                             err, lsm::runtime::storage_info_json(info)));
-                } else {
-                    resp = http_response(200,
-                        lsm::runtime::setup_storage_validate_ok_json(
-                            lsm::runtime::storage_info_json(info)));
-                }
             }
         } else if (method == "POST" &&
                    (path == "/api/setup/import/inspect" || path == "/api/vm/import/inspect")) {
-            const std::string img = lsm::runtime::daemon_json_string(extract_http_body(req), "path");
+            std::string img = lsm::runtime::daemon_json_string(extract_http_body(req), "path");
+            {
+                std::string expanded, xerr;
+                if (!img.empty() &&
+                    lsm::runtime::expand_home_path(img, expanded, xerr))
+                    img = expanded;
+            }
             if (img.empty()) {
                 resp = http_response(400,
                     lsm::runtime::setup_import_inspect_empty_json());
             } else {
+                // Parity item 239: the capacity facts name the
+                // selected storage, not the daemon root.
+                const std::string storage_path = path_utf8(
+                    lsm::runtime::runtime_storage_path(lsm_root));
                 lsm::runtime::StorageInfo sinfo; std::string serr;
-                lsm::runtime::inspect_storage_path(lsm_root, sinfo, serr);
+                lsm::runtime::inspect_storage_path(storage_path, sinfo, serr);
                 std::error_code iec;
                 if (std::filesystem::is_directory(std::filesystem::u8path(img), iec)) {
                     std::vector<lsm::runtime::VmImportCandidate> candidates;
@@ -5598,7 +5760,7 @@ int main(int argc, char** argv) {
                         resp = http_response(200,
                             lsm::runtime::setup_import_inspect_vm_folder_json(
                                 lsm::runtime::vm_import_candidates_json(candidates),
-                                lsm::runtime::storage_info_json(sinfo), lsm_root));
+                                lsm::runtime::storage_info_json(sinfo), storage_path));
                     }
                 } else {
                     lsm::runtime::DiskImageInfo info; std::string err;
@@ -5612,7 +5774,7 @@ int main(int argc, char** argv) {
                         resp = http_response(200,
                             lsm::runtime::setup_import_inspect_disk_image_json(
                                 lsm::runtime::disk_info_json(info), required,
-                                lsm::runtime::storage_info_json(sinfo), lsm_root));
+                                lsm::runtime::storage_info_json(sinfo), storage_path));
                     }
                 }
             }
@@ -5636,14 +5798,28 @@ int main(int argc, char** argv) {
                 // or macOS in that order. The
                 // Windows setup lock stays folded
                 // into the setup input.
-                std::string selected = lsm::runtime::daemon_json_string(extract_http_body(req), "path");
+                const std::string body = extract_http_body(req);
+                std::string selected = lsm::runtime::daemon_json_string(body, "path");
                 if (selected.empty()) selected = pick_storage_folder();
+                {
+                    // Parity item 239: the shared ~ expansion,
+                    // as validate/import already apply.
+                    std::string expanded, xerr;
+                    if (!selected.empty() &&
+                        !lsm::runtime::expand_home_path(
+                            selected, expanded, xerr))
+                        error = xerr;
+                    else if (!expanded.empty())
+                        selected = expanded;
+                }
                 const auto gate = lsm::runtime::setup_storage_gate(
                     provisioner.busy() ||
                         lsm::runtime::setup_lock_active(lsm_root),
                     import_running(),
                     runtime.status().pid != 0);
-                if (!selected.empty() && !gate.proceed) {
+                if (!error.empty()) {
+                    // ~ expansion refused above; answer it.
+                } else if (!selected.empty() && !gate.proceed) {
                     error = gate.error;
                 } else if (selected.empty()) {
                     // Linux contract (parity item 102):
@@ -5653,11 +5829,23 @@ int main(int argc, char** argv) {
                         lsm::runtime::picker_cancelled_json(
                             lsm::runtime::kStoragePickerCancelledErrorWindows));
                 } else {
-                    std::filesystem::path dest = std::filesystem::u8path(selected);
-                    if (dest.filename() != "LSM-Runtime" &&
-                        !std::filesystem::is_directory(dest / "runtime"))
-                        dest /= "LSM-Runtime";
-                    if (lsm::runtime::select_runtime_storage(lsm_root, dest, error)) {
+                    std::filesystem::path dest = storage_dest_for(selected);
+                    // Parity item 239: re-applying the current
+                    // storage (typed as-is or as its parent
+                    // folder) is a no-op success; a real switch
+                    // uses the mode-specific free-space floor.
+                    const bool current =
+                        lsm::runtime::runtime_storage_is_current(
+                            lsm_root, std::filesystem::u8path(selected)) ||
+                        lsm::runtime::runtime_storage_is_current(
+                            lsm_root, dest) ||
+                        dest == std::filesystem::u8path(lsm_root);
+                    if (current)
+                        dest = lsm::runtime::runtime_storage_path(lsm_root);
+                    if (current ||
+                        lsm::runtime::select_runtime_storage(
+                            lsm_root, dest, error,
+                            storage_min_free_bytes(body))) {
                         // Linux contract (parity item 177):
                         // the storage object describes
                         // the new location answered as

@@ -8739,6 +8739,117 @@ Linux packaging scripts only.
     of overwriting. Pinned by a
     contract test. Real-hardware
     setup 🔬.
+239. ✅ Fresh-install audit
+    C setup-UI / picker /
+    storage / stage-contract
+    defects fixed as one bundle
+    (the audit's own grouping).
+    (1) The Windows Manager
+    captures `lsm-dialog://`
+    pick/cancel requests (web
+    message from the page,
+    main-frame navigation as
+    fallback), acks
+    immediately, opens the
+    native `IFileOpenDialog`
+    (folder or file, Qt filter
+    syntax translated, start
+    folder honoured) and
+    answers result/cancel/
+    error like the Qt shell;
+    the dialog is deferred out
+    of the navigation callback.
+    (2) Free space is judged at
+    the selected storage
+    (`runtime_storage_path`)
+    in plan, import inspect
+    and import capacity alike.
+    (3) Plan carries
+    ok/error/assets_error/
+    platform; the review (and
+    import) screens block with
+    a retry, re-read the plan
+    on entry, and low-space
+    re-measures instead of
+    caching. (4) `api()`
+    normalises HTTP/non-JSON
+    answers to ok=false,
+    begin/import require
+    ok===true, and consecutive
+    progress-poll failures are
+    shown while polling
+    continues. (5) Storage
+    validate judges the same
+    destination by the same
+    conditions as apply
+    (shared `check_runtime_
+    storage`: local, empty,
+    writable, mode-specific
+    floor -- fresh 59.7 GB,
+    import required+64 MiB);
+    storage warning/error are
+    displayed. (6) One ~
+    expansion (`lsm/home_
+    path.hpp`) for storage
+    validate/apply and import
+    inspect/start/disk;
+    re-applying the current
+    storage is a no-op success.
+    (7) The password is cleared
+    only after a successful
+    begin; UI validation
+    matches the daemon
+    (reserved names, display-
+    name/password UTF-8 byte
+    limits, boot_args 512-byte
+    cap). (8) Import kind
+    follows the inspected
+    source both ways and the
+    segmented control syncs.
+    (9) Naming a csr_profile is
+    an explicit choice and
+    always applies, temporary
+    SIP included. (10) Import
+    stages are the explicit
+    inspect/convert-or-copy/
+    vm-create/opencore/agent-
+    iso/first-boot/vm-check/
+    guest-sync/done contract
+    on both daemons; the UI
+    name map wins over the raw
+    stage id; import bytes
+    count the `.importing.`
+    tmp sibling and cap at the
+    reported total. (11) Done
+    shows mode-specific detail;
+    Settings "Repair the
+    runtime" POSTs
+    `/api/setup/repair` and
+    watches progress instead
+    of linking to the wizard.
+    (12) WHPX wording and
+    Windows path placeholders
+    follow plan platform;
+    shared-folder wording is
+    branded. (13) Plan seeds a
+    resume from recorded
+    non-secret settings
+    (never the password).
+    (14) Review CPU/memory are
+    the actual creation values
+    (Linux recommendation,
+    existing definitions
+    corrected upward). (15)
+    Import VM names are
+    pre-validated in the UI by
+    the daemon rule. Pinned by
+    both-OS `lsm_home_path_
+    tests`, plan/csr/progress/
+    runtime-storage tests and
+    a contract test. No host
+    `sh`/WSL2 added.
+    Real-hardware picker /
+    fresh install / import 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

@@ -24,6 +24,19 @@ struct CsrOptions {
   std::string boot_args;        // extra boot-args; empty = leave unchanged
   bool boot_args_set = false;   // true: set boot-args exactly (may clear)
   bool boot_args_confirmed = false;
+  // Parity item 239 (audit C): the
+  // request named a csr_profile --
+  // an explicit choice in the setup
+  // UI, which always sends one.
+  // Explicit choices apply always,
+  // including temporary "sip": an
+  // imported OpenCore that was
+  // relaxed must not silently keep
+  // its value through an install
+  // the user asked to run with SIP
+  // on (temporary still restores
+  // the original afterwards).
+  bool explicit_choice = false;
 };
 
 // Parse the setup request body. Recognised keys (all optional; other keys
@@ -57,8 +70,9 @@ bool parse_csr_options_json(const std::string& body, CsrOptions& out,
 // good, and Windows must apply it too instead of silently keeping
 // the relaxed value the user explicitly chose to remove.
 inline bool csr_options_non_default(const CsrOptions& options) {
-  return options.value != 0 || options.boot_args_set ||
-         !options.boot_args.empty() || !options.temporary;
+  return options.explicit_choice || options.value != 0 ||
+         options.boot_args_set || !options.boot_args.empty() ||
+         !options.temporary;
 }
 
 // Failure text for applying csr options during setup/install/import;

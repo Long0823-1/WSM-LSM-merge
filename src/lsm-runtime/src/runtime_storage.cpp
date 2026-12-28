@@ -3,6 +3,7 @@
 #include <winioctl.h>
 #include <fstream>
 #include <vector>
+#include <cstdio>
 #include <cstring>
 #include <algorithm>
 #include <cwctype>
@@ -53,9 +54,26 @@ fs::path runtime_storage_path(const fs::path& root) {
     return value.empty() ? root / "runtime/reims-ctl" : fs::u8path(value);
 }
 
-bool select_runtime_storage(const fs::path& root, const fs::path& destination, std::string& error) {
-    std::vector<fs::path> created_links;
+bool runtime_storage_is_current(const fs::path& root,
+                                const fs::path& destination) {
     try {
+        return folded(destination) == folded(runtime_storage_path(root));
+    } catch (...) {
+        return false;
+    }
+}
+
+bool check_runtime_storage(const fs::path& root,
+                           const fs::path& destination,
+                           uint64_t min_free_bytes, std::string& error) {
+    try {
+        // Re-applying the current storage is a no-op success
+        // (parity item 239), even though it is by construction
+        // non-empty and may sit on a now-fuller drive.
+        if (runtime_storage_is_current(root, destination)) {
+            error.clear();
+            return true;
+        }
         auto target = fs::absolute(destination).lexically_normal();
         if (!target.has_root_name() || target.native().rfind(L"\\\\", 0) == 0 || target == target.root_path()) {
             error = "Choose a folder on a local drive, rather than a drive root or network share."; return false;
@@ -70,10 +88,53 @@ bool select_runtime_storage(const fs::path& root, const fs::path& destination, s
                 error = "Choose the storage location before downloading or creating a runtime. Existing runtime files have been kept."; return false;
             }
         }
+        std::error_code ec;
+        if (fs::exists(target, ec) &&
+            (!fs::is_directory(target, ec) || !fs::is_empty(target, ec))) {
+            error = "Choose an empty folder for the new runtime."; return false;
+        }
+        // Free space of the nearest existing ancestor: the
+        // destination itself may not exist yet (validate must
+        // not create it just to measure its drive).
+        fs::path probe = target;
+        while (!fs::is_directory(probe, ec)) {
+            if (!probe.has_parent_path() || probe.parent_path() == probe) {
+                error = "Choose a folder on a local drive, rather than a drive root or network share.";
+                return false;
+            }
+            probe = probe.parent_path();
+        }
+        const auto space = fs::space(probe, ec);
+        if (ec || space.available < min_free_bytes) {
+            char need[32];
+            std::snprintf(need, sizeof(need), "%.1f",
+                          static_cast<double>(min_free_bytes) / 1e9);
+            error = std::string("The selected drive needs about ") + need +
+                    " GB of free space for this setup.";
+            return false;
+        }
+        error.clear();
+        return true;
+    } catch (...) {
+        error = "LSM could not use this folder. Choose a writable local folder on another drive. Existing runtime files have been kept.";
+        return false;
+    }
+}
+
+bool select_runtime_storage(const fs::path& root, const fs::path& destination, std::string& error,
+                            uint64_t min_free_bytes) {
+    std::vector<fs::path> created_links;
+    try {
+        if (runtime_storage_is_current(root, destination)) {
+            error.clear();
+            return true;
+        }
+        if (!check_runtime_storage(root, destination, min_free_bytes, error))
+            return false;
+        auto target = fs::absolute(destination).lexically_normal();
+        const fs::path sources[] = {root / "runtime/reims-ctl/vms", root / "runtime/reims-ctl/installers", root / "cache/tmp"};
         fs::create_directories(target);
         if (!fs::is_empty(target)) { error = "Choose an empty folder for the new runtime."; return false; }
-        const auto space = fs::space(target);
-        if (space.available < 59700000000ull) { error = "The selected drive needs about 59.7 GB of free space."; return false; }
         const char* names[] = {"vms", "installers", "tmp"};
         for (size_t i = 0; i < 3; ++i) {
             fs::create_directories(target / names[i]);

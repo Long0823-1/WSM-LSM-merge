@@ -20,6 +20,28 @@ int main() {
     std::ofstream(root / "cache/tmp/temporary-test.txt") << "temporary";
     if (!fs::exists(target / "vms/disk-test.txt") || !fs::exists(target / "installers/download-test.txt") ||
         !fs::exists(target / "tmp/temporary-test.txt") || lsm::runtime::runtime_storage_path(root) != target) return 2;
+    // Parity item 239: re-applying the current storage is a
+    // no-op success (even though it is non-empty now), and
+    // check_runtime_storage agrees without creating anything.
+    if (!lsm::runtime::runtime_storage_is_current(root, target)) return 20;
+    if (!lsm::runtime::check_runtime_storage(root, target, 0, error)) return 21;
+    if (!lsm::runtime::select_runtime_storage(root, target, error)) return 22;
+    if (!fs::exists(target / "vms/disk-test.txt")) return 23;
+    // A non-empty destination and an impossible free-space
+    // floor are refused by check and select alike; a small
+    // import-sized floor passes check for an empty folder.
+    const auto nonempty = base / "nonempty";
+    fs::create_directories(nonempty);
+    std::ofstream(nonempty / "file.txt") << "x";
+    if (lsm::runtime::check_runtime_storage(
+            base / "fresh-root", nonempty, 0, error)) return 24;
+    const auto empty_dest = base / "empty-dest";
+    if (lsm::runtime::check_runtime_storage(
+            base / "fresh-root", empty_dest,
+            1ull << 62, error)) return 25;
+    if (!lsm::runtime::check_runtime_storage(
+            base / "fresh-root", empty_dest, 64ull << 20, error)) return 26;
+    if (fs::exists(empty_dest)) return 27;  // check creates nothing
     if (lsm::runtime::select_runtime_storage(root, base / "other", error)) return 3;
     if (!fs::exists(target / "vms/disk-test.txt")) return 4;
     const auto other_root = base / "existing-app";

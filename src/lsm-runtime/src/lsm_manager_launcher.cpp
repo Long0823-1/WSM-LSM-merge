@@ -8,6 +8,7 @@
 #include <windows.h>
 #include <dwmapi.h>
 #include <shlobj.h>
+#include <shobjidl.h>
 #include <wrl.h>
 #include <WebView2.h>
 
@@ -21,6 +22,7 @@
 #include <filesystem>
 #include <string>
 #include <thread>
+#include <vector>
 
 #pragma comment(lib, "ws2_32.lib")
 #pragma comment(lib, "dwmapi.lib")
@@ -65,6 +67,281 @@ void send_password_result(const wchar_t* action, bool ok, const std::string& val
         L",\"ok\":" + (ok ? L"true" : L"false") + (ok && wcscmp(action, L"get") == 0 ? L",\"password\":" : L",\"message\":") +
         json_string(utf8_to_wide(value)) + L"}";
     g_webview->PostWebMessageAsJson(json.c_str());
+}
+
+
+// Parity item 239 (fresh-install audit C): the native
+// file/folder picker bridge, the Windows counterpart of the
+// Qt shell's. The setup/Manager pages request a picker by
+// navigating a hidden iframe to
+//   lsm-dialog://pick?kind=directory|file&token=<token>
+//                     &title=<enc>&filter=<enc>&start=<enc>
+// and expect an immediate 'lsm-dialog-ack' CustomEvent, then
+// 'lsm-dialog-result' {token,kind,path,cancelled,error}.
+// Without this the Windows buttons waited, timed out with
+// "the system picker did not open", and only typed paths
+// worked. lsm-dialog://cancel?token=<token> closes the open
+// dialog for that token.
+constexpr UINT kPickerRequest = WM_APP + 43;
+struct PickerRequest {
+    std::wstring kind, token, title, filter, start;
+};
+ComPtr<IFileDialog> g_picker_dialog;
+std::wstring g_picker_token;
+
+std::string wide_to_utf8(const std::wstring& s) {
+    if (s.empty()) return {};
+    int len = WideCharToMultiByte(CP_UTF8, 0, s.c_str(),
+                                  static_cast<int>(s.size()),
+                                  nullptr, 0, nullptr, nullptr);
+    if (len <= 0) return {};
+    std::string out(static_cast<size_t>(len), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, s.c_str(),
+                        static_cast<int>(s.size()), out.data(), len,
+                        nullptr, nullptr);
+    return out;
+}
+
+// One query value, form-decoded (URLSearchParams: '+' is a
+// space, %2B a literal plus), as the Qt shell accepts.
+std::wstring dialog_query_value(const std::string& query,
+                                const std::string& key) {
+    size_t pos = 0;
+    while (pos <= query.size()) {
+        const size_t amp = query.find('&', pos);
+        const std::string pair = query.substr(
+            pos, amp == std::string::npos ? amp : amp - pos);
+        const size_t eq = pair.find('=');
+        if (eq != std::string::npos && pair.substr(0, eq) == key) {
+            const std::string raw = pair.substr(eq + 1);
+            std::string decoded;
+            for (size_t i = 0; i < raw.size(); ++i) {
+                if (raw[i] == '+') {
+                    decoded += ' ';
+                } else if (raw[i] == '%' && i + 2 < raw.size()) {
+                    auto hex = [](char c) {
+                        if (c >= '0' && c <= '9') return c - '0';
+                        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+                        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+                        return -1;
+                    };
+                    const int hi = hex(raw[i + 1]), lo = hex(raw[i + 2]);
+                    if (hi >= 0 && lo >= 0) {
+                        decoded += static_cast<char>(hi * 16 + lo);
+                        i += 2;
+                    } else {
+                        decoded += raw[i];
+                    }
+                } else {
+                    decoded += raw[i];
+                }
+            }
+            return utf8_to_wide(decoded);
+        }
+        if (amp == std::string::npos) break;
+        pos = amp + 1;
+    }
+    return {};
+}
+
+void dispatch_dialog_event(const wchar_t* name, const std::wstring& json) {
+    if (!g_webview) return;
+    const std::wstring script =
+        L"window.dispatchEvent(new CustomEvent('" + std::wstring(name) +
+        L"',{detail:" + json + L"}));";
+    g_webview->ExecuteScript(script.c_str(), nullptr);
+}
+void dispatch_dialog_ack(const std::wstring& token) {
+    dispatch_dialog_event(L"lsm-dialog-ack",
+                          L"{\"token\":" + json_string(token) + L"}");
+}
+void dispatch_dialog_result(const std::wstring& token,
+                            const std::wstring& kind,
+                            const std::wstring& path, bool cancelled,
+                            const std::wstring& error) {
+    dispatch_dialog_event(
+        L"lsm-dialog-result",
+        L"{\"token\":" + json_string(token) +
+            L",\"kind\":" + json_string(kind) +
+            L",\"path\":" + json_string(path) +
+            L",\"cancelled\":" + (cancelled ? L"true" : L"false") +
+            L",\"error\":" + json_string(error) + L"}");
+}
+
+// Qt filter syntax ("Disk images (*.raw *.img);;All files
+// (*)") to COMDLG_FILTERSPEC pairs.
+std::vector<std::pair<std::wstring, std::wstring>>
+parse_dialog_filter(const std::wstring& filter) {
+    std::vector<std::pair<std::wstring, std::wstring>> out;
+    size_t pos = 0;
+    while (pos <= filter.size()) {
+        const size_t sep = filter.find(L";;", pos);
+        std::wstring part = filter.substr(
+            pos, sep == std::wstring::npos ? sep : sep - pos);
+        const size_t open = part.rfind(L'(');
+        const size_t close = part.rfind(L')');
+        if (open != std::wstring::npos && close != std::wstring::npos &&
+            close > open) {
+            std::wstring name = part.substr(0, open);
+            while (!name.empty() && name.back() == L' ') name.pop_back();
+            std::wstring spec;
+            size_t at = open + 1;
+            while (at < close) {
+                const size_t sp = part.find(L' ', at);
+                const std::wstring one = part.substr(
+                    at, (sp == std::wstring::npos || sp > close
+                             ? close
+                             : sp) - at);
+                if (!one.empty()) {
+                    if (!spec.empty()) spec += L';';
+                    spec += (one == L"*" ? L"*.*" : one);
+                }
+                if (sp == std::wstring::npos || sp >= close) break;
+                at = sp + 1;
+            }
+            if (!name.empty() && !spec.empty())
+                out.emplace_back(name, spec);
+        }
+        if (sep == std::wstring::npos) break;
+        pos = sep + 2;
+    }
+    return out;
+}
+
+void run_native_picker(HWND hwnd, const std::wstring& kind,
+                       const std::wstring& token,
+                       const std::wstring& title,
+                       const std::wstring& filter,
+                       const std::wstring& start) {
+    if (kind != L"directory" && kind != L"file") {
+        dispatch_dialog_result(token, kind, L"", false,
+                               L"unsupported kind: " + kind);
+        return;
+    }
+    if (g_picker_dialog) {
+        dispatch_dialog_result(token, kind, L"", false,
+                               L"a file dialog is already open");
+        return;
+    }
+    ComPtr<IFileOpenDialog> dialog;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr,
+                                CLSCTX_INPROC_SERVER,
+                                IID_PPV_ARGS(&dialog))) ||
+        !dialog) {
+        dispatch_dialog_result(token, kind, L"", false,
+                               L"the system picker could not be created");
+        return;
+    }
+    DWORD options = 0;
+    dialog->GetOptions(&options);
+    options |= FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST;
+    if (kind == L"directory") options |= FOS_PICKFOLDERS;
+    else options |= FOS_FILEMUSTEXIST;
+    dialog->SetOptions(options);
+    dialog->SetTitle(title.empty()
+                         ? (kind == L"directory" ? L"Choose folder"
+                                                  : L"Choose file")
+                         : title.c_str());
+    // Start at the typed path's folder (or its nearest
+    // existing ancestor), like the Qt shell.
+    if (!start.empty()) {
+        std::error_code ec;
+        std::filesystem::path dir(start);
+        if (!std::filesystem::is_directory(dir, ec))
+            dir = dir.parent_path();
+        while (!dir.empty() && !std::filesystem::is_directory(dir, ec))
+            dir = dir.parent_path();
+        if (!dir.empty()) {
+            ComPtr<IShellItem> item;
+            if (SUCCEEDED(SHCreateItemFromParsingName(
+                    dir.wstring().c_str(), nullptr,
+                    IID_PPV_ARGS(&item))) && item)
+                dialog->SetFolder(item.Get());
+        }
+    }
+    const auto filters = parse_dialog_filter(filter);
+    if (kind == L"file" && !filters.empty()) {
+        std::vector<COMDLG_FILTERSPEC> specs;
+        for (const auto& [name, spec] : filters)
+            specs.push_back({name.c_str(), spec.c_str()});
+        dialog->SetFileTypes(static_cast<UINT>(specs.size()),
+                             specs.data());
+    }
+    g_picker_dialog = dialog;
+    g_picker_token = token;
+    // Ack before the modal dialog: the page stops its
+    // "picker did not open" timer only on this event.
+    dispatch_dialog_ack(token);
+    if (hwnd) {
+        ShowWindow(hwnd, SW_SHOW);
+        SetForegroundWindow(hwnd);
+    }
+    const HRESULT hr = dialog->Show(hwnd);
+    std::wstring path;
+    bool cancelled = false;
+    std::wstring error;
+    if (hr == S_OK) {
+        ComPtr<IShellItem> item;
+        if (SUCCEEDED(dialog->GetResult(&item)) && item) {
+            LPWSTR raw = nullptr;
+            if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH,
+                                               &raw)) && raw) {
+                path = raw;
+                CoTaskMemFree(raw);
+            }
+        }
+        if (path.empty()) error = L"the picker returned no path";
+    } else if (hr == HRESULT_FROM_WIN32(ERROR_CANCELLED) ||
+               hr == E_ABORT) {
+        cancelled = true;
+    } else {
+        wchar_t text[128] = {};
+        swprintf_s(text, L"the system picker failed (HRESULT 0x%08lX)",
+                   static_cast<unsigned long>(hr));
+        error = text;
+    }
+    g_picker_dialog.Reset();
+    g_picker_token.clear();
+    dispatch_dialog_result(token, kind, path, cancelled, error);
+}
+
+// True when the navigation was an lsm-dialog request (and
+// has been handled / cancelled).
+bool handle_dialog_navigation(HWND hwnd, const std::wstring& uri) {
+    const std::wstring scheme = L"lsm-dialog://";
+    if (uri.rfind(scheme, 0) != 0) return false;
+    const std::string rest = wide_to_utf8(uri.substr(scheme.size()));
+    const size_t q = rest.find('?');
+    const std::string host = rest.substr(0, q);
+    const std::string query =
+        q == std::string::npos ? "" : rest.substr(q + 1);
+    const std::wstring token = dialog_query_value(query, "token");
+    if (host == "cancel") {
+        if (g_picker_dialog && g_picker_token == token)
+            g_picker_dialog->Close(E_ABORT);
+        return true;
+    }
+    if (host != "pick") {
+        dispatch_dialog_result(token, dialog_query_value(query, "kind"),
+                               L"", false,
+                               L"unsupported lsm-dialog request");
+        return true;
+    }
+    // Defer out of the navigation callback: a modal dialog
+    // opened inside it would re-enter WebView2
+    // mid-navigation (the Qt shell defers the same way).
+    auto* request = new PickerRequest{
+        dialog_query_value(query, "kind"), token,
+        dialog_query_value(query, "title"),
+        dialog_query_value(query, "filter"),
+        dialog_query_value(query, "start")};
+    if (!PostMessageW(hwnd, kPickerRequest, 0,
+                      reinterpret_cast<LPARAM>(request))) {
+        dispatch_dialog_result(token, request->kind, L"", false,
+                               L"the system picker could not be opened");
+        delete request;
+    }
+    return true;
 }
 
 bool is_lsmd_listening() {
@@ -163,6 +440,16 @@ void ensure_lsmd_running() {
 
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
+        case kPickerRequest: {
+            auto* request = reinterpret_cast<PickerRequest*>(lParam);
+            if (request) {
+                run_native_picker(hwnd, request->kind, request->token,
+                                  request->title, request->filter,
+                                  request->start);
+                delete request;
+            }
+            return 0;
+        }
         case kPasswordResult: {
             auto* result = reinterpret_cast<PasswordResult*>(lParam);
             g_password_busy = false;
@@ -326,10 +613,16 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
                                         CoTaskMemFree(raw_source);
                                         const std::wstring allowed = L"http://127.0.0.1:" +
                                             std::to_wstring(lsm::core::resolve_manager_port()) + L"/";
-                                        const bool trusted = source == allowed || source.rfind(allowed + L"#", 0) == 0;
+                                        // Any page on the daemon origin
+                                        // (Manager and setup alike).
+                                        const bool trusted = source.rfind(allowed, 0) == 0;
                                         LPWSTR raw_message = nullptr;
                                         if (trusted && SUCCEEDED(args->TryGetWebMessageAsString(&raw_message)) && raw_message) {
                                             std::wstring message(raw_message); CoTaskMemFree(raw_message);
+                                            if (message.rfind(L"lsm-dialog://", 0) == 0) {
+                                                handle_dialog_navigation(hwnd, message);
+                                                return S_OK;
+                                            }
                                             if (message == L"runtime-password:capabilities") {
                                                 send_password_result(L"capabilities", true, "");
                                                 return S_OK;
@@ -411,6 +704,32 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
                                             json += L"\"}";
                                             CoTaskMemFree(path);
                                             if (g_webview) g_webview->PostWebMessageAsJson(json.c_str());
+                                        }
+                                        return S_OK;
+                                    }).Get(),
+                                nullptr);
+                            // Parity item 239: capture lsm-dialog://
+                            // picker requests from the page and
+                            // answer with the native dialog. The
+                            // bundled WebView2 header predates
+                            // FrameNavigationStarting, so the page
+                            // posts the request as a web message
+                            // (handled above); NavigationStarting
+                            // still catches a main-frame request.
+                            auto on_navigation =
+                                [hwnd](const std::wstring& uri) {
+                                    return handle_dialog_navigation(hwnd, uri);
+                                };
+                            g_webview->add_NavigationStarting(
+                                Callback<ICoreWebView2NavigationStartingEventHandler>(
+                                    [on_navigation](ICoreWebView2*,
+                                                    ICoreWebView2NavigationStartingEventArgs* args) -> HRESULT {
+                                        LPWSTR raw = nullptr;
+                                        if (SUCCEEDED(args->get_Uri(&raw)) && raw) {
+                                            const std::wstring uri(raw);
+                                            CoTaskMemFree(raw);
+                                            if (on_navigation(uri))
+                                                args->put_Cancel(TRUE);
                                         }
                                         return S_OK;
                                     }).Get(),

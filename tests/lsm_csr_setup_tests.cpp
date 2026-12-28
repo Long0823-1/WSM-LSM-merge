@@ -30,17 +30,21 @@ int main() {
         CHECK(parse_csr_options_json("{}", o, e));
         CHECK(o.profile == "sip" && o.value == 0 && o.temporary);
         CHECK(!csr_options_non_default(o));
+        // Parity item 239: naming a profile is an explicit
+        // choice and applies always, temporary "sip" included
+        // (an imported relaxed OpenCore must not keep its
+        // value through an install asked to run with SIP on).
         CHECK(parse_csr_options_json(
             "{\"csr_profile\":\"sip\",\"csr_custom\":\"\","
             "\"csr_temporary\":true,\"boot_args\":\"\","
             "\"boot_args_set\":false,\"boot_args_confirmed\":false}",
             o, e));
-        CHECK(!csr_options_non_default(o));
+        CHECK(o.explicit_choice && csr_options_non_default(o));
         // Account/locale fields beside the csr fields are ignored,
         // exactly as the Linux setup/install handlers rely on.
         CHECK(parse_csr_options_json(
             "{\"username\":\"alice\",\"csr_profile\":\"sip\"}", o, e));
-        CHECK(!csr_options_non_default(o));
+        CHECK(o.explicit_choice && csr_options_non_default(o));
     }
 
     // Every relaxed profile / boot-args choice is non-default and is

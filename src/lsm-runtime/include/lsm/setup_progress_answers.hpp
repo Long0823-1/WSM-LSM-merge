@@ -212,30 +212,56 @@ inline std::string setup_progress_import_dest_dir(
 }
 
 inline uint64_t setup_progress_import_bytes_done(
-    uint64_t recorded, const std::string& dest_dir) {
-    if (recorded != 0 || dest_dir.empty())
-        return recorded;
-    uint64_t bytes = 0;
-    std::error_code ec;
-    for (auto& e :
-         std::filesystem::recursive_directory_iterator(
-             dest_dir, ec)) {
-        if (!e.is_regular_file(ec)) continue;
+    uint64_t recorded, const std::string& dest_dir,
+    uint64_t bytes_total = 0) {
+    uint64_t bytes = recorded;
+    if (recorded == 0 && !dest_dir.empty()) {
+        bytes = 0;
+        auto measure = [&bytes](const std::filesystem::path& dir) {
+            std::error_code ec;
+            for (auto& e :
+                 std::filesystem::recursive_directory_iterator(
+                     dir, ec)) {
+                if (!e.is_regular_file(ec)) continue;
 #ifdef _WIN32
-        DWORD high = 0;
-        const DWORD low = GetCompressedFileSizeW(
-            e.path().wstring().c_str(), &high);
-        if (low != INVALID_FILE_SIZE ||
-            GetLastError() == NO_ERROR)
-            bytes += (static_cast<uint64_t>(high) << 32) |
-                     low;
+                DWORD high = 0;
+                const DWORD low = GetCompressedFileSizeW(
+                    e.path().wstring().c_str(), &high);
+                if (low != INVALID_FILE_SIZE ||
+                    GetLastError() == NO_ERROR)
+                    bytes += (static_cast<uint64_t>(high) << 32) |
+                             low;
 #else
-        struct stat st {};
-        if (::stat(e.path().c_str(), &st) == 0)
-            bytes += static_cast<uint64_t>(st.st_blocks) *
-                     512;
+                struct stat st {};
+                if (::stat(e.path().c_str(), &st) == 0)
+                    bytes += static_cast<uint64_t>(st.st_blocks) *
+                             512;
 #endif
+            }
+        };
+        measure(dest_dir);
+        // Parity item 239 (audit C): a VM-folder import copies
+        // into a sibling ".<name>.importing.<pid>" folder and
+        // renames it into place at the end, so measuring only
+        // dest_dir read 0 for the whole copy. Count those tmp
+        // siblings too (the disk route's temporaries already
+        // live inside dest_dir).
+        const std::filesystem::path dest(dest_dir);
+        const std::string prefix =
+            "." + dest.filename().string() + ".importing.";
+        std::error_code ec;
+        for (auto& e : std::filesystem::directory_iterator(
+                 dest.parent_path(), ec)) {
+            if (!e.is_directory(ec)) continue;
+            if (e.path().filename().string().rfind(prefix, 0) == 0)
+                measure(e.path());
+        }
     }
+    // Temporaries beside the output (a decompressed raw next
+    // to the qcow2 being written) can sum past the import's
+    // total; measured bytes never claim more than the total.
+    if (bytes_total != 0 && bytes > bytes_total)
+        bytes = bytes_total;
     return bytes;
 }
 

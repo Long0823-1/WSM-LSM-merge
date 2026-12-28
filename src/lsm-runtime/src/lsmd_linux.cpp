@@ -2080,7 +2080,7 @@ struct Daemon{
    // Shared with Windows (parity item 182);
    // the dest_dir measurement is unchanged.
    uint64_t bytes=lsm::runtime::setup_progress_import_bytes_done(
-       import_job.bytes_done,import_job.dest_dir);
+       import_job.bytes_done,import_job.dest_dir,import_job.bytes_total);
    lsm::runtime::TemporaryCsrState cst;
    bool pending=lsm::runtime::load_temporary_csr_state(root,cst)&&cst.temporary;
    // Percent only from measured bytes or the terminal ready state.
@@ -2200,7 +2200,8 @@ struct Daemon{
      import_job.active=true;import_job.failed=false;import_job.ready=false;
      import_job.resumable=false;import_job.stage_index=1;import_job.percent=-1;import_job.state="preparing";
      import_job.stage="preflight";import_job.error.clear();import_job.running=true;import_job.source_kind="vm";
-     import_job.os_kind="import";import_job.resume_hint.clear();import_job.bytes_done=0;import_job.bytes_total=0;
+     import_job.os_kind="import";import_job.resume_hint.clear();import_job.bytes_done=0;
+     import_job.bytes_total=cand.total_bytes;
      import_job.input_locked=false;import_job.qemu_visible=false;
      import_job.vm_name=name;import_job.dest_dir=lsm::runtime::setup_progress_import_dest_dir("vm",vm_dir_for(name).string());
      import_job.started=import_job.stage_started=static_cast<int64_t>(std::time(nullptr));
@@ -2220,17 +2221,17 @@ struct Daemon{
        }
        persist_import_job();
      };
-     import_set(2,"download","Inspecting the LSM VM",
+     import_set(2,"inspect","Inspecting the LSM VM",
                 cand.disk_format+" disk · "+std::to_string(cand.cpus)+" CPUs · "+
                 std::to_string(cand.memory_mib)+" MiB");
-     import_set(4,"installer-prep","Copying the VM",
+     import_set(3,"copy","Copying the VM",
                 "Copying disk, OpenCore/SMBIOS, OVMF/NVRAM and settings; the source VM stays unchanged");
      lsm::runtime::VmImportOptions opt;
      opt.dest_name=name;opt.cpus=static_cast<int>(cpus);
      opt.memory_mib=static_cast<int>(memory);opt.ssh_port=cfg.ssh_forward_port;
      opt.display_mode=display;
      opt.progress=[this](const std::string& line){
-       import_set(3,"vm-create","Repairing LSM runtime components",line);
+       import_set(4,"vm-create","Repairing LSM runtime components",line);
      };
      lsm::runtime::VmImportResult res;std::string err;
      if(!lsm::runtime::vm_import_copy(cand,root,opt,res,err)){fail(err);return;}
@@ -2240,14 +2241,14 @@ struct Daemon{
       save_settings();build_cfg();}
      update_env_file("LSM_VM_NAME",name);
      if(display=="desktop")compositor.set_windows_visible(false);
-     import_set(5,"macos-install","Applying OpenCore options",
+     import_set(5,"opencore","Applying OpenCore options",
                 csr.temporary?"csr/boot-args apply temporarily and are restored after first boot"
                               :"csr/boot-args kept by explicit choice");
      {lsm::runtime::TemporaryCsrState cst;std::string cerr;
       std::string oc=(vm_dir_for(name)/"opencore.qcow2").string();
       if(!lsm::runtime::apply_temporary_csr(root,name,oc,csr,cst,cerr)){
         fail("Could not apply the selected OpenCore csr options: "+cerr);return;}}
-     import_set(6,"offline-provisioning","Preparing guest integration",
+     import_set(6,"agent-iso","Preparing guest integration",
                 agent_iso?"Building and mounting the guest-agent ISO for first boot"
                          :"Guest-agent ISO skipped by choice");
      std::string iso_note;
@@ -2261,8 +2262,10 @@ struct Daemon{
                           "lsm-agent-iso",root,name,script.string()},&out);
          if(rc!=0)iso_note="Agent ISO mount failed (retry from VM Settings): "+out;}
      }
-     import_set(8,"desktop-check","Checking the VM","Imported LSM VM registered as '"+name+"'");
+     import_set(7,"first-boot","Preparing first boot","Registering the imported VM for its first start");
+     import_set(8,"vm-check","Checking the VM","Imported LSM VM registered as '"+name+"'");
      std::string mark_err;lsm::runtime::mark_imported_install(root,mark_err);
+     import_set(9,"guest-sync","Guest integration","Imported VM registered; guest integration runs on first boot");
      {std::string shortcut,shortcut_err;
       lsm::runtime::create_manager_desktop_shortcut(shortcut,shortcut_err);}
      {std::lock_guard<std::mutex> lk(import_job.mu);
@@ -2634,11 +2637,9 @@ struct Daemon{
      return false;
    }
    if(show_running(vm_show(name))){error="Stop VM '"+name+"' before importing into it.";return false;}
-   if(!resume){
-     uint64_t required=std::max(info.virtual_bytes,info.file_bytes);
-     if(info.gzip_compressed)required=std::max(required,info.uncompressed_bytes);
-     if(!import_capacity_ok(required,error))return false;
-   }
+   uint64_t required=std::max(info.virtual_bytes,info.file_bytes);
+   if(info.gzip_compressed)required=std::max(required,info.uncompressed_bytes);
+   if(!resume&&!import_capacity_ok(required,error))return false;
    if(import_thread.joinable())import_thread.join();
    {
      std::lock_guard<std::mutex> lk(import_job.mu);
@@ -2646,7 +2647,8 @@ struct Daemon{
      import_job.resumable=false;import_job.stage_index=1;import_job.percent=-1;import_job.state="preparing";
      import_job.stage="preflight";import_job.title.clear();import_job.detail.clear();
      import_job.error.clear();import_job.running=true;import_job.state="preparing";import_job.source_kind="disk";
-     import_job.os_kind="import";import_job.resume_hint.clear();import_job.bytes_done=0;import_job.bytes_total=0;
+     import_job.os_kind="import";import_job.resume_hint.clear();import_job.bytes_done=0;
+     import_job.bytes_total=required;
      import_job.input_locked=false;import_job.qemu_visible=false;
      import_job.vm_name=name;
      import_job.dest_dir=lsm::runtime::setup_progress_import_dest_dir("disk",vm_dir.string());
@@ -2669,7 +2671,7 @@ struct Daemon{
      fs::path vm_dir=vm_dir_for(name);
      fs::path dest=vm_dir/"imported";
      std::error_code ec;fs::create_directories(dest,ec);
-     import_set(2,"download","Inspecting the disk image",
+     import_set(2,"inspect","Inspecting the disk image",
                 info.format+" · "+info.classification+" · source image is never modified");
      lsm::runtime::DiskImportResult res;std::string err;
      fs::path converted=dest/(name+".qcow2");
@@ -2677,7 +2679,7 @@ struct Daemon{
        res.mode_used="system";res.output_path=converted.string();
        res.note="Reusing the previously converted disk (resume).";
      }else{
-       import_set(4,"installer-prep","Converting the disk image",
+       import_set(3,"convert","Converting the disk image",
                   "Copy-converting to qcow2; the source image stays unchanged");
        if(!lsm::runtime::disk_import(path,dest.string(),name,
              lsm::runtime::DiskImportMode::Auto,res,err)){fail(err);return;}
@@ -2688,7 +2690,7 @@ struct Daemon{
      }
      {std::ofstream st(vm_dir/"lsm-import-state.conf",std::ios::trunc);
       st<<"source="<<path<<"\nconverted="<<res.output_path<<"\n";}
-     import_set(3,"vm-create","Creating the VM",
+     import_set(4,"vm-create","Creating the VM",
                 "OpenCore, firmware and VM settings for '"+name+"'");
      if(!fs::exists(vm_dir/"vm.toml")){
        std::string out;
@@ -2723,7 +2725,7 @@ struct Daemon{
       save_settings();save_vm_display_mode(name,display);build_cfg();}
      update_env_file("LSM_VM_NAME",name);
      if(display=="desktop")compositor.set_windows_visible(false);
-     import_set(5,"macos-install","Applying OpenCore options",
+     import_set(5,"opencore","Applying OpenCore options",
                 csr.temporary?"csr/boot-args apply temporarily and are restored after first boot"
                               :"csr/boot-args kept by explicit choice");
      {
@@ -2733,7 +2735,7 @@ struct Daemon{
          fail("Could not apply the selected OpenCore csr options: "+cerr);return;
        }
      }
-     import_set(6,"offline-provisioning","Preparing guest integration",
+     import_set(6,"agent-iso","Preparing guest integration",
                 agent_iso?"Building and mounting the guest-agent ISO for first boot"
                          :"Guest-agent ISO skipped by choice");
      std::string iso_note;
@@ -2749,9 +2751,11 @@ struct Daemon{
          if(rc!=0)iso_note="Agent ISO mount failed (retry from VM Settings): "+out;
        }
      }
-     import_set(8,"desktop-check","Checking the VM","Imported disk installed as the system disk");
+     import_set(7,"first-boot","Preparing first boot","Registering the imported VM for its first start");
+     import_set(8,"vm-check","Checking the VM","Imported disk installed as the system disk");
      std::string mark_err;
      lsm::runtime::mark_imported_install(root,mark_err);
+     import_set(9,"guest-sync","Guest integration","Imported VM registered; guest integration runs on first boot");
      {
        std::string shortcut,shortcut_err;
        lsm::runtime::create_manager_desktop_shortcut(shortcut,shortcut_err);
@@ -2844,6 +2848,20 @@ struct Daemon{
      // and escaping are unchanged, and Linux
      // still answers no drive kind/fast drive.
      lsm::runtime::SetupPlanAnswer plan;
+     plan.platform="linux";
+     plan.assets_error=p.assets_error;
+     plan.ok=p.assets_error.empty();
+     plan.error=p.assets_error;
+     {lsm::runtime::FreshInstallState recorded;
+      if(lsm::runtime::load_fresh_install_state(root,cfg.name,recorded)&&
+         !recorded.settings.username.empty()){
+        plan.has_recorded_settings=true;
+        plan.recorded_username=recorded.settings.username;
+        plan.recorded_display_name=recorded.settings.display_name;
+        plan.recorded_language=recorded.settings.language;
+        plan.recorded_region=recorded.settings.region;
+        plan.recorded_keyboard=recorded.settings.keyboard;
+        plan.recorded_timezone=recorded.settings.timezone;}}
      plan.reuse_installer=p.reuse_installer;
      plan.hypervisor_ready=p.whpx_ready;
      plan.macos_name=p.macos_name;

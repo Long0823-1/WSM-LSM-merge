@@ -1,4 +1,5 @@
 #include "lsm/setup_options.hpp"
+#include "lsm/home_path.hpp"
 
 // Windows storage inspection for the setup assistant. The Linux
 // implementation lives in setup_options_linux.cpp; this file provides
@@ -48,21 +49,9 @@ bool expand_home(const std::string& path, std::string& out,
     error = "storage path is empty";
     return false;
   }
-  if (path[0] != '~') {
-    out = path;
-    return true;
-  }
-  if (path.size() > 1 && path[1] != '/' && path[1] != '\\') {
-    error = "~user storage paths are not supported: " + path;
-    return false;
-  }
-  const char* home = std::getenv("USERPROFILE");
-  if (!home || !*home) {
-    error = "USERPROFILE is not set";
-    return false;
-  }
-  out = std::string(home) + path.substr(1);
-  return true;
+  // Parity item 239: the shared ~ rule (home_path.hpp), the
+  // same one storage apply and import use.
+  return expand_home_path(path, out, error);
 }
 
 bool has_lsm_data(const fs::path& root) {

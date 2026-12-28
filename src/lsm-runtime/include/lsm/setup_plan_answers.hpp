@@ -59,6 +59,36 @@ setup_plan_json_escape(
 }
 
 struct SetupPlanAnswer {
+    // Parity item 239 (audit C): the
+    // plan says whether setup may
+    // proceed at all. ok=false (or a
+    // non-empty assets_error) blocks
+    // the review screen's Install
+    // button with a retry, instead
+    // of the missing-assets failure
+    // surfacing only after begin.
+    bool ok = true;
+    std::string error;
+    std::string assets_error;
+    // "windows" / "linux": the UI's
+    // hypervisor wording and path
+    // placeholders follow it (WHPX
+    // vs KVM, C:\Users vs /home).
+    std::string platform;
+    // Non-secret settings recorded
+    // by an earlier (failed) setup
+    // attempt, so a resume seeds the
+    // account form instead of asking
+    // for everything again. The
+    // password is never recorded and
+    // never rides here.
+    bool has_recorded_settings = false;
+    std::string recorded_username;
+    std::string recorded_display_name;
+    std::string recorded_language;
+    std::string recorded_region;
+    std::string recorded_keyboard;
+    std::string recorded_timezone;
     bool reuse_installer = false;
     // Reported as both whpx_ready
     // and kvm_ready, as on Linux.
@@ -98,7 +128,17 @@ struct SetupPlanAnswer {
 inline std::string setup_plan_json(
     const SetupPlanAnswer& p) {
     std::ostringstream o;
-    o << "{\"reuse_installer\":"
+    o << "{\"ok\":"
+      << (p.ok ? "true" : "false")
+      << ",\"error\":\""
+      << setup_plan_json_escape(p.error)
+      << "\",\"assets_error\":\""
+      << setup_plan_json_escape(
+             p.assets_error)
+      << "\",\"platform\":\""
+      << setup_plan_json_escape(
+             p.platform)
+      << "\",\"reuse_installer\":"
       << (p.reuse_installer ? "true"
                             : "false")
       << ",\"whpx_ready\":"
@@ -150,7 +190,31 @@ inline std::string setup_plan_json(
       << p.memory_mib
       << ",\"display_mode\":\""
       << p.display_mode
-      << "\",\"storage\":"
+      << "\",\"recorded_settings\":";
+    if (p.has_recorded_settings) {
+        o << "{\"username\":\""
+          << setup_plan_json_escape(
+                 p.recorded_username)
+          << "\",\"display_name\":\""
+          << setup_plan_json_escape(
+                 p.recorded_display_name)
+          << "\",\"language\":\""
+          << setup_plan_json_escape(
+                 p.recorded_language)
+          << "\",\"region\":\""
+          << setup_plan_json_escape(
+                 p.recorded_region)
+          << "\",\"keyboard\":\""
+          << setup_plan_json_escape(
+                 p.recorded_keyboard)
+          << "\",\"timezone\":\""
+          << setup_plan_json_escape(
+                 p.recorded_timezone)
+          << "\"}";
+    } else {
+        o << "null";
+    }
+    o << ",\"storage\":"
       << p.storage_json << "}";
     return o.str();
 }
