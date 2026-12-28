@@ -73,7 +73,8 @@ class WindowsInstallerContract(unittest.TestCase):
         self.assertIn("-SkipDesktopShortcut", self.setup)
         for needle in ("desktop-shortcut", "CommonDesktopDirectory",
                        "WScript.Shell", "WSM ($n).lnk",
-                       "build\\windows\\bin\\Release\\LsmManager.exe"):
+                       "build\\windows\\bin\\Release\\$name",
+                       'Find-InstallExe "LsmManager.exe"'):
             self.assertIn(needle, self.setup)
         self.assertIn("desktop shortcut created by setup OK", self.ci)
         self.assertIn("226. \u2705 Desktop shortcut at", self.parity)
@@ -10197,6 +10198,79 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn(
             "parity item 232", self.docs)
+
+    def test_fresh_install_audit_ab(self):
+        # Parity item 235: fresh-install audit A+B provisioner /
+        # payload defects. Pin the load-bearing pieces of each
+        # fix so a refactor cannot silently drop one.
+        prov = read("src/lsm-runtime/src/provisioner.cpp")
+        # A1: settled wait + 600 s boot deadline, no lit>2% exit.
+        self.assertNotIn("lit > 0.02", prov)
+        self.assertIn("boot_deadline", prov)
+        self.assertIn("RecoverySettled", prov)
+        self.assertIn("open_recovery_terminal(boot_deadline)", prov)
+        # A3: Linux-recommended guest resources.
+        self.assertIn("compute_recommended_guest_resources", prov)
+        # A4/A14: 30 min sign-in + restart extension, 900 s offline.
+        self.assertIn("deadline_s = 30 * 60", prov)
+        self.assertIn("extend_deadline", prov)
+        self.assertIn("wait_verdict(this, dump, 900", prov)
+        # A5: agent survival before Ready, required-asset preflight.
+        self.assertIn("guest agent verified running", prov)
+        self.assertIn("missing_required_fresh_install_assets", prov)
+        # A6: startosinstall confirmation, two-frame red.
+        self.assertIn("startosinstall launch confirmed", prov)
+        self.assertIn("red_frames >= 2", prov)
+        self.assertIn("did not clear; not typing", prov)
+        # A9/A10: existing-VM verification, resumable capacity.
+        self.assertIn("existing macOS runtime is incomplete", prov)
+        self.assertIn("partial_bytes", prov)
+        self.assertIn("kCompleteInstallerMin", prov)
+        # A11: reims timeout + child-only env block.
+        self.assertIn("timed out after", prov)
+        self.assertIn("env_block", prov)
+        self.assertNotIn('SetEnvironmentVariableA("XDG_DATA_HOME"', prov)
+        # A12: QMP client rebuilt per Terminal attempt; stale
+        # in-folder socket probed before suppressing the scan.
+        self.assertIn("in_folder_usable",
+                      read("src/lsm-core/src/qmp_unix.cpp"))
+        # A8: Vulkan extensions gate preflight.
+        host = read("src/lsm-core/include/lsm/host_probe.hpp")
+        self.assertIn("gpu_vulkan_extensions_ready", host)
+        self.assertIn("VK_KHR_external_memory_win32", host)
+        # B-D2/D3/D5: shared ancestor-walk lookups.
+        lookup = read("src/lsm-runtime/include/lsm/"
+                      "guest_script_lookup.hpp")
+        for name in ("guest_asset_candidates", "agent_iso_ps1_candidates",
+                     "guest_agent_payload_dir_candidates"):
+            self.assertIn(name, lookup)
+        self.assertIn("find_agent_iso_ps1", self.cli)
+        self.assertIn("find_agent_iso_ps1", self.daemon)
+        self.assertIn("find_guest_agent_script",
+                      read("src/lsm-runtime/src/"
+                           "guest_session_policy_linux.cpp"))
+        # B-D4: goldengate ancestor + packaging/linux candidates.
+        gg = read("src/lsm-runtime/include/lsm/goldengate_install.hpp")
+        self.assertIn("packaging\\\\linux", gg)
+        # B-D6: setup supplies python/tesseract; GG script searches
+        # MSYS2 candidates explicitly.
+        self.assertIn("Python.Python.3.12", self.setup)
+        self.assertIn("UB-Mannheim.TesseractOCR", self.setup)
+        ggps1 = read("scripts/goldengate-install.ps1")
+        self.assertIn("C:\\msys64\\mingw64\\bin\\python.exe", ggps1)
+        self.assertIn("C:\\msys64\\mingw64\\bin\\tesseract.exe", ggps1)
+        # B-D7/D9: hao staging + VERSION in the installer payload.
+        self.assertIn("hao-embed-toolchain.tar.gz", self.build)
+        self.assertIn("WSM_HAO_TOOLCHAIN_TARBALL", self.build)
+        self.assertIn('share\\lsm\\VERSION', self.build)
+        # B-D8: one exe candidate list for shortcut + doctor.
+        self.assertIn("function Find-InstallExe", self.setup)
+        self.assertIn('Find-InstallExe "lsm.exe"', self.setup)
+        # B-D10: legacy payload carries the asset set.
+        self.assertIn("copy_fresh_install_assets(root_, dir, err)", prov)
+        # Docs record the item.
+        self.assertIn("235. \u2705 Fresh-install audit", self.parity)
+        self.assertIn("parity item 235", self.docs)
 
 
     def test_linux_bench_counts_only_presented(self):

@@ -8503,6 +8503,118 @@ Linux packaging scripts only.
     `sh`/WSL2 added.
     Real-hardware bench answers
     on both OSes 🔬.
+235. ✅ Fresh-install audit
+    A+B provisioner/payload
+    defects fixed as one
+    bundle (the audit's own
+    grouping; the one-item-per-PR
+    rule is otherwise kept).
+    A1: installer-prep no
+    longer leaves its boot wait
+    at >2% lit; it waits for a
+    settled UI with the shared
+    `lsm/recovery_screen.hpp`
+    judgement (same as
+    `boot_into_recovery`),
+    handles the Language
+    picker inside the wait, and
+    `open_recovery_terminal`
+    retries to a 600 s deadline
+    from boot start instead of
+    four fixed attempts; a
+    previous verdict painting
+    the whole Terminal counts
+    as Terminal evidence (the
+    resume case where the slate
+    test read false forever).
+    A2/B-D1: `find_asset` uses
+    the shared guest-script
+    ancestor walk, and required
+    assets (`lsm/fresh_install_assets.hpp`)
+    fail setup preflight by
+    name before any download.
+    B-D2 agent-iso.ps1, B-D3
+    guest-agent payload
+    (prebuilt/ alternates),
+    B-D4 goldengate-install
+    (ancestors + packaging/linux),
+    B-D5 session-policy all use
+    the shared candidate walks.
+    A3: guest RAM ~1/3 host
+    (clamped 4-12 GiB) and
+    vCPUs 6/4/2 via Linux's
+    `compute_recommended_guest_resources`,
+    existing VMs corrected
+    upward on reuse. A4: first
+    sign-in 30 min, +10 min per
+    restart. A5: guest-agent
+    survival verified (and
+    finalized once) before
+    Ready, app sync before
+    Ready is recorded, required
+    assets enforced in the
+    payload. A6: guest_shell
+    does not type when the
+    screen never clears, red
+    verdicts need two frames,
+    startosinstall launch is
+    confirmed (verdict/restart).
+    A7: language picker handled
+    inside the settle loop, not
+    after 300 s. A8: preflight
+    also gates on
+    VK_KHR_external_memory_win32
+    + VK_KHR_external_semaphore_win32
+    and the probed GPU name is
+    the judged Vulkan device's.
+    A9: existing-VM reuse
+    verifies disk/OpenCore,
+    memory/cpus/ssh/network/
+    audio/env and corrects
+    resources/env/ssh; installer
+    reuse needs a parseable
+    version, >=13 GB and no
+    sibling .part, highest
+    version wins. A10: capacity
+    is resumable-based (.part
+    and allocated disk
+    subtracted). A11: reims()
+    has a timeout (create 4 h,
+    else 600 s) and a child-only
+    env block. A12: QMP client
+    rebuilt per Terminal
+    attempt; a stale in-folder
+    qmp.sock is probed before
+    suppressing the run-dir
+    scan. A13: terminal_visible
+    needs centre slate or a
+    verdict; menu click points
+    cycle. A14: offline-setup
+    verdict 900 s with progress.
+    B-D6: first-run setup
+    installs Python 3.12 +
+    Tesseract via winget when
+    missing; goldengate-install.ps1
+    also searches MSYS2 and
+    names what it searched.
+    B-D7: hao toolchain staged
+    when present (prebuilt or
+    WSM_HAO_TOOLCHAIN_TARBALL)
+    with manifest + fetch
+    script, explicit warning
+    when absent. B-D8: one
+    Find-InstallExe candidate
+    list for shortcut + doctor.
+    B-D9: VERSION staged at the
+    install root and
+    share/lsm. B-D10: legacy
+    fixed-account payload
+    carries the full asset set.
+    Pinned by both-OS
+    `lsm_recovery_screen_tests`,
+    `lsm_host_probe_tests` and a
+    contract test. Real-hardware
+    fresh install 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

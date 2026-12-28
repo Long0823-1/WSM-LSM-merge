@@ -1,4 +1,5 @@
 #include "lsm/provisioner.hpp"
+#include "lsm/recovery_screen.hpp"
 #include "lsm/app_registry.hpp"
 #include "lsm/guest_app_sync.hpp"
 #include "lsm/install_progress.hpp"
@@ -152,15 +153,9 @@ void wake_recovery_screen(const std::string& vm_dir){
  q.execute(recovery_wake_pointer_event_cmd(),response);
  q.send_key_qcode("shift");
 }
-enum class Verdict{None,Green,Red};
-Verdict read_verdict(const std::vector<uint8_t>& px){
- size_t green=0,red=0,total=px.size()/3;if(!total)return Verdict::None;
- for(size_t i=0;i+2<px.size();i+=9){int r=px[i],g=px[i+1],b=px[i+2];
-  if(g>120&&g>r+40&&g>b+40)++green;else if(r>140&&r>g+50&&r>b+50)++red;}
- double gf=static_cast<double>(green)/(total/3.0),rf=static_cast<double>(red)/(total/3.0);
- if(gf>0.04&&gf>rf)return Verdict::Green;
- if(rf>0.04)return Verdict::Red;
- return Verdict::None;
+using Verdict=RecoveryVerdict;
+Verdict read_verdict(const std::vector<uint8_t>& px,int w,int h){
+ return recovery_verdict_from_pixels(px,w,h);
 }
 const char* kColourFns="G(){ printf '\\033[48;2;0;200;0m'; printf '\\033[2J\\033[3J\\033[H'; }; R(){ printf '\\033[48;2;220;0;0m'; printf '\\033[2J\\033[3J\\033[H'; };";
 }
@@ -550,12 +545,8 @@ bool Provisioner::send_picker_key(const char* label,const char* qcode) const {
 }
 bool Provisioner::terminal_visible() const {
  std::vector<uint8_t> px;int w=0,h=0;if(!screen_dump(px,w,h))return false;
- size_t hit=0,n=0;
- for(int y=0;y<h;y+=6)for(int x=0;x<w;x+=6,++n){
-   const uint8_t* p=&px[(static_cast<size_t>(y)*w+x)*3];
-   if(std::abs(p[0]-38)<=9&&std::abs(p[1]-44)<=9&&std::abs(p[2]-56)<=9&&p[2]>=p[0]+10)++hit;
- }
- return n&&hit*20>n;
+ // Shared judgement incl. stale-verdict evidence (item 235).
+ return recovery_terminal_visible(px,w,h);
 }
 bool Provisioner::guest_shell(const std::string& cmd,const std::string& failure_log){
  core::QmpUnixClient q(qmp_socket_for(vm_dir_));
@@ -563,17 +554,21 @@ bool Provisioner::guest_shell(const std::string& cmd,const std::string& failure_
  std::string line=std::string(kColourFns)+" printf '\\033[0m'; printf '\\033[2J\\033[3J\\033[H';\n( "+cmd+"\n) && G || "+failure;
  log("guest$ "+cmd);
  if(!q.type_ascii_text("\nprintf '\\033[0m\\033[2J\\033[3J\\033[H'\n"))return false;
+ bool cleared=false;
  for(int i=0;i<60;++i){std::vector<uint8_t> px;int w=0,h=0;
-   if(screen_dump(px,w,h)&&read_verdict(px)==Verdict::None)break;sleep_s(1);}
+   if(screen_dump(px,w,h)&&read_verdict(px,w,h)==Verdict::None){cleared=true;break;}sleep_s(1);}
+ if(!cleared){log("Recovery Terminal screen did not clear; not typing the command");return false;}
  return q.type_ascii_text(line+"\n");
 }
 namespace {
 Verdict wait_verdict(const std::function<bool(std::vector<uint8_t>&,int&,int&)>& dump,int timeout_s,const std::string& vm_dir){
- int last_wake=-60;
+ int last_wake=-60;int red_frames=0;
  for(int t=0;t<timeout_s;t+=3){
    std::vector<uint8_t> px;int w=0,h=0;
    if(dump(px,w,h)){
-     auto v=read_verdict(px);if(v!=Verdict::None)return v;
+     auto v=read_verdict(px,w,h);
+     if(v==Verdict::Green)return v;
+     if(v==Verdict::Red){if(++red_frames>=2)return v;}else red_frames=0;
      // A long command (installer copy) outlasts Recovery's ~10
      // idle minutes and its verdict hides behind a slept display.
      size_t lit=0,n=0;
@@ -590,15 +585,26 @@ Verdict wait_verdict(const std::function<bool(std::vector<uint8_t>&,int&,int&)>&
  return Verdict::None;
 }
 }
-bool Provisioner::open_recovery_terminal(){
- core::QmpUnixClient q(qmp_socket_for(vm_dir_));
- for(int attempt=0;attempt<4;++attempt){
-   q.send_key_qcode("esc");std::this_thread::sleep_for(std::chrono::milliseconds(800));
-   q.send_key_combo({"shift","meta_l","t"},100);sleep_s(6);
+bool Provisioner::open_recovery_terminal(
+    std::chrono::steady_clock::time_point deadline){
+ // Parity item 235 (audit A1/A12/A13), same as Windows: retry to
+ // the boot deadline instead of four fixed attempts, rebuild the
+ // QMP client per attempt, cycle menu click points.
+ for(int attempt=0;std::chrono::steady_clock::now()<deadline;++attempt){
+   core::QmpUnixClient q(qmp_socket_for(vm_dir_));
+   {std::vector<uint8_t>px;int w=0,h=0;
+    if(screen_dump(px,w,h)&&recovery_language_picker_visible(px,w,h)){
+      log("Recovery Language picker detected; confirming preselected language");
+      send_picker_key("Recovery Language Return","ret");sleep_s(10);continue;}}
    if(!terminal_visible()){
-     q.send_mouse_click(static_cast<int>(122.0/872*32767),static_cast<int>(7.0/492*32767));
+     q.send_key_qcode("esc");std::this_thread::sleep_for(std::chrono::milliseconds(800));
+     q.send_key_combo({"shift","meta_l","t"},100);sleep_s(6);
+   }
+   if(!terminal_visible()){
+     const auto*pts=recovery_menu_points(attempt);
+     q.send_mouse_click(static_cast<int>(pts->menu_x*32767),static_cast<int>(pts->menu_y*32767));
      std::this_thread::sleep_for(std::chrono::milliseconds(1200));
-     q.send_mouse_click(static_cast<int>(125.0/872*32767),static_cast<int>(48.0/492*32767));
+     q.send_mouse_click(static_cast<int>(pts->item_x*32767),static_cast<int>(pts->item_y*32767));
      sleep_s(5);
    }
    if(terminal_visible()){
@@ -1113,7 +1119,7 @@ void Provisioner::run(){
    }
    // Wait for first-boot Setup Assistant (any recognised screen/card).
    set(ProvState::Installing,70,"Installing macOS","Waiting for first start");
-   bool reached=false;
+   bool reached=false;int red_frames=0;
    for(int t=0;t<4*3600;t+=10){
      if(!vm_running()){start_visible_vm();sleep_s(5);continue;}
      std::vector<uint8_t> px;int w=0,h=0;
@@ -1125,9 +1131,11 @@ void Provisioner::run(){
          if(screen_dump(px2,w2,h2)&&(recognize_setup_assistant(px2.data(),w2,h2).step!=SetupAssistantStep::Unknown||
              setup_assistant_card_visible(px2.data(),w2,h2))){reached=true;break;}
        }
-       if(read_verdict(px)==Verdict::Red){
-         finish_fail("The macOS installer reported an error before first boot.","needs-password");return;
-       }
+       if(read_verdict(px,w,h)==Verdict::Red){
+         if(++red_frames>=2){
+           finish_fail("The macOS installer reported an error before first boot.","needs-password");return;
+         }
+       }else red_frames=0;
      }
      {
        std::lock_guard<std::mutex> lk(mu_);

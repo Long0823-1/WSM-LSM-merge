@@ -3,6 +3,7 @@
 #include "lsm/vm_origin.hpp"
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace lsm::runtime {
 
@@ -90,6 +91,20 @@ std::string fresh_install_payload_dir(const std::string& root);
 bool prepare_fresh_install_payload(const std::string& root,
                                    const FreshInstallSettings& settings,
                                    std::string& payload_dir, std::string& error);
+// Required fresh-install assets (lsm/fresh_install_assets.hpp) that
+// cannot be found from this root/exe, named for the setup preflight
+// refusal (parity item 235): setup stops before the macOS download
+// instead of discovering a missing guest agent after the install.
+std::vector<std::string> missing_required_fresh_install_assets(
+    const std::string& root);
+// Copy the fresh-install asset set (required enforced) into an
+// existing payload directory. The legacy fixed-account payload
+// uses this too (audit B-D10): it used to carry only
+// lsm-offline-setup.sh, so a legacy install never got a guest
+// agent, session policy or ARM64 preparer.
+bool copy_fresh_install_assets(const std::string& root,
+                               const std::string& payload_dir,
+                               std::string& error);
 void erase_fresh_install_payload(const std::string& root);
 std::string kcpassword_bytes(const std::string& password);
 

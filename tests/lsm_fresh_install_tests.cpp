@@ -216,6 +216,20 @@ int main() {
     fs::path assets = root / "assets";
     write_all(assets / "guest/lsm-offline-setup.sh", "#!/bin/sh\n");
     write_all(assets / "guest/lsm-session-policy.sh", "#!/bin/sh\n");
+    // Parity item 235: every required payload asset must be present;
+    // the payload writer now fails naming any that are missing.
+    for (const char* name : {"lsm-tcc-grant.sh", "lsm-arm64-fixer.sh",
+                             "lsm-arm64-preparer.py",
+                             "lsm-arm64-watcher.py",
+                             "lsm_arm64_common.py",
+                             "install-arm64-preparer.sh"})
+        write_all(assets / "guest" / name, "fixture\n");
+    for (const char* name : {"Info.plist", "lsm.png",
+                             "lsm_guest_agent.m",
+                             "com.lsm.guestagent.plist",
+                             "install-in-guest-linux.sh",
+                             "lsm-guest-agent", "lsm-arm64-launcher"})
+        write_all(assets / "guest-agent" / name, "fixture\n");
     // Pre-seed a dummy host key so no ssh-keygen run is needed.
     write_all(root / "runtime/config/guest/id_ed25519", "dummy-private\n");
     write_all(root / "runtime/config/guest/id_ed25519.pub",

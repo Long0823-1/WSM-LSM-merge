@@ -28,6 +28,7 @@
 #include "lsm/usb_cli.hpp"
 #include "lsm/btm_profile.hpp"
 #include "lsm/guest_agent_install.hpp"
+#include "lsm/guest_script_windows.hpp"
 #include "lsm/guest_session_policy.hpp"
 #include "lsm/setup_progress_cli.hpp"
 #include "lsm/cli_result_lines.hpp"
@@ -1101,14 +1102,12 @@ static int run_agent_iso_for_vm(const std::string& sub,
         }
         return fs::path{};
     };
-    // Windows-native first: agent-iso.ps1 (PowerShell + IMAPI2FS).
-    fs::path ps1 = find_script({
-        exe_dir / "agent-iso.ps1",
-        exe_dir / ".." / "share" / "lsm" / "agent-iso.ps1",
-        exe_dir / ".." / "scripts" / "agent-iso.ps1",
-        fs::path(root) / "share" / "lsm" / "agent-iso.ps1",
-        fs::current_path() / "scripts" / "agent-iso.ps1",
-    });
+    // Windows-native first: agent-iso.ps1 (PowerShell + IMAPI2FS),
+    // through the shared candidate walk (parity item 235, audit
+    // B-D2: ancestor walk + checkout scripts/ mapping, same list
+    // the daemon uses).
+    fs::path ps1 = lsm::runtime::find_agent_iso_ps1(
+        lsm::runtime::guest_script_search_windows(root));
     if (!ps1.empty()) {
         SetEnvironmentVariableA("WSM_ROOT", root.c_str());
         SetEnvironmentVariableA("WSM_VM_NAME", target_vm.c_str());
@@ -1839,24 +1838,11 @@ static int run_guest_agent_install_ssh(const std::string& target) {
     char exe_buf[MAX_PATH] = {};
     GetModuleFileNameA(nullptr, exe_buf, MAX_PATH);
     fs::path exe_dir = fs::path(exe_buf).parent_path();
-    std::vector<fs::path> cand = {
-        exe_dir / ".." / "share" / "lsm" / "guest-agent",
-        fs::path(root) / "share" / "lsm" / "guest-agent",
-        fs::path(root) / "src" / "lsm-guest-agent",
-        exe_dir / ".." / ".." / "src" / "lsm-guest-agent",
-        fs::current_path() / "src" / "lsm-guest-agent"};
-    if (const char* home = std::getenv("USERPROFILE"); home && *home)
-        cand.push_back(fs::path(home) / ".local" / "share" / "lsm" /
-                       "guest-agent");
-    fs::path dir;
-    for (auto& c : cand) {
-        std::error_code ec;
-        auto n = fs::weakly_canonical(c, ec);
-        if (fs::exists(n / "install-in-guest-linux.sh", ec)) {
-            dir = n;
-            break;
-        }
-    }
+    // Shared payload-dir walk (parity item 235, audit B-D3):
+    // ancestor walk included, so a dev build inside a checkout
+    // finds src/lsm-guest-agent.
+    fs::path dir = lsm::runtime::find_guest_agent_payload_dir(
+        lsm::runtime::guest_script_search_windows(root));
     if (dir.empty()) {
         std::cerr << "Error: guest-agent files not found; reinstall WSM.\n";
         return 1;
@@ -1892,21 +1878,13 @@ static int run_guest_agent_install_ssh(const std::string& target) {
     for (std::string_view f : guest_agent_install_files()) {
         fs::path src = dir / std::string(f);
         std::error_code ec;
-        if (!fs::exists(src, ec) &&
-            guest_agent_install_has_alt_locations(f)) {
-            // Installed layout: share/lsm/guest/; repo layout:
-            // src/lsm-guest/agent/ (+ arm64/ fixer, prebuilt/).
-            fs::path alt1 = dir / ".." / "guest" / std::string(f);
-            fs::path alt2 =
-                dir / ".." / "lsm-guest" / "agent" / std::string(f);
-            fs::path alt3 =
-                dir / ".." / "lsm-guest" / "arm64" / std::string(f);
-            fs::path alt4 = dir / ".." / "lsm-guest" / "arm64" /
-                            "prebuilt" / std::string(f);
-            src = fs::exists(alt1, ec)   ? alt1
-                  : fs::exists(alt2, ec) ? alt2
-                  : fs::exists(alt3, ec) ? alt3
-                                         : alt4;
+        if (!fs::exists(src, ec)) {
+            // Alternate homes incl. prebuilt/ (audit B-D3), shared
+            // with the Linux CLI.
+            for (const auto& alt :
+                 guest_agent_install_alt_candidates(dir, f)) {
+                if (fs::exists(alt, ec)) { src = alt; break; }
+            }
         }
         if (!fs::exists(src, ec)) continue;
         rc = run_argv_wait(guest_agent_scp_argv("scp.exe", ssh_port, key,

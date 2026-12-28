@@ -1,4 +1,5 @@
 #include "lsm/guest_session_policy.hpp"
+#include "lsm/guest_script_lookup.hpp"
 #include <cstdlib>
 #include <filesystem>
 #ifdef _WIN32
@@ -67,33 +68,48 @@ bool valid_guest_session_user(const std::string& user) {
 }
 
 std::string find_guest_session_script(const std::string& root) {
-    std::vector<fs::path> candidates;
-    if (auto p = env_alias_or_empty("WSM_GUEST_SESSION_SCRIPT", "LSM_GUEST_SESSION_SCRIPT"); !p.empty()) candidates.emplace_back(p);
-#ifdef _WIN32
-    candidates.push_back(exe_dir() / "guest" / "lsm-session-policy.sh");
-    candidates.push_back(exe_dir() / "share" / "lsm" / "guest" / "lsm-session-policy.sh");
-    candidates.push_back(exe_dir() / "lsm-session-policy.sh");
-#endif
-    candidates.push_back(exe_dir() / ".." / "share" / "lsm" / "guest" / "lsm-session-policy.sh");
-    candidates.push_back(fs::path(root) / "share" / "lsm" / "guest" / "lsm-session-policy.sh");
-    candidates.push_back(exe_dir() / ".." / "share" / "wsm" / "guest" / "lsm-session-policy.sh");  // compat
-    candidates.push_back(fs::path(root) / "share" / "wsm" / "guest" / "lsm-session-policy.sh");  // compat
-    candidates.push_back(fs::path(root) / "guest" / "lsm-session-policy.sh");
-    candidates.push_back(fs::path(root) / "src" / "lsm-guest" / "agent" / "lsm-session-policy.sh");
-    candidates.push_back(exe_dir() / ".." / ".." / "src" / "lsm-guest" / "agent" / "lsm-session-policy.sh");
-    candidates.push_back(fs::current_path() / "src" / "lsm-guest" / "agent" / "lsm-session-policy.sh");
-#ifdef _WIN32
-    if (auto profile = env_or_empty("USERPROFILE"); !profile.empty()) {
-        candidates.push_back(fs::path(profile) / ".local" / "share" / "lsm" / "guest" / "lsm-session-policy.sh");
-    }
-#endif
-    if (auto home = env_or_empty("HOME"); !home.empty()) {
-        candidates.push_back(fs::path(home) / ".local" / "share" / "lsm" / "guest" / "lsm-session-policy.sh");
-        candidates.push_back(fs::path(home) / ".local" / "share" / "wsm" / "guest" / "lsm-session-policy.sh");  // compat
-    }
-    for (auto& p : candidates) {
+    // Env override first, then the shared guest-agent script
+    // search (parity item 235, audit B-D5): this used to carry its
+    // own candidate list with no exe-ancestor walk, so a dev build
+    // inside a checkout missed src/lsm-guest/agent. The installed
+    // guest-agent/ copy (beside the agent payload) is probed too.
+    if (auto p = env_alias_or_empty("WSM_GUEST_SESSION_SCRIPT",
+                                    "LSM_GUEST_SESSION_SCRIPT");
+        !p.empty()) {
         std::error_code ec;
         auto n = fs::weakly_canonical(p, ec);
+        if (fs::is_regular_file(n, ec)) return n.string();
+    }
+    GuestScriptSearch search;
+    search.asset_dir = guest_script_asset_dir(
+        env_or_empty("LSM_FRESH_INSTALL_ASSET_DIR"),
+        env_or_empty("WSM_FRESH_INSTALL_ASSET_DIR"));
+    search.exe_dir = exe_dir();
+    search.root = root;
+#ifdef _WIN32
+    search.home = env_or_empty("USERPROFILE");
+#else
+    search.home = env_or_empty("HOME");
+#endif
+    std::error_code ec;
+    search.current_path = fs::current_path(ec);
+    if (auto found = find_guest_agent_script(
+            search, "lsm-session-policy.sh");
+        !found.empty())
+        return found.string();
+    // Installed guest-agent payload copy + beside-the-exe layouts
+    // the shared search does not name.
+    const fs::path extra[] = {
+        exe_dir() / "guest" / "lsm-session-policy.sh",
+        exe_dir() / "lsm-session-policy.sh",
+        exe_dir() / ".." / "share" / "lsm" / "guest-agent" /
+            "lsm-session-policy.sh",
+        fs::path(root) / "share" / "lsm" / "guest-agent" /
+            "lsm-session-policy.sh",
+        fs::path(root) / "guest" / "lsm-session-policy.sh",
+    };
+    for (const auto& c : extra) {
+        auto n = fs::weakly_canonical(c, ec);
         if (fs::is_regular_file(n, ec)) return n.string();
     }
     return {};

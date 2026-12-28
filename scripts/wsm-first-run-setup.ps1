@@ -326,6 +326,69 @@ if ($SkipDependencies -or $SkipOpenSsh) {
     }
 }
 
+# --- Golden Gate tools: python + tesseract (parity item 235, audit B-D6) --
+# The Golden Gate assembly driver is Python and OCRs the Recovery
+# screen with tesseract; setup never supplied either, so a clean PC
+# only learned about them from goldengate-install.ps1's missing
+# list. Install via winget when missing (MSYS2 copies are accepted
+# by goldengate-install.ps1's candidate search); failure is
+# action-required, not fatal -- Tahoe does not need them.
+function Find-GgTool($names, $extraCandidates) {
+    foreach ($n in $names) {
+        $c = Get-Command $n -ErrorAction SilentlyContinue
+        if ($c) { return $c.Source }
+    }
+    foreach ($cand in $extraCandidates) {
+        if ($cand -and (Test-Path $cand)) { return $cand }
+    }
+    return $null
+}
+$ggPythonCandidates = @(
+    "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe",
+    "C:\msys64\mingw64\bin\python.exe",
+    "C:\msys64\ucrt64\bin\python.exe",
+    "C:\msys64\clang64\bin\python.exe",
+    "C:\msys64\usr\bin\python3.exe")
+$ggTesseractCandidates = @(
+    "$env:ProgramFiles\Tesseract-OCR\tesseract.exe",
+    "${env:ProgramFiles(x86)}\Tesseract-OCR\tesseract.exe",
+    "C:\msys64\mingw64\bin\tesseract.exe",
+    "C:\msys64\ucrt64\bin\tesseract.exe",
+    "C:\msys64\clang64\bin\tesseract.exe")
+foreach ($tool in @(
+        @{ Name = "goldengate-python"; Exes = @("python.exe", "py.exe");
+           Candidates = $ggPythonCandidates;
+           WingetId = "Python.Python.3.12";
+           Why = "runs the Golden Gate boot driver" },
+        @{ Name = "goldengate-tesseract"; Exes = @("tesseract.exe");
+           Candidates = $ggTesseractCandidates;
+           WingetId = "UB-Mannheim.TesseractOCR";
+           Why = "OCRs the Golden Gate Recovery screen" })) {
+    $found = Find-GgTool $tool.Exes $tool.Candidates
+    if ($found) {
+        Add-Result $tool.Name "present" $found
+    } elseif ($SkipDependencies) {
+        Add-Result $tool.Name "skipped" "skipped by request (-SkipDependencies); Golden Gate assembly $($tool.Why) and needs it (winget install $($tool.WingetId))"
+    } elseif ($script:NoChange) {
+        Add-Result $tool.Name "missing" "would install with winget ($($tool.WingetId)); Golden Gate assembly $($tool.Why)"
+    } elseif (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
+        Add-Result $tool.Name "action-required" "not found and winget is unavailable; install $($tool.WingetId) yourself (Golden Gate assembly $($tool.Why)); Tahoe does not need it"
+        $script:ActionRequired = $true
+    } else {
+        Say "installing $($tool.WingetId) with winget (Golden Gate assembly $($tool.Why))"
+        winget install --id $tool.WingetId -e --accept-source-agreements `
+            --accept-package-agreements --silent
+        Refresh-Path
+        $found = Find-GgTool $tool.Exes $tool.Candidates
+        if ($found) {
+            Add-Result $tool.Name "installed" $found
+        } else {
+            Add-Result $tool.Name "action-required" "winget install $($tool.WingetId) did not leave it findable; install it yourself (Golden Gate assembly $($tool.Why)); Tahoe does not need it"
+            $script:ActionRequired = $true
+        }
+    }
+}
+
 # --- WHPX (Windows Hypervisor Platform) --------------------------------
 if ($SkipWhpx) {
     Add-Result "whpx" "skipped" "skipped by request; QEMU acceleration needs the Windows Hypervisor Platform feature"
@@ -503,6 +566,22 @@ if ($SkipRuntime) {
     }
 }
 
+# Shared install-exe candidate list (parity item 235, audit B-D8):
+# the desktop shortcut searched build-tree layouts the doctor probe
+# did not, so a source-tree setup created the shortcut but skipped
+# doctor as "lsm.exe not found". One list for every exe lookup.
+function Find-InstallExe($name) {
+    foreach ($cand in (Join-Path $InstallDir "bin\$name"),
+                      (Join-Path $InstallDir $name),
+                      (Join-Path $InstallDir "build\windows\bin\Release\$name"),
+                      (Join-Path $InstallDir "build\ci-windows\bin\Release\$name"),
+                      (Join-Path $InstallDir "build\bin\Release\$name"),
+                      (Join-Path $InstallDir "build\windows\bin\$name")) {
+        if (Test-Path $cand) { return $cand }
+    }
+    return $null
+}
+
 # --- Desktop shortcut (parity item 226) ----------------------------------
 function Get-ShortcutTarget($lnk) {
     try {
@@ -513,13 +592,7 @@ function Get-ShortcutTarget($lnk) {
 if ($SkipDesktopShortcut) {
     Add-Result "desktop-shortcut" "skipped" "skipped by request (-SkipDesktopShortcut)"
 } else {
-    $managerExe = $null
-    foreach ($cand in (Join-Path $InstallDir "bin\LsmManager.exe"),
-                      (Join-Path $InstallDir "LsmManager.exe"),
-                      (Join-Path $InstallDir "build\windows\bin\Release\LsmManager.exe"),
-                      (Join-Path $InstallDir "build\bin\Release\LsmManager.exe")) {
-        if (Test-Path $cand) { $managerExe = $cand; break }
-    }
+    $managerExe = Find-InstallExe "LsmManager.exe"
     $userDesktop = [Environment]::GetFolderPath("Desktop")
     $commonDesktop = [Environment]::GetFolderPath("CommonDesktopDirectory")
     if (-not $managerExe) {
@@ -573,9 +646,8 @@ if ($SkipDesktopShortcut) {
 }
 
 # --- Doctor probe (read-only, non-fatal) ---------------------------------
-$lsmExe = Join-Path $InstallDir "bin\lsm.exe"
-if (-not (Test-Path $lsmExe)) { $lsmExe = Join-Path $InstallDir "lsm.exe" }
-if (Test-Path $lsmExe) {
+$lsmExe = Find-InstallExe "lsm.exe"
+if ($lsmExe) {
     $env:WSM_ROOT = $WsmRoot
     $r = Invoke-WithTimeout $lsmExe "doctor" 60000
     $lines = @($r.Output -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -First 12)

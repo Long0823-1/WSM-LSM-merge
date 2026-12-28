@@ -1,4 +1,5 @@
 #include "lsm/fresh_install.hpp"
+#include "lsm/fresh_install_assets.hpp"
 #include "lsm/guest_script_lookup.hpp"
 #include <algorithm>
 #include <cctype>
@@ -121,33 +122,37 @@ int run_quiet(const std::vector<std::string>& argv) {
     return WIFEXITED(st) ? WEXITSTATUS(st) : 1;
 #endif
 }
-// Locate a guest asset in the installed share tree or a source checkout.
-fs::path find_asset(const std::string& root, const std::string& rel) {
-    std::vector<fs::path> bases;
-    if (auto p = guest_script_asset_dir(env_or_empty("LSM_FRESH_INSTALL_ASSET_DIR"),
-                                        env_or_empty("WSM_FRESH_INSTALL_ASSET_DIR"));
-        !p.empty()) bases.emplace_back(p);
-    bases.push_back(exe_dir() / ".." / "share" / "lsm");
-    bases.push_back(exe_dir() / ".." / "share" / "wsm");  // compat
-    bases.push_back(fs::path(root) / "share" / "lsm");
-    bases.push_back(fs::path(root) / "share" / "wsm");
-    if (auto home = env_or_empty(
+// Locate a guest asset in the installed share tree or a source
+// checkout, through the shared guest-script search (parity item
+// 235, audit A2/B-D1): this used to carry its own base list with no
+// exe-ancestor walk, so a dev build deep inside a checkout found
+// the provisioning scripts but not the guest-agent payload.
+GuestScriptSearch asset_search(const std::string& root) {
+    GuestScriptSearch search;
+    search.asset_dir = guest_script_asset_dir(
+        env_or_empty("LSM_FRESH_INSTALL_ASSET_DIR"),
+        env_or_empty("WSM_FRESH_INSTALL_ASSET_DIR"));
+    search.exe_dir = exe_dir();
+    search.root = root;
+    search.home = env_or_empty(
 #ifdef _WIN32
-            "USERPROFILE"
+        "USERPROFILE"
 #else
-            "HOME"
+        "HOME"
 #endif
-            ); !home.empty()) {
-        bases.push_back(fs::path(home) / ".local" / "share" / "lsm");
-        bases.push_back(fs::path(home) / ".local" / "share" / "wsm");
-    }
-    bases.push_back(fs::path(root) / "src");
-    bases.push_back(exe_dir() / ".." / ".." / "src");
-    bases.push_back(fs::current_path() / "src");
-    for (auto& b : bases) {
-        std::error_code ec;
-        auto p = fs::weakly_canonical(b / rel, ec);
-        if (fs::is_regular_file(p, ec)) return p;
+    );
+    std::error_code ec;
+    search.current_path = fs::current_path(ec);
+    return search;
+}
+fs::path find_asset(const std::string& root, const std::string& rel) {
+    return find_guest_asset(asset_search(root), rel);
+}
+fs::path find_fresh_asset(const std::string& root,
+                          const FreshInstallAsset& asset) {
+    for (const char* rel : asset.rels) {
+        fs::path src = find_asset(root, rel);
+        if (!src.empty()) return src;
     }
     return {};
 }
@@ -475,6 +480,52 @@ std::string kcpassword_bytes(const std::string& password) {
     return b;
 }
 
+std::vector<std::string> missing_required_fresh_install_assets(
+        const std::string& root) {
+    return missing_required_fresh_assets([&](const char* name) {
+        for (const auto& a : fresh_install_assets())
+            if (std::string(a.name) == name)
+                return !find_fresh_asset(root, a).empty();
+        return false;
+    });
+}
+
+bool copy_fresh_install_assets(const std::string& root,
+                               const std::string& payload_dir,
+                               std::string& error) {
+    std::error_code ec;
+    fs::create_directories(payload_dir, ec);
+    std::vector<std::string> missing;
+    for (const auto& a : fresh_install_assets()) {
+        fs::path dst = fs::path(payload_dir) / a.name;
+        if (fs::exists(dst, ec)) continue;
+        fs::path src = find_fresh_asset(root, a);
+        if (src.empty() ||
+            !fs::copy_file(src, dst, fs::copy_options::overwrite_existing,
+                           ec)) {
+            if (a.required) missing.emplace_back(a.name);
+            continue;
+        }
+        chmod_best_effort(dst, 0755);
+    }
+    if (!missing.empty()) {
+        // Required assets are not optional (parity item 235, audit
+        // A5): name every missing one so the repair is one step,
+        // instead of an install that finishes without a guest
+        // agent / session policy / ARM64 preparer.
+        error = "required setup files are missing (" +
+                join_asset_names(missing) + "); reinstall " +
+#ifdef _WIN32
+                "WSM";
+#else
+                "LSM";
+#endif
+        return false;
+    }
+    error.clear();
+    return true;
+}
+
 bool prepare_fresh_install_payload(const std::string& root,
                                    const FreshInstallSettings& settings,
                                    std::string& payload_dir, std::string& error) {
@@ -498,63 +549,9 @@ bool prepare_fresh_install_payload(const std::string& root,
     }
     chmod_best_effort(key, 0600);
 
-    struct Asset { const char* rel; const char* name; bool required; };
-    const Asset assets[] = {
-        {"guest/lsm-offline-setup.sh", "lsm-offline-setup.sh", true},
-        {"guest/lsm-offline-repair.sh", "lsm-offline-repair.sh", false},
-        {"lsm-guest/provision/lsm-offline-repair.sh", "lsm-offline-repair.sh", false},
-        {"lsm-guest/provision/lsm-offline-setup.sh", "lsm-offline-setup.sh", false},
-        {"guest/lsm-session-policy.sh", "lsm-session-policy.sh", false},
-        {"lsm-guest/agent/lsm-session-policy.sh", "lsm-session-policy.sh", false},
-        {"guest/lsm-tcc-grant.sh", "lsm-tcc-grant.sh", false},
-        {"lsm-guest/agent/lsm-tcc-grant.sh", "lsm-tcc-grant.sh", false},
-        {"guest-agent/Info.plist", "Info.plist", false},
-        {"lsm-guest-agent/Info.plist", "Info.plist", false},
-        {"guest-agent/lsm.png", "lsm.png", false},
-        {"manager/lsm.png", "lsm.png", false},
-        {"guest-agent/lsm_guest_agent.m", "lsm_guest_agent.m", false},
-        {"lsm-guest-agent/lsm_guest_agent.m", "lsm_guest_agent.m", false},
-        {"guest-agent/com.lsm.guestagent.plist", "com.lsm.guestagent.plist", false},
-        {"lsm-guest-agent/com.lsm.guestagent.plist", "com.lsm.guestagent.plist", false},
-        {"guest-agent/install-in-guest-linux.sh", "install-in-guest-linux.sh", false},
-        {"lsm-guest-agent/install-in-guest-linux.sh", "install-in-guest-linux.sh", false},
-        {"guest-agent/lsm-guest-agent", "lsm-guest-agent", false},
-        {"lsm-guest-agent/prebuilt/lsm-guest-agent", "lsm-guest-agent", false},
-        {"guest-agent/lsm-guest-agent-legacy", "lsm-guest-agent-legacy", false},
-        {"lsm-guest-agent/prebuilt/lsm-guest-agent-legacy", "lsm-guest-agent-legacy", false},
-        {"guest/lsm-arm64-fixer.sh", "lsm-arm64-fixer.sh", false},
-        {"lsm-guest/arm64/lsm-arm64-fixer.sh", "lsm-arm64-fixer.sh", false},
-        {"guest-agent/lsm-arm64-launcher", "lsm-arm64-launcher", false},
-        {"lsm-guest/arm64/prebuilt/lsm-arm64-launcher", "lsm-arm64-launcher", false},
-        {"guest/lsm-arm64-preparer.py", "lsm-arm64-preparer.py", false},
-        {"lsm-guest/arm64/lsm-arm64-preparer.py", "lsm-arm64-preparer.py", false},
-        {"guest/lsm-arm64-watcher.py", "lsm-arm64-watcher.py", false},
-        {"lsm-guest/arm64/lsm-arm64-watcher.py", "lsm-arm64-watcher.py", false},
-        {"guest/lsm_arm64_common.py", "lsm_arm64_common.py", false},
-        {"lsm-guest/arm64/lsm_arm64_common.py", "lsm_arm64_common.py", false},
-        {"guest/install-arm64-preparer.sh", "install-arm64-preparer.sh", false},
-        {"lsm-guest/arm64/install-arm64-preparer.sh", "install-arm64-preparer.sh", false},
-        {"guest-agent/hao-embed-toolchain.tar.gz", "hao-embed-toolchain.tar.gz", false},
-        {"lsm-guest/arm64/prebuilt/hao-embed-toolchain.tar.gz", "hao-embed-toolchain.tar.gz", false},
-    };
-    bool have_offline = false;
-    for (auto& a : assets) {
-        fs::path dst = fs::path(payload_dir) / a.name;
-        if (fs::exists(dst)) continue;
-        fs::path src = find_asset(root, a.rel);
-        if (src.empty()) continue;
-        if (fs::copy_file(src, dst, fs::copy_options::overwrite_existing, ec)) {
-            chmod_best_effort(dst, 0755);
-            if (std::string(a.name) == "lsm-offline-setup.sh") have_offline = true;
-        }
-    }
-    if (!have_offline) {
-        error = "lsm-offline-setup.sh was not found; reinstall "
-#ifdef _WIN32
-                "WSM";
-#else
-                "LSM";
-#endif
+    std::string asset_error;
+    if (!copy_fresh_install_assets(root, payload_dir, asset_error)) {
+        error = asset_error;
         erase_fresh_install_payload(root);
         return false;
     }
@@ -583,7 +580,8 @@ bool prepare_fresh_install_payload(const std::string& root,
 void erase_fresh_install_payload(const std::string& root) {
     fs::path dir = fresh_install_payload_dir(root);
     for (const char* name : {"password", "kcpassword", "settings", "authorized_keys",
-                             "lsm-offline-setup.sh", "lsm-session-policy.sh",
+                             "lsm-offline-setup.sh", "lsm-offline-repair.sh",
+                             "lsm-session-policy.sh",
                              "lsm_guest_agent.m", "com.lsm.guestagent.plist",
                              "install-in-guest-linux.sh", "lsm-guest-agent",
                              "lsm-guest-agent-legacy", "lsm-arm64-fixer.sh",

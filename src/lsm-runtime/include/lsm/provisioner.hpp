@@ -75,6 +75,10 @@ struct ProvPlan {
     std::string fast_drive, fast_drive_kind;  // a faster drive with room for setup, if the chosen one is slow
     uint64_t fast_drive_free = 0;
     int minutes = 45;
+    // Parity item 235 (audit A2/A5): non-empty when required
+    // fresh-install guest assets are missing; setup must fail
+    // with this message before any download.
+    std::string assets_error;
 };
 
 // OpenCore picker detection from a screendump (RGB, w*h*3): the picker
@@ -228,7 +232,10 @@ private:
     bool picker_selection_centroid(double& cx) const;  // screendump + centroid above
     bool send_picker_key(const char* label, const char* qcode) const;  // logged, with fallback
     double screen_fraction_nonblack() const;
-    bool open_recovery_terminal();
+    bool open_recovery_terminal(
+        std::chrono::steady_clock::time_point deadline =
+            std::chrono::steady_clock::now() +
+            std::chrono::seconds(600));
     bool terminal_visible() const;                // Terminal's window is on the guest screen
     bool guest_shell(const std::string& cmd, const std::string& failure_log = {}); // types into Recovery Terminal
     bool wait_for_marker(const std::string& marker_file, int timeout_s, const std::function<void(int)>& tick);

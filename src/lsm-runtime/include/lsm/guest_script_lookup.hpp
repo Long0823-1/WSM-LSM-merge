@@ -140,4 +140,146 @@ inline std::filesystem::path find_guest_agent_script(
         guest_agent_script_candidates(s, script_name));
 }
 
+// Generic guest asset by relative path (parity item 235, audit
+// A2/B-D1): the fresh-install payload's find_asset used its own
+// base list with no exe-ancestor walk, so a dev build deep inside a
+// checkout (build/windows/bin/Release) found the provisioning
+// scripts (item 232) but not the guest-agent payload beside them,
+// and the payload silently shipped without an agent. The bases are
+// the guest-script ones: the asset dir, the installed share trees
+// (beside the exe, one level up, under the root, under the home),
+// the checkout src trees, then every exe ancestor's share/src tree
+// (bounded, never the filesystem root), then the current path.
+// `rel` is appended to each base as-is: share bases take
+// "guest/..." / "guest-agent/...", src bases take
+// "lsm-guest/..." / "lsm-guest-agent/..."; a rel that does not
+// apply to a base simply does not exist there.
+inline std::vector<std::filesystem::path> guest_asset_candidates(
+        const GuestScriptSearch& s, const std::string& rel) {
+    namespace fs = std::filesystem;
+    std::vector<fs::path> cand;
+    std::set<std::string> seen;
+    auto add = [&](fs::path c) {
+        std::string key = c.lexically_normal().generic_string();
+        if (seen.insert(key).second) cand.push_back(std::move(c));
+    };
+    if (!s.asset_dir.empty()) add(fs::path(s.asset_dir) / rel);
+    add(s.exe_dir / "share" / "lsm" / rel);
+    add(s.exe_dir / "share" / "wsm" / rel);
+    add(s.exe_dir / ".." / "share" / "lsm" / rel);
+    add(s.exe_dir / ".." / "share" / "wsm" / rel);
+    add(s.root / "share" / "lsm" / rel);
+    add(s.root / "share" / "wsm" / rel);
+    if (!s.home.empty()) {
+        add(s.home / ".local" / "share" / "lsm" / rel);
+        add(s.home / ".local" / "share" / "wsm" / rel);
+    }
+    add(s.root / "src" / rel);
+    add(s.exe_dir / ".." / ".." / "src" / rel);
+    {
+        fs::path anc = s.exe_dir.parent_path();
+        for (int depth = 0; depth < 6 && !anc.empty() &&
+                            anc != anc.root_path();
+             ++depth, anc = anc.parent_path()) {
+            add(anc / "share" / "lsm" / rel);
+            add(anc / "share" / "wsm" / rel);
+            add(anc / "src" / rel);
+        }
+    }
+    add(s.current_path / "src" / rel);
+    return cand;
+}
+inline std::filesystem::path find_guest_asset(
+        const GuestScriptSearch& s, const std::string& rel) {
+    return guest_script_detail::first_existing(
+        guest_asset_candidates(s, rel));
+}
+
+// agent-iso.ps1 candidates (parity item 235, audit B-D2): the CLI
+// and the daemon each carried a short fixed list with no ancestor
+// walk and no checkout mapping beyond ../scripts, so a dev build
+// inside a checkout (build/windows/bin/Release/lsm.exe) reported
+// "agent-iso.ps1 is not installed" although scripts/agent-iso.ps1
+// was three levels up. Installed layouts win first, then the
+// checkout scripts/ folder at every exe ancestor.
+inline std::vector<std::filesystem::path> agent_iso_ps1_candidates(
+        const GuestScriptSearch& s) {
+    namespace fs = std::filesystem;
+    std::vector<fs::path> cand;
+    std::set<std::string> seen;
+    auto add = [&](fs::path c) {
+        std::string key = c.lexically_normal().generic_string();
+        if (seen.insert(key).second) cand.push_back(std::move(c));
+    };
+    add(s.exe_dir / "agent-iso.ps1");
+    add(s.exe_dir / "share" / "lsm" / "agent-iso.ps1");
+    add(s.exe_dir / ".." / "share" / "lsm" / "agent-iso.ps1");
+    add(s.exe_dir / ".." / "scripts" / "agent-iso.ps1");
+    add(s.root / "share" / "lsm" / "agent-iso.ps1");
+    add(s.root / "scripts" / "agent-iso.ps1");
+    {
+        fs::path anc = s.exe_dir.parent_path();
+        for (int depth = 0; depth < 6 && !anc.empty() &&
+                            anc != anc.root_path();
+             ++depth, anc = anc.parent_path()) {
+            add(anc / "share" / "lsm" / "agent-iso.ps1");
+            add(anc / "scripts" / "agent-iso.ps1");
+        }
+    }
+    add(s.current_path / "scripts" / "agent-iso.ps1");
+    return cand;
+}
+inline std::filesystem::path find_agent_iso_ps1(
+        const GuestScriptSearch& s) {
+    return guest_script_detail::first_existing(
+        agent_iso_ps1_candidates(s));
+}
+
+// Guest-agent payload directories (parity item 235, audit B-D3):
+// `lsm guest-agent install` probed a fixed list for a directory
+// holding install-in-guest-linux.sh, with no ancestor walk, so the
+// same dev-build layout missed the checkout's src/lsm-guest-agent.
+// A directory qualifies when it holds the in-guest installer; the
+// compiled binaries may sit in its prebuilt/ subfolder (see
+// guest_agent_install.hpp's alternate locations).
+inline std::vector<std::filesystem::path>
+guest_agent_payload_dir_candidates(const GuestScriptSearch& s) {
+    namespace fs = std::filesystem;
+    std::vector<fs::path> cand;
+    std::set<std::string> seen;
+    auto add = [&](fs::path c) {
+        std::string key = c.lexically_normal().generic_string();
+        if (seen.insert(key).second) cand.push_back(std::move(c));
+    };
+    add(s.exe_dir / "share" / "lsm" / "guest-agent");
+    add(s.exe_dir / ".." / "share" / "lsm" / "guest-agent");
+    add(s.root / "share" / "lsm" / "guest-agent");
+    add(s.root / "src" / "lsm-guest-agent");
+    add(s.exe_dir / ".." / ".." / "src" / "lsm-guest-agent");
+    {
+        fs::path anc = s.exe_dir.parent_path();
+        for (int depth = 0; depth < 6 && !anc.empty() &&
+                            anc != anc.root_path();
+             ++depth, anc = anc.parent_path()) {
+            add(anc / "share" / "lsm" / "guest-agent");
+            add(anc / "src" / "lsm-guest-agent");
+        }
+    }
+    add(s.current_path / "src" / "lsm-guest-agent");
+    if (!s.home.empty())
+        add(s.home / ".local" / "share" / "lsm" / "guest-agent");
+    return cand;
+}
+inline std::filesystem::path find_guest_agent_payload_dir(
+        const GuestScriptSearch& s) {
+    namespace fs = std::filesystem;
+    for (const auto& c : guest_agent_payload_dir_candidates(s)) {
+        std::error_code ec;
+        auto n = fs::weakly_canonical(c, ec);
+        if (fs::is_regular_file(n / "install-in-guest-linux.sh", ec))
+            return n;
+    }
+    return {};
+}
+
 } // namespace lsm::runtime
