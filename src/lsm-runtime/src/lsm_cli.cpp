@@ -42,6 +42,7 @@
 #include "lsm/qmp_reset_hold_cli.hpp"
 #include "lsm/reims_ctl_lookup.hpp"
 #include "lsm/windows_cli_exit.hpp"
+#include "lsm/compositor_verify_answers.hpp"
 #include "lsm/windows_cli_args.hpp"
 #include "lsm/cli_usage_answers.hpp"
 #include "lsm/cli_daemon_autostart.hpp"
@@ -2804,8 +2805,47 @@ int main(int argc, char** argv) {
         desc.pid = GetCurrentProcessId();
         desc.bounds = {120, 120, 640, 360};
         desc.visible = 1;
-        comp.create_or_update_window(desc, "WSM DirectComposition Hardware Surface Check");
-        Sleep(150);
+        // Parity item 231: the create only queues a
+        // message to the compositor pump thread (Linux
+        // creates synchronously and exits 1 on failure
+        // before presenting). Check that it queued, then
+        // poll the actual window list for the verify
+        // window instead of guessing with a fixed
+        // 150 ms sleep that a slow pump thread had
+        // created it -- that failed healthy compositors
+        // and misreported create/window failures as a
+        // generic present failure.
+        const bool create_queued = comp.create_or_update_window(
+            desc, "WSM DirectComposition Hardware Surface Check");
+        bool window_appeared = false;
+        if (create_queued) {
+            for (int attempt = 0;
+                 attempt < lsm::runtime::
+                               kCompositorVerifyWindowWaitAttempts;
+                 ++attempt) {
+                for (const auto& win : comp.list_windows())
+                    if (win.window_id == desc.window_id)
+                        window_appeared = true;
+                if (window_appeared) break;
+                Sleep(lsm::runtime::
+                          kCompositorVerifyWindowWaitIntervalMs);
+            }
+        }
+        if (!create_queued || !window_appeared) {
+            const auto outcome =
+                lsm::runtime::compositor_verify_outcome(
+                    create_queued, window_appeared, false);
+            std::cerr << lsm::runtime::
+                             compositor_verify_failure_message(
+                                 outcome);
+            // A create that lands after the wait must
+            // not outlive the verdict; the destroy
+            // queues behind it on the pump thread.
+            comp.destroy_window(1001);
+            comp.stop();
+            return lsm::runtime::compositor_verify_exit_code(
+                outcome);
+        }
 
         std::vector<uint8_t> pixels(640u * 360u * 4u, 0xFF);
         for (uint32_t y = 0; y < 360; ++y) {
@@ -2821,11 +2861,19 @@ int main(int argc, char** argv) {
         auto wins = comp.list_windows();
         std::cout << "Presented hardware frame: " << (presented ? "OK" : "FAIL")
                   << " | Active windows: " << wins.size() << "\n";
+        const auto outcome =
+            lsm::runtime::compositor_verify_outcome(
+                create_queued, window_appeared, presented);
+        if (!presented)
+            std::cerr << lsm::runtime::
+                             compositor_verify_failure_message(
+                                 outcome);
         Sleep(250);
         comp.destroy_window(1001);
         Sleep(100);
         comp.stop();
-        return presented ? 0 : 1;
+        return lsm::runtime::compositor_verify_exit_code(
+            outcome);
     }
 
     if (cmd == "audio-verify") {
