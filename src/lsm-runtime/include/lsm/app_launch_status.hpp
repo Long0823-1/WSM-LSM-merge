@@ -157,6 +157,19 @@ inline std::string app_launch_not_installed_error(
            app_name + ".";
 }
 
+// Parity item 221: the not-installed launch
+// refusal fires only when the VM is not running
+// and its disks are not both there, as on Linux
+// (a running guest still opens apps even if a
+// disk file was removed under it). Windows gated
+// only on vm.toml existing, so a diskless VM
+// folder queued a launch behind a macOS that
+// could not start.
+inline bool app_launch_refuses_not_installed(
+    bool running, bool disks_installed) {
+    return !running && !disks_installed;
+}
+
 // The Linux start-failure launch refusal,
 // verbatim.
 inline std::string app_launch_start_error(

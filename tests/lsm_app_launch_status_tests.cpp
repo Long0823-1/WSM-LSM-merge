@@ -92,6 +92,18 @@ int main() {
            "installed yet. Finish setup before "
            "opening Safari.\"}");
 
+    // Item 221: the not-installed launch refusal
+    // fires only when not running and the disks
+    // are not both there.
+    assert(app_launch_refuses_not_installed(
+        false, false));
+    assert(!app_launch_refuses_not_installed(
+        false, true));
+    assert(!app_launch_refuses_not_installed(
+        true, false));
+    assert(!app_launch_refuses_not_installed(
+        true, true));
+
     std::cout << "lsm_app_launch_status_tests: ok\n";
     return 0;
 }
