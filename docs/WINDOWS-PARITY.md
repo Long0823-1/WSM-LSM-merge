@@ -8031,7 +8031,26 @@ Linux packaging scripts only.
     host `sh`/WSL2 added.
     Real-hardware fs/open answers
     🔬.
-225. ✅ Desktop shortcut at
+
+225. ✅ Fresh-install `reims-ctl create` no longer passes a dropped
+    `--prev-lang` flag. Older reims-ctl took
+    `--prev-lang <language>:0` to seed the installer language and
+    both provisioners passed it unconditionally; the pinned
+    Windows runtime build (reims-vgpu 3731afd9) dropped the
+    option, so a clean-Windows fresh install that passed Stage
+    1/10 failed Stage 2/10 (download) instantly with clap's
+    "unexpected argument '--prev-lang' found", before any
+    download (measured DESKTOP-AQUBLRL, 2026-12-28, provision.log
+    `lsm-runtime create ... --prev-lang ja-JP:0 ... -> 2`). Both
+    provisioners now probe the installed binary's
+    `create --help` and pass the flag only when still offered
+    (shared header-only `lsm/reims_create_args.hpp`); the chosen
+    locale is applied by offline provisioning either way and
+    Setup Assistant recognition covers localized and
+    default-language screens. Pinned by both-OS
+    `lsm_fresh_install_tests`. Real-hardware fresh-install
+    continuation 🔬.
+226. ✅ Desktop shortcut at
     initial install. The
     installer's desktopicon
     task was unchecked by

@@ -353,7 +353,7 @@ jobs:
           foreach ($needle in "webview2", "vc-redist", "wsl2", "whpx", "qemu-runtime", "desktop-shortcut") {
             if ($report -notmatch $needle) { throw "setup report missing $needle" }
           }
-          # Parity item 225: first-run setup creates the desktop
+          # Parity item 226: first-run setup creates the desktop
           # shortcut itself (direct/source-tree installs have no
           # installer task), never overwriting a foreign WSM.lnk.
           # Move the installer's common-desktop shortcut aside so

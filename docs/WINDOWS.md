@@ -169,7 +169,7 @@ and every shortcut), licenses/notices, and `payload-manifest.txt`
 (SHA-256 of every staged file). Shortcuts say **WSM**: Start menu
 `WSM`, `WSM Setup (environment setup)`, `WSM Command Prompt`,
 `Uninstall WSM`, plus a Desktop `WSM` (created by default at
-initial install, parity item 225; uncheck the task or pass
+initial install, parity item 226; uncheck the task or pass
 `/MERGETASKS="!desktopicon"` to skip it). An optional task
 adds `bin\` to the system PATH (removed again on uninstall).
 
@@ -243,7 +243,7 @@ each piece first and skipping what is already present:
    `WSM.lnk` is never overwritten — `WSM (2).lnk` numbering), so a
    direct/source-tree setup run is findable too; the installer
    passes `-SkipDesktopShortcut` when its desktop task is unchecked
-   (parity item 225; CI runs the installed setup against a fake
+   (parity item 226; CI runs the installed setup against a fake
    install tree and asserts the created shortcut's target).
 7. **`lsm doctor`** probe (read-only, non-fatal).
 
@@ -251,7 +251,7 @@ Wizard task checkboxes select steps 2+3 (`setupdeps`), 4
 (`setupwsl`, **off by default** — optional, see above), 5
 (`setupruntime`), PATH, and the Desktop shortcut; every task
 except WSL2 defaults on, the Desktop shortcut included
-(parity item 225). A setup failure never fails the install
+(parity item 226). A setup failure never fails the install
 itself: the summary lands in `<data root>\setup-status.json`, the
 transcript in `<data root>\logs\`, and "WSM Setup" re-runs it.
 macOS is never bundled; it is downloaded from Apple during VM setup.

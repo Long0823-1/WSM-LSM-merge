@@ -4,6 +4,7 @@
 // and the recorded account resolves per-VM (guest-ssh config first,
 // then fresh-install state, then the historical fixed "lsm").
 #include "lsm/fresh_install.hpp"
+#include "lsm/reims_create_args.hpp"
 #include "lsm/guest_user.hpp"
 #include "lsm/runtime_desktop.hpp"
 
@@ -47,6 +48,24 @@ int main() {
     fs::remove_all(root, ec);
     fs::create_directories(root, ec);
     const std::string r = root.string();
+
+    // --- reims-ctl create --prev-lang compatibility ---
+    // Older reims-ctl offered it; the pinned Windows runtime build
+    // dropped it, and passing it blind failed Stage 2/10 before any
+    // download on a clean PC (DESKTOP-AQUBLRL, 2026-12-28).
+    CHECK(reims_create_supports_prev_lang(
+        "Options:\n      --prev-lang <PREV_LANG>  Installer language\n"));
+    CHECK(reims_create_prev_lang_arg(
+              "      --prev-lang <PREV_LANG>\n", "ja-JP") ==
+          " --prev-lang ja-JP:0");
+    CHECK(!reims_create_supports_prev_lang(
+        "Usage: reims-ctl.exe create [OPTIONS] [NAME]\n"
+        "      --macos <VERSION>\n      --offline\n"));
+    CHECK(reims_create_prev_lang_arg(
+              "Usage: reims-ctl.exe create [OPTIONS] [NAME]\n", "ja-JP")
+              .empty());
+    CHECK(reims_create_prev_lang_arg("--prev-lang <PREV_LANG>", "").empty());
+    CHECK(reims_create_prev_lang_arg("", "ja-JP").empty());
 
     // --- settings parsing / validation (same strings as Linux) ---
     FreshInstallSettings st;

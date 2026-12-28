@@ -35,7 +35,7 @@
 #      substitute: it has no reims-graphics-pci device. The runtime is
 #      deliberately not bundled in the installer (build peak ~20 GB);
 #      this step is where it is acquired and built.
-#   6. Desktop shortcut "WSM" to the Manager (parity item 225), so
+#   6. Desktop shortcut "WSM" to the Manager (parity item 226), so
 #      a first install is findable without hunting through the
 #      install folder. The installer creates it by default too
 #      (desktopicon task, on by default); this step covers direct /
@@ -503,7 +503,7 @@ if ($SkipRuntime) {
     }
 }
 
-# --- Desktop shortcut (parity item 225) ----------------------------------
+# --- Desktop shortcut (parity item 226) ----------------------------------
 function Get-ShortcutTarget($lnk) {
     try {
         $shell = New-Object -ComObject WScript.Shell
