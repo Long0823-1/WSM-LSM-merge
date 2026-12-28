@@ -6,6 +6,7 @@
 #include "lsm/host_probe.hpp"
 #include "lsm/guest_script_lookup.hpp"
 #include "lsm/recovery_screen_wake.hpp"
+#include "lsm/reims_create_args.hpp"
 #include "lsm/qemu_extra_args.hpp"
 #include "lsm/qmp_unix.hpp"
 #include "lsm/recovery_script.hpp"
@@ -1002,11 +1003,20 @@ void Provisioner::run(){
  if(!disk_exists){
    set(ProvState::Downloading,5,"Downloading macOS from Apple","Offline installer; your account and locale settings are already saved");
    uint32_t cpus=6,ram=8192;core::compute_recommended_guest_resources(cpus,ram);
-   std::string prev_lang=fresh_settings_.language+":0";
-   int rc=reims_argv({"create",vm_,"--macos","tahoe","--offline",
-     "--prev-lang",prev_lang,"--memory",std::to_string(ram/1024)+"G",
-     "--cpus",std::to_string(cpus),"--ssh-port",std::to_string(ssh_port_),
-     "--network","false","--audio","false"},&out);
+   // Newer reims-ctl dropped --prev-lang; probe before passing it
+   // (clean-Windows Stage 2/10 failure, 2026-12-28). Locale is
+   // applied by offline provisioning either way.
+   std::string create_help;reims_argv({"create","--help"},&create_help);
+   std::vector<std::string> create_args={"create",vm_,"--macos","tahoe","--offline"};
+   if(reims_create_supports_prev_lang(create_help)){
+     create_args.push_back("--prev-lang");
+     create_args.push_back(fresh_settings_.language+":0");
+   }
+   create_args.insert(create_args.end(),
+     {"--memory",std::to_string(ram/1024)+"G",
+      "--cpus",std::to_string(cpus),"--ssh-port",std::to_string(ssh_port_),
+      "--network","false","--audio","false"});
+   int rc=reims_argv(create_args,&out);
    if(rc!=0){finish_fail("LSM runtime create failed (code "+std::to_string(rc)+"). See logs/provisioner.log.","needs-password");return;}
    std::string meta_err;vm_write_metadata(vm_dir_,"fresh-install",meta_err);
  }

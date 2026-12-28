@@ -24,6 +24,7 @@
 #include "lsm/guest_user.hpp"
 #include "lsm/guest_script_windows.hpp"
 #include "lsm/recovery_screen_wake.hpp"
+#include "lsm/reims_create_args.hpp"
 #include "lsm/setup_options.hpp"
 #include "lsm/picker_autoboot.hpp"
 #include "lsm/install_progress.hpp"
@@ -845,8 +846,14 @@ bool Provisioner::step_create_runtime() {
     const int ssh_port = ssh_port_;
     // Installer language follows the chosen locale, as on Linux
     // (--prev-lang <language>:0); absent settings keep the default.
+    // The pinned reims-ctl dropped --prev-lang, so probe its help
+    // first: passing it blind failed Stage 2/10 on a clean PC
+    // before any download (DESKTOP-AQUBLRL, 2026-12-28).
+    std::string create_help;
+    reims("create --help", &create_help);
     const std::string prev_lang = has_fresh_settings_
-        ? " --prev-lang " + fresh_settings_.language + ":0" : "";
+        ? reims_create_prev_lang_arg(create_help, fresh_settings_.language)
+        : "";
     int rc = reims("create " + vm_ + "" + source + prev_lang + " --memory " + memory_arg + " --cpus " + std::to_string(setup_cpus) +
                    " --ssh-port " + std::to_string(ssh_port > 0 ? ssh_port : kDefaultSshPort) + " --network false --audio false", &create_output);
     if (rc != 0) {
