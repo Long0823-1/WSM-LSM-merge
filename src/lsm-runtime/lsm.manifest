@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- Parity item 217: every shipped Windows executable (lsm, lsmd,
+     LsmManager, lsmlaunch) runs with UTF-8 as its active code page,
+     so narrow argv, environment, filesystem and CreateProcessA
+     strings are UTF-8 exactly like the Manager/daemon JSON bodies
+     and root.txt already are, instead of the system ANSI code page
+     (which turned characters outside it into '?' in argv and read
+     UTF-8 paths back as mojibake). Merged with the linker-generated
+     manifest; the Qt Manager app is Linux-only and the unit-test
+     executables are not shipped, so neither carries this. -->
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>
+    </windowsSettings>
+  </application>
+</assembly>

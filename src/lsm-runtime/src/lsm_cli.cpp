@@ -45,6 +45,7 @@
 #include "lsm/windows_cli_args.hpp"
 #include "lsm/cli_usage_answers.hpp"
 #include "lsm/cli_daemon_autostart.hpp"
+#include "lsm/cli_console_codepage.hpp"
 #include "lsm/cli_opt_scan.hpp"
 #include "lsm/served_vm.hpp"
 #include "lsm/version.hpp"
@@ -2215,7 +2216,48 @@ static int windows_cli_reject_extra_args(const std::string& cmd,
     return 2;
 }
 
+// Parity item 217: argv and every
+// narrow string in this process are
+// UTF-8 (activeCodePage manifest),
+// but the console still decodes
+// input and encodes output in its
+// own code page, so switch both to
+// UTF-8 for this process and
+// restore the saved pages on exit
+// (shared decision in
+// lsm/cli_console_codepage.hpp);
+// the parent shell's console is
+// left as it was found. With no
+// console attached nothing changes.
+static UINT g_saved_console_cp = 0;
+static UINT g_saved_console_output_cp = 0;
+static void restore_console_codepages() {
+    if (lsm::runtime::console_codepage_restore_needed(
+            g_saved_console_cp))
+        SetConsoleCP(g_saved_console_cp);
+    if (lsm::runtime::console_codepage_restore_needed(
+            g_saved_console_output_cp))
+        SetConsoleOutputCP(g_saved_console_output_cp);
+}
+static void install_utf8_console_codepages() {
+    const UINT input_cp = GetConsoleCP();
+    const UINT output_cp = GetConsoleOutputCP();
+    const auto sw = lsm::runtime::console_codepage_switch(
+        input_cp, output_cp);
+    bool switched = false;
+    if (sw.switch_input && SetConsoleCP(CP_UTF8)) {
+        g_saved_console_cp = input_cp;
+        switched = true;
+    }
+    if (sw.switch_output && SetConsoleOutputCP(CP_UTF8)) {
+        g_saved_console_output_cp = output_cp;
+        switched = true;
+    }
+    if (switched) std::atexit(restore_console_codepages);
+}
+
 int main(int argc, char** argv) {
+    install_utf8_console_codepages();
     if (argc < 2) {
         print_usage();
         return 0;
