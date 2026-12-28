@@ -145,6 +145,126 @@ class WindowsInstallerContract(unittest.TestCase):
         self.assertIn("WSM-Setup-", self.docs)
         self.assertIn("not yet verified", self.docs)
 
+    def test_installer_audit_c_silent_examples_keep_setup_tasks(self):
+        # Parity item 238 (installer audit C 1/3): the documented
+        # silent example used /TASKS="desktopicon,addtopath", which
+        # replaces the whole default task selection and silently
+        # deselected setupdeps/setupruntime. Examples now use the
+        # defaults plus /MERGETASKS adjustments.
+        self.assertNotIn('/TASKS="', self.iss)
+        self.assertNotIn('/TASKS="', self.docs)
+        self.assertIn('/MERGETASKS="!desktopicon"', self.iss)
+        self.assertIn('/MERGETASKS="!setupruntime"', self.docs)
+        self.assertIn("238. \u2705 Installer audit C", self.parity)
+        self.assertIn("parity item 238", self.docs)
+
+    def test_installer_audit_c_original_user_state(self):
+        # Elevation with a different administrator account must not
+        # put per-user state (root pin, RunOnce resume, runtime) in
+        # that administrator's profile: setup runs via
+        # ExecAsOriginalUser (self-elevating only the steps that
+        # need it, stated in the script), the Manager launches
+        # runasoriginaluser, and uninstall removes pin + RunOnce
+        # from every user profile (ProfileList; Inno has no
+        # run-as-original-user in uninstall) instead of only via
+        # {localappdata}/HKCU of the elevating account.
+        self.assertIn("ExecAsOriginalUser(", self.iss)
+        self.assertIn("runasoriginaluser", self.iss)
+        self.assertIn("self-elevates", self.iss)
+        self.assertIn("WSMFirstRunSetup", self.iss)
+        self.assertIn("RemovePerUserSetupState", self.iss)
+        self.assertIn("ProfileList", self.iss)
+        self.assertIn("NTUSER.DAT", self.iss)
+        self.assertIn("WSMUninstallHive", self.iss)
+        self.assertIn("AppData\\Local\\LSM\\root.txt", self.iss)
+
+    def test_installer_audit_c_setup_exit_and_restart(self):
+        # Setup is no longer a fire-and-forget [Run] entry: [Code]
+        # Exec captures the exit code, failure/manual-action is
+        # shown explicitly, and reboot-required (exit 2) becomes
+        # the installer's NeedsRestart.
+        self.assertNotIn("{code:GetSetupParams}", self.iss)
+        self.assertIn("procedure RunFirstRunSetup;", self.iss)
+        self.assertIn("ewWaitUntilTerminated", self.iss)
+        self.assertIn("First-run setup exit code: ", self.iss)
+        self.assertIn("function NeedsRestart(): Boolean;", self.iss)
+        self.assertIn("SetupNeedsRestart := True;", self.iss)
+        self.assertIn("WSM environment setup failed (setup exit code ",
+                      self.iss)
+        self.assertNotIn("exit code never fails the install", self.iss)
+        self.assertNotIn("never fails the install", self.docs)
+        self.assertIn("/RESTARTEXITCODE=3010", self.docs)
+
+    def test_installer_audit_c_wsmroot_validation(self):
+        # /WSMROOT: relative/drive-relative/root-relative refused,
+        # repeated parameter keeps only the last, trailing
+        # backslash/quote handled by normalization + quoting, and
+        # the install folder or below refused before copying.
+        self.assertIn("function PrepareToInstall(var NeedsRestart: Boolean)",
+                      self.iss)
+        self.assertIn("function IsAbsoluteWindowsPath", self.iss)
+        self.assertIn("function NormalizeWindowsPath", self.iss)
+        self.assertIn("function QuoteParamValue", self.iss)
+        self.assertIn("only the last occurrence is used", self.iss)
+        self.assertIn("is not an absolute", self.iss)
+        self.assertIn("inside it", self.iss)
+        self.assertIn("WizardDirValue", self.iss)
+
+    def test_installer_audit_c_path_semicolon_skip(self):
+        # A ';' in the install path can never be one PATH entry:
+        # skip with a warning (and skip removal likewise) instead
+        # of corrupting the system PATH.
+        self.assertIn("Pos(';', BinDir) > 0", self.iss)
+        self.assertIn("Skipping system PATH entry", self.iss)
+        self.assertIn("Pos(';', BinDir) = 0", self.iss)
+
+    def test_build_installer_audit_c_stage_guard(self):
+        # Recursive staging deletion is guarded: marker manifest,
+        # repo/BuildDir/OutputDir overlap refusal, reparse point.
+        self.assertIn("function Assert-StageDirSafe", self.build)
+        self.assertIn("function Test-PathAtOrUnder", self.build)
+        self.assertIn("payload manifest \\(SHA-256\\)", self.build)
+        self.assertIn("refusing to recursively delete StageDir",
+                      self.build)
+        self.assertIn("overlaps OutputDir", self.build)
+        self.assertIn("overlaps BuildDir", self.build)
+        self.assertIn("ReparsePoint", self.build)
+        # Marker placeholder is written before payload copies and
+        # the manifest never lists itself.
+        self.assertIn("Marker first", self.build)
+        self.assertIn("manifest never lists itself", self.build)
+
+    def test_build_installer_audit_c_exe_verification(self):
+        # Bundled exes: x64 PE32+, no debug CRT import, version
+        # signals checked (VERSIONINFO, lsm --version, lsmd
+        # embedded string).
+        self.assertIn("function Assert-BundledExecutable", self.build)
+        self.assertIn("function Get-PeInfo", self.build)
+        self.assertIn("0x8664", self.build)
+        self.assertIn("ucrtbased.dll", self.build)
+        self.assertIn("debug C runtime", self.build)
+        self.assertIn("--version", self.build)
+        self.assertIn("does not contain the version string", self.build)
+        self.assertIn("no version resource/signal", self.build)
+
+    def test_build_installer_audit_c_iscc_and_staging(self):
+        # Inno Setup 5 excluded, explicit -IsccPath missing is an
+        # error (no silent fallback), version 6 asserted,
+        # whitespace ShortPath quoted, configured-but-absent hao
+        # tarball errors, copy debris excluded + backstop scan.
+        self.assertNotIn("Inno Setup 5\\ISCC.exe", self.build)
+        self.assertNotIn("Inno Setup 5_is1", self.build)
+        self.assertIn("function Assert-IsccVersion6", self.build)
+        self.assertIn("refusing to fall back to another ISCC.exe",
+                      self.build)
+        self.assertIn("Inno Setup 6 is required", self.build)
+        self.assertIn('if ($signToolForInno -match "\\s")', self.build)
+        self.assertIn("WSM_HAO_TOOLCHAIN_TARBALL is set to", self.build)
+        self.assertIn("but that file does not exist", self.build)
+        for needle in ("__pycache__", ".DS_Store", '".pyc", ".pyo"',
+                       "developer-machine debris"):
+            self.assertIn(needle, self.build)
+
 
     def test_windows_fresh_install_guidance(self):
         # Parity item 40: fresh installs configure auto-login and
@@ -651,9 +771,14 @@ class WindowsNativeParityContract(unittest.TestCase):
     def test_uninstall_removes_root_txt_pin(self):
         # G83 verification: root.txt survived uninstall. The pin the
         # setup step wrote is removed; the data root itself is kept.
-        self.assertIn(
-            "DeleteFile(ExpandConstant('{localappdata}\\LSM\\root.txt'))",
-            self.iss)
+        # Parity item 238: removal covers every user profile (the
+        # elevating administrator's {localappdata} is the wrong
+        # profile when a different admin account elevated), and the
+        # pending RunOnce resume is removed with it.
+        self.assertIn("RemovePerUserSetupState", self.iss)
+        self.assertIn("ProfileList", self.iss)
+        self.assertIn("AppData\\Local\\LSM\\root.txt", self.iss)
+        self.assertIn("WSMFirstRunSetup", self.iss)
         self.assertIn("root.txt", self.ci)
         self.assertIn("uninstall left root.txt behind", self.ci)
 

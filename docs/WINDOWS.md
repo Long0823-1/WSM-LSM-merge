@@ -264,28 +264,50 @@ Wizard task checkboxes select steps 2+3 (`setupdeps`), 4
 (`setupwsl`, **off by default** — optional, see above), 5
 (`setupruntime`), PATH, and the Desktop shortcut; every task
 except WSL2 defaults on, the Desktop shortcut included
-(parity item 226). A setup failure never fails the install
-itself: the summary lands in `<data root>\setup-status.json`, the
-transcript in `<data root>\logs\`, and "WSM Setup" re-runs it.
+(parity item 226). The installer runs setup as the **original
+user** (`ExecAsOriginalUser`, Manager launch likewise
+`runasoriginaluser`), so the data-root pin, RunOnce resume,
+desktop shortcut and runtime land in the installing user's
+profile even when elevation used a different administrator
+account; steps that need elevation self-elevate inside the setup
+script (parity item 238). The installer reads setup's exit code:
+a failure or manual-action requirement is shown explicitly
+(message box unless `/SUPPRESSMSGBOXES`, always in the installer
+log) without rolling back the program files — the summary lands
+in `<data root>\setup-status.json`, the transcript in
+`<data root>\logs\`, and "WSM Setup" re-runs it — and a
+reboot requirement (exit 2) becomes the installer's own restart
+prompt (`NeedsRestart`; deployment tooling can add
+`/RESTARTEXITCODE=3010` to surface it despite `/NORESTART`). If
+the install path contains a `;`, the system PATH entry is skipped
+with a warning instead of injecting a bogus second entry.
 macOS is never bundled; it is downloaded from Apple during VM setup.
 
 Silent install / uninstall (verification and deployment):
 
 ```powershell
+# No /TASKS list: it replaces the whole default task selection, so
+# naming only some tasks silently deselects setupdeps/setupruntime.
+# Adjust the defaults with /MERGETASKS instead.
 WSM-Setup-<version>-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART `
-    /DIR="C:\Program Files\WSM" /TASKS="desktopicon,addtopath"
+    /DIR="C:\Program Files\WSM"
 # /MERGETASKS="!setupruntime" skips one setup step while keeping the
-# other defaults; /WSMROOT="D:\WSM-data" chooses the data root.
+# other defaults; /WSMROOT="D:\WSM-data" chooses the data root
+# (absolute path only, outside the install folder; last one wins).
 & "C:\Program Files\WSM\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 # Check-only environment report (changes nothing):
 powershell -ExecutionPolicy Bypass -File `
     "C:\Program Files\WSM\scripts\wsm-first-run-setup.ps1" -CheckOnly
 ```
 
-Uninstall removes the program files, shortcuts, registry entry, and
-PATH entry. It deliberately **keeps** the data root (VMs, runtime,
-settings), WSL2/Ubuntu, MSYS2, WebView2, and the VC++
-redistributable; delete the data root manually to remove those.
+Uninstall removes the program files, shortcuts, registry entry,
+PATH entry, and — from every user profile, the original user's
+included, not only the elevating administrator's — the data-root
+pin (`%LOCALAPPDATA%\LSM\root.txt`) and any pending `WSMFirstRunSetup`
+RunOnce resume entry. It deliberately **keeps** the data root
+(VMs, runtime, settings), WSL2/Ubuntu, MSYS2, WebView2, and the
+VC++ redistributable; delete the data root manually to remove
+those.
 
 Installer completion conditions: silent install exit 0 with the full
 payload, WSM shortcuts, and PATH entry present; installed

@@ -8739,6 +8739,80 @@ Linux packaging scripts only.
     of overwriting. Pinned by a
     contract test. Real-hardware
     setup 🔬.
+238. ✅ Installer audit C
+    (1/3) defects fixed as one
+    bundle. Item 236 is the
+    desktop/open item and 237
+    the parallel audit C (2/3)
+    bundle, so this takes 238.
+    Silent-install examples no
+    longer use a `/TASKS` list
+    that deselected
+    setupdeps/setupruntime;
+    they use the defaults plus
+    `/MERGETASKS`. First-run
+    setup and the Manager run
+    as the original user
+    (`ExecAsOriginalUser` /
+    `runasoriginaluser`; setup
+    steps that need elevation
+    self-elevate inside the
+    setup script), so per-user
+    state never lands in a
+    different administrator's
+    profile, and uninstall
+    removes the root pin and
+    the `WSMFirstRunSetup`
+    RunOnce resume from every
+    user profile (Inno has no
+    run-as-original-user in
+    uninstall; ProfileList +
+    loaded/NTUSER.DAT hive). The
+    installer reads setup's
+    exit code from [Code]:
+    failure/manual-action is
+    shown explicitly, reboot
+    required becomes
+    `NeedsRestart`. `/WSMROOT`
+    is validated before copying
+    (absolute only, last
+    occurrence wins, trailing
+    backslash/quote handled,
+    install folder and below
+    refused). A `;` in the
+    install path skips the PATH
+    entry with a warning.
+    `build-wsm-installer.ps1`
+    refuses unsafe recursive
+    staging deletion (marker,
+    repo/BuildDir/OutputDir
+    overlap, reparse point),
+    verifies bundled exes
+    (x64 PE, no debug CRT
+    import, version signals:
+    VERSIONINFO when present,
+    `lsm --version`, lsmd's
+    embedded version string;
+    Manager/launcher carry no
+    version signal yet),
+    requires Inno Setup 6
+    (5 excluded, explicit
+    `-IsccPath` missing is an
+    error), quotes a
+    whitespace-bearing
+    signtool ShortPath, errors
+    when
+    `WSM_HAO_TOOLCHAIN_TARBALL`
+    is set but absent, and
+    excludes `__pycache__` /
+    `*.pyc` / `.DS_Store` etc.
+    from staged trees with a
+    debris backstop scan.
+    Pinned by contract tests.
+    Real-hardware installer
+    behaviour (different-admin
+    elevation, reboot prompt,
+    silent deployment) 🔬.
 239. ✅ Fresh-install audit
     C setup-UI / picker /
     storage / stage-contract
