@@ -7912,6 +7912,40 @@ Linux packaging scripts only.
     Real-hardware diskless-VM
     status/desktop/launch
     read-back 🔬.
+222. ✅ Windows daemon answers
+    are sent in full, not by one
+    send(). On Linux every daemon
+    response goes through a
+    send_all loop: a partial
+    send() (a large answer -- the
+    app list, an icon, a log --
+    filling the socket buffer
+    while the Manager is slow to
+    read) is followed by sends of
+    the remainder. The Windows
+    daemon issued a single send()
+    per answer at ten call sites
+    and discarded the result, so
+    a partial send truncated the
+    response while the head still
+    promised the full
+    Content-Length, leaving the
+    client hanging or failing on
+    a short body. Both daemons
+    now send through the shared
+    header-only loop
+    (`lsm/daemon_http_send.hpp`
+    `daemon_http_send_all`, chunks
+    capped at 1 MiB for Winsock's
+    int length); neither daemon
+    sets a send timeout, so none
+    was added. Pinned by both-OS
+    `lsm_daemon_http_send_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware large-answer
+    read-back 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
