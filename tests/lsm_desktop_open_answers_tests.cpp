@@ -16,6 +16,11 @@
 // body reading (the two Linux literal
 // spellings only) and the running-VM
 // decision are pinned here.
+//
+// Parity item 236: the Windows daemon
+// claimed raised=true after discarding
+// every Win32 unpark result; the verified
+// raise outcome is pinned here.
 #include "lsm/desktop_open_answers.hpp"
 
 #include <cassert>
@@ -100,6 +105,62 @@ int main() {
         false));
     assert(!desktop_open_refuses_not_installed(
         true));
+
+    // Item 236: a runtime window counts as
+    // raised only when the whole unpark is
+    // verified; each failed step alone is a
+    // failure, not an already_open desktop.
+    assert(runtime_window_raise_outcome(
+               true, true, true, true, true,
+               false) ==
+           RuntimeWindowRaiseOutcome::Raised);
+    assert(runtime_window_raise_outcome(
+               false, true, true, true, true,
+               false) ==
+           RuntimeWindowRaiseOutcome::Failed);
+    assert(runtime_window_raise_outcome(
+               true, false, true, true, true,
+               false) ==
+           RuntimeWindowRaiseOutcome::Failed);
+    assert(runtime_window_raise_outcome(
+               true, true, false, true, true,
+               false) ==
+           RuntimeWindowRaiseOutcome::Failed);
+    // A shown window that kept its parked
+    // click-through style is not a desktop.
+    assert(runtime_window_raise_outcome(
+               true, true, true, false, true,
+               false) ==
+           RuntimeWindowRaiseOutcome::Failed);
+    assert(runtime_window_raise_outcome(
+               true, true, true, true, false,
+               false) ==
+           RuntimeWindowRaiseOutcome::Failed);
+    // A window that closed mid-enumeration is
+    // neither raised nor failed.
+    assert(runtime_window_raise_outcome(
+               true, true, true, true, false,
+               true) ==
+           RuntimeWindowRaiseOutcome::Gone);
+    assert(runtime_window_raise_outcome(
+               false, false, false, false, false,
+               true) ==
+           RuntimeWindowRaiseOutcome::Gone);
+
+    RuntimeWindowRaiseResult raise;
+    assert(!runtime_windows_raised(raise));
+    runtime_window_raise_record(
+        raise, RuntimeWindowRaiseOutcome::Failed);
+    runtime_window_raise_record(
+        raise, RuntimeWindowRaiseOutcome::Gone);
+    assert(!runtime_windows_raised(raise));
+    assert(raise.raised == 0 && raise.failed == 1);
+    runtime_window_raise_record(
+        raise, RuntimeWindowRaiseOutcome::Raised);
+    // One verifiably shown window opens the
+    // desktop even if another failed.
+    assert(runtime_windows_raised(raise));
+    assert(raise.raised == 1 && raise.failed == 1);
 
     std::cout << "desktop open answers ok\n";
     return 0;

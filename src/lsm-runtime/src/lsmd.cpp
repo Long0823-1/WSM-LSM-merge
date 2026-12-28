@@ -509,9 +509,18 @@ void hide_runtime_windows_once() {
 
 // Desktop mode: bring the parked QEMU window back on-screen as a
 // normal taskbar window and activate it. Returns true when a QEMU
-// window was found and raised. The window was never SW_HIDE-n (that
+// window was verifiably raised. The window was never SW_HIDE-n (that
 // stalls reims-vgpu's swapchain), so unparking is just style +
 // position, and re-parking on return to WindowMode is the inverse.
+// Parity item 236: every Win32 result is checked (shared
+// lsm/desktop_open_answers.hpp); raised is claimed only for a
+// window whose class/rect/style read, style rewrite and on-screen
+// move all succeeded, so desktop/open cannot answer already_open
+// over a window that stayed parked or click-through.
+// SetForegroundWindow stays best-effort after the verified move:
+// the foreground lock can refuse a background daemon even when the
+// window is shown, and that must not turn a visible desktop into
+// needs_restart.
 bool show_runtime_windows_once() {
     std::vector<DWORD> pids;
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -522,35 +531,75 @@ bool show_runtime_windows_once() {
     } while (Process32NextW(snap, &pe));
     CloseHandle(snap);
     if (pids.empty()) return false;
-    struct Ctx { std::vector<DWORD>* pids; bool raised; };
-    Ctx ctx{&pids, false};
+    struct Ctx {
+        std::vector<DWORD>* pids;
+        lsm::runtime::RuntimeWindowRaiseResult result;
+    };
+    Ctx ctx{&pids, {}};
+    // An EnumWindows failure before any window is raised leaves
+    // raised at zero, which already answers false below.
     EnumWindows([](HWND h, LPARAM l) -> BOOL {
         auto* ctx = reinterpret_cast<Ctx*>(l);
         DWORD pid = 0; GetWindowThreadProcessId(h, &pid);
         for (DWORD p : *ctx->pids) if (p == pid) {
-            wchar_t cls[64]{}; GetClassNameW(h, cls, 64);
-            if (wcscmp(cls, L"IME") == 0 || wcscmp(cls, L"MSCTFIME UI") == 0) continue;
-            RECT r{}; GetWindowRect(h, &r);
-            const int w = r.right - r.left, hh = r.bottom - r.top;
-            LONG_PTR ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
-            ex = (ex & ~(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT)) | WS_EX_APPWINDOW;
-            SetWindowLongPtrW(h, GWL_EXSTYLE, ex);
-            int x = r.left, y = r.top;
-            if (x <= -30000 || y <= -30000) {
-                // Was parked: center on the primary monitor work area.
-                RECT work{}; SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
-                x = work.left + ((work.right - work.left) - w) / 2;
-                y = work.top + ((work.bottom - work.top) - hh) / 2;
-                if (x < work.left) x = work.left;
-                if (y < work.top) y = work.top;
+            bool class_read = false, rect_read = false,
+                 style_read = false, style_written = false,
+                 moved = false, gone = false;
+            wchar_t cls[64]{};
+            class_read = GetClassNameW(h, cls, 64) > 0;
+            if (!class_read)
+                gone = GetLastError() == ERROR_INVALID_WINDOW_HANDLE;
+            else if (wcscmp(cls, L"IME") == 0 || wcscmp(cls, L"MSCTFIME UI") == 0)
+                continue;
+            RECT r{};
+            if (class_read) {
+                rect_read = GetWindowRect(h, &r) != FALSE;
+                if (!rect_read)
+                    gone = GetLastError() == ERROR_INVALID_WINDOW_HANDLE;
             }
-            SetWindowPos(h, HWND_TOP, x, y, w, hh, SWP_SHOWWINDOW | SWP_FRAMECHANGED);
-            SetForegroundWindow(h);
-            ctx->raised = true;
+            LONG_PTR ex = 0;
+            if (rect_read) {
+                // Zero is a valid style and a valid previous
+                // style; only GetLastError tells failure apart.
+                SetLastError(0);
+                ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+                style_read = ex != 0 || GetLastError() == 0;
+                if (!style_read)
+                    gone = GetLastError() == ERROR_INVALID_WINDOW_HANDLE;
+            }
+            if (style_read) {
+                ex = (ex & ~(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT)) | WS_EX_APPWINDOW;
+                SetLastError(0);
+                style_written = SetWindowLongPtrW(h, GWL_EXSTYLE, ex) != 0 ||
+                                GetLastError() == 0;
+                if (!style_written)
+                    gone = GetLastError() == ERROR_INVALID_WINDOW_HANDLE;
+            }
+            if (style_written) {
+                const int w = r.right - r.left, hh = r.bottom - r.top;
+                int x = r.left, y = r.top;
+                if (x <= -30000 || y <= -30000) {
+                    // Was parked: center on the primary monitor work area.
+                    RECT work{}; SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+                    x = work.left + ((work.right - work.left) - w) / 2;
+                    y = work.top + ((work.bottom - work.top) - hh) / 2;
+                    if (x < work.left) x = work.left;
+                    if (y < work.top) y = work.top;
+                }
+                moved = SetWindowPos(h, HWND_TOP, x, y, w, hh,
+                                     SWP_SHOWWINDOW | SWP_FRAMECHANGED) != FALSE;
+                if (!moved)
+                    gone = GetLastError() == ERROR_INVALID_WINDOW_HANDLE;
+            }
+            const auto outcome = lsm::runtime::runtime_window_raise_outcome(
+                class_read, rect_read, style_read, style_written, moved, gone);
+            lsm::runtime::runtime_window_raise_record(ctx->result, outcome);
+            if (outcome == lsm::runtime::RuntimeWindowRaiseOutcome::Raised)
+                SetForegroundWindow(h);  // best-effort activation, see above
         }
         return TRUE;
     }, reinterpret_cast<LPARAM>(&ctx));
-    return ctx.raised;
+    return lsm::runtime::runtime_windows_raised(ctx.result);
 }
 
 struct ProvisionState {

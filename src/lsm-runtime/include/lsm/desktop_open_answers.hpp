@@ -174,4 +174,89 @@ inline std::string desktop_open_start_error(
            vm_name + ": " + detail;
 }
 
+// Parity item 236: the Windows daemon's
+// show_runtime_windows_once set raised=true
+// unconditionally after discarding every
+// Win32 result (class read, rect read, style
+// read/write, SetWindowPos,
+// SetForegroundWindow), so a QEMU window
+// that stayed parked off-screen -- or came
+// on-screen still toolwindow / no-activate /
+// click-through because the style write
+// failed -- was answered already_open with
+// raised:true, claiming a desktop nobody
+// could see or click. A window now counts
+// as raised only when the whole unpark is
+// verified: the class was read (so the IME
+// skip is decided, not guessed), the rect
+// was read (the move needs a real size),
+// the extended style was read and rewritten
+// (a shown window that kept
+// WS_EX_TRANSPARENT would pass clicks
+// through), and SetWindowPos moved it
+// on-screen. SetForegroundWindow is
+// deliberately not part of the outcome: it
+// is activation only, and the Windows
+// foreground lock can refuse it for a
+// background daemon even when the window is
+// shown at HWND_TOP, so gating on it would
+// answer needs_restart -- and restart a VM
+// whose desktop is already visible. It is
+// still attempted, best-effort, after the
+// verified move. A window that closed
+// mid-enumeration is neither raised nor
+// failed: there is nothing left to show,
+// and a QEMU window closing must not turn
+// a shown desktop into a refusal. Linux
+// has no runtime window to unpark (its
+// raised answer is the headless flag), so
+// only the Windows daemon feeds this
+// predicate; the answers above are
+// unchanged on both OSes.
+enum class RuntimeWindowRaiseOutcome {
+    Raised,
+    Gone,
+    Failed,
+};
+
+inline RuntimeWindowRaiseOutcome
+runtime_window_raise_outcome(bool class_read,
+                             bool rect_read,
+                             bool style_read,
+                             bool style_written,
+                             bool moved,
+                             bool window_gone) {
+    if (class_read && rect_read && style_read &&
+        style_written && moved)
+        return RuntimeWindowRaiseOutcome::Raised;
+    return window_gone
+               ? RuntimeWindowRaiseOutcome::Gone
+               : RuntimeWindowRaiseOutcome::Failed;
+}
+
+struct RuntimeWindowRaiseResult {
+    int raised = 0;
+    int failed = 0;
+};
+
+inline void runtime_window_raise_record(
+    RuntimeWindowRaiseResult& result,
+    RuntimeWindowRaiseOutcome outcome) {
+    if (outcome ==
+        RuntimeWindowRaiseOutcome::Raised)
+        ++result.raised;
+    else if (outcome ==
+             RuntimeWindowRaiseOutcome::Failed)
+        ++result.failed;
+}
+
+// The desktop is open when at least one
+// runtime window was verifiably unparked;
+// another window failing (or closing) does
+// not hide the one already shown.
+inline bool runtime_windows_raised(
+    const RuntimeWindowRaiseResult& result) {
+    return result.raised > 0;
+}
+
 }  // namespace lsm::runtime
