@@ -124,6 +124,17 @@ foreach(t lsm lsmd LsmManager lsmlaunch)
     target_link_options(${t} PRIVATE "${LSM_RES}")
 endforeach()
 
+# UTF-8 active code page (parity item 217): the four shipped
+# executables carry lsm.manifest so narrow argv, environment,
+# filesystem and CreateProcessA strings are UTF-8 like the
+# Manager/daemon JSON bodies and root.txt already are, instead of
+# the system ANSI code page. The Qt Manager app is Linux-only and
+# the unit-test executables are not shipped, so neither gets it;
+# Windows CI proves the embedding by inspecting a non-ACP path.
+foreach(t lsm lsmd LsmManager lsmlaunch)
+    target_sources(${t} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/lsm.manifest")
+endforeach()
+
 else()
 add_library(lsm-appman STATIC
     src/app_registry.cpp

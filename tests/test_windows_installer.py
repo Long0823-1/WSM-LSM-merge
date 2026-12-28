@@ -9210,5 +9210,75 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 216", self.docs)
 
+    def test_utf8_active_code_page_manifest(self):
+        # Parity item 217: the four
+        # shipped executables carry an
+        # activeCodePage=UTF-8
+        # manifest so argv and narrow
+        # paths are UTF-8 like Linux
+        # (and like the JSON bodies
+        # and root.txt already are),
+        # instead of the ANSI code
+        # page turning characters
+        # outside it into '?'.
+        manifest = read(
+            "src/lsm-runtime/lsm.manifest")
+        self.assertIn("Parity item 217", manifest)
+        self.assertIn("activeCodePage", manifest)
+        self.assertIn(">UTF-8</activeCodePage>", manifest)
+        self.assertIn(
+            "http://schemas.microsoft.com/SMI/"
+            "2019/WindowsSettings", manifest)
+        runtime_cmake = read(
+            "src/lsm-runtime/CMakeLists.txt")
+        self.assertIn(
+            "foreach(t lsm lsmd LsmManager lsmlaunch)",
+            runtime_cmake)
+        self.assertIn(
+            'target_sources(${t} PRIVATE '
+            '"${CMAKE_CURRENT_SOURCE_DIR}/lsm.manifest")',
+            runtime_cmake)
+        # The CLI switches its console
+        # pages to UTF-8 and restores
+        # them on exit (shared header).
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "cli_console_codepage.hpp")
+        self.assertIn("Parity item 217", header)
+        self.assertIn("kUtf8CodePage = 65001", header)
+        self.assertIn(
+            "console_codepage_switch", header)
+        self.assertIn(
+            "console_codepage_restore_needed", header)
+        self.assertIn(
+            '#include "lsm/cli_console_codepage.hpp"',
+            self.cli)
+        self.assertIn(
+            "install_utf8_console_codepages();",
+            self.cli)
+        self.assertIn("SetConsoleCP(CP_UTF8)", self.cli)
+        self.assertIn(
+            "SetConsoleOutputCP(CP_UTF8)", self.cli)
+        self.assertIn(
+            "std::atexit(restore_console_codepages)",
+            self.cli)
+        # Windows CI proves the
+        # embedding in all four exes
+        # and the CLI behaviour on a
+        # non-ACP path.
+        self.assertIn(
+            "Verify UTF-8 argv paths (parity item 217)",
+            self.ci)
+        self.assertIn("disk inspect $img", self.ci)
+        tests = read(
+            "tests/"
+            "lsm_cli_console_codepage_tests.cpp")
+        self.assertIn("item 217", tests)
+        self.assertIn(
+            "217. \u2705 Windows executables run",
+            self.parity)
+        self.assertIn(
+            "parity item 217", self.docs)
+
 if __name__ == "__main__":
     unittest.main()

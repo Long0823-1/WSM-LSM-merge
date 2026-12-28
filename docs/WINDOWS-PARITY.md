@@ -7651,6 +7651,67 @@ Linux packaging scripts only.
     host `sh`/WSL2 added.
     Real-hardware CLI daemon
     auto-start 🔬.
+217. ✅ Windows executables run
+    with UTF-8 argv and paths
+    (endpoint/CLI audit, continuing
+    items 42-216). Linux argv and
+    path strings are UTF-8 bytes,
+    and the Windows side already
+    spoke UTF-8 everywhere except
+    the ANSI code page: the Manager
+    and CLI send UTF-8 JSON bodies
+    to lsmd, `root.txt` is written
+    as UTF-8, and the app installer
+    had to widen UTF-8 paths by hand
+    because the narrow
+    `std::filesystem` /
+    `CreateProcessA` APIs read them
+    in the system ANSI code page.
+    So a character outside that page
+    became `?` in CLI argv (a
+    Japanese path on an en-US
+    Windows), a Japanese VM name
+    created from the Manager landed
+    in a mojibake folder, and a
+    Japanese data root pinned in
+    `root.txt` resolved to a folder
+    that does not exist. The four
+    shipped executables (`lsm`,
+    `lsmd`, `LsmManager`,
+    `lsmlaunch`) now carry an
+    `activeCodePage=UTF-8` manifest
+    (`src/lsm-runtime/lsm.manifest`,
+    merged with the linker manifest),
+    so argv, the environment, narrow
+    filesystem paths and
+    `CreateProcessA` command lines
+    are UTF-8 like Linux; the Qt
+    Manager app is Linux-only and
+    the unit-test executables are
+    not shipped, so neither carries
+    it. The CLI also switches its
+    console input/output code pages
+    to UTF-8 for its own lifetime
+    and restores the saved pages on
+    exit (shared
+    `lsm/cli_console_codepage.hpp`),
+    so UTF-8 output does not print
+    as mojibake on a CP932 console
+    and the parent shell's console
+    is left as found. Pinned by
+    both-OS
+    `lsm_cli_console_codepage_tests`,
+    a contract test, and a Windows
+    CI step that checks the embedded
+    manifest in all four executables
+    and inspects a disk image under
+    a Japanese folder through the
+    CLI. Linux behaviour/strings
+    unchanged, no host `sh`/WSL2
+    added. Real-hardware non-ACP
+    paths (Japanese VM name from the
+    Manager, Japanese data root,
+    CP932 console output) 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

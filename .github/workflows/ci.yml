@@ -138,6 +138,39 @@ jobs:
             if (-not (Test-Path $path)) { throw "Missing $path" }
             Write-Host "OK $path"
           }
+      # Parity item 217: the four shipped executables carry an
+      # activeCodePage=UTF-8 manifest, so argv and narrow paths are
+      # UTF-8 like Linux instead of the runner's ANSI code page
+      # (CP1252 here, where Japanese argv would become '?'). Prove
+      # the embedding in every payload exe and the behaviour in
+      # the CLI: inspecting a disk image under a Japanese folder
+      # must find the file and echo its name back intact.
+      - name: Verify UTF-8 argv paths (parity item 217)
+        shell: pwsh
+        run: |
+          foreach ($exe in 'lsm.exe','lsmd.exe','LsmManager.exe','lsmlaunch.exe') {
+            $bytes = [IO.File]::ReadAllBytes("build/ci-windows/bin/Release/$exe")
+            $utf8 = [Text.Encoding]::UTF8.GetString($bytes)
+            $utf16 = [Text.Encoding]::Unicode.GetString($bytes)
+            if ($utf8 -notlike '*activeCodePage*UTF-8*' -and
+                $utf16 -notlike '*activeCodePage*UTF-8*') {
+              throw "$exe has no embedded activeCodePage UTF-8 manifest"
+            }
+            Write-Host "OK $exe activeCodePage UTF-8 manifest"
+          }
+          $dir = Join-Path $env:RUNNER_TEMP 'wsm-utf8-日本語'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $img = Join-Path $dir 'ディスク.img'
+          [IO.File]::WriteAllBytes($img, [byte[]](0..255))
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          $out = & 'build/ci-windows/bin/Release/lsm.exe' disk inspect $img | Out-String
+          if ($LASTEXITCODE -ne 0) {
+            throw "lsm disk inspect failed for a non-ACP path ($LASTEXITCODE): $out"
+          }
+          if ($out -notlike '*ディスク.img*') {
+            throw "disk inspect output lost the non-ACP path: $out"
+          }
+          Write-Host "UTF-8 argv path OK: $out"
       - name: Run tests
         run: ctest --test-dir build/ci-windows -C Release --output-on-failure
       # The GoldenGate boot driver is bundled Python on Windows too;
