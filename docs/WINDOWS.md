@@ -212,7 +212,19 @@ each piece first and skipping what is already present:
    guest-session/apps-sync SSH).
 3. **WHPX**: enables the Windows Hypervisor Platform feature where
    disabled. Firmware virtualization (VT-x/AMD-V) must also be on;
-   `lsm doctor` reports the partition probe.
+   `lsm doctor` reports the partition probe. Setup distinguishes
+   unknown vs disabled without elevation (WinHvPlatform.dll /
+   HypervisorPresent / doctor fallbacks) and self-elevates only the
+   feature operation, never the whole setup, so per-user state
+   stays in the invoking user's profile; the same audit bundle
+   (parity item 237) rejects the Store python stub, recovers
+   interrupted reims-vgpu clones, rebuilds a stale-pin runtime,
+   checks capacity per drive before cloning (dry-run reports
+   only, UNC roots refused), serializes every parameter into the
+   reboot resume, discovers MSYS2, times out external tools under
+   a single-instance mutex, absolutizes relative paths, enforces
+   WebView2/VC++ minimum versions, and makes `-Strict` cover
+   every item.
 4. **WSL2 (optional, off by default)**: WSM does not need WSL2 —
    host processing is Windows-native PowerShell, including
    `agent-iso.ps1`. The optional task exists only for the legacy
@@ -230,8 +242,9 @@ each piece first and skipping what is already present:
 5. **QEMU / reims-vgpu runtime**: clones
    `steelbrain/reims-vgpu` at the pinned reference in
    `THIRD_PARTY_NOTICES.md` into `<data root>\upstream\reims-vgpu`
-   (Git is installed via winget where missing; an existing checkout
-   is kept as-is, never overwritten) and builds/places it with the
+   (Git is installed via winget where missing; an interrupted or
+   older checkout is fetched and moved to the pin, a partial clone
+   without `.git` moved aside and re-cloned) and builds/places it with the
    existing `scripts\build-wsm-runtime.ps1` (MSYS2 CLANG64, MSYS2 via
    winget where missing, pacman keyring initialised where fresh;
    30 GB free required). Placement is verified:
