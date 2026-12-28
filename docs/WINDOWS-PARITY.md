@@ -8183,6 +8183,69 @@ Linux packaging scripts only.
     no host `sh`/WSL2 added.
     Real-hardware WindowMode
     retry 🔬.
+229. ✅ Windows
+    `hide-runtime-windows`
+    counts only windows it
+    actually parked and exits
+    1 when it could not. It was
+    the last Windows-only
+    command parity item 203
+    missed: every QEMU window
+    visited was counted hidden
+    and the run exited 0 with
+    no Win32 result checked, so
+    a failed process snapshot
+    read as "Hidden 0 runtime
+    window(s) across 0 runtime
+    process(es)" and a window
+    whose style write or
+    off-screen move failed --
+    still visible on the
+    desktop -- was counted
+    hidden. (The daemon's own
+    400 ms parking loop
+    retries, so only the
+    one-shot CLI answer was
+    false.) A window now counts
+    hidden only when its class
+    was read (the IME skip is
+    known, not assumed), its
+    extended style was read and
+    written (the zero-return
+    ambiguity resolved through
+    `GetLastError`), its rect
+    was read and the move went
+    through; a window that
+    closed mid-enumeration
+    (`ERROR_INVALID_WINDOW_HANDLE`)
+    is neither hidden nor
+    failed, a partial process
+    enumeration (a
+    `Process32NextW` error other
+    than `ERROR_NO_MORE_FILES`)
+    and a failed `EnumWindows`
+    are named refusals, and no
+    runtime process at all
+    stays the honest Hidden 0
+    success (shared header-only
+    `lsm/windows_cli_exit.hpp`:
+    `hide_runtime_window_outcome`
+    / `hide_runtime_windows_record`
+    / `hide_runtime_windows_exit_code`
+    / `hide_runtime_windows_failure_message`).
+    The "Hidden N ..." summary
+    line is unchanged. Pinned
+    by both-OS
+    `lsm_windows_cli_exit_tests`
+    (extended) and a contract
+    test. Linux has no
+    counterpart command;
+    behaviour/strings
+    unchanged, no host
+    `sh`/WSL2 added.
+    Real-hardware
+    hide-runtime-windows
+    answers 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

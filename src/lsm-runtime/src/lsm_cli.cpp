@@ -2424,35 +2424,87 @@ int main(int argc, char** argv) {
         if (int rc = windows_cli_reject_extra_args(cmd, 0, argc, argv))
             return rc;
         // The macOS runtime must never be visible to the user: hide any window owned by QEMU.
+        // Parity item 229: every Win32 result is checked (shared
+        // lsm/windows_cli_exit.hpp). A failed enumeration or a
+        // window that could not be parked is exit 1, not a
+        // "Hidden N" success line over a still-visible window;
+        // no runtime process is the honest Hidden 0 success.
+        lsm::runtime::HideRuntimeWindowsResult result;
         std::vector<DWORD> pids;
         HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         PROCESSENTRY32W pe{}; pe.dwSize = sizeof(pe);
         if (snap != INVALID_HANDLE_VALUE && Process32FirstW(snap, &pe)) {
             do { if (_wcsicmp(pe.szExeFile, L"qemu-system-x86_64.exe") == 0) pids.push_back(pe.th32ProcessID); }
             while (Process32NextW(snap, &pe));
+            // The loop ends on ERROR_NO_MORE_FILES; anything else
+            // is a partial process list that could miss a QEMU.
+            result.processes_enumerated =
+                GetLastError() == ERROR_NO_MORE_FILES;
         }
         if (snap != INVALID_HANDLE_VALUE) CloseHandle(snap);
-        struct Ctx { std::vector<DWORD>* pids; int n; } ctx{&pids, 0};
-        EnumWindows([](HWND h, LPARAM l) -> BOOL {
+        if (!result.processes_enumerated) {
+            std::cerr << lsm::runtime::hide_runtime_windows_failure_message(result);
+            return lsm::runtime::hide_runtime_windows_exit_code(result);
+        }
+        struct Ctx { std::vector<DWORD>* pids; lsm::runtime::HideRuntimeWindowsResult* result; } ctx{&pids, &result};
+        // No runtime process: nothing to park, and no window
+        // enumeration to fail (the daemon loop returns here too).
+        result.windows_enumerated = pids.empty() || EnumWindows([](HWND h, LPARAM l) -> BOOL {
             auto* c = reinterpret_cast<Ctx*>(l);
             DWORD pid = 0; GetWindowThreadProcessId(h, &pid);
             // Hiding the window stalls reims-vgpu's presenter (no swapchain -> the guest display stops).
             // Instead keep it shown but off-screen, out of the taskbar and Alt+Tab, and click-through.
             for (DWORD p : *c->pids) if (p == pid) {
-                wchar_t cls[64]{}; GetClassNameW(h, cls, 64);
-                if (wcscmp(cls, L"IME") == 0 || wcscmp(cls, L"MSCTFIME UI") == 0) continue;
-                LONG_PTR ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
-                ex = (ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT) & ~WS_EX_APPWINDOW;
-                SetWindowLongPtrW(h, GWL_EXSTYLE, ex);
-                RECT r{}; GetWindowRect(h, &r);
-                SetWindowPos(h, HWND_BOTTOM, -32000, -32000, r.right - r.left, r.bottom - r.top,
-                             SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED);
-                c->n++;
+                bool class_read = false, style_read = false,
+                     style_written = false, rect_read = false,
+                     moved = false, gone = false;
+                wchar_t cls[64]{};
+                class_read = GetClassNameW(h, cls, 64) > 0;
+                if (!class_read)
+                    gone = GetLastError() == ERROR_INVALID_WINDOW_HANDLE;
+                else if (wcscmp(cls, L"IME") == 0 || wcscmp(cls, L"MSCTFIME UI") == 0)
+                    continue;
+                LONG_PTR ex = 0;
+                if (class_read) {
+                    // Zero is a valid style and a valid previous
+                    // style; only GetLastError tells failure apart.
+                    SetLastError(0);
+                    ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+                    style_read = ex != 0 || GetLastError() == 0;
+                    if (!style_read)
+                        gone = GetLastError() == ERROR_INVALID_WINDOW_HANDLE;
+                }
+                if (style_read) {
+                    ex = (ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT) & ~WS_EX_APPWINDOW;
+                    SetLastError(0);
+                    style_written = SetWindowLongPtrW(h, GWL_EXSTYLE, ex) != 0 ||
+                                    GetLastError() == 0;
+                    if (!style_written)
+                        gone = GetLastError() == ERROR_INVALID_WINDOW_HANDLE;
+                }
+                RECT r{};
+                if (style_written) {
+                    rect_read = GetWindowRect(h, &r) != FALSE;
+                    if (!rect_read)
+                        gone = GetLastError() == ERROR_INVALID_WINDOW_HANDLE;
+                }
+                if (rect_read) {
+                    moved = SetWindowPos(h, HWND_BOTTOM, -32000, -32000, r.right - r.left, r.bottom - r.top,
+                                         SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED) != FALSE;
+                    if (!moved)
+                        gone = GetLastError() == ERROR_INVALID_WINDOW_HANDLE;
+                }
+                lsm::runtime::hide_runtime_windows_record(
+                    *c->result,
+                    lsm::runtime::hide_runtime_window_outcome(
+                        class_read, style_read, style_written,
+                        rect_read, moved, gone));
             }
             return TRUE;
-        }, reinterpret_cast<LPARAM>(&ctx));
-        std::cout << "Hidden " << ctx.n << " runtime window(s) across " << pids.size() << " runtime process(es).\n";
-        return 0;
+        }, reinterpret_cast<LPARAM>(&ctx)) != FALSE;
+        std::cout << "Hidden " << result.hidden << " runtime window(s) across " << pids.size() << " runtime process(es).\n";
+        std::cerr << lsm::runtime::hide_runtime_windows_failure_message(result);
+        return lsm::runtime::hide_runtime_windows_exit_code(result);
     }
 
     if (cmd == "doctor") {
