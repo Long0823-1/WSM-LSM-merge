@@ -14,7 +14,10 @@
 # -WsmRoot, %WSM_ROOT%, or compat %LSM_ROOT% selects another):
 #   cache\cargo\bin\reims-ctl.exe
 #   runtime\reims-ctl\qemu\current\bin\qemu-system-x86_64.exe
+#   runtime\reims-ctl\install.toml
 #   runtime\reims-ctl\prebuilt\...
+# (No ambrosia\: that is ARM64 UEFI firmware, not produced here and
+# not required for x86_64 guests on Windows.)
 #
 # The build runs in MSYS2's CLANG64 shell. MSYS2 is installed with
 # winget where missing, and its pacman keyring is initialised
@@ -100,6 +103,7 @@ function Test-Msys2KeyringReady {
 }
 $qemuExe = Join-Path $WsmRoot "runtime\reims-ctl\qemu\current\bin\qemu-system-x86_64.exe"
 $ctlExe = Join-Path $WsmRoot "cache\cargo\bin\reims-ctl.exe"
+$installToml = Join-Path $WsmRoot "runtime\reims-ctl\install.toml"
 
 # Capacity pre-check before moving any bytes.
 $drive = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($WsmRoot))
@@ -199,6 +203,10 @@ if ($LASTEXITCODE -ne 0) { throw "WSM runtime build failed (exit $LASTEXITCODE)"
 # Verify placement: a stock QEMU in this path is a failure, not a pass.
 if (-not (Test-Path $qemuExe)) { throw "build finished but $qemuExe is missing" }
 if (-not (Test-Path $ctlExe)) { throw "build finished but $ctlExe is missing" }
+# install.toml is part of what the daemon's fresh-install preflight
+# requires (missing_reims_runtime_assets); verify it here so setup
+# cannot report success and then fail Stage 1 preflight.
+if (-not (Test-Path $installToml)) { throw "build finished but $installToml is missing" }
 Say (& $qemuExe --version | Select-Object -First 1)
 $accel = (& $qemuExe -accel help) -join "`n"
 if ($accel -notmatch "(?m)^whpx$") { throw "placed QEMU has no whpx accelerator" }

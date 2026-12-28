@@ -424,9 +424,14 @@ if ($SkipWsl) {
 # --- Custom QEMU / reims-vgpu runtime ------------------------------------
 $qemuExe = Join-Path $WsmRoot "runtime\reims-ctl\qemu\current\bin\qemu-system-x86_64.exe"
 $ctlExe = Join-Path $WsmRoot "cache\cargo\bin\reims-ctl.exe"
+$installToml = Join-Path $WsmRoot "runtime\reims-ctl\install.toml"
 function Test-RuntimePlaced {
     if (-not (Test-Path $qemuExe)) { return "qemu-system-x86_64.exe not placed at $qemuExe" }
     if (-not (Test-Path $ctlExe)) { return "reims-ctl.exe not placed at $ctlExe" }
+    # Same set the daemon's fresh-install preflight requires
+    # (missing_reims_runtime_assets): setup must not report the
+    # runtime present/installed and then fail Stage 1 preflight.
+    if (-not (Test-Path $installToml)) { return "runtime install record not placed at $installToml" }
     $accel = (& $qemuExe -accel help 2>$null) -join "`n"
     if ($accel -notmatch "(?m)^whpx$") { return "placed QEMU has no whpx accelerator" }
     $devices = (& cmd /c "`"$qemuExe`" -device help" 2>$null) -join "`n"

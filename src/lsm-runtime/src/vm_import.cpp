@@ -904,7 +904,7 @@ bool vm_delete(const std::string&root,const std::string&name,
 // Windows runtime-asset repair (setup_options_linux.cpp provides the
 // Linux version). The layout is the same root tree with .exe binaries:
 // cache/cargo/bin/reims-ctl.exe, runtime/reims-ctl/qemu/current/bin/
-// qemu-system-x86_64.exe, ambrosia/, install.toml. Assets are carried
+// qemu-system-x86_64.exe, install.toml. Assets are carried
 // from another WSM root like Linux carries them: directory trees are
 // linked (a junction here, a symlink on Linux; parity item 36) so the
 // multi-GB QEMU tree is not duplicated, files are copied, and existing
@@ -930,9 +930,17 @@ std::vector<std::string> missing_reims_runtime_assets(
   if (!any_file({"runtime/reims-ctl/qemu/current/bin/qemu-system-x86_64.exe",
                  "runtime/reims-ctl/qemu/current/bin/qemu-system-x86_64"}))
     missing.push_back("QEMU");
+  // ambrosia/ is deliberately not required on Windows: it is the
+  // ARM64 UEFI firmware, the Windows runtime build
+  // (scripts/build-wsm-runtime.ps1 via upstream install-ctl.sh)
+  // does not produce it, and x86_64 guests boot through
+  // OpenCore/OVMF. Requiring it made every clean Windows install
+  // fail fresh-install preflight with "Missing WSM runtime
+  // components (ambrosia firmware)" even though setup had placed
+  // the complete runtime (measured on DESKTOP-AQUBLRL,
+  // 2026-12-28). It is still carried from a sibling root when
+  // present (runtime_asset_carry.hpp).
   std::error_code ec;
-  if (!fs::is_directory(r / "runtime/reims-ctl/ambrosia", ec))
-    missing.push_back("ambrosia firmware");
   if (!fs::is_regular_file(r / "runtime/reims-ctl/install.toml", ec))
     missing.push_back("runtime install record");
   return missing;
