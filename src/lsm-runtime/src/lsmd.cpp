@@ -71,6 +71,7 @@
 #include "lsm/update_install_answers.hpp"
 #include "lsm/vm_compact_answers.hpp"
 #include "lsm/template_save_answers.hpp"
+#include "lsm/setup_input_answers.hpp"
 #include "lsm/version.hpp"
 #include "lsm/disk_import.hpp"
 #include "lsm/smbios.hpp"
@@ -6501,21 +6502,44 @@ int main(int argc, char** argv) {
                 resp = http_response(503, lsm::runtime::setup_frame_error_json(qerr));
             }
         } else if (method == "POST" && path == "/api/setup/click") {
-            std::string body = extract_http_body(req);
-            int x = 0, y = 0;
-            auto comma = body.find(',');
-            if (comma != std::string::npos) {
-                x = std::atoi(body.substr(0, comma).c_str());
-                y = std::atoi(body.substr(comma + 1).c_str());
+            // Validated before QMP is touched (parity item 211,
+            // shared parser): a malformed body used to fall
+            // through atoi to a real click at 0,0, and a failed
+            // click still answered 200 {"ok":false}.
+            const auto click = lsm::runtime::parse_setup_click_body(
+                extract_http_body(req));
+            if (!click.valid) {
+                resp = http_response(
+                    lsm::runtime::kSetupInputInvalidHttpCode,
+                    err_json(lsm::runtime::kSetupClickInvalidError));
+            } else {
+                lsm::core::QmpUnixClient qmp(provisioner.vm_dir() + "\\qmp.sock");
+                resp = qmp.send_mouse_click(click.x, click.y, "left")
+                    ? http_response(200, "{\"ok\":true}")
+                    : http_response(
+                          lsm::runtime::kSetupInputFailureHttpCode,
+                          err_json(lsm::runtime::kSetupClickFailureError));
             }
-            lsm::core::QmpUnixClient qmp(provisioner.vm_dir() + "\\qmp.sock");
-            bool ok = qmp.send_mouse_click(x, y, "left");
-            resp = http_response(200, std::string("{\"ok\":") + (ok ? "true" : "false") + "}");
         } else if (method == "POST" && path == "/api/setup/key") {
-            std::string qcode = extract_http_body(req);
-            lsm::core::QmpUnixClient qmp(provisioner.vm_dir() + "\\qmp.sock");
-            bool ok = !qcode.empty() && qmp.send_key_qcode(qcode);
-            resp = http_response(200, std::string("{\"ok\":") + (ok ? "true" : "false") + "}");
+            // Same gate (parity item 211): the body is one QEMU
+            // qcode; anything else -- including a quote or brace
+            // that would break out of the QMP JSON string -- is
+            // refused before QMP, and a failed key is a 409 with
+            // the error instead of 200 {"ok":false}.
+            const std::string qcode = lsm::runtime::parse_setup_key_body(
+                extract_http_body(req));
+            if (qcode.empty()) {
+                resp = http_response(
+                    lsm::runtime::kSetupInputInvalidHttpCode,
+                    err_json(lsm::runtime::kSetupKeyInvalidError));
+            } else {
+                lsm::core::QmpUnixClient qmp(provisioner.vm_dir() + "\\qmp.sock");
+                resp = qmp.send_key_qcode(qcode)
+                    ? http_response(200, "{\"ok\":true}")
+                    : http_response(
+                          lsm::runtime::kSetupInputFailureHttpCode,
+                          err_json(lsm::runtime::kSetupKeyFailureError));
+            }
         } else if (method == "GET" && path == "/api/setup/telemetry") {
             uint64_t disk_bytes = 0;
             std::error_code ec;

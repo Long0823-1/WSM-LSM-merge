@@ -8780,5 +8780,83 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 210", self.docs)
 
+    def test_setup_input_validated_before_qmp(self):
+        # Parity item 211: the Windows-only
+        # POST /api/setup/click refuses a
+        # malformed body with 400 before QMP
+        # instead of clicking 0,0 through
+        # atoi, POST /api/setup/key refuses
+        # anything that is not one QEMU
+        # qcode instead of embedding the raw
+        # body into the QMP JSON, and a
+        # failed click or key is a 409 with
+        # the error instead of 200
+        # {"ok":false}.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "setup_input_answers.hpp")
+        self.assertIn("Parity item 211", header)
+        for fn in ("parse_setup_click_body",
+                   "parse_setup_key_body"):
+            self.assertIn(fn, header)
+        for text in (
+                "invalid setup click coordinates",
+                "could not send the setup click",
+                "invalid setup key",
+                "could not send the setup key"):
+            self.assertIn(text, header)
+        self.assertIn(
+            '#include "lsm/'
+            'setup_input_answers.hpp"',
+            self.daemon)
+        click_at = self.daemon.index(
+            'path == "/api/setup/click"')
+        click = self.daemon[click_at:click_at + 2000]
+        self.assertIn(
+            "parse_setup_click_body(", click)
+        self.assertIn(
+            "kSetupClickInvalidError", click)
+        self.assertIn(
+            "kSetupClickFailureError", click)
+        # Validation is decided before the
+        # click is sent, and the old atoi
+        # fall-through and bare 200
+        # {"ok":false} are gone.
+        self.assertLess(
+            click.index("parse_setup_click_body("),
+            click.index("send_mouse_click("))
+        self.assertNotIn("std::atoi(", click)
+        self.assertNotIn(
+            'http_response(200, std::string('
+            '"{\\"ok\\":") + (ok ? "true" : "false")',
+            click)
+        key_at = self.daemon.index(
+            'path == "/api/setup/key"')
+        key = self.daemon[key_at:key_at + 2000]
+        self.assertIn(
+            "parse_setup_key_body(", key)
+        self.assertIn(
+            "kSetupKeyInvalidError", key)
+        self.assertIn(
+            "kSetupKeyFailureError", key)
+        self.assertLess(
+            key.index("parse_setup_key_body("),
+            key.index("send_key_qcode("))
+        self.assertNotIn(
+            'http_response(200, std::string('
+            '"{\\"ok\\":") + (ok ? "true" : "false")',
+            key)
+        tests = read(
+            "tests/"
+            "lsm_setup_input_answers_tests.cpp")
+        self.assertIn("item 211", tests)
+        self.assertIn(
+            "211. ✅ Windows setup click/key "
+            "validate\n"
+            "    before touching QMP",
+            self.parity)
+        self.assertIn(
+            "parity item 211", self.docs)
+
 if __name__ == "__main__":
     unittest.main()
