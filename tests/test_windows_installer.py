@@ -9972,5 +9972,87 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 230", self.docs)
 
 
+    def test_compositor_verify_checks_create_and_window(self):
+        # Parity item 231: Windows
+        # compositor-verify discarded
+        # the create result and
+        # guessed with a fixed
+        # Sleep(150) that the pump
+        # thread had created the
+        # window, failing healthy
+        # compositors on a slow pump
+        # thread and misreporting
+        # create/window failures as a
+        # generic present failure.
+        # Linux creates synchronously
+        # and exits 1 on failure
+        # before presenting.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "compositor_verify_answers.hpp")
+        self.assertIn("Parity item 231", header)
+        for fn in (
+                "compositor_verify_outcome",
+                "compositor_verify_exit_code",
+                "compositor_verify_"
+                "failure_message",
+                "kCompositorVerifyWindow"
+                "WaitAttempts"):
+            self.assertIn(fn, header)
+        cli = read(
+            "src/lsm-runtime/src/lsm_cli.cpp")
+        block = cli.split(
+            'if (cmd == '
+            '"compositor-verify")')[1].split(
+            'if (cmd == "audio-verify")')[0]
+        # The discarded create and
+        # the fixed-sleep guess are
+        # gone; the create result is
+        # checked and the actual
+        # window list is polled.
+        self.assertNotIn("Sleep(150)", block)
+        self.assertNotIn(
+            "return presented ? 0 : 1;", block)
+        self.assertIn(
+            "const bool create_queued = "
+            "comp.create_or_update_window(",
+            block)
+        self.assertIn("comp.list_windows()", block)
+        self.assertIn(
+            "kCompositorVerifyWindow"
+            "WaitAttempts",
+            block)
+        self.assertIn(
+            "compositor_verify_outcome(", block)
+        self.assertIn(
+            "compositor_verify_exit_code(", block)
+        self.assertIn(
+            "compositor_verify_"
+            "failure_message(",
+            block)
+        # The success line is the
+        # unchanged one.
+        self.assertIn(
+            '"Presented hardware frame: "',
+            block)
+        # Linux keeps its synchronous
+        # checked create, unchanged.
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsm_cli_linux.cpp")
+        self.assertIn(
+            "window creation failed", linux)
+        self.assertIn(
+            "Parity item 231",
+            read("tests/"
+                 "lsm_compositor_verify_"
+                 "answers_tests.cpp"))
+        self.assertIn(
+            "231. \u2705 Windows",
+            self.parity)
+        self.assertIn(
+            "parity item 231", self.docs)
+
+
 if __name__ == "__main__":
     unittest.main()

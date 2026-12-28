@@ -8301,6 +8301,63 @@ Linux packaging scripts only.
     Real-hardware below-floor
     doctor/plan/preflight
     answers 🔬.
+231. ✅ Windows
+    `compositor-verify` judges
+    each stage on its own
+    result instead of
+    discarding the create
+    result and guessing with a
+    fixed `Sleep(150)` that the
+    compositor pump thread had
+    created the window. On
+    Linux the create is
+    synchronous and checked
+    ("window creation failed",
+    exit 1, before any
+    present); on Windows the
+    create only queues a
+    message to the pump thread,
+    which inserts the window
+    entry and can still fail
+    `CreateWindowExW`,
+    inserting nothing, so the
+    fixed sleep misjudged both
+    ways: a slow pump thread
+    made a healthy compositor
+    report "Presented hardware
+    frame: FAIL" and exit 1,
+    and a create that never
+    queued (compositor not
+    running, no control window,
+    full message queue) or a
+    window that never appeared
+    was reported as that same
+    generic present failure. The
+    CLI now checks the create
+    queued, polls the actual
+    window list for the verify
+    window (500 x 10 ms), and
+    names the stage that failed
+    -- could not create /
+    window did not appear /
+    could not present -- with
+    exit 1 (shared header-only
+    `lsm/compositor_verify_answers.hpp`:
+    `compositor_verify_outcome`
+    / `compositor_verify_exit_code`
+    / `compositor_verify_failure_message`).
+    The "Presented hardware
+    frame: OK" success line is
+    unchanged. Pinned by
+    both-OS
+    `lsm_compositor_verify_answers_tests`
+    and a contract test. Linux
+    behaviour/strings
+    unchanged, no host
+    `sh`/WSL2 added.
+    Real-hardware
+    compositor-verify answers
+    🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
