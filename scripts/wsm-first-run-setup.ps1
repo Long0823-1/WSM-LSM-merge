@@ -35,7 +35,16 @@
 #      substitute: it has no reims-graphics-pci device. The runtime is
 #      deliberately not bundled in the installer (build peak ~20 GB);
 #      this step is where it is acquired and built.
-#   6. Runs `lsm doctor` as a read-only readiness probe (non-fatal).
+#   6. Desktop shortcut "WSM" to the Manager (parity item 226), so
+#      a first install is findable without hunting through the
+#      install folder. The installer creates it by default too
+#      (desktopicon task, on by default); this step covers direct /
+#      source-tree setup runs and respects -SkipDesktopShortcut
+#      (the installer passes it when the task is unchecked). An
+#      existing shortcut to the same Manager (user or common
+#      Desktop) is kept, a foreign WSM.lnk is never overwritten
+#      (WSM (2).lnk numbering, like `lsm desktop-shortcut`).
+#   7. Runs `lsm doctor` as a read-only readiness probe (non-fatal).
 #
 # -CheckOnly / -DryRun change nothing: they only report what is
 # present, missing, or would be installed. Exit codes: 0 = done (or
@@ -58,6 +67,7 @@ param(
     [switch]$SkipWhpx,
     [switch]$SkipWsl,
     [switch]$SkipRuntime,
+    [switch]$SkipDesktopShortcut,
     [string]$WslDistro = "Ubuntu",
     [string]$ReimsRepo = "https://github.com/steelbrain/reims-vgpu",
     # Pinned reference from THIRD_PARTY_NOTICES.md.
@@ -493,6 +503,75 @@ if ($SkipRuntime) {
     }
 }
 
+# --- Desktop shortcut (parity item 226) ----------------------------------
+function Get-ShortcutTarget($lnk) {
+    try {
+        $shell = New-Object -ComObject WScript.Shell
+        return $shell.CreateShortcut($lnk).TargetPath
+    } catch { return "" }
+}
+if ($SkipDesktopShortcut) {
+    Add-Result "desktop-shortcut" "skipped" "skipped by request (-SkipDesktopShortcut)"
+} else {
+    $managerExe = $null
+    foreach ($cand in (Join-Path $InstallDir "bin\LsmManager.exe"),
+                      (Join-Path $InstallDir "LsmManager.exe"),
+                      (Join-Path $InstallDir "build\windows\bin\Release\LsmManager.exe"),
+                      (Join-Path $InstallDir "build\bin\Release\LsmManager.exe")) {
+        if (Test-Path $cand) { $managerExe = $cand; break }
+    }
+    $userDesktop = [Environment]::GetFolderPath("Desktop")
+    $commonDesktop = [Environment]::GetFolderPath("CommonDesktopDirectory")
+    if (-not $managerExe) {
+        Add-Result "desktop-shortcut" "skipped" "LsmManager.exe not found under $InstallDir"
+    } elseif (-not $userDesktop) {
+        Add-Result "desktop-shortcut" "action-required" "no Desktop folder resolved for this user"
+        $script:ActionRequired = $true
+    } else {
+        # Candidate names in order; a name is taken when a shortcut
+        # with it exists on either Desktop pointing elsewhere.
+        $chosen = $null; $existing = $null
+        for ($n = 1; $n -le 20 -and -not $chosen; $n++) {
+            $name = if ($n -eq 1) { "WSM.lnk" } else { "WSM ($n).lnk" }
+            $taken = $false
+            foreach ($dir in @($userDesktop, $commonDesktop)) {
+                if (-not $dir) { continue }
+                $lnk = Join-Path $dir $name
+                if (Test-Path $lnk) {
+                    if ((Get-ShortcutTarget $lnk) -ieq $managerExe) {
+                        $existing = $lnk
+                    } else { $taken = $true }
+                }
+            }
+            if ($existing) { break }
+            if (-not $taken) { $chosen = Join-Path $userDesktop $name }
+        }
+        if ($existing) {
+            Add-Result "desktop-shortcut" "present" "$existing -> $managerExe"
+        } elseif (-not $chosen) {
+            Add-Result "desktop-shortcut" "action-required" "WSM.lnk .. WSM (20).lnk all exist pointing elsewhere; not overwriting any"
+            $script:ActionRequired = $true
+        } elseif ($script:NoChange) {
+            Add-Result "desktop-shortcut" "missing" "would create $chosen -> $managerExe"
+        } else {
+            try {
+                $shell = New-Object -ComObject WScript.Shell
+                $lnk = $shell.CreateShortcut($chosen)
+                $lnk.TargetPath = $managerExe
+                $lnk.WorkingDirectory = Split-Path $managerExe
+                $icon = Join-Path $InstallDir "assets\brand\lsm.ico"
+                if (Test-Path $icon) { $lnk.IconLocation = $icon }
+                $lnk.Description = "WSM (Windows Subsystem for macOS) Manager"
+                $lnk.Save()
+                Add-Result "desktop-shortcut" "installed" "$chosen -> $managerExe"
+            } catch {
+                Add-Result "desktop-shortcut" "action-required" "could not create $chosen ($($_.Exception.Message))"
+                $script:ActionRequired = $true
+            }
+        }
+    }
+}
+
 # --- Doctor probe (read-only, non-fatal) ---------------------------------
 $lsmExe = Join-Path $InstallDir "bin\lsm.exe"
 if (-not (Test-Path $lsmExe)) { $lsmExe = Join-Path $InstallDir "lsm.exe" }
@@ -524,6 +603,7 @@ if (-not $script:NoChange) {
             if ($SkipWhpx) { $resumeArgs += " -SkipWhpx" }
             if ($SkipWsl) { $resumeArgs += " -SkipWsl" }
             if ($SkipRuntime) { $resumeArgs += " -SkipRuntime" }
+            if ($SkipDesktopShortcut) { $resumeArgs += " -SkipDesktopShortcut" }
             $cmd = "powershell.exe -ExecutionPolicy Bypass -File `"$self`" $resumeArgs -PauseAtEnd"
             Set-ItemProperty $runOnceKey -Name "WSMFirstRunSetup" -Value $cmd
             [IO.File]::WriteAllText($countFile, [string]($count + 1))
@@ -559,7 +639,7 @@ if ($script:Failed) {
 } elseif ($script:ActionRequired) {
     Say "a manual action above is still required; then re-run WSM Setup"
 } elseif (-not $script:NoChange) {
-    Say "environment setup complete. Start WSM from the Start menu."
+    Say "environment setup complete. Start WSM from the desktop shortcut or the Start menu."
 }
 if ($transcriptStarted) { try { Stop-Transcript | Out-Null } catch { } }
 if ($PauseAtEnd -and -not $script:NoChange) {

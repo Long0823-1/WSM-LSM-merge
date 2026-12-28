@@ -56,6 +56,30 @@ class WindowsInstallerContract(unittest.TestCase):
         self.assertIn("assets\\brand\\lsm.ico", self.iss)
         self.assertIn("LsmManager.exe", self.iss)
 
+    def test_desktop_shortcut_created_at_initial_install(self):
+        # Parity item 226: the desktopicon task was unchecked by
+        # default and first-run setup created no shortcut, so a
+        # fresh install left the Manager unfindable. The task now
+        # defaults on, unchecking it reaches setup as
+        # -SkipDesktopShortcut, and setup itself creates the
+        # user-Desktop WSM.lnk (foreign files never overwritten).
+        self.assertIn(
+            'Name: "desktopicon"; Description: "{cm:DesktopIconTask}"\n',
+            self.iss)
+        self.assertNotIn(
+            'Name: "desktopicon"; Description: "{cm:DesktopIconTask}"; '
+            'Flags: unchecked', self.iss)
+        self.assertIn("-SkipDesktopShortcut", self.iss)
+        self.assertIn("-SkipDesktopShortcut", self.setup)
+        for needle in ("desktop-shortcut", "CommonDesktopDirectory",
+                       "WScript.Shell", "WSM ($n).lnk",
+                       "build\\windows\\bin\\Release\\LsmManager.exe"):
+            self.assertIn(needle, self.setup)
+        self.assertIn("desktop shortcut created by setup OK", self.ci)
+        self.assertIn("226. \u2705 Desktop shortcut at", self.parity)
+        self.assertIn("parity item 226", self.docs)
+        self.assertNotIn("plus an optional Desktop", self.docs)
+
     def test_payload_keeps_windowmode_guest_assets(self):
         # WindowMode (rootless) is the LSM implementation standard; the
         # installer must not drop the guest agent / UI / scripts.

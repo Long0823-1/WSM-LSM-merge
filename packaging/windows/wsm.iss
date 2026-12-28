@@ -17,8 +17,10 @@
 ; Silent install (verification / deployment):
 ;   WSM-Setup-<version>-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART ^
 ;       /DIR="C:\Program Files\WSM" /TASKS="desktopicon,addtopath"
-;   Add /MERGETASKS="!setupruntime" etc. to skip individual setup
-;   steps, and /WSMROOT="D:\WSM-data" to choose the data root.
+;   The desktop shortcut task is on by default (parity item 226);
+;   add /MERGETASKS="!desktopicon" to skip it, /MERGETASKS="!setupruntime"
+;   etc. to skip individual setup steps, and /WSMROOT="D:\WSM-data"
+;   to choose the data root.
 ; Silent uninstall: <install dir>\unins000.exe /VERYSILENT
 ; Uninstalling removes the program files, shortcuts, the PATH entry,
 ; and the %LOCALAPPDATA%\LSM\root.txt data-root pin the setup step
@@ -114,7 +116,7 @@ Name: "setupdeps"; Description: "{cm:SetupDepsTask}"
 Name: "setupwsl"; Description: "{cm:SetupWslTask}"; Flags: unchecked
 Name: "setupruntime"; Description: "{cm:SetupRuntimeTask}"
 Name: "addtopath"; Description: "{cm:AddToPathTask}"
-Name: "desktopicon"; Description: "{cm:DesktopIconTask}"; Flags: unchecked
+Name: "desktopicon"; Description: "{cm:DesktopIconTask}"
 
 [Files]
 Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
@@ -151,6 +153,8 @@ begin
     Result := Result + ' -SkipWsl';
   if not WizardIsTaskSelected('setupruntime') then
     Result := Result + ' -SkipRuntime';
+  if not WizardIsTaskSelected('desktopicon') then
+    Result := Result + ' -SkipDesktopShortcut';
   { Optional /WSMROOT=<dir> installer parameter (silent deployments). }
   for I := 1 to ParamCount do
   begin

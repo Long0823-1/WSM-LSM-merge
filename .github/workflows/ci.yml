@@ -350,8 +350,44 @@ jobs:
             -InstallDir $app -CheckOnly 2>&1 | Out-String
           Write-Host $report
           if ($LASTEXITCODE -ne 0) { throw "setup -CheckOnly failed (exit $LASTEXITCODE)" }
-          foreach ($needle in "webview2", "vc-redist", "wsl2", "whpx", "qemu-runtime") {
+          foreach ($needle in "webview2", "vc-redist", "wsl2", "whpx", "qemu-runtime", "desktop-shortcut") {
             if ($report -notmatch $needle) { throw "setup report missing $needle" }
+          }
+          # Parity item 226: first-run setup creates the desktop
+          # shortcut itself (direct/source-tree installs have no
+          # installer task), never overwriting a foreign WSM.lnk.
+          # Move the installer's common-desktop shortcut aside so
+          # the plain creation path is exercised, then restore it
+          # for the uninstall check below.
+          $commonLnk = Join-Path $desktop "WSM.lnk"
+          $userDesktop = [Environment]::GetFolderPath("Desktop")
+          $userLnk = Join-Path $userDesktop "WSM.lnk"
+          if (Test-Path $userLnk) { throw "user Desktop WSM.lnk already exists: $userLnk" }
+          $fakeInstall = Join-Path $env:RUNNER_TEMP "WSM-shortcut-install"
+          $fakeLocal = Join-Path $env:RUNNER_TEMP "WSM-shortcut-local"
+          New-Item -ItemType Directory -Force -Path (Join-Path $fakeInstall "bin") | Out-Null
+          Copy-Item (Join-Path $app "bin\LsmManager.exe") (Join-Path $fakeInstall "bin\LsmManager.exe")
+          Move-Item $commonLnk "$commonLnk.ci-bak"
+          $savedLocal2 = $env:LOCALAPPDATA
+          try {
+            $env:LOCALAPPDATA = $fakeLocal
+            $scOut = & powershell.exe -ExecutionPolicy Bypass `
+              -File (Join-Path $app "scripts\wsm-first-run-setup.ps1") `
+              -InstallDir $fakeInstall -WsmRoot (Join-Path $env:RUNNER_TEMP "WSM-shortcut-root") `
+              -SkipDependencies -SkipWhpx -SkipWsl -SkipRuntime 2>&1 | Out-String
+            Write-Host $scOut
+            if ($LASTEXITCODE -ne 0) { throw "setup desktop-shortcut run failed ($LASTEXITCODE)" }
+            if (-not (Test-Path $userLnk)) { throw "setup did not create the desktop shortcut" }
+            $shell = New-Object -ComObject WScript.Shell
+            $target = $shell.CreateShortcut($userLnk).TargetPath
+            if ($target -ine (Join-Path $fakeInstall "bin\LsmManager.exe")) {
+              throw "desktop shortcut target wrong: $target"
+            }
+            Write-Host "desktop shortcut created by setup OK"
+          } finally {
+            $env:LOCALAPPDATA = $savedLocal2
+            Remove-Item $userLnk -Force -ErrorAction SilentlyContinue
+            Move-Item "$commonLnk.ci-bak" $commonLnk -Force
           }
           # Parity item 54: first-run setup must not let a differing
           # WSM_ROOT in its own environment silently override the
