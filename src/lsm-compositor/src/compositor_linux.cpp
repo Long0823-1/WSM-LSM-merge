@@ -1,4 +1,5 @@
 #include "lsm/compositor.hpp"
+#include "lsm/bench_metrics.hpp"
 #include "lsm/window_viewport.hpp"
 #include <algorithm>
 #include <atomic>
@@ -2970,9 +2971,16 @@ RootlessCompositor::PerfMetrics RootlessCompositor::benchmark_present(uint32_t w
  PerfMetrics m{};std::vector<uint8_t> px(static_cast<size_t>(w)*h*4,0x40);std::vector<double> times;
  proto::WindowDescriptor d{};d.window_id=0x57534d;d.bounds.width=static_cast<int>(w);d.bounds.height=static_cast<int>(h);d.visible=1;
  if(!create_or_update_window(d,"LSM benchmark"))return m;
- for(uint32_t i=0;i<frame_count;++i){auto t0=std::chrono::steady_clock::now();present_bgra_frame(d.window_id,w,h,w*4,px.data());auto t1=std::chrono::steady_clock::now();times.push_back(std::chrono::duration<double,std::micro>(t1-t0).count());}
- destroy_window(d.window_id);if(times.empty())return m;std::sort(times.begin(),times.end());
- double sum=0;for(double t:times)sum+=t;m.frames=times.size();m.avg_us=sum/times.size();m.p50_us=times[times.size()/2];m.p99_us=times[std::min(times.size()-1,static_cast<size_t>(times.size()*0.99))];m.fps=m.avg_us>0?1e6/m.avg_us:0;return m;
+ // Parity item 234: like the Windows benchmark (item 227), only a
+ // present that succeeded is a presented frame. This loop used to
+ // discard every present_bgra_frame result and record a sample
+ // unconditionally, so a pass whose presents all failed still
+ // claimed frame_count frames, printed latency figures for
+ // presents that never happened, and exited 0 despite item 151.
+ for(uint32_t i=0;i<frame_count;++i){auto t0=std::chrono::steady_clock::now();bool presented=present_bgra_frame(d.window_id,w,h,w*4,px.data());auto t1=std::chrono::steady_clock::now();bench_record_sample(times,presented,std::chrono::duration<double,std::micro>(t1-t0).count());}
+ destroy_window(d.window_id);
+ BenchMetrics agg=bench_metrics(times);
+ m.frames=agg.frames;m.avg_us=agg.avg_us;m.p50_us=agg.p50_us;m.p99_us=agg.p99_us;m.fps=m.avg_us>0?1e6/m.avg_us:0;return m;
 }
 void RootlessCompositor::clear_windows(){
  std::lock_guard<std::recursive_mutex> lk(impl_->mu);

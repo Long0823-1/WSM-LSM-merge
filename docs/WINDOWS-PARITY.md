@@ -8463,6 +8463,46 @@ Linux packaging scripts only.
     `sh`/WSL2 added.
     Real-hardware shortcut
     icon answers 🔬.
+234. ✅ Linux `bench` counts only
+    frames that were actually
+    presented, closing the
+    residual item 227 left. Item
+    151 made `bench` exit 1 when
+    no frame was presented and
+    item 227 made the Windows
+    benchmark count only
+    presented frames, but the
+    Linux benchmark still
+    discarded every
+    `present_bgra_frame` result
+    and recorded a sample
+    unconditionally, so a
+    60-frame pass whose presents
+    all failed claimed 60
+    frames, printed latency
+    figures for presents that
+    never happened, and exited
+    0. The Linux loop now
+    records through the shared
+    `lsm/bench_metrics.hpp`
+    predicate and aggregates
+    with `bench_metrics`, like
+    Windows: no presented frame
+    is zero frames with zero
+    figures and exit 1, a
+    partial pass counts only the
+    frames that presented. The
+    create-failure zero-frames
+    answer, the mean / size/2
+    p50 / 99% p99 indices and
+    the Linux fps denominator
+    (1e6/avg) are unchanged.
+    Pinned by both-OS
+    `lsm_bench_metrics_tests`
+    and a contract test. No host
+    `sh`/WSL2 added.
+    Real-hardware bench answers
+    on both OSes 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
