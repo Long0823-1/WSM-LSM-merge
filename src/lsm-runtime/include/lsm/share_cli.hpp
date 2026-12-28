@@ -17,7 +17,30 @@
 // already validated by resolve_vm_name, and listing the
 // not-yet-installed default VM stays the empty answer it
 // was. No OS headers: unit-testable on both platforms.
+//
+// Parity item 208: the arguments after the positional are
+// parsed strictly, like every other CLI subcommand on both
+// OSes (`vm export`/`delete`/`sip`, `setup`, `vm install`,
+// `guest-session`): an unknown argument is refused with
+// "Error: unknown <cmd> argument: X" (exit 2) before any
+// side effect. The Windows-only `share` command only
+// scanned for --vm/--read-only and ignored the rest, so a
+// mistyped --read-onlyy shared the folder read-write, a
+// value-less --vm (or the --vm=NAME spelling the scan
+// never matched) silently fell back to the resolved VM --
+// bypassing the item 199 gate above -- and the success
+// line named neither the VM nor the access mode, so
+// neither mistake was visible. The parser below is that
+// strict reading: --vm takes the next argument literally
+// (a missing value is the unknown argument, as a missing
+// --confirm value is for `vm delete`), a repeated --vm
+// keeps the last value (as a repeated --confirm does),
+// --read-only belongs to `add` alone, and anything else
+// is refused. The scan still starts after the subcommand
+// / folder positional (parity item 145), so a folder or
+// id spelled like a flag stays positional.
 #include <string>
+#include <vector>
 
 #include "lsm/served_vm.hpp"
 
@@ -59,6 +82,37 @@ inline std::string share_cli_vm_error(SharedFolderVmGate gate,
     return gate == SharedFolderVmGate::InvalidName
                ? "Error: invalid VM name: " + name + "\n"
                : "Error: VM not found: " + name + "\n";
+}
+
+// The strict argument reading (parity item 208). `args`
+// are the arguments after the positional: after `list`,
+// or after the folder/id of `add`/`remove`.
+struct ShareCliArgs {
+    bool ok = true;
+    std::string error;  // the full refusal line, when !ok
+    bool vm_explicit = false;
+    std::string vm;
+    bool read_only = false;
+};
+
+inline ShareCliArgs parse_share_cli_args(
+    const std::string& sub,
+    const std::vector<std::string>& args) {
+    ShareCliArgs out;
+    for (size_t i = 0; i < args.size(); ++i) {
+        const std::string& a = args[i];
+        if (a == "--vm" && i + 1 < args.size()) {
+            out.vm_explicit = true;
+            out.vm = args[++i];
+        } else if (a == "--read-only" && sub == "add") {
+            out.read_only = true;
+        } else {
+            out.ok = false;
+            out.error = "Error: unknown share argument: " + a + "\n";
+            return out;
+        }
+    }
+    return out;
 }
 
 }  // namespace lsm::runtime

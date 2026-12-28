@@ -1146,11 +1146,29 @@ static int run_share_cli(int argc, char** argv) {
     using namespace lsm::runtime;
     std::string sub = argc >= 3 ? argv[2] : "list";
     std::string root = lsm::core::resolve_lsm_root();
-    const std::string explicit_vm = cli_opt(argc, argv,
-        (sub == "add" || sub == "remove") ? 4 : 3, "--vm");
-    std::string vm = explicit_vm.empty()
-                         ? lsm::core::resolve_vm_name()
-                         : explicit_vm;
+    // Parity item 208: the arguments after the positional
+    // are parsed strictly (shared lsm/share_cli.hpp), like
+    // every other CLI subcommand on both OSes, before any
+    // config is read or written or the daemon is asked: a
+    // mistyped --read-onlyy no longer shares read-write, a
+    // value-less --vm or --vm=NAME no longer falls back to
+    // the resolved VM past the item 199 gate below, and an
+    // unknown argument is the usual exit 2. The scan still
+    // starts after the subcommand / folder positional
+    // (parity item 145).
+    const int first_arg =
+        (sub == "add" || sub == "remove") ? 4 : 3;
+    std::vector<std::string> rest;
+    for (int i = first_arg; i < argc; ++i) rest.emplace_back(argv[i]);
+    const ShareCliArgs parsed = parse_share_cli_args(sub, rest);
+    if (!parsed.ok) {
+        std::cerr << parsed.error;
+        return 2;
+    }
+    const bool explicit_vm = parsed.vm_explicit;
+    std::string vm = explicit_vm
+                         ? parsed.vm
+                         : lsm::core::resolve_vm_name();
     // Parity item 199: an explicit --vm passes the Linux
     // daemon's name/existence gate (shared
     // lsm/share_cli.hpp) before any config is read or
@@ -1158,7 +1176,7 @@ static int run_share_cli(int argc, char** argv) {
     // runtime\config and a nonexistent VM cannot collect
     // an orphan config. The resolved default is already
     // validated and keeps its pre-install empty answer.
-    if (!explicit_vm.empty() &&
+    if (explicit_vm &&
         (sub == "list" || sub == "add" || sub == "remove")) {
         std::error_code ec;
         const SharedFolderVmGate gate = shared_folder_vm_gate(
@@ -1196,7 +1214,7 @@ static int run_share_cli(int argc, char** argv) {
     if (sub == "add" && argc >= 4) {
         SharedFolder added;
         if (!add_shared_folder(folders, root, argv[3],
-                               cli_flag(argc, argv, 4, "--read-only"), added, err) ||
+                               parsed.read_only, added, err) ||
             !save_shared_folders(root, vm, folders, err)) {
             std::cerr << "Error: " << err << "\n"; return 1;
         }
