@@ -8615,6 +8615,54 @@ Linux packaging scripts only.
     `lsm_host_probe_tests` and a
     contract test. Real-hardware
     fresh install 🔬.
+236. ✅ Windows desktop/open claims
+    raised only for a runtime window
+    that was verifiably unparked. The
+    daemon's
+    `show_runtime_windows_once` set
+    `raised=true` unconditionally after
+    discarding every Win32 result
+    (class read, rect read, style
+    read/write, `SetWindowPos`,
+    `SetForegroundWindow`), so a QEMU
+    window that stayed parked off-
+    screen -- or came on-screen still
+    toolwindow / no-activate / click-
+    through because the style write
+    failed -- was answered
+    `already_open` with `raised:true`,
+    claiming a desktop nobody could see
+    or click. The unpark now feeds the
+    shared
+    `lsm/desktop_open_answers.hpp`
+    `runtime_window_raise_outcome`
+    predicate: a window counts as
+    raised only when its class and rect
+    were read, its extended style was
+    read and rewritten, and
+    `SetWindowPos` moved it on-screen;
+    a window that closed mid-
+    enumeration is neither raised nor
+    failed, and one verifiably shown
+    window opens the desktop even if
+    another failed.
+    `SetForegroundWindow` is attempted
+    best-effort after the verified move
+    and deliberately does not gate the
+    answer: the Windows foreground lock
+    can refuse it for a background
+    daemon even when the window is
+    shown, and gating on it would
+    answer `needs_restart` over a
+    visible desktop. Linux has no
+    runtime window to unpark and its
+    answers are unchanged. Pinned by
+    both-OS
+    `lsm_desktop_open_answers_tests`
+    and a contract test. No host
+    `sh`/WSL2 added. Real-hardware
+    desktop/open raised / needs_restart
+    answers 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

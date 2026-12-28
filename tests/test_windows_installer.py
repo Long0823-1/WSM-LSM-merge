@@ -10336,5 +10336,85 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 234", self.docs)
 
 
+    def test_windows_desktop_raise_is_verified(self):
+        # Parity item 236: the
+        # Windows daemon's
+        # show_runtime_windows_once
+        # set raised=true
+        # unconditionally after
+        # discarding every Win32
+        # result, so desktop/open
+        # could answer already_open
+        # raised:true over a QEMU
+        # window that stayed parked
+        # off-screen or click-through.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "desktop_open_answers.hpp")
+        self.assertIn(
+            "Parity item 236", header)
+        self.assertIn(
+            "runtime_window_raise_outcome",
+            header)
+        self.assertIn(
+            "runtime_windows_raised", header)
+        daemon = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        show = daemon.split(
+            "bool show_runtime_windows_once()"
+        )[1].split(
+            "struct ProvisionState")[0]
+        # Every unpark step is
+        # checked and fed to the
+        # shared predicate; the
+        # unconditional raised flag
+        # is gone.
+        self.assertIn(
+            "class_read = GetClassNameW(h, cls, 64) > 0;",
+            show)
+        self.assertIn(
+            "rect_read = GetWindowRect(h, &r) != FALSE;",
+            show)
+        self.assertIn(
+            "style_read = ex != 0 || GetLastError() == 0;",
+            show)
+        self.assertIn(
+            "style_written = SetWindowLongPtrW(h, GWL_EXSTYLE, ex) != 0 ||",
+            show)
+        self.assertIn(
+            "moved = SetWindowPos(h, HWND_TOP, x, y, w, hh,",
+            show)
+        self.assertIn(
+            "runtime_window_raise_outcome(",
+            show)
+        self.assertIn(
+            "runtime_window_raise_record(ctx->result, outcome);",
+            show)
+        self.assertIn(
+            "return lsm::runtime::runtime_windows_raised(ctx.result);",
+            show)
+        self.assertNotIn("ctx->raised = true;", show)
+        self.assertNotIn("bool raised;", show)
+        # Foreground activation is
+        # best-effort after the
+        # verified move only: the
+        # foreground lock can refuse
+        # a background daemon over a
+        # shown desktop.
+        self.assertIn(
+            "RuntimeWindowRaiseOutcome::Raised)\n"
+            "                SetForegroundWindow(h);",
+            show)
+        self.assertIn(
+            "Parity item 236",
+            read("tests/"
+                 "lsm_desktop_open_answers_tests.cpp"))
+        self.assertIn(
+            "236. \u2705 Windows desktop/open claims",
+            self.parity)
+        self.assertIn(
+            "parity item 236", self.docs)
+
+
 if __name__ == "__main__":
     unittest.main()
