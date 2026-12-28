@@ -73,6 +73,7 @@
 #include "lsm/template_save_answers.hpp"
 #include "lsm/setup_input_answers.hpp"
 #include "lsm/provision_stop_answers.hpp"
+#include "lsm/stream_dump_answers.hpp"
 #include "lsm/stream_key_answers.hpp"
 #include "lsm/version.hpp"
 #include "lsm/disk_import.hpp"
@@ -7408,10 +7409,22 @@ int main(int argc, char** argv) {
                 200, lsm::runtime::window_list_json(entries));
         } else if (method == "POST" && path == "/api/stream/dump") {
             // Body: runtime window id. Saves the frame last presented for it (diagnostics).
-            std::string body = extract_http_body(req);
-            std::string out = lsm_root + "\\cache\\tmp\\frame-" + std::to_string(std::strtoul(body.c_str(), nullptr, 10)) + ".bmp";
-            bool ok = streamer.debug_dump_frame(static_cast<uint32_t>(std::strtoul(body.c_str(), nullptr, 10)), out);
-            resp = http_response(ok ? 200 : 404, std::string("{\"ok\":") + (ok ? "true" : "false") + "}");
+            // Validated before any lookup (parity item 215): the body
+            // went through strtoul unchecked, so empty/non-numeric
+            // became id 0 (404, no error text) and "123abc" truncated
+            // to a different window than the one named.
+            const lsm::runtime::StreamDumpRequest dump =
+                lsm::runtime::parse_stream_dump_body(
+                    extract_http_body(req));
+            if (!dump.valid) {
+                resp = http_response(
+                    lsm::runtime::kStreamDumpInvalidHttpCode,
+                    err_json(lsm::runtime::kStreamDumpInvalidError));
+            } else {
+                std::string out = lsm_root + "\\cache\\tmp\\frame-" + std::to_string(dump.window_id) + ".bmp";
+                bool ok = streamer.debug_dump_frame(dump.window_id, out);
+                resp = http_response(ok ? 200 : lsm::runtime::kStreamDumpNotFoundHttpCode, std::string("{\"ok\":") + (ok ? "true" : "false") + "}");
+            }
         } else {
             // Linux contract (parity item 99): an
             // unmatched route (unknown path, or a
