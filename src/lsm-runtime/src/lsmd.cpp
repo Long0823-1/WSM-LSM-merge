@@ -72,6 +72,7 @@
 #include "lsm/vm_compact_answers.hpp"
 #include "lsm/template_save_answers.hpp"
 #include "lsm/setup_input_answers.hpp"
+#include "lsm/provision_stop_answers.hpp"
 #include "lsm/version.hpp"
 #include "lsm/disk_import.hpp"
 #include "lsm/smbios.hpp"
@@ -630,27 +631,47 @@ struct ProvisionState {
             WaitForSingleObject(hProc, INFINITE);
             DWORD code = 0;
             GetExitCodeProcess(hProc, &code);
-            CloseHandle(hProc);
 
-            std::lock_guard<std::mutex> lk(mutex);
-            proc = nullptr;
-            exit_code = static_cast<int>(code);
-            running = false;
-            if (code == 0) {
-                percent = 100;
-                stage = "Completed successfully";
-            } else {
-                stage = "Exited with code " + std::to_string(code);
+            {
+                std::lock_guard<std::mutex> lk(mutex);
+                // Cleared before the handle
+                // closes (parity item 213):
+                // cancel() reads `proc` under
+                // this mutex, so a non-null
+                // handle is still open.
+                proc = nullptr;
+                exit_code = static_cast<int>(code);
+                running = false;
+                if (code == 0) {
+                    percent = 100;
+                    stage = "Completed successfully";
+                } else {
+                    stage = "Exited with code " + std::to_string(code);
+                }
             }
+            CloseHandle(hProc);
         }).detach();
         return true;
     }
 
-    void cancel() {
+    // Parity item 213: report whether
+    // the legacy job is actually
+    // stopped. No process, or one that
+    // already exited before the reader
+    // thread cleared the handle, is
+    // stopped; only a live process
+    // TerminateProcess refuses is a
+    // failure. The mutex is the same
+    // one the reader thread clears
+    // `proc` under, so the handle
+    // cannot be closed mid-check.
+    bool cancel() {
         std::lock_guard<std::mutex> lock(mutex);
-        if (proc) {
-            TerminateProcess(proc, 1);
-        }
+        if (!proc) return true;
+        if (WaitForSingleObject(proc, 0) ==
+            WAIT_OBJECT_0)
+            return true;
+        return TerminateProcess(proc, 1) != FALSE;
     }
 
     // Parity item 97: the legacy job state is
@@ -6594,8 +6615,36 @@ int main(int argc, char** argv) {
                                 err_json(lsm::runtime::kTemplateSaveStartError));
             }
         } else if (method == "POST" && path == "/api/provision/stop") {
-            provision.cancel();
-            resp = http_response(200, "{\"ok\":true}");
+            // Only the legacy job can be
+            // stopped here (parity item
+            // 213, shared decision): a real
+            // setup/import/app-install
+            // still running is a 409 naming
+            // it instead of a 200 claiming
+            // everything stopped, and a
+            // cancel that fails is a 409
+            // with the error. Nothing
+            // running stays the idempotent
+            // 200 {"ok":true}.
+            const auto decision =
+                lsm::runtime::provision_stop_decision(
+                    provision.legacy_status().running,
+                    provisioner.busy(), import_running(),
+                    installer.busy());
+            if (decision.cancel_legacy &&
+                !provision.cancel()) {
+                resp = http_response(
+                    lsm::runtime::
+                        kProvisionStopRefusalHttpCode,
+                    err_json(lsm::runtime::
+                                 kProvisionStopCancelError));
+            } else if (decision.code != 200) {
+                resp = http_response(
+                    decision.code,
+                    err_json(decision.error));
+            } else {
+                resp = http_response(200, "{\"ok\":true}");
+            }
         } else if (method == "POST" && path == "/api/provision/deploy-agent") {
             // Retired (parity item 45): unused legacy route with no
             // Linux counterpart and no Manager caller. It built a
