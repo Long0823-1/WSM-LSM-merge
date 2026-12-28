@@ -8091,6 +8091,47 @@ Linux packaging scripts only.
     are unchanged.
     Real-hardware fresh
     install read-back 🔬.
+227. ✅ Windows `bench` counts only
+    frames that were presented.
+    Item 151 made `lsm bench` exit
+    1 when no frame was presented,
+    and the Linux benchmark
+    returns zero frames when its
+    window cannot be created, but
+    the Windows benchmark
+    discarded both the
+    `create_or_update_window`
+    result and every
+    `present_bgra_frame` result and
+    reported `frames` as the loop
+    count: a full-frame or
+    dirty-rect pass that presented
+    nothing still claimed 120
+    frames, printed latency
+    figures for presents that
+    never happened, and exited 0.
+    A sample is now recorded only
+    for a present that succeeded,
+    through the shared header-only
+    `lsm/bench_metrics.hpp`
+    (`bench_record_sample` /
+    `bench_metrics`, keeping the
+    previous mean and p50/p99
+    indices for the frames that
+    did present), a window that
+    cannot be created reports zero
+    frames like Linux, and a pass
+    with no presented frame is
+    zero frames and zero figures,
+    which the item 151 exit code
+    answers with 1. Pinned by
+    both-OS
+    `lsm_bench_metrics_tests` and a
+    contract test. Linux
+    behaviour/strings unchanged,
+    no host `sh`/WSL2 added.
+    Real-hardware bench answers
+    🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

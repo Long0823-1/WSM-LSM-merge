@@ -1,0 +1,82 @@
+#include <cassert>
+#include <cmath>
+#include <iostream>
+#include <vector>
+
+#include "lsm/bench_metrics.hpp"
+
+using namespace lsm::compositor;
+
+static bool near(double a, double b) {
+    return std::fabs(a - b) < 1e-9;
+}
+
+int main() {
+    // Parity item 227: `lsm bench`
+    // counts only frames that were
+    // actually presented. The
+    // Windows benchmark discarded
+    // the create result and every
+    // present result and reported
+    // the loop count (120) as
+    // `frames`, so a pass that
+    // presented nothing claimed
+    // success and exited 0 despite
+    // item 151.
+    std::vector<double> samples;
+    // A failed present is not a
+    // sample and not a frame.
+    assert(!bench_record_sample(samples, false, 10.0));
+    assert(samples.empty());
+    assert(bench_record_sample(samples, true, 30.0));
+    assert(!bench_record_sample(samples, false, 999.0));
+    assert(bench_record_sample(samples, true, 10.0));
+    assert(bench_record_sample(samples, true, 20.0));
+    assert(samples.size() == 3);
+
+    // No presented frame: zero
+    // frames and zero figures, the
+    // answer bench_exit_code turns
+    // into exit 1.
+    BenchMetrics none = bench_metrics({});
+    assert(none.frames == 0);
+    assert(none.avg_us == 0.0);
+    assert(none.p50_us == 0.0);
+    assert(none.p99_us == 0.0);
+
+    // The figures aggregate the
+    // presented samples alone,
+    // keeping the previous Windows
+    // mean / size/2 p50 / 99% p99
+    // indices.
+    BenchMetrics m = bench_metrics(samples);
+    assert(m.frames == 3);
+    assert(near(m.avg_us, 20.0));
+    assert(near(m.p50_us, 20.0));
+    assert(near(m.p99_us, 20.0));
+
+    std::vector<double> hundred;
+    for (int i = 1; i <= 100; ++i)
+        assert(bench_record_sample(
+            hundred, true, static_cast<double>(i)));
+    BenchMetrics h = bench_metrics(hundred);
+    assert(h.frames == 100);
+    assert(near(h.avg_us, 50.5));
+    assert(near(h.p50_us, 51.0));
+    assert(near(h.p99_us, 100.0));
+
+    // One presented frame among
+    // failures still counts once.
+    std::vector<double> one;
+    for (int i = 0; i < 119; ++i)
+        bench_record_sample(one, false, 5.0);
+    bench_record_sample(one, true, 42.0);
+    BenchMetrics o = bench_metrics(one);
+    assert(o.frames == 1);
+    assert(near(o.avg_us, 42.0));
+    assert(near(o.p50_us, 42.0));
+    assert(near(o.p99_us, 42.0));
+
+    std::cout << "lsm_bench_metrics_tests ok\n";
+    return 0;
+}

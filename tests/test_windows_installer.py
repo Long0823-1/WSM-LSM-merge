@@ -9672,5 +9672,60 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 224", self.docs)
 
 
+    def test_bench_counts_only_presented_frames(self):
+        # Parity item 227: item 151 made
+        # bench exit 1 when no frame was
+        # presented and the Linux
+        # benchmark returns zero frames
+        # when its window cannot be
+        # created, but the Windows
+        # benchmark discarded the create
+        # and present results and
+        # reported the loop count (120)
+        # as frames, claiming success
+        # for presents that never
+        # happened.
+        header = read(
+            "src/lsm-compositor/include/lsm/"
+            "bench_metrics.hpp")
+        self.assertIn("Parity item 227", header)
+        for fn in ("bench_record_sample",
+                   "bench_metrics"):
+            self.assertIn(fn, header)
+        comp = read(
+            "src/lsm-compositor/src/"
+            "compositor.cpp")
+        bench = comp.split(
+            "benchmark_present")[1].split(
+            "set_window_identity")[0]
+        self.assertIn(
+            'if (!create_or_update_window(desc, '
+            '"LSM DirectComposition Benchmark")) '
+            'return m;', bench)
+        self.assertIn("bench_record_sample(", bench)
+        self.assertIn("bench_metrics(samples_us)", bench)
+        self.assertNotIn(
+            "samples_us.push_back", bench)
+        self.assertNotIn(
+            "m.frames = samples_us.size()", bench)
+        # Linux keeps its create-failure
+        # zero-frames answer unchanged.
+        linux_comp = read(
+            "src/lsm-compositor/src/"
+            "compositor_linux.cpp")
+        self.assertIn(
+            'if(!create_or_update_window(d,'
+            '"LSM benchmark"))return m;',
+            linux_comp)
+        self.assertIn(
+            "Parity item 227",
+            read("tests/lsm_bench_metrics_tests.cpp"))
+        self.assertIn(
+            "227. \u2705 Windows `bench` counts only",
+            self.parity)
+        self.assertIn(
+            "parity item 227", self.docs)
+
+
 if __name__ == "__main__":
     unittest.main()
