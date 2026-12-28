@@ -211,11 +211,33 @@ QmpUnixClient::QmpUnixClient(std::string socket_path) : socket_path_(std::move(s
     // fallback: when the in-folder socket is missing, scan the reims-ctl
     // run directory and pick the socket whose query-name matches the VM
     // folder name, so another VM's monitor is never driven by mistake.
+    // Parity item 235 (audit A12): a stale in-folder socket file
+    // (left by a dead QEMU) used to suppress the scan entirely, so
+    // every call failed against a socket nobody listens on while
+    // the real monitor sat in the run directory. Existence is not
+    // enough: probe it, and scan when it does not answer as this VM.
     const std::string suffix = "\\qmp.sock";
     std::error_code ec;
+    bool in_folder_usable = false;
     if (socket_path_.size() > suffix.size() &&
         socket_path_.compare(socket_path_.size() - suffix.size(), suffix.size(), suffix) == 0 &&
-        !std::filesystem::exists(socket_path_, ec)) {
+        std::filesystem::exists(socket_path_, ec)) {
+        const std::string dir0 =
+            socket_path_.substr(0, socket_path_.size() - suffix.size());
+        const size_t slash0 = dir0.find_last_of("\\/");
+        const std::string vm0 =
+            slash0 == std::string::npos ? dir0 : dir0.substr(slash0 + 1);
+        QmpUnixConn probe;
+        std::string resp;
+        in_folder_usable =
+            probe.open(socket_path_, 500) &&
+            probe.command("{\"execute\":\"query-name\"}", resp) &&
+            (resp.find("\"name\": \"" + vm0 + "\"") != std::string::npos ||
+             resp.find("\"name\":\"" + vm0 + "\"") != std::string::npos);
+    }
+    if (socket_path_.size() > suffix.size() &&
+        socket_path_.compare(socket_path_.size() - suffix.size(), suffix.size(), suffix) == 0 &&
+        !in_folder_usable) {
         const std::string dir = socket_path_.substr(0, socket_path_.size() - suffix.size());
         const size_t slash = dir.find_last_of("\\/");
         const std::string vm = slash == std::string::npos ? dir : dir.substr(slash + 1);
@@ -230,7 +252,8 @@ QmpUnixClient::QmpUnixClient(std::string socket_path) : socket_path_(std::move(s
                 if (!conn.open(entry.path().string(), 1500)) continue;  // stale socket file
                 std::string resp;
                 if (conn.command("{\"execute\":\"query-name\"}", resp) &&
-                    resp.find("\"name\": \"" + vm + "\"") != std::string::npos) {
+                    (resp.find("\"name\": \"" + vm + "\"") != std::string::npos ||
+                     resp.find("\"name\":\"" + vm + "\"") != std::string::npos)) {
                     socket_path_ = entry.path().string();
                     break;
                 }

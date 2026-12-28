@@ -117,14 +117,35 @@ $KitCheck = First-Existing @(
     (Join-Path $Root "share\lsm\goldengate-kit-check.py"),
     (Join-Path $ScriptDir "..\share\lsm\goldengate-kit-check.py"))
 $Qemu = Join-Path $Root "runtime\reims-ctl\qemu\current\bin\qemu-system-x86_64.exe"
+# Python/tesseract supply (parity item 235, audit B-D6): PATH
+# first, then the standard install locations and the MSYS2
+# environments the runtime build already installs -- a PC with
+# MSYS2 python/tesseract but neither on PATH used to report both
+# missing. wsm-first-run-setup.ps1 installs them via winget.
 $Python = (Get-Command python.exe -ErrorAction SilentlyContinue).Source
 if (-not $Python) { $Python = (Get-Command py.exe -ErrorAction SilentlyContinue).Source }
+if (-not $Python) {
+    $Python = First-Existing @(
+        "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe",
+        "C:\msys64\mingw64\bin\python.exe",
+        "C:\msys64\ucrt64\bin\python.exe",
+        "C:\msys64\clang64\bin\python.exe",
+        "C:\msys64\usr\bin\python3.exe")
+}
 $QemuImg = (Get-Command qemu-img.exe -ErrorAction SilentlyContinue).Source
 if (-not $QemuImg) {
     $cand = Join-Path $Root "runtime\reims-ctl\qemu\current\bin\qemu-img.exe"
     if (Test-Path $cand) { $QemuImg = $cand }
 }
 $Tesseract = (Get-Command tesseract.exe -ErrorAction SilentlyContinue).Source
+if (-not $Tesseract) {
+    $Tesseract = First-Existing @(
+        "$env:ProgramFiles\Tesseract-OCR\tesseract.exe",
+        "${env:ProgramFiles(x86)}\Tesseract-OCR\tesseract.exe",
+        "C:\msys64\mingw64\bin\tesseract.exe",
+        "C:\msys64\ucrt64\bin\tesseract.exe",
+        "C:\msys64\clang64\bin\tesseract.exe")
+}
 
 $missing = @()
 if (-not $Installer) {
@@ -133,12 +154,12 @@ if (-not $Installer) {
 if (-not $BootCmd -and -not (Test-Path $BootScript) -and -not $BundledDriver) {
     $missing += "assembly boot driver (bundled goldengate-boot-install.py not found; reinstall WSM or set WSM_GG_BOOT_CMD, or LSM_GG_BOOT_CMD)."
 }
-if (-not $Python) { $missing += "python.exe on PATH (runs the bundled Golden Gate boot driver; winget install Python.Python.3.12)." }
+if (-not $Python) { $missing += "python.exe (runs the bundled Golden Gate boot driver; searched PATH, %LOCALAPPDATA%\Programs\Python\Python312 and MSYS2 C:\msys64\{mingw64,ucrt64,clang64,usr}\bin; install with winget install Python.Python.3.12 or re-run WSM Setup)." }
 if (-not (Test-Path $Qemu)) {
     $missing += "WSM runtime QEMU ($Qemu). Prepare: run WSM Setup (environment setup) from the Start menu."
 }
 if (-not $QemuImg) { $missing += "qemu-img.exe (in the WSM runtime or on PATH; winget install qemu.qemu)." }
-if (-not $Tesseract) { $missing += "tesseract.exe on PATH (boot driver OCRs the Recovery screen; winget install UB-Mannheim.TesseractOCR)." }
+if (-not $Tesseract) { $missing += "tesseract.exe (boot driver OCRs the Recovery screen; searched PATH, Program Files\Tesseract-OCR and MSYS2 C:\msys64\{mingw64,ucrt64,clang64}\bin; install with winget install UB-Mannheim.TesseractOCR or re-run WSM Setup)." }
 if ($AccountPayload) {
     foreach ($f in @("settings", "password", "kcpassword", "authorized_keys", "lsm-offline-setup.sh")) {
         if (-not (Test-Path (Join-Path $AccountPayload $f))) {

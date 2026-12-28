@@ -267,8 +267,18 @@ GpuAdapterInfo probe_primary_gpu() {
                         // floor is not "supported" just for
                         // enumerating (the old answer let doctor
                         // and preflight pass a Vulkan 1.1 driver).
+                        // Parity item 235 (audit A8): rank by the
+                        // whole requirement -- Vulkan 1.3 floor
+                        // AND the Win32 external memory/semaphore
+                        // extensions -- and report the chosen
+                        // Vulkan device's own name/ids. The DXGI
+                        // name used to win even when a different
+                        // Vulkan device was chosen, so doctor
+                        // named one GPU while preflight judged
+                        // another.
                         VkPhysicalDevice chosen = devs[0];
                         VkPhysicalDeviceProperties chosenProps{};
+                        bool chosenExtMem = false, chosenExtSem = false;
                         int chosenRank = -1;
                         for (auto d : devs) {
                             VkPhysicalDeviceProperties p{};
@@ -277,12 +287,29 @@ GpuAdapterInfo probe_primary_gpu() {
                             const uint32_t minor = (p.apiVersion >> 12) & 0x3FFu;
                             const bool meets =
                                 vulkan_api_meets_requirement(major, minor);
+                            bool extMem = false, extSem = false;
+                            uint32_t extCount = 0;
+                            if (fnEnumExt(d, nullptr, &extCount, nullptr) == 0 && extCount > 0) {
+                                std::vector<VkExtensionProperties> exts(extCount);
+                                if (fnEnumExt(d, nullptr, &extCount, exts.data()) == 0) {
+                                    for (const auto& e : exts) {
+                                        if (std::strcmp(e.extensionName, "VK_KHR_external_memory_win32") == 0)
+                                            extMem = true;
+                                        else if (std::strcmp(e.extensionName, "VK_KHR_external_semaphore_win32") == 0)
+                                            extSem = true;
+                                    }
+                                }
+                            }
                             const bool discrete =
                                 p.deviceType == 2; // VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU
-                            const int rank = (meets ? 2 : 0) + (discrete ? 1 : 0);
+                            const int rank = (meets && extMem && extSem ? 4 : 0) +
+                                             (meets ? 2 : 0) +
+                                             (discrete ? 1 : 0);
                             if (rank > chosenRank) {
                                 chosen = d;
                                 chosenProps = p;
+                                chosenExtMem = extMem;
+                                chosenExtSem = extSem;
                                 chosenRank = rank;
                             }
                         }
@@ -291,24 +318,20 @@ GpuAdapterInfo probe_primary_gpu() {
                         info.vulkan_api_patch = chosenProps.apiVersion & 0xFFFu;
                         info.vulkan_supported = vulkan_api_meets_requirement(
                             info.vulkan_api_major, info.vulkan_api_minor);
-                        if (info.name.empty()) {
-                            info.name = chosenProps.deviceName;
-                            info.vendor_id = chosenProps.vendorID;
-                            info.device_id = chosenProps.deviceID;
-                        }
-
-                        uint32_t extCount = 0;
-                        if (fnEnumExt(chosen, nullptr, &extCount, nullptr) == 0 && extCount > 0) {
-                            std::vector<VkExtensionProperties> exts(extCount);
-                            if (fnEnumExt(chosen, nullptr, &extCount, exts.data()) == 0) {
-                                for (const auto& e : exts) {
-                                    if (std::strcmp(e.extensionName, "VK_KHR_external_memory_win32") == 0) {
-                                        info.ext_external_memory_win32 = true;
-                                    } else if (std::strcmp(e.extensionName, "VK_KHR_external_semaphore_win32") == 0) {
-                                        info.ext_external_semaphore_win32 = true;
-                                    }
-                                }
-                            }
+                        info.ext_external_memory_win32 = chosenExtMem;
+                        info.ext_external_semaphore_win32 = chosenExtSem;
+                        // The name/ids are the judged device's;
+                        // DXGI VRAM/discrete only describe it when
+                        // they are the same adapter.
+                        const bool same_adapter =
+                            info.vendor_id == chosenProps.vendorID &&
+                            info.device_id == chosenProps.deviceID;
+                        info.name = chosenProps.deviceName;
+                        info.vendor_id = chosenProps.vendorID;
+                        info.device_id = chosenProps.deviceID;
+                        if (!same_adapter) {
+                            info.dedicated_vram_bytes = 0;
+                            info.is_discrete = chosenProps.deviceType == 2;
                         }
                     }
                 }

@@ -3011,20 +3011,15 @@ int main(int argc, char** argv) {
         GetModuleFileNameA(nullptr, exe_buf, MAX_PATH);
         const std::filesystem::path exe_dir =
             std::filesystem::path(exe_buf).parent_path();
-        const std::filesystem::path candidates[] = {
-            exe_dir / ".." / "scripts" / "agent-iso.ps1",
-            exe_dir / ".." / "share" / "lsm" / "agent-iso.ps1",
-            std::filesystem::path(lsm_root) / "share" / "lsm" / "agent-iso.ps1",
-            exe_dir / "agent-iso.ps1",
-        };
+        // Shared candidate walk with the CLI (parity item 235,
+        // audit B-D2): ancestor walk + checkout scripts/ mapping.
         std::string script;
-        for (const auto& c : candidates) {
-            std::error_code ec;
-            if (std::filesystem::is_regular_file(c, ec)) {
-                script = std::filesystem::weakly_canonical(c, ec).string();
-                break;
-            }
+        {
+            const auto found = lsm::runtime::find_agent_iso_ps1(
+                lsm::runtime::guest_script_search_windows(lsm_root));
+            if (!found.empty()) script = found.string();
         }
+        (void)exe_dir;
         if (script.empty()) {
             output = "agent-iso.ps1 is not installed; mount it later from VM Settings.";
             return false;

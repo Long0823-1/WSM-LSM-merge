@@ -31,6 +31,10 @@ GpuAdapterInfo gpu(bool supported, uint32_t major, uint32_t minor,
     g.vulkan_api_major = major;
     g.vulkan_api_minor = minor;
     g.vulkan_api_patch = patch;
+    // A ready GPU also exposes the Win32 external extensions
+    // (parity item 235); the missing-extension cases clear these.
+    g.ext_external_memory_win32 = true;
+    g.ext_external_semaphore_win32 = true;
     return g;
 }
 }  // namespace
@@ -86,6 +90,25 @@ int main() {
     assert(none.find("No Vulkan 1.3 GPU was found") !=
            std::string::npos);
     assert(vulkan_requirement_message(gpu(true, 1, 3, 215)).empty());
+
+    // Audit A8: Vulkan 1.3 without the Win32 external
+    // memory/semaphore extensions is not ready, and the refusal
+    // names the missing extension instead of the version floor.
+    {
+        auto g = gpu(true, 1, 3, 215, "Test GPU");
+        g.ext_external_memory_win32 = false;
+        assert(!gpu_vulkan_ready(g));
+        const std::string msg = vulkan_requirement_message(g);
+        assert(msg.find("VK_KHR_external_memory_win32") !=
+               std::string::npos);
+        assert(msg.find("Test GPU") != std::string::npos);
+        g.ext_external_memory_win32 = true;
+        g.ext_external_semaphore_win32 = false;
+        assert(!gpu_vulkan_ready(g));
+        assert(vulkan_requirement_message(g).find(
+                   "VK_KHR_external_semaphore_win32") !=
+               std::string::npos);
+    }
 
     std::cout << "host probe ok\n";
     return 0;

@@ -61,16 +61,23 @@ int main() {
               .find("WSM_GOLDENGATE_INSTALL_CMD") != std::string::npos);
 
     // Windows script candidates: root share wins, then installed
-    // payload, scripts folder, beside the exe.
+    // payload, scripts folder, beside the exe; parity item 235
+    // (audit B-D4) appends the exe-ancestor walk (share tree,
+    // checkout scripts/, packaging\\linux) after those.
     auto candidates =
         goldengate_windows_script_candidates("C:\\WSM", "C:\\App\\bin");
-    CHECK(candidates.size() == 4);
+    CHECK(candidates.size() == 11);
     CHECK(candidates[0] == "C:\\WSM\\share\\lsm\\goldengate-install.ps1");
     CHECK(candidates[1] ==
-          "C:\\App\\bin\\..\\share\\lsm\\goldengate-install.ps1");
+          "C:\\App\\bin\\share\\lsm\\goldengate-install.ps1");
     CHECK(candidates[2] ==
+          "C:\\App\\bin\\..\\share\\lsm\\goldengate-install.ps1");
+    CHECK(candidates[3] ==
           "C:\\App\\bin\\..\\scripts\\goldengate-install.ps1");
-    CHECK(candidates[3] == "C:\\App\\bin\\goldengate-install.ps1");
+    CHECK(candidates[4] == "C:\\App\\bin\\goldengate-install.ps1");
+    CHECK(candidates[6] == "C:\\App\\scripts\\goldengate-install.ps1");
+    CHECK(candidates[7] ==
+          "C:\\App\\packaging\\linux\\goldengate-install.ps1");
 
     // Windows command: env template wins over the bundled script;
     // script form carries -Vm/-Root/-Disk/-AccountPayload and

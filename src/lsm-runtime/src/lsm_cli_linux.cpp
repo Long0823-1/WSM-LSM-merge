@@ -21,6 +21,7 @@
 #include "lsm/vm_sip_cli.hpp"
 #include "lsm/fresh_install.hpp"
 #include "lsm/guest_agent_install.hpp"
+#include "lsm/guest_script_lookup.hpp"
 #include "lsm/guest_session_policy.hpp"
 #include "lsm/guest_app_sync.hpp"
 #include "lsm/import_agent_iso_cli.hpp"
@@ -1156,17 +1157,12 @@ int main(int argc,char** argv){
                 "Without SSH, mount the agent ISO (lsm agent-iso mount), boot macOS, and double-click "
                 "install.command on the LSM_AGENT volume; macOS does not auto-run it.\n";return 1;}
    std::string root=lsm::core::resolve_lsm_root();
-   std::vector<fs::path> cand={
-     exe_dir()/".."/"share"/"lsm"/"guest-agent",
-     fs::path(root)/"share"/"lsm"/"guest-agent",
-     fs::path(root)/"src"/"lsm-guest-agent",
-     exe_dir()/".."/".."/"src"/"lsm-guest-agent",
-     fs::current_path()/"src"/"lsm-guest-agent"};
-   if(const char*home=std::getenv("HOME");home&&*home)
-     cand.push_back(fs::path(home)/".local"/"share"/"lsm"/"guest-agent");
-   fs::path dir;
-   for(auto&c:cand){std::error_code ec;auto n=fs::weakly_canonical(c,ec);
-     if(fs::exists(n/"install-in-guest-linux.sh")){dir=n;break;}}
+   // Shared payload-dir walk (parity item 235, audit B-D3).
+   lsm::runtime::GuestScriptSearch search;
+   search.exe_dir=exe_dir(); search.root=root;
+   if(const char*home=std::getenv("HOME");home&&*home)search.home=home;
+   {std::error_code ec;search.current_path=fs::current_path(ec);}
+   fs::path dir=lsm::runtime::find_guest_agent_payload_dir(search);
    if(dir.empty()){std::cerr<<"Error: guest-agent files not found; reinstall LSM.\n";return 1;}
    {
      lsm::core::QmpUnixClient qmp;std::string resp;
@@ -1186,14 +1182,10 @@ int main(int argc,char** argv){
    // Copy individual files so the session-policy script rides along.
    for(std::string_view f:lsm::runtime::guest_agent_install_files()){
      fs::path src=dir/std::string(f);
-     if(!fs::exists(src)&&lsm::runtime::guest_agent_install_has_alt_locations(f)){
-       // Installed layout: share/lsm/guest/ (+ guest-agent/ launcher);
-       // repo layout: src/lsm-guest/agent/ (+ arm64/ fixer, prebuilt/).
-       fs::path alt1=dir/".."/"guest"/std::string(f);
-       fs::path alt2=dir/".."/"lsm-guest"/"agent"/std::string(f);
-       fs::path alt3=dir/".."/"lsm-guest"/"arm64"/std::string(f);
-       fs::path alt4=dir/".."/"lsm-guest"/"arm64"/"prebuilt"/std::string(f);
-       src=fs::exists(alt1)?alt1:fs::exists(alt2)?alt2:fs::exists(alt3)?alt3:alt4;
+     if(!fs::exists(src)){
+       // Alternate homes incl. prebuilt/ (audit B-D3).
+       for(const auto&alt:lsm::runtime::guest_agent_install_alt_candidates(dir,f))
+         if(fs::exists(alt)){src=alt;break;}
      }
      if(!fs::exists(src))continue;
      rc=spawn_wait(lsm::runtime::guest_agent_scp_argv(

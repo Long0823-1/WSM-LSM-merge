@@ -466,6 +466,41 @@ Copy-Payload (Join-Path $repo "docs\WINDOWS.md") "docs\WINDOWS.md"
 Copy-PayloadTree (Join-Path $repo "LICENSES") "LICENSES"
 Copy-PayloadTree (Join-Path $repo "packaging\patches") "packaging\patches"
 
+# VERSION file (parity item 235, audit B-D9): Linux packaging
+# writes share/lsm/VERSION (agent-iso.sh reads it for VERSION.txt);
+# the Windows payload shipped without it, so the agent ISO and any
+# version probe on an installed root found nothing. Stage it at
+# the install root and in share\lsm, from the same $Version the
+# installer is named with.
+[IO.File]::WriteAllText((Join-Path $StageDir "VERSION"), "$Version`n")
+New-Item -ItemType Directory -Force -Path (Join-Path $StageDir "share\lsm") | Out-Null
+[IO.File]::WriteAllText((Join-Path $StageDir "share\lsm\VERSION"), "$Version`n")
+
+# hao-embed toolchain (parity item 235, audit B-D7): the 68 MB
+# tarball is not in the git repo, so it cannot be a required
+# anchor -- but staging used to ignore it entirely even when the
+# operator had placed it. Stage it from the repo prebuilt folder
+# or WSM_HAO_TOOLCHAIN_TARBALL when present, with the manifest and
+# the fetch script, and say explicitly when it is absent (ARM apps
+# then report the missing toolchain instead of failing obscurely).
+$haoTarball = ""
+if ($env:WSM_HAO_TOOLCHAIN_TARBALL -and
+    (Test-Path $env:WSM_HAO_TOOLCHAIN_TARBALL)) {
+    $haoTarball = $env:WSM_HAO_TOOLCHAIN_TARBALL
+} elseif (Test-Path (Join-Path $repo "src\lsm-guest\arm64\prebuilt\hao-embed-toolchain.tar.gz")) {
+    $haoTarball = Join-Path $repo "src\lsm-guest\arm64\prebuilt\hao-embed-toolchain.tar.gz"
+}
+if ($haoTarball) {
+    Copy-Payload $haoTarball "share\lsm\guest-agent\hao-embed-toolchain.tar.gz"
+    Say "hao-embed toolchain staged from $haoTarball"
+} else {
+    Write-Warning "hao-embed toolchain NOT staged: no hao-embed-toolchain.tar.gz in src\lsm-guest\arm64\prebuilt and WSM_HAO_TOOLCHAIN_TARBALL is unset. ARM64 apps will report the missing toolchain; assemble it with packaging\linux\fetch-hao-embed-toolchain.sh and re-stage to include it."
+}
+Copy-Payload (Join-Path $repo "src\lsm-guest\arm64\toolchain-manifest.json") `
+    "share\lsm\guest-agent\toolchain-manifest.json"
+Copy-Payload (Join-Path $repo "packaging\linux\fetch-hao-embed-toolchain.sh") `
+    "share\lsm\fetch-hao-embed-toolchain.sh"
+
 # Required anchors: fail staging rather than ship a broken installer.
 foreach ($required in "bin\lsm.exe", "bin\lsmd.exe", "bin\LsmManager.exe",
                       "bin\lsmlaunch.exe", "ui\index.html", "ui\setup.html",
@@ -483,6 +518,13 @@ foreach ($required in "bin\lsm.exe", "bin\lsmd.exe", "bin\LsmManager.exe",
                       "share\lsm\guest\lsm-shrink.sh",
                       "share\lsm\guest-agent\lsm-guest-agent",
                       "share\lsm\guest-agent\lsm-guest-agent-legacy",
+                      "VERSION",
+                      "share\lsm\VERSION",
+                      "share\lsm\guest\lsm-offline-setup.sh",
+                      "share\lsm\guest\lsm-stage-installer.sh",
+                      "share\lsm\guest\lsm-session-policy.sh",
+                      "share\lsm\guest-agent\install-in-guest-linux.sh",
+                      "share\lsm\guest-agent\lsm-session-policy.sh",
                       "assets\brand\lsm.ico") {
     if (-not (Test-Path (Join-Path $StageDir $required))) {
         throw "staged payload is missing $required"

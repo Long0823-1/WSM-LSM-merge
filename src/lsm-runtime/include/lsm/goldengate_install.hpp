@@ -95,12 +95,30 @@ inline std::string goldengate_not_configured_error(
 // then beside the exe itself (source-tree/dev runs).
 inline std::vector<std::string> goldengate_windows_script_candidates(
     const std::string& root, const std::string& exe_dir) {
-    return {
+    std::vector<std::string> cand = {
         root + "\\share\\lsm\\goldengate-install.ps1",
+        exe_dir + "\\share\\lsm\\goldengate-install.ps1",
         exe_dir + "\\..\\share\\lsm\\goldengate-install.ps1",
         exe_dir + "\\..\\scripts\\goldengate-install.ps1",
         exe_dir + "\\goldengate-install.ps1",
     };
+    // Parity item 235 (audit B-D4): a dev build deep inside a
+    // checkout (build\\windows\\bin\\Release) reached none of the
+    // fixed candidates, although scripts\\goldengate-install.ps1
+    // sits at the checkout root. Walk the exe ancestors (bounded)
+    // for the installed share tree, the checkout scripts folder and
+    // packaging\\linux, after every explicit candidate above.
+    std::string anc = exe_dir;
+    for (int depth = 0; depth < 6; ++depth) {
+        const size_t slash = anc.find_last_of("\\/");
+        if (slash == std::string::npos || slash == 0) break;
+        anc = anc.substr(0, slash);
+        cand.push_back(anc + "\\share\\lsm\\goldengate-install.ps1");
+        cand.push_back(anc + "\\scripts\\goldengate-install.ps1");
+        cand.push_back(anc +
+                       "\\packaging\\linux\\goldengate-install.ps1");
+    }
+    return cand;
 }
 
 // The Windows installer command line. An operator template

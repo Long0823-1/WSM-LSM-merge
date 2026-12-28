@@ -52,13 +52,22 @@ inline bool vulkan_api_meets_requirement(uint32_t major, uint32_t minor) {
 }
 
 // A GPU WSM can actually start macOS on: a Vulkan device was
-// found and it meets the 1.3 floor. On Linux vulkan_supported is
-// ICD presence with no probed API version, so this stays false
-// there; Linux doctor/preflight do not gate on it.
+// found, it meets the 1.3 floor, and it exposes the Win32 external
+// memory/semaphore extensions reims-vgpu shares guest frames
+// through (parity item 235, audit A8: the extensions were probed
+// and reported but never gated on, so preflight passed a GPU whose
+// QEMU then refused the device). On Linux vulkan_supported is ICD
+// presence with no probed API version, so this stays false there;
+// Linux doctor/preflight do not gate on it.
+inline bool gpu_vulkan_extensions_ready(const GpuAdapterInfo& gpu) {
+    return gpu.ext_external_memory_win32 &&
+           gpu.ext_external_semaphore_win32;
+}
 inline bool gpu_vulkan_ready(const GpuAdapterInfo& gpu) {
     return gpu.vulkan_supported &&
            vulkan_api_meets_requirement(gpu.vulkan_api_major,
-                                        gpu.vulkan_api_minor);
+                                        gpu.vulkan_api_minor) &&
+           gpu_vulkan_extensions_ready(gpu);
 }
 
 inline std::string vulkan_api_string(const GpuAdapterInfo& gpu) {
@@ -81,6 +90,24 @@ inline std::string vulkan_requirement_message(const GpuAdapterInfo& gpu) {
                required +
                " or newer to display macOS. Update the graphics driver, "
                "then try again.";
+    }
+    if (vulkan_api_meets_requirement(gpu.vulkan_api_major,
+                                     gpu.vulkan_api_minor) &&
+        !gpu_vulkan_extensions_ready(gpu)) {
+        std::string missing;
+        if (!gpu.ext_external_memory_win32)
+            missing += "VK_KHR_external_memory_win32";
+        if (!gpu.ext_external_semaphore_win32) {
+            if (!missing.empty()) missing += " and ";
+            missing += "VK_KHR_external_semaphore_win32";
+        }
+        return "The GPU" +
+               (gpu.name.empty() ? std::string()
+                                 : " \"" + gpu.name + "\"") +
+               " provides Vulkan " + vulkan_api_string(gpu) +
+               " but not " + missing +
+               ", which WSM needs to display macOS. Update the "
+               "graphics driver, then try again.";
     }
     return "The GPU" +
            (gpu.name.empty() ? std::string() : " \"" + gpu.name + "\"") +

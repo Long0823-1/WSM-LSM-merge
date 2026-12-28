@@ -32,7 +32,13 @@
 #include "lsm/diagnostic_output.hpp"
 #include "lsm/smbios.hpp"
 #include "lsm/vm_install_answers.hpp"
+#include "lsm/recovery_screen.hpp"
+#include "lsm/fresh_install_assets.hpp"
+#include "lsm/paths.hpp"
 
+#include <algorithm>
+#include <cctype>
+#include <cstring>
 #include <ctime>
 
 #include <windows.h>
@@ -70,7 +76,7 @@ constexpr const char* kColourFns =
     "F(){ printf \"\\033[$1m\\033[2J\\033[3J\\033[H\";i=0;while [ $i -lt 40 ];do printf '%130s\\n' '';i=$((i+1));done;printf '\\033[0m';};"
     "G(){ F 42;};R(){ F 41;};";
 
-enum class Verdict { None, Green, Red };
+using Verdict = RecoveryVerdict;
 std::string read_all(const std::string& path);
 
 // Guest provisioning scripts live in the installed payload under
@@ -481,6 +487,30 @@ std::string Provisioner::to_json() const {
 
 ProvPlan Provisioner::plan() const {
     ProvPlan p;
+    {
+        // Required-asset preflight (parity item 235, audit
+        // A2/A5): stop before the macOS download when the guest
+        // payload is incomplete, naming every missing file,
+        // instead of discovering it at Stage 4/10 or after the
+        // install. The stage-installer script rides the same
+        // search and is checked with them.
+        std::vector<std::string> missing =
+            missing_required_fresh_install_assets(root_);
+        if (find_guest_script_path(root_, "lsm-stage-installer.sh")
+                .empty())
+            missing.emplace_back("lsm-stage-installer.sh");
+        if (!missing.empty()) {
+            // plan() is const (discovery); the caller fails setup
+            // with this before any download (run() checks it).
+            p.assets_error =
+                "Required setup files are missing (" +
+                join_asset_names(missing) +
+                "). Repair the WSM installation, then try again. "
+                "Nothing was downloaded or changed.";
+            // Keep discovering: the plan answer stays accurate
+            // while run() refuses to start.
+        }
+    }
     const auto whpx = lsm::core::probe_whpx(true);
     p.whpx_ready = whpx.hypervisor_present && whpx.partition_create_verified;
     const auto gpu = lsm::core::probe_primary_gpu();
@@ -489,41 +519,96 @@ ProvPlan Provisioner::plan() const {
     p.gpu_name = gpu.name;
     std::error_code ec;
     fs::path inst = fs::path(root_) / "runtime" / "reims-ctl" / "installers";
-    for (auto& e : fs::directory_iterator(inst, ec)) {
-        auto n = e.path().filename().string();
-        // A complete offline installer image is 13-20 GB; a partial download ends in .part.
-        if (n.find("-offline-installer.img") != std::string::npos && n.find(".part") == std::string::npos &&
-            e.file_size(ec) > 10ull * 1000 * 1000 * 1000) {
-            p.reuse_installer = true; p.installer_path = e.path().string();
-            if (n.rfind("macOS-", 0) == 0) {
-                auto rest = n.substr(6);
-                auto dash = rest.find('-');
-                p.macos_name = "macOS " + rest.substr(0, dash) + " " + rest.substr(dash + 1, rest.find('-', dash + 1) - dash - 1);
-            }
+    // Installer reuse (parity item 235, audit A9/A10): a complete
+    // offline installer image is 13-20 GB with a parseable
+    // macOS-<Name>-<version>-offline-installer.img name and no
+    // sibling .part still downloading it. The old test took the
+    // first >10 GB file in directory order -- a truncated or older
+    // image could win over the complete current one. Pick the
+    // highest version among complete candidates; remember the
+    // largest partial so the capacity plan is resumable-based
+    // (only the bytes still to download count).
+    auto installer_version = [](const std::string& n,
+                                std::string& name_out) {
+        // macOS-Tahoe-26.2-offline-installer.img -> {26,2}
+        std::vector<long> ver;
+        name_out.clear();
+        if (n.rfind("macOS-", 0) != 0) return ver;
+        const std::string rest = n.substr(6);
+        const auto dash = rest.find('-');
+        if (dash == std::string::npos) return ver;
+        const std::string tail = rest.substr(dash + 1);
+        const std::string suffix = "-offline-installer.img";
+        if (tail.size() <= suffix.size() ||
+            tail.compare(tail.size() - suffix.size(), suffix.size(),
+                         suffix) != 0)
+            return ver;
+        const std::string v =
+            tail.substr(0, tail.size() - suffix.size());
+        size_t pos = 0;
+        while (pos < v.size()) {
+            const auto dot = v.find('.', pos);
+            const std::string part = v.substr(
+                pos, dot == std::string::npos ? dot : dot - pos);
+            if (part.empty() ||
+                part.find_first_not_of("0123456789") !=
+                    std::string::npos)
+                return std::vector<long>{};
+            ver.push_back(std::stol(part));
+            if (dot == std::string::npos) break;
+            pos = dot + 1;
         }
-    }
+        if (!ver.empty())
+            name_out = "macOS " + rest.substr(0, dash) + " " + v;
+        return ver;
+    };
+    constexpr uint64_t kCompleteInstallerMin = 13ull * 1000 * 1000 * 1000;
+    uint64_t partial_bytes = 0;
+    std::vector<long> best_version;
+    auto consider_installer = [&](const fs::path& path) {
+        const std::string n = path.filename().string();
+        if (n.find("-offline-installer.img") == std::string::npos)
+            return;
+        std::error_code fec;
+        const uint64_t size = fs::file_size(path, fec);
+        if (fec) return;
+        if (n.find(".part") != std::string::npos) {
+            partial_bytes = std::max(partial_bytes, size);
+            return;
+        }
+        std::string macos_name;
+        const auto ver = installer_version(n, macos_name);
+        if (ver.empty() || size < kCompleteInstallerMin) return;
+        // A sibling .part means this image is still being written.
+        if (fs::exists(path.string() + ".part", fec)) return;
+        if (!p.reuse_installer || ver > best_version) {
+            p.reuse_installer = true;
+            p.installer_path = path.string();
+            p.macos_name = macos_name;
+            best_version = ver;
+        }
+    };
+    for (auto& e : fs::directory_iterator(inst, ec))
+        if (e.is_regular_file(ec)) consider_installer(e.path());
     if (!p.reuse_installer) {
         std::ifstream cfg(root_ + "\\runtime\\config\\installer-path.txt", std::ios::binary);
         std::string line;
         std::getline(cfg, line);
         while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
-        if (!line.empty()) {
-            const fs::path external = fs::u8path(line);
-            const auto name = external.filename().string();
-            if (name.find("-offline-installer.img") != std::string::npos && fs::is_regular_file(external, ec) &&
-                fs::file_size(external, ec) > 10ull * 1000 * 1000 * 1000) {
-                p.reuse_installer = true;
-                p.installer_path = external.string();
-                if (name.rfind("macOS-", 0) == 0) {
-                    auto rest = name.substr(6);
-                    auto dash = rest.find('-');
-                    p.macos_name = "macOS " + rest.substr(0, dash) + " " + rest.substr(dash + 1, rest.find('-', dash + 1) - dash - 1);
-                }
-            }
-        }
+        if (!line.empty()) consider_installer(fs::u8path(line));
     }
-    p.download_bytes = p.reuse_installer ? 0 : 19700000000ull;
-    p.disk_needed_bytes = (p.reuse_installer ? 0 : 19700000000ull) + 40000000000ull;
+    // Resumable capacity (audit A10): only the download bytes not
+    // already on disk (.part) and the disk growth not already
+    // allocated count against free space.
+    constexpr uint64_t kInstallerBytes = 19700000000ull;
+    constexpr uint64_t kDiskPeakBytes = 40000000000ull;
+    p.download_bytes = p.reuse_installer
+        ? 0
+        : (partial_bytes < kInstallerBytes
+               ? kInstallerBytes - partial_bytes : 0);
+    const uint64_t have_disk = disk_bytes();
+    p.disk_needed_bytes = p.download_bytes +
+        (have_disk < kDiskPeakBytes ? kDiskPeakBytes - have_disk : 0);
     const auto storage = runtime_storage_path(root_);
     p.drive = storage.root_name().string();
     ULARGE_INTEGER freeb{};
@@ -582,12 +667,42 @@ int Provisioner::reims(const std::string& args, std::string* out) const {
     HANDLE nul = CreateFileA("NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
     si.hStdOutput = wr; si.hStdError = wr; si.hStdInput = nul;
     PROCESS_INFORMATION pi{};
-    // reims-ctl keeps its VMs and downloads under XDG_DATA_HOME; QEMU must never open a visible window.
-    std::string env_data = root_ + "\\runtime", env_cache = root_ + "\\cache";
-    SetEnvironmentVariableA("XDG_DATA_HOME", env_data.c_str());
-    SetEnvironmentVariableA("XDG_CACHE_HOME", env_cache.c_str());
+    // reims-ctl keeps its VMs and downloads under XDG_DATA_HOME;
+    // QEMU must never open a visible window. The overrides go in a
+    // child-only environment block (parity item 235, audit A11):
+    // SetEnvironmentVariable mutated lsmd's own environment, so a
+    // concurrent root switch / second provisioner inherited the
+    // first job's XDG homes.
+    std::string env_block;
+    {
+        const std::string env_data = root_ + "\\runtime";
+        const std::string env_cache = root_ + "\\cache";
+        auto is_override = [](const std::string& entry) {
+            auto eq = entry.find('=');
+            if (eq == std::string::npos || eq == 0) return false;
+            std::string key = entry.substr(0, eq);
+            for (char& c : key)
+                c = static_cast<char>(std::toupper(
+                    static_cast<unsigned char>(c)));
+            return key == "XDG_DATA_HOME" || key == "XDG_CACHE_HOME";
+        };
+        // _environ is the CRT copy of this process's environment;
+        // GetEnvironmentStringsA is not declared by the SDK headers
+        // this build uses.
+        for (char** e = _environ; e && *e; ++e) {
+            std::string entry(*e);
+            if (is_override(entry)) continue;
+            env_block += entry;
+            env_block.push_back('\0');
+        }
+        env_block += "XDG_DATA_HOME=" + env_data;
+        env_block.push_back('\0');
+        env_block += "XDG_CACHE_HOME=" + env_cache;
+        env_block.push_back('\0');
+        env_block.push_back('\0');
+    }
     std::vector<char> buf(cmd.begin(), cmd.end()); buf.push_back(0);
-    BOOL started = lsm::runtime::create_owned_process_a(nullptr, buf.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, root_.c_str(), &si, &pi);
+    BOOL started = lsm::runtime::create_owned_process_a(nullptr, buf.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, env_block.data(), root_.c_str(), &si, &pi);
     if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
     if (!started) {
         CloseHandle(rd); CloseHandle(wr);
@@ -595,29 +710,77 @@ int Provisioner::reims(const std::string& args, std::string* out) const {
         return -1;
     }
     CloseHandle(wr);
-    std::string acc; char chunk[4096]; DWORD n = 0;
-    while (ReadFile(rd, chunk, sizeof(chunk), &n, nullptr) && n) {
-        acc.append(chunk, n);
-        // Surface download progress lines ("... 41% ...") to the wizard.
-        auto pct = acc.rfind('%');
-        if (pct != std::string::npos && pct >= 2) {
-            size_t b = pct; while (b > 0 && (isdigit(static_cast<unsigned char>(acc[b - 1])) || acc[b - 1] == '.')) --b;
-            if (b < pct) {
-                double v = atof(acc.substr(b, pct - b).c_str());
-                std::lock_guard<std::mutex> l(mu_);
-                // reims-ctl reports percentages for individual download/verification steps,
-                // not the total installer. They can legitimately return to zero.
-                if (snap_.state == ProvState::Downloading && v >= 0 && v <= 100) {
-                    snap_.detail = "Current download step: " + acc.substr(b, pct - b) +
-                        "% (the download has several steps)";
+    // Bounded wait (audit A11): a hung reims-ctl used to block the
+    // setup worker forever on ReadFile. create carries the macOS
+    // download (hours on a slow line); every other verb is a local
+    // operation that must answer in minutes.
+    const bool is_create = args.rfind("create ", 0) == 0;
+    const auto deadline = std::chrono::steady_clock::now() +
+        std::chrono::seconds(is_create ? 4 * 3600 : 600);
+    std::string acc;
+    bool timed_out = false;
+    for (;;) {
+        DWORD avail = 0;
+        if (PeekNamedPipe(rd, nullptr, 0, nullptr, &avail, nullptr) &&
+            avail > 0) {
+            char chunk[4096]; DWORD n = 0;
+            const DWORD want = std::min<DWORD>(avail, sizeof(chunk));
+            if (ReadFile(rd, chunk, want, &n, nullptr) && n) {
+                acc.append(chunk, n);
+                // Surface download progress lines ("... 41% ...")
+                // to the wizard.
+                auto pct = acc.rfind('%');
+                if (pct != std::string::npos && pct >= 2) {
+                    size_t b = pct;
+                    while (b > 0 && (isdigit(static_cast<unsigned char>(acc[b - 1])) || acc[b - 1] == '.')) --b;
+                    if (b < pct) {
+                        double v = atof(acc.substr(b, pct - b).c_str());
+                        std::lock_guard<std::mutex> l(mu_);
+                        // reims-ctl reports percentages for
+                        // individual download/verification steps,
+                        // not the total installer. They can
+                        // legitimately return to zero.
+                        if (snap_.state == ProvState::Downloading && v >= 0 && v <= 100) {
+                            snap_.detail = "Current download step: " + acc.substr(b, pct - b) +
+                                "% (the download has several steps)";
+                        }
+                    }
                 }
+                continue;
             }
+        }
+        if (WaitForSingleObject(pi.hProcess, 100) == WAIT_OBJECT_0) {
+            // Drain whatever the child wrote before exiting.
+            DWORD avail2 = 0;
+            while (PeekNamedPipe(rd, nullptr, 0, nullptr, &avail2,
+                                 nullptr) && avail2 > 0) {
+                char chunk[4096]; DWORD n = 0;
+                const DWORD want =
+                    std::min<DWORD>(avail2, sizeof(chunk));
+                if (!ReadFile(rd, chunk, want, &n, nullptr) || !n)
+                    break;
+                acc.append(chunk, n);
+            }
+            break;
+        }
+        if (std::chrono::steady_clock::now() >= deadline) {
+            timed_out = true;
+            TerminateProcess(pi.hProcess, 255);
+            WaitForSingleObject(pi.hProcess, 10000);
+            break;
         }
     }
     CloseHandle(rd);
-    WaitForSingleObject(pi.hProcess, INFINITE);
     DWORD code = 1; GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hProcess); CloseHandle(pi.hThread);
+    if (timed_out) {
+        log("lsm-runtime " + args + " timed out after " +
+            std::to_string(is_create ? 4 * 3600 : 600) +
+            " s and was stopped\n" +
+            acc.substr(acc.size() > 4000 ? acc.size() - 4000 : 0));
+        if (out) *out = acc;
+        return -2;
+    }
     log("lsm-runtime " + args + " -> " + std::to_string(code) + "\n" + acc.substr(acc.size() > 4000 ? acc.size() - 4000 : 0));
     if (out) *out = acc;
     return static_cast<int>(code);
@@ -698,17 +861,7 @@ double Provisioner::screen_fraction_nonblack() const {
 }
 
 static Verdict read_verdict(const std::vector<uint8_t>& px, int w, int h) {
-    size_t green = 0, red = 0, total = static_cast<size_t>(w) * h;
-    for (size_t i = 0; i < total; i += 3) {
-        int r = px[i * 3], g = px[i * 3 + 1], b = px[i * 3 + 2];
-        // Relative, so any Terminal theme works (Tahoe's Recovery paints a muted 108,170,113).
-        if (g > 120 && g > r + 40 && g > b + 40) ++green;
-        else if (r > 140 && r > g + 50 && r > b + 50) ++red;
-    }
-    double gf = green / (total / 3.0), rf = red / (total / 3.0);
-    if (gf > 0.04 && gf > rf) return Verdict::Green;
-    if (rf > 0.04) return Verdict::Red;
-    return Verdict::None;
+    return recovery_verdict_from_pixels(px, w, h);
 }
 
 bool Provisioner::guest_shell(const std::string& cmd, const std::string& failure_log) {
@@ -726,10 +879,21 @@ bool Provisioner::guest_shell(const std::string& cmd, const std::string& failure
         log("failed to send Recovery Terminal reset command");
         return false;
     }
+    bool cleared = false;
     for (int i = 0; i < 60; ++i) {
         std::vector<uint8_t> px; int w = 0, h = 0;
-        if (screen_dump(px, w, h) && read_verdict(px, w, h) == Verdict::None) break;
+        if (screen_dump(px, w, h) && read_verdict(px, w, h) == Verdict::None) {
+            cleared = true;
+            break;
+        }
         Sleep(1000);
+    }
+    if (!cleared) {
+        // Audit A6: the previous verdict never cleared, so the
+        // screen cannot prove this command's result -- typing
+        // anyway let a stale green pass a command that had not run.
+        log("Recovery Terminal screen did not clear; not typing the command");
+        return false;
     }
     if (!q.type_ascii_text(line + "\n")) {
         log("failed to send Recovery Terminal command");
@@ -742,11 +906,21 @@ bool Provisioner::guest_shell(const std::string& cmd, const std::string& failure
 static Verdict wait_verdict(Provisioner* self, const std::function<bool(std::vector<uint8_t>&, int&, int&)>& dump,
                             int timeout_s, const std::function<void(int)>& tick) {
     int last_wake = -60;
+    int red_frames = 0;
     for (int t = 0; t < timeout_s; t += 3) {
         std::vector<uint8_t> px; int w = 0, h = 0;
         if (dump(px, w, h)) {
             auto v = read_verdict(px, w, h);
-            if (v != Verdict::None) return v;
+            if (v == Verdict::Green) return v;
+            // Audit A6: a red verdict must hold for two consecutive
+            // frames. A single red-heavy frame (a transition, a
+            // Setup Assistant card) must not fail a command that is
+            // still running.
+            if (v == Verdict::Red) {
+                if (++red_frames >= 2) return v;
+            } else {
+                red_frames = 0;
+            }
             // Recovery turns the display off after ~10 idle minutes, which hides the verdict of a
             // long command (the installer copy from a hard disk or USB drive takes longer). Wake
             // it the way step_wait_first_boot does: move the pointer, then Shift (types nothing).
@@ -780,49 +954,164 @@ bool Provisioner::wait_for_marker(const std::string&, int, const std::function<v
 bool Provisioner::terminal_visible() const {
     std::vector<uint8_t> px; int w = 0, h = 0;
     if (!screen_dump(px, w, h)) return false;
-    size_t hit = 0, n = 0;
-    for (int y = 0; y < h; y += 6)
-        for (int x = 0; x < w; x += 6, ++n) {
-            const uint8_t* p = &px[(static_cast<size_t>(y) * w + x) * 3];
-            if (std::abs(p[0] - 38) <= 9 && std::abs(p[1] - 44) <= 9 && std::abs(p[2] - 56) <= 9 && p[2] >= p[0] + 10) ++hit;
-        }
-    return n && hit * 20 > n;   // > 5 % of the screen
+    // Shared judgement (recovery_screen.hpp): slate window, or a
+    // previous command's verdict still painting the whole Terminal
+    // (the resume case where slate alone read false forever).
+    return recovery_terminal_visible(px, w, h);
 }
 
 // Recovery (the installer's, or the installed disk's): Utilities > Terminal by its shortcut
 // (Shift+Cmd+T, any resolution), else through the menu. Verified twice: Terminal's window on
 // screen before anything is typed, then a command's green verdict.
-bool Provisioner::open_recovery_terminal() {
-    lsm::core::QmpUnixClient q(vm_dir_ + "\\qmp.sock");
+bool Provisioner::open_recovery_terminal(
+        std::chrono::steady_clock::time_point deadline) {
     auto dump = [this](std::vector<uint8_t>& p, int& w, int& h) { return screen_dump(p, w, h); };
-    for (int attempt = 0; attempt < 4; ++attempt) {
-        q.send_key_qcode("esc");
-        Sleep(800);
-        if (!q.send_key_combo({"shift", "meta_l", "t"}, 100)) log("couldn't send Recovery Terminal shortcut");
-        Sleep(6000);
+    // Audit A1/A12/A13: retry until the boot deadline (600 s from
+    // boot start, shared with step_boot_recovery's settle wait)
+    // instead of a fixed four attempts that a slow Recovery boot
+    // outlasted; rebuild the QMP client every attempt and prove it
+    // answers before sending keys (a client built while QEMU was
+    // down resolves a stale socket and its keys silently go
+    // nowhere); handle the Language picker here too; and cycle
+    // menu click points, verifying Terminal before typing.
+    for (int attempt = 0;
+         std::chrono::steady_clock::now() < deadline; ++attempt) {
+        lsm::core::QmpUnixClient q(vm_dir_ + "\\qmp.sock");
+        for (int i = 0; i < 20; ++i) {
+            std::string r;
+            if (q.execute("{\"execute\":\"query-status\"}", r, 500)) break;
+            Sleep(500);
+            q = lsm::core::QmpUnixClient(vm_dir_ + "\\qmp.sock");
+        }
+        // Language picker first: it has no menu bar, so the
+        // shortcut/menu below can never work until the preselected
+        // language is confirmed.
+        {
+            std::vector<uint8_t> px; int w = 0, h = 0;
+            if (screen_dump(px, w, h) &&
+                recovery_language_picker_visible(px, w, h)) {
+                log("Recovery Language picker detected; confirming preselected language");
+                send_picker_key("Recovery Language Return", "ret");
+                Sleep(10000);
+                continue;
+            }
+        }
         if (!terminal_visible()) {
-            q.send_mouse_click(static_cast<int>(122.0 / 872 * 32767), static_cast<int>(7.0 / 492 * 32767));
+            q.send_key_qcode("esc");
+            Sleep(800);
+            if (!q.send_key_combo({"shift", "meta_l", "t"}, 100)) log("couldn't send Recovery Terminal shortcut");
+            Sleep(6000);
+        }
+        if (!terminal_visible()) {
+            const auto* pts = recovery_menu_points(attempt);
+            q.send_mouse_click(static_cast<int>(pts->menu_x * 32767),
+                               static_cast<int>(pts->menu_y * 32767));
             Sleep(1200);
-            q.send_mouse_click(static_cast<int>(125.0 / 872 * 32767), static_cast<int>(48.0 / 492 * 32767));
+            q.send_mouse_click(static_cast<int>(pts->item_x * 32767),
+                               static_cast<int>(pts->item_y * 32767));
             Sleep(5000);
         }
         if (terminal_visible()) {
-            // A previous interrupted command may have left Bash at a continuation prompt.
+            // A previous interrupted command may have left Bash at
+            // a continuation prompt; Ctrl-C, then the colour
+            // channel proves Terminal really takes commands (this
+            // also clears a stale verdict left covering it).
             q.send_key_combo({"ctrl", "c"}, 100);
             Sleep(3000);
             if (guest_shell("true") && wait_verdict(this, dump, 30, nullptr) == Verdict::Green) return true;
         }
-        log("Terminal not confirmed, retrying");
+        log("Terminal not confirmed, retrying (attempt " +
+            std::to_string(attempt + 1) + ")");
         q.send_key_qcode("esc");
         Sleep(5000);
     }
+    log("Recovery Terminal not confirmed before the boot deadline");
     return false;
 }
 
 // ---------------------------------------------------------------- steps
 
 bool Provisioner::step_create_runtime() {
-    if (fs::exists(vm_dir_ + "\\vm.toml")) { log("reusing existing runtime definition"); return true; }
+    if (fs::exists(vm_dir_ + "\\vm.toml")) {
+        // Existing-VM reuse verification (parity item 235, audit
+        // A3/A9): the old code trusted vm.toml's existence alone,
+        // so a half-created VM (missing/truncated disk or OpenCore,
+        // undersized memory/cpus from an older build, a taken SSH
+        // port, no REIMS_VGPU_WINDOW) failed hours later with no
+        // named cause. Verify the pair, correct resources upward
+        // to the Linux recommendation (never below a size the user
+        // chose), and name anything unusable now.
+        std::error_code ec;
+        const auto disk_size = fs::file_size(vm_dir_ + "\\disk.qcow2", ec);
+        const bool disk_ok = !ec && disk_size > 0;
+        ec.clear();
+        const auto oc_size = fs::file_size(vm_dir_ + "\\opencore.qcow2", ec);
+        const bool oc_ok = !ec && oc_size > 0;
+        if (!disk_ok || !oc_ok) {
+            fail(std::string("The existing macOS runtime is incomplete (") +
+                 (!disk_ok ? "disk.qcow2 is missing or empty" : "") +
+                 (!disk_ok && !oc_ok ? "; " : "") +
+                 (!oc_ok ? "opencore.qcow2 is missing or empty" : "") +
+                 "). Save a diagnostic report; the VM folder was kept.");
+            return false;
+        }
+        const std::string toml = read_all(vm_dir_ + "\\vm.toml");
+        auto toml_ll = [&](const char* key, long long fallback) {
+            std::istringstream lines(toml);
+            for (std::string line; std::getline(lines, line);) {
+                const auto eq = line.find('=');
+                if (eq == std::string::npos) continue;
+                std::string k = line.substr(0, eq);
+                const auto b = k.find_first_not_of(" \t");
+                if (b == std::string::npos) continue;
+                k = k.substr(b, k.find_last_not_of(" \t") - b + 1);
+                if (k != key) continue;
+                long long v = 0;
+                std::istringstream value(line.substr(eq + 1));
+                if (value >> v) return v;
+            }
+            return fallback;
+        };
+        uint32_t want_cpus = 6, want_ram = 8192;
+        lsm::core::compute_recommended_guest_resources(want_cpus,
+                                                       want_ram);
+        const long long have_cpus = toml_ll("cpus", 0);
+        const long long have_ram = toml_ll("memory_mib", 0);
+        const long long have_ssh = toml_ll("ssh_port", 0);
+        log("reusing existing runtime definition: disk=" +
+            std::to_string(disk_size) + " opencore=" +
+            std::to_string(oc_size) + " cpus=" +
+            std::to_string(have_cpus) + " memory_mib=" +
+            std::to_string(have_ram) + " ssh_port=" +
+            std::to_string(have_ssh) + " network=" +
+            (toml.find("network") != std::string::npos ? "set" : "unset") +
+            " audio=" +
+            (toml.find("audio") != std::string::npos ? "set" : "unset"));
+        if (!vm_running() &&
+            !lsm::core::runtime_ready_for_vm(root_, vm_)) {
+            if (have_ram > 0 && have_ram < want_ram)
+                reims("set " + vm_ + " --memory " +
+                      std::to_string(want_ram) + "M");
+            if (have_cpus > 0 && have_cpus < want_cpus)
+                reims("set " + vm_ + " --cpus " +
+                      std::to_string(want_cpus));
+            if (toml.find("REIMS_VGPU_WINDOW") == std::string::npos)
+                reims("set " + vm_ + " --env REIMS_VGPU_WINDOW=1");
+            if (have_ssh > 0 && !tcp_port_free(static_cast<int>(have_ssh))) {
+                const int next =
+                    pick_free_ssh_port(static_cast<int>(have_ssh));
+                if (next > 0 && next != have_ssh &&
+                    reims("set " + vm_ + " --ssh-port " +
+                          std::to_string(next)) == 0) {
+                    ssh_port_ = next;
+                    log("SSH port " + std::to_string(have_ssh) +
+                        " is used by another program; using " +
+                        std::to_string(next));
+                }
+            }
+        }
+        return true;
+    }
     auto p = plan();
     set(p.reuse_installer ? ProvState::CreatingRuntime : ProvState::Downloading, 2,
         p.reuse_installer ? "Preparing macOS" : "Downloading macOS from Apple",
@@ -831,17 +1120,22 @@ bool Provisioner::step_create_runtime() {
     std::string create_output;
     // The first macOS boot can speak Setup Assistant prompts before the account exists.
     // Keep only this VM silent during installation; enable its audio after offline setup.
-    MEMORYSTATUSEX memory{}; memory.dwLength = sizeof(memory);
-    const uint64_t host_mib = GlobalMemoryStatusEx(&memory) ? memory.ullTotalPhys / (1024 * 1024) : 16384;
-    const uint64_t install_mib = host_mib >= 24 * 1024 ? 8192 : setup_memory_mib(host_mib);
-    const std::string memory_arg = std::to_string(install_mib) + "M";
+    // Guest resources are the Linux recommendation (parity item
+    // 235, audit A3): RAM ~1/3 of host clamped to [4,12] GiB and
+    // vCPUs 6/4/2 by host threads, through the same
+    // compute_recommended_guest_resources the Linux provisioner
+    // uses. Windows used to create 8 GiB/8 vCPU on large hosts and
+    // 5 GiB/4 on small ones, then step_finish shrank memory back.
+    uint32_t setup_cpus_u = 6, install_mib_u = 8192;
+    lsm::core::compute_recommended_guest_resources(setup_cpus_u,
+                                                   install_mib_u);
+    const std::string memory_arg = std::to_string(install_mib_u) + "M";
     // Use the discovered image explicitly: a newer Apple catalog must not turn a
     // reusable local installer into another full macOS download.
     const std::string source = p.reuse_installer
         ? " --installer \"" + p.installer_path + "\""
         : " --macos tahoe --offline";
-    SYSTEM_INFO si{}; GetSystemInfo(&si);
-    const int setup_cpus = si.dwNumberOfProcessors >= 16 ? 8 : si.dwNumberOfProcessors >= 12 ? 6 : 4;
+    const int setup_cpus = static_cast<int>(setup_cpus_u);
     // Prefer this VM's configured/allocated forward (vm.toml via
     // set_vm_name, or the additional-VM allocation); move only when
     // another program already holds it (parity item 48: this used
@@ -894,31 +1188,67 @@ bool Provisioner::step_boot_recovery(bool* setup_detected) {
     if (setup_detected) *setup_detected = false;
     set(ProvState::BootingRecovery, 42, "Starting the macOS installer");
     apply_install_io_profile();
+    // One 600 s deadline from boot start covers the settle wait
+    // AND the Terminal attempts (parity item 235, audit A1).
+    const auto boot_deadline = std::chrono::steady_clock::now() +
+                               std::chrono::seconds(600);
     if (!vm_running() && reims("start " + vm_) != 0) { fail("The macOS installer didn't start."); return false; }
-    // Recovery's desktop is a mostly-dark full-screen picture; wait until it has drawn and settled.
-    // On a retry of an already-installed macOS, sshd can answer while the screen is still on the
-    // Apple boot logo (< 2% lit); detect that here so retries never time out at 42%.
+    // Wait for a settled UI with the same judgement
+    // boot_into_recovery uses (recovery_screen.hpp). The old wait
+    // left as soon as >2% of the screen was lit -- the Apple logo
+    // and progress bar -- then burned four fixed Terminal attempts
+    // against a Recovery that had not finished booting. On a retry
+    // of an already-installed macOS, sshd answering also ends the
+    // wait (detect_installed_macos below sorts out which).
     int last_wake = -60;
-    for (int t = 0; t < 600; t += 5) {
+    RecoverySettled settled;
+    bool ssh_answered = false;
+    // The settle wait itself caps at 420 s so the Terminal
+    // attempts always keep the last 180 s of the deadline, even
+    // on a screen that never quite settles.
+    const auto settle_deadline = boot_deadline -
+                                 std::chrono::seconds(180);
+    for (int t = 0;
+         std::chrono::steady_clock::now() < settle_deadline; t += 5) {
         if (recover_paused_setup_vm()) {
             if (snapshot().state == ProvState::Failed) return false;
             Sleep(5000); continue;
         }
-        if (t > 0 && t % 15 == 0 && ssh_ok(5000, false)) break;
-        double lit = screen_fraction_nonblack();
-        if (lit > 0.02) { Sleep(15000); break; }
+        if (t > 0 && t % 15 == 0 && ssh_ok(5000, false)) {
+            ssh_answered = true;
+            break;
+        }
+        std::vector<uint8_t> frame; int fw = 0, fh = 0;
+        const bool captured = screen_dump(frame, fw, fh);
+        if (captured &&
+            recovery_language_picker_visible(frame, fw, fh)) {
+            // No menu bar on the Language picker; confirm the
+            // preselected language, then keep waiting for the main
+            // Recovery UI to settle (audit A1/A7).
+            log("Recovery Language picker detected; confirming preselected language");
+            send_picker_key("Recovery Language Return", "ret");
+            settled.reset();
+            Sleep(10000);
+            continue;
+        }
+        if (captured && terminal_visible()) break;  // resumed Terminal
+        const uint64_t sig =
+            captured ? recovery_ui_signature(frame, fw, fh) : 0;
+        if (settled.feed(sig)) break;
         // Recovery sleeps its display after ~10 idle minutes; on a
         // resumed install the screen can already be dark when this
         // wait starts and then never lights up on its own (G83
         // 2026-12-25: lit stayed 0.0 until a manual wake). Wake it
         // periodically, as wait_verdict does.
+        const double lit = captured ? screen_fraction_nonblack() : -1;
         if (recovery_wake_due(lit, t, last_wake)) {
             last_wake = t;
             wake_recovery_screen(vm_dir_);
+            settled.reset();
         }
         Sleep(5000);
-        if (t >= 595) { fail("The macOS installer didn't finish starting within 10 minutes."); return false; }
     }
+    (void)ssh_answered;
     // If macOS is already installed on the disk, booting without Cmd+R lands on Setup Assistant
     // (e.g. Country) or the already-configured desktop/MiniBuddy (SSH reachable). Detect both
     // before open_recovery_terminal(), because sending Esc on Setup Assistant opens VoiceOver
@@ -950,10 +1280,10 @@ bool Provisioner::step_boot_recovery(bool* setup_detected) {
         return false;
     };
     if (detect_installed_macos("pre-terminal")) return true;
-    if (!open_recovery_terminal()) {
+    if (!open_recovery_terminal(boot_deadline)) {
         // An already-installed macOS can finish booting while Recovery Terminal retries run.
         if (detect_installed_macos("post-terminal")) return true;
-        fail("LSM couldn't take control of the macOS installer.");
+        fail("LSM couldn't take control of the macOS installer within 10 minutes of boot.");
         return false;
     }
     return true;
@@ -1031,7 +1361,60 @@ bool Provisioner::step_install() {
         fail("LSM couldn't start the macOS installation command. Save a diagnostic report."); return false;
     }
     std::ofstream(vm_dir_ + "\\lsm-installing", std::ios::binary) << "startosinstall launched\n";
-    return true;
+    // Confirm the launch (parity item 235, audit A6): the old code
+    // returned at once, so a startosinstall that refused (red
+    // verdict) was only noticed by step_wait_first_boot's screen
+    // heuristic, and a hung one burned the 4-hour install wait.
+    // Success restarts the VM before the green verdict can paint,
+    // so confirmation is: green verdict, OR the screen going dark
+    // / the VM stopping after having been lit (the restart), with
+    // a two-frame red verdict failing fast and naming the step.
+    {
+        int red_frames = 0;
+        bool saw_lit = false;
+        for (int t = 0; t < 2 * 3600; t += 5) {
+            if (!vm_running()) {
+                log("startosinstall launch confirmed: runtime restarted");
+                return true;
+            }
+            std::vector<uint8_t> frame; int fw = 0, fh = 0;
+            if (screen_dump(frame, fw, fh)) {
+                const auto v = read_verdict(frame, fw, fh);
+                if (v == Verdict::Green) {
+                    log("startosinstall verdict: success");
+                    return true;
+                }
+                if (v == Verdict::Red) {
+                    if (++red_frames >= 2) {
+                        std::error_code ec;
+                        fs::remove(vm_dir_ + "\\lsm-installing", ec);
+                        fs::create_directories(root_ + "\\logs", ec);
+                        fs::copy_file(root_ + "\\cache\\tmp\\prov_screen.ppm",
+                                      root_ + "\\logs\\installer-error-screen.ppm",
+                                      fs::copy_options::overwrite_existing, ec);
+                        fail("The macOS installer refused to start. Save a diagnostic report.");
+                        return false;
+                    }
+                } else {
+                    red_frames = 0;
+                }
+                const double lit = screen_fraction_nonblack();
+                if (lit > 0.05) saw_lit = true;
+                else if (saw_lit && lit >= 0 && lit <= 0.05 && t >= 30) {
+                    log("startosinstall launch confirmed: screen darkened for restart");
+                    return true;
+                }
+            }
+            if (t % 60 == 0) {
+                std::lock_guard<std::mutex> l(mu_);
+                snap_.detail = "macOS installer is preparing; " +
+                               std::to_string(t / 60) + " min elapsed.";
+            }
+            Sleep(5000);
+        }
+        fail("The macOS installer did not confirm its start within 2 hours. Save a diagnostic report.");
+        return false;
+    }
 }
 
 bool Provisioner::step_wait_first_boot() {
@@ -1046,6 +1429,7 @@ bool Provisioner::step_wait_first_boot() {
     int last_detail_minute = -1;
     int last_wake = -60;
     bool first_poll = true;
+    int red_frames = 0;  // audit A6: red must hold two frames
     bool saw_dark = false;          // a restart (dark boot screen) happened since the install began
     int card_since = -1;            // a Setup Assistant card has been on screen since
     int quiet_since = -1;           // the disk image has grown negligibly since
@@ -1118,7 +1502,9 @@ bool Provisioner::step_wait_first_boot() {
             fs::copy_file(root_ + "\\cache\\tmp\\prov_screen.ppm", root_ + "\\logs\\last-installer-screen.ppm",
                           fs::copy_options::overwrite_existing, ec);
         }
-        if (captured && screen_verdict == Verdict::Red) {
+        if (captured && screen_verdict != Verdict::Red) red_frames = 0;
+        if (captured && screen_verdict == Verdict::Red &&
+            ++red_frames >= 2) {
             std::error_code ec;
             fs::remove(vm_dir_ + "\\lsm-installing", ec);
             fs::create_directories(root_ + "\\logs", ec);
@@ -1292,11 +1678,12 @@ bool Provisioner::make_payload(std::string& dir, std::string& err) {
     std::ofstream(dir + "\\password", std::ios::binary) << pw;
     std::string kc = kcpassword(pw);
     std::ofstream(dir + "\\kcpassword", std::ios::binary).write(kc.data(), static_cast<std::streamsize>(kc.size()));
-    const fs::path offline_path = find_guest_script_path(root_, "lsm-offline-setup.sh");
-    if (!offline_path.empty())
-        fs::copy_file(offline_path, dir + "\\lsm-offline-setup.sh",
-                      fs::copy_options::overwrite_existing, ec);
-    if (offline_path.empty() || ec) { err = "WSM's setup files are missing. Reinstall WSM."; return false; }
+    // Legacy payload carries the same asset set as a fresh
+    // install (parity item 235, audit B-D10): it used to ship only
+    // lsm-offline-setup.sh, so the fixed-account install never got
+    // a guest agent, session policy or ARM64 preparer. Required
+    // assets are enforced and named when missing.
+    if (!copy_fresh_install_assets(root_, dir, err)) return false;
     return true;
 }
 
@@ -1549,27 +1936,19 @@ bool Provisioner::boot_into_recovery() {
         // boot progress bar moves; Recovery's options window sits still), then open Terminal by
         // its shortcut. Nothing is typed until a window has visibly appeared, so keystrokes can
         // never land in Recovery's options window (Enter there would start a restore flow).
+        // Shared settled/language judgement (recovery_screen.hpp,
+        // parity item 235 audit A1/A7): the Language picker is a
+        // settled UI with no menu bar, so checking for it only
+        // after the 300 s settle wait (the old code) sat on it for
+        // five minutes. It is confirmed inside the loop as soon
+        // as it appears, then the main UI settles normally.
         auto signature = [&](uint64_t& sig) {
             std::vector<uint8_t> px; int w = 0, h = 0;
             if (!screen_dump(px, w, h)) return false;
-            uint64_t s = 1469598103934665603ull; size_t lit = 0, n = 0;
-            std::vector<bool> seen(4096, false);
-            int colours = 0;
-            for (int y = 0; y < h; y += 8)
-                for (int x = 0; x < w; x += 8, ++n) {
-                    const uint8_t* p = &px[(static_cast<size_t>(y) * w + x) * 3];
-                    s = (s ^ (p[0] >> 3) ^ ((p[1] >> 3) << 5) ^ ((p[2] >> 3) << 10)) * 1099511628211ull;
-                    if (p[0] + p[1] + p[2] > 60) ++lit;
-                    int q = (p[0] >> 4) << 8 | (p[1] >> 4) << 4 | (p[2] >> 4);
-                    if (!seen[q]) { seen[q] = true; ++colours; }
-                }
-            // 0 = not a UI yet: mostly black (Apple logo), or a plain screen (the firmware's grey
-            // one right after the Cmd+R start). Recovery has a gradient, a window and icons.
-            sig = (n && lit * 20 > n && colours >= 24) ? s : 0;
+            sig = recovery_ui_signature(px, w, h);
             return true;
         };
-        uint64_t prev = 0;
-        int settled = 0;
+        RecoverySettled settled;
         bool opened = false;
         bool picker_stuck = false;
         for (int t = 0; t < 300 && !opened; t += 5) {
@@ -1578,14 +1957,23 @@ bool Provisioner::boot_into_recovery() {
             // this attempt fast instead of waiting out the settle window.
             double pcx = 0;
             if (picker_selection_centroid(pcx)) { picker_stuck = true; break; }
+            {
+                std::vector<uint8_t> px; int w = 0, h = 0;
+                if (screen_dump(px, w, h) &&
+                    recovery_language_picker_visible(px, w, h)) {
+                    log("Recovery Language picker detected; confirming preselected language");
+                    send_picker_key("Recovery Language Return", "ret");
+                    settled.reset();
+                    Sleep(10000);
+                    continue;
+                }
+            }
+            if (terminal_visible()) { opened = true; break; }
             uint64_t sig = 0;
             bool got = signature(sig);
             log("recovery wait " + std::to_string(t) + " s: " + (!got ? "no screen" : sig == 0 ? "not a UI yet" : "UI") +
-                ", still " + std::to_string(sig != 0 && sig == prev ? settled + 1 : 0));
-            if (!got || sig == 0) { settled = 0; prev = 0; continue; }
-            settled = (sig == prev) ? settled + 1 : 0;
-            prev = sig;
-            if (settled < 3) continue;                           // unchanged for 15 s
+                ", still " + std::to_string(settled.still));
+            if (!got || !settled.feed(sig)) continue;
             for (int tries = 0; tries < 3 && !opened; ++tries) {
                 uint64_t before = sig, after = 0;
                 q.send_key_qcode("esc");
@@ -1595,44 +1983,13 @@ bool Provisioner::boot_into_recovery() {
                 signature(after);
                 bool term = terminal_visible();
                 log(std::string("terminal shortcut: screen ") + (after != before ? "changed" : "unchanged") + ", terminal " + (term ? "seen" : "not seen"));
-                if (after != 0 && after != before && term) opened = true;
+                if (term) opened = true;
             }
-            if (!opened) { settled = 0; prev = 0; }
+            if (!opened) settled.reset();
         }
         if (picker_stuck) {
             log("OpenCore picker still shown; Recovery entry was not selected, retrying boot attempt");
             continue;
-        }
-        // Recovery can stop at its Language picker (no menu bar, so
-        // Utilities > Terminal is unreachable); the preselected
-        // language is confirmed with Return. Detect that screen (dark
-        // corners, blue selection row in the centre) so Return is
-        // never sent to the main Recovery UI.
-        for (int i = 0; i < 6 && !opened; ++i) {
-            std::vector<uint8_t> px; int w = 0, h = 0;
-            if (!screen_dump(px, w, h) || w < 100 || h < 100) break;
-            auto at = [&](int x, int y) { return &px[(static_cast<size_t>(y) * w + x) * 3]; };
-            const uint8_t* c1 = at(10, 10);
-            const uint8_t* c2 = at(w - 10, h - 10);
-            size_t blue = 0, n = 0;
-            for (int y = h * 2 / 5; y < h * 3 / 5; y += 4)
-                for (int x = w * 2 / 5; x < w * 3 / 5; x += 4, ++n) {
-                    const uint8_t* qq = at(x, y);
-                    if (qq[2] > 140 && qq[0] < 90 && qq[1] < 140) ++blue;
-                }
-            bool language = c1[0] + c1[1] + c1[2] < 90 && c2[0] + c2[1] + c2[2] < 90 && n && blue * 100 > n;
-            if (!language) break;
-            log("Recovery Language picker detected; confirming preselected language");
-            send_picker_key("Recovery Language Return", "ret");
-            Sleep(10000);
-            // The main Recovery UI still needs its Terminal opened.
-            for (int tries = 0; tries < 3 && !opened; ++tries) {
-                q.send_key_qcode("esc");
-                Sleep(800);
-                if (!q.send_key_combo({"shift", "meta_l", "t"}, 100)) log("couldn't send Recovery Terminal shortcut");
-                Sleep(6000);
-                if (terminal_visible()) opened = true;
-            }
         }
         if (opened) {
             Sleep(3000);   // let Terminal finish opening before typing
@@ -1776,7 +2133,18 @@ bool Provisioner::step_first_boot_setup() {
         ok = guest_shell("P=$(dirname \"$(ls /Volumes/*/lsm-offline-setup.sh | head -1)\") && "
                          "{ sh \"$P/lsm-offline-setup.sh\" \"$P\" > /tmp/lsm-offline.log 2>&1 || "
                          "{ tail -n 16 /tmp/lsm-offline.log; sleep 15; false; }; }") &&
-             wait_verdict(this, dump, 300, nullptr) == Verdict::Green;
+             // Audit A14: 300 s was too short for the offline
+             // setup on a slow disk (account + agent + ARM64
+             // staging); 900 s with elapsed progress, and the
+             // verdict wait wakes a slept display itself.
+             wait_verdict(this, dump, 900, [this](int t) {
+                 if (t % 60 == 0) {
+                     std::lock_guard<std::mutex> l(mu_);
+                     snap_.detail =
+                         "Account, sign-in and remote access; " +
+                         std::to_string(t / 60) + " min elapsed.";
+                 }
+             }) == Verdict::Green;
         if (!ok) err = "macOS couldn't be set up for LSM.";
     } else {
         err = "LSM couldn't start macOS's recovery system to finish the setup.";
@@ -1883,9 +2251,21 @@ bool Provisioner::wait_for_first_sign_in() {
         fs::copy_file(root_ + "\\cache\\tmp\\prov_screen.ppm", root_ + "\\logs\\last-signin-screen.ppm",
                       fs::copy_options::overwrite_existing, ec);
     };
+    // Audit A4: 30 minutes base (was 20, which a slow first boot
+    // outlasted), extended by 10 minutes per restart this loop
+    // performs, capped at +30 -- a restart is progress, not a
+    // reason to fail sooner.
+    int deadline_s = 30 * 60;
+    auto extend_deadline = [&](const char* why) {
+        if (deadline_s < 60 * 60) {
+            deadline_s += 10 * 60;
+            log(std::string("first sign-in deadline extended to ") +
+                std::to_string(deadline_s / 60) + " min (" + why + ")");
+        }
+    };
     for (;;) {
         const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - start).count();
-        if (elapsed >= 20 * 60) break;
+        if (elapsed >= deadline_s) break;
         if (!vm_running()) {
             Sleep(3000);
             if (!vm_running()) {
@@ -1894,6 +2274,7 @@ bool Provisioner::wait_for_first_sign_in() {
                     return false;
                 }
                 log("runtime stopped during first sign-in; starting it again (attempt " + std::to_string(stopped_restarts) + ")");
+                extend_deadline("runtime restart");
                 reims("start " + vm_);
                 welcome_since = -1;
                 ssh_stalled_since = -1;
@@ -2007,6 +2388,7 @@ bool Provisioner::wait_for_first_sign_in() {
             restart_attempted = true;
             log("setup screen " + std::to_string(static_cast<int>(blocked_step)) +
                 " unchanged for 6 minutes without SSH; restarting macOS once");
+            extend_deadline("setup-screen restart");
             restart_vm();
             blocked_since = -1;
             welcome_since = -1;
@@ -2033,6 +2415,7 @@ bool Provisioner::wait_for_first_sign_in() {
                 log(welcome_due
                     ? "final Welcome animation stalled for 120 s; requesting one graceful macOS restart"
                     : "SSH reachable for 180 s without desktop progress; requesting one graceful macOS restart");
+                extend_deadline("graceful restart");
                 const bool accepted = request_guest_restart();
                 log(accepted ? "graceful first-sign-in restart accepted" : "first-sign-in restart request ended; waiting to verify the desktop");
                 Sleep(10000);
@@ -2296,14 +2679,8 @@ bool Provisioner::step_finish() {
     // it, WindowMode parks it off-screen. Turning it off left
     // Desktop mode with no desktop (measured 2026-12-26).
     reims("set " + vm_ + " --env REIMS_VGPU_WINDOW=1");
-    {
-        // Install-time memory boost (see step_create_runtime) back to the everyday size; a size
-        // the user chose in Settings is never below 4 GB and is kept only if they set it later.
-        MEMORYSTATUSEX memory{}; memory.dwLength = sizeof(memory);
-        const uint64_t host_mib = GlobalMemoryStatusEx(&memory) ? memory.ullTotalPhys / (1024 * 1024) : 16384;
-        if (host_mib >= 24 * 1024 && read_all(vm_dir_ + "\\vm.toml").find("memory_mib = 8192") != std::string::npos)
-            reims("set " + vm_ + " --memory " + std::to_string(setup_memory_mib(host_mib)) + "M");
-    }
+    // No install-time memory boost to undo: the VM was created at
+    // the Linux-recommended size (audit A3) and keeps it.
     if (csr_applied_) {
         TemporaryCsrState cst;
         if (load_temporary_csr_state(root_, vm_, cst) && cst.temporary &&
@@ -2360,21 +2737,63 @@ bool Provisioner::step_finish() {
             csr_applied_ = false;
         }
     }
-    // Any VM name counts: recording readiness only for lsm-default
-    // left roots whose VM is named e.g. "Tahoe" stuck in the setup
-    // wizard. mark_runtime_ready also selects this VM when it is the
-    // only usable one and no valid selection exists.
-    lsm::core::mark_runtime_ready(root_, vm_);
-    std::error_code ec;
-    fs::remove(vm_dir_ + "\\lsm-installing", ec);
-    // Record the chosen account (guest-ssh-<vm>.conf + ready state)
-    // before reporting ready, so the first apps sync / streamer
-    // connection already resolves the right user.
-    record_setup_result(true);
-    // Sync the guest app library before reporting ready, as on
-    // Linux and in the Golden Gate path above. Without this a
-    // fresh Tahoe install showed only the six seeded apps in Mac
-    // apps (measured 2026-12-26). Deferred on failure, never fatal.
+    // Guest agent survival before Ready (parity item 235, audit
+    // A5): Ready used to be recorded with no agent check at all,
+    // so an install whose agent never started still reported
+    // success and WindowMode/app sync failed afterwards with no
+    // setup error. Verify identity + a running agent over SSH,
+    // finalizing it from the staged payload once if needed; a
+    // still-dead agent fails setup (resumable), never Ready.
+    set(ProvState::Finishing, 98, "Checking the guest agent");
+    {
+        auto ssh_run = [&](const std::string& remote, std::string& out,
+                           DWORD timeout_ms) {
+            const std::string key = ssh_private_key_path(root_);
+            if (key.empty()) return -1;
+            const std::string cmd =
+                ssh_tool_command("ssh") + " -i \"" + key + "\"" +
+                " -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o LogLevel=ERROR"
+                " -o ConnectTimeout=8 -p " +
+                std::to_string(runtime_ssh_port(root_, vm_)) +
+                " " + guest_user() + "@127.0.0.1 \"" + remote + "\"";
+            return run_quiet_capture(cmd, timeout_ms, out);
+        };
+        auto agent_alive = [&]() {
+            std::string check;
+            const int rc = ssh_run(
+                "test -f ~/.local/share/lsm/guest-agent/identity.txt && "
+                "pgrep -f lsm-guest-agent >/dev/null && echo agent-ok",
+                check, 30000);
+            return rc == 0 &&
+                   check.find("agent-ok") != std::string::npos;
+        };
+        bool agent = false;
+        for (int t = 0; t < 120 && !agent; t += 10) {
+            agent = agent_alive();
+            if (!agent) Sleep(10000);
+        }
+        if (!agent) {
+            std::string install_out;
+            const int rc = ssh_run(
+                "sh ~/.local/share/lsm/guest-agent/install-in-guest-linux.sh",
+                install_out, 300000);
+            log("guest-agent finalize rc=" + std::to_string(rc) +
+                "\n" + install_out);
+            for (int t = 0; t < 120 && !agent; t += 10) {
+                agent = agent_alive();
+                if (!agent) Sleep(10000);
+            }
+        }
+        if (!agent) {
+            fail("macOS is installed, but the LSM guest agent did not start. Save a diagnostic report, then retry setup to resume.");
+            return false;
+        }
+        log("guest agent verified running");
+    }
+    // Sync the guest app library before recording Ready (audit
+    // A5): mark_runtime_ready/record used to run first, so the
+    // Manager could show a ready VM whose Mac apps list was still
+    // the six seeded apps. Deferred on failure, never fatal.
     set(ProvState::Finishing, 99, "Syncing macOS apps");
     {
         AppRegistry registry(app_registry_path(root_, vm_));
@@ -2387,6 +2806,17 @@ bool Provisioner::step_finish() {
         else
             log("apps-sync deferred: " + sync_err);
     }
+    // Any VM name counts: recording readiness only for lsm-default
+    // left roots whose VM is named e.g. "Tahoe" stuck in the setup
+    // wizard. mark_runtime_ready also selects this VM when it is the
+    // only usable one and no valid selection exists.
+    lsm::core::mark_runtime_ready(root_, vm_);
+    std::error_code ec;
+    fs::remove(vm_dir_ + "\\lsm-installing", ec);
+    // Record the chosen account (guest-ssh-<vm>.conf + ready state)
+    // before reporting ready, so the first streamer connection
+    // already resolves the right user.
+    record_setup_result(true);
     set(ProvState::Ready, 100, "macOS is ready");
     return true;
 }
@@ -2571,6 +3001,15 @@ void Provisioner::run() {
     set(ProvState::Preparing, 1, "Checking this PC");
     if (!ssh_tools_available()) { fail(ssh_tools_missing_message()); return; }
     {
+        // Required-asset preflight (audit A2/A5): fail by name
+        // before the macOS download, not at Stage 4/10.
+        const auto preflight = plan();
+        if (!preflight.assets_error.empty()) {
+            fail(preflight.assets_error);
+            return;
+        }
+    }
+    {
         // Parity with Linux: a root whose runtime assets stayed behind
         // (e.g. an isolated root copied without cache/cargo/bin) is
         // repaired from another complete WSM root on this PC before
@@ -2623,9 +3062,9 @@ void Provisioner::run() {
         // What is still to be written: the rest of the download, and the disk's growth to its
         // install-time peak. A resumed setup needs only what is left.
         const auto storage = plan();
-        const uint64_t have = disk_bytes();
-        const uint64_t disk_peak = 40000000000ull;
-        const uint64_t still = (storage.reuse_installer ? 0 : storage.download_bytes) + (have < disk_peak ? disk_peak - have : 0);
+        // Resumable-based (audit A10): plan() already subtracts
+        // the partial download and the allocated disk.
+        const uint64_t still = storage.disk_needed_bytes;
         if (storage.free_bytes != 0 && storage.free_bytes < still) {
             char need[32], got[32];
             snprintf(need, sizeof(need), "%.1f", static_cast<double>(still) / 1e9);

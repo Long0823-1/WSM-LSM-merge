@@ -16,6 +16,7 @@
 #include <array>
 #include <string>
 #include <string_view>
+#include <filesystem>
 #include <vector>
 
 namespace lsm::runtime {
@@ -41,12 +42,37 @@ inline const std::array<std::string_view, 16>& guest_agent_install_files() {
 // The caller probes those alternate locations, in that order, when
 // the file is absent from the payload directory.
 inline bool guest_agent_install_has_alt_locations(std::string_view file) {
-    return file == "lsm-session-policy.sh" || file == "lsm-tcc-grant.sh" ||
-           file == "lsm-arm64-fixer.sh" || file == "lsm-arm64-launcher" ||
-           file == "lsm-arm64-preparer.py" ||
-           file == "lsm-arm64-watcher.py" || file == "lsm_arm64_common.py" ||
-           file == "install-arm64-preparer.sh" ||
-           file == "hao-embed-toolchain.tar.gz";
+    // Every payload file has an alternate home in some layout
+    // (parity item 235, audit B-D3): the compiled agent/launcher
+    // live in prebuilt/ in a checkout, the scripts in
+    // src/lsm-guest/{agent,arm64}, the bundle files in
+    // src/lsm-guest-agent itself. The old list covered only the
+    // script subset, so a checkout payload dir shipped without
+    // lsm-guest-agent (it was in prebuilt/, never probed).
+    (void)file;
+    return true;
+}
+
+// Alternate locations for one payload file relative to the payload
+// directory the caller found, in probe order: the directory's own
+// prebuilt/, the installed guest/ tree beside it, then the
+// checkout trees (src/lsm-guest/agent, src/lsm-guest/arm64 and its
+// prebuilt/, src/lsm-guest-agent and its prebuilt/).
+inline std::vector<std::filesystem::path>
+guest_agent_install_alt_candidates(const std::filesystem::path& dir,
+                                   std::string_view file) {
+    namespace fs = std::filesystem;
+    const std::string f(file);
+    return {
+        dir / "prebuilt" / f,
+        dir / ".." / "guest" / f,
+        dir / ".." / "guest-agent" / "prebuilt" / f,
+        dir / ".." / "lsm-guest" / "agent" / f,
+        dir / ".." / "lsm-guest" / "arm64" / f,
+        dir / ".." / "lsm-guest" / "arm64" / "prebuilt" / f,
+        dir / ".." / "lsm-guest-agent" / f,
+        dir / ".." / "lsm-guest-agent" / "prebuilt" / f,
+    };
 }
 
 // First non-empty of two environment values, in the caller's
