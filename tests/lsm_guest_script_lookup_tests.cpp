@@ -49,6 +49,8 @@ int main() {
   for (auto& c : cand) got.push_back(generic(c));
   const std::vector<std::string> want = {
       "/assets/guest/lsm-stage-installer.sh",
+      "/opt/wsm/bin/share/lsm/guest/lsm-stage-installer.sh",
+      "/opt/wsm/bin/share/wsm/guest/lsm-stage-installer.sh",
       "/opt/wsm/bin/../share/lsm/guest/lsm-stage-installer.sh",
       "/opt/wsm/bin/../share/wsm/guest/lsm-stage-installer.sh",
       "/data/root/share/lsm/guest/lsm-stage-installer.sh",
@@ -57,6 +59,12 @@ int main() {
       "/home/user/.local/share/wsm/guest/lsm-stage-installer.sh",
       "/data/root/src/lsm-guest/provision/lsm-stage-installer.sh",
       "/opt/wsm/bin/../../src/lsm-guest/provision/lsm-stage-installer.sh",
+      // Ancestor walk (deduped against the explicit candidates):
+      // /opt/wsm contributes only its src tree, /opt its share
+      // trees (its src tree duplicates the ../../ candidate).
+      "/opt/wsm/src/lsm-guest/provision/lsm-stage-installer.sh",
+      "/opt/share/lsm/guest/lsm-stage-installer.sh",
+      "/opt/share/wsm/guest/lsm-stage-installer.sh",
       "/work/checkout/src/lsm-guest/provision/lsm-stage-installer.sh",
   };
   CHECK(got == want);
@@ -67,9 +75,9 @@ int main() {
   bare.root = "/data/root";
   bare.current_path = "/work/checkout";
   auto bare_cand = guest_script_candidates(bare, "lsm-offline-setup.sh");
-  CHECK(bare_cand.size() == 7);
+  CHECK(bare_cand.size() == 12);
   CHECK(generic(bare_cand.front()) ==
-        "/opt/wsm/bin/../share/lsm/guest/lsm-offline-setup.sh");
+        "/opt/wsm/bin/share/lsm/guest/lsm-offline-setup.sh");
   CHECK(generic(bare_cand.back()) ==
         "/work/checkout/src/lsm-guest/provision/lsm-offline-setup.sh");
 
@@ -117,6 +125,8 @@ int main() {
   for (auto& c : agent_cand) agent_got.push_back(generic(c));
   const std::vector<std::string> agent_want = {
       "/assets/guest/lsm-install.sh",
+      "/opt/wsm/bin/share/lsm/guest/lsm-install.sh",
+      "/opt/wsm/bin/share/wsm/guest/lsm-install.sh",
       "/opt/wsm/bin/../share/lsm/guest/lsm-install.sh",
       "/opt/wsm/bin/../share/wsm/guest/lsm-install.sh",
       "/data/root/share/lsm/guest/lsm-install.sh",
@@ -125,6 +135,9 @@ int main() {
       "/home/user/.local/share/wsm/guest/lsm-install.sh",
       "/data/root/src/lsm-guest/agent/lsm-install.sh",
       "/opt/wsm/bin/../../src/lsm-guest/agent/lsm-install.sh",
+      "/opt/wsm/src/lsm-guest/agent/lsm-install.sh",
+      "/opt/share/lsm/guest/lsm-install.sh",
+      "/opt/share/wsm/guest/lsm-install.sh",
       "/work/checkout/src/lsm-guest/agent/lsm-install.sh",
   };
   CHECK(agent_got == agent_want);
@@ -156,6 +169,38 @@ int main() {
   CHECK(generic(find_guest_agent_script(a, "lsm-trim.sh"))
             .find("src/lsm-guest/agent") != std::string::npos);
   fs::remove_all(tmp, ec);
+
+  // Dev-build layout (parity item 232; DESKTOP-AQUBLRL,
+  // 2026-12-28): lsmd runs
+  // from build/windows/bin/Release inside a checkout, the data
+  // root is elsewhere with no share tree, and Stage 4/10 died
+  // with "The installer preparation script is missing" because
+  // no candidate reached the checkout scripts. The ancestor
+  // walk must find provision and agent scripts there, while a
+  // share tree beside the exe still shadows the checkout copy.
+  {
+    GuestScriptSearch d;
+    fs::path checkout = tmp / "checkout";
+    d.exe_dir = checkout / "build" / "windows" / "bin" / "Release";
+    d.root = tmp / "AppData" / "Local" / "LSM";
+    d.current_path = tmp / "elsewhere";
+    CHECK(find_guest_script(d, "lsm-stage-installer.sh").empty());
+    touch(checkout / "src" / "lsm-guest" / "provision" /
+          "lsm-stage-installer.sh");
+    touch(checkout / "src" / "lsm-guest" / "agent" / "lsm-install.sh");
+    CHECK(generic(find_guest_script(d, "lsm-stage-installer.sh")) ==
+          generic(fs::weakly_canonical(checkout / "src" / "lsm-guest" /
+                                       "provision" /
+                                       "lsm-stage-installer.sh")));
+    CHECK(generic(find_guest_agent_script(d, "lsm-install.sh")) ==
+          generic(fs::weakly_canonical(checkout / "src" / "lsm-guest" /
+                                       "agent" / "lsm-install.sh")));
+    touch(d.exe_dir / "share" / "lsm" / "guest" /
+          "lsm-stage-installer.sh");
+    CHECK(generic(find_guest_script(d, "lsm-stage-installer.sh"))
+              .find("Release/share/lsm/guest") != std::string::npos);
+    fs::remove_all(tmp, ec);
+  }
 
   // Wake rule: dark screen wakes at the interval, lit screen and
   // failed dumps never do.

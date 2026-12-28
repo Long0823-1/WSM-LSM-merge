@@ -10054,5 +10054,54 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 231", self.docs)
 
 
+
+    def test_guest_scripts_resolve_from_dev_build(self):
+        # Parity item 232: lsmd.exe
+        # running from
+        # build\\windows\\bin\\Release
+        # inside a checkout, data
+        # root elsewhere with no
+        # share tree, reached none
+        # of the checkout guest
+        # scripts and fresh install
+        # died at Stage 4/10 with
+        # "The installer preparation
+        # script is missing"
+        # (DESKTOP-AQUBLRL,
+        # 2026-12-28).
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "guest_script_lookup.hpp")
+        self.assertIn("parity item 232", header)
+        # Share tree beside the exe
+        # itself, then a bounded,
+        # deduped ancestor walk for
+        # share/src trees after the
+        # explicit candidates.
+        self.assertIn(
+            's.exe_dir / "share" / "lsm"',
+            header)
+        self.assertIn(
+            "s.exe_dir.parent_path()",
+            header)
+        self.assertIn(
+            "anc != anc.root_path()",
+            header)
+        self.assertIn("lexically_normal", header)
+        tests = read(
+            "tests/"
+            "lsm_guest_script_lookup_"
+            "tests.cpp")
+        self.assertIn("parity item 232", tests)
+        self.assertIn(
+            '"build" / "windows" / "bin" / "Release"',
+            tests)
+        self.assertIn(
+            "232. \u2705 Guest provisioning",
+            self.parity)
+        self.assertIn(
+            "parity item 232", self.docs)
+
+
 if __name__ == "__main__":
     unittest.main()

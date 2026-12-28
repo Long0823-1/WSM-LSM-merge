@@ -1,6 +1,8 @@
 #pragma once
 #include <filesystem>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace lsm::runtime {
@@ -14,7 +16,12 @@ namespace lsm::runtime {
 // Windows provisioner used to read only the source-checkout path,
 // so a fresh install from an installed/isolated root (no src tree)
 // failed with "The installer preparation script is missing"
-// (G83, 2026-12-25).
+// (G83, 2026-12-25), and a dev build running from
+// build/windows/bin/Release inside a checkout (data root
+// elsewhere, no share tree) missed the checkout scripts the
+// same way at Stage 4/10 (DESKTOP-AQUBLRL, 2026-12-28); the
+// exe_dir ancestors are therefore also searched, after every
+// explicit installed-payload candidate (parity item 232).
 //
 // Compatibility names kept on purpose: the script file names stay
 // lsm-*.sh, the share/lsm tree stays first (share/wsm is also
@@ -42,19 +49,51 @@ inline std::vector<std::filesystem::path> candidates(
         const char* source_subdir) {
     namespace fs = std::filesystem;
     std::vector<fs::path> cand;
+    std::set<std::string> seen;
+    auto add = [&](fs::path c) {
+        // Dedupe on the lexically normalised form so the ancestor
+        // walk below does not repeat the explicit candidates.
+        std::string key = c.lexically_normal().generic_string();
+        if (seen.insert(key).second) cand.push_back(std::move(c));
+    };
     if (!s.asset_dir.empty())
-        cand.push_back(fs::path(s.asset_dir) / "guest" / script_name);
-    cand.push_back(s.exe_dir / ".." / "share" / "lsm" / "guest" / script_name);
-    cand.push_back(s.exe_dir / ".." / "share" / "wsm" / "guest" / script_name);
-    cand.push_back(s.root / "share" / "lsm" / "guest" / script_name);
-    cand.push_back(s.root / "share" / "wsm" / "guest" / script_name);
+        add(fs::path(s.asset_dir) / "guest" / script_name);
+    // A payload unpacked beside the exe (share/ next to lsmd.exe,
+    // not one level up) is searched before the installed layout.
+    add(s.exe_dir / "share" / "lsm" / "guest" / script_name);
+    add(s.exe_dir / "share" / "wsm" / "guest" / script_name);
+    add(s.exe_dir / ".." / "share" / "lsm" / "guest" / script_name);
+    add(s.exe_dir / ".." / "share" / "wsm" / "guest" / script_name);
+    add(s.root / "share" / "lsm" / "guest" / script_name);
+    add(s.root / "share" / "wsm" / "guest" / script_name);
     if (!s.home.empty()) {
-        cand.push_back(s.home / ".local" / "share" / "lsm" / "guest" / script_name);
-        cand.push_back(s.home / ".local" / "share" / "wsm" / "guest" / script_name);
+        add(s.home / ".local" / "share" / "lsm" / "guest" / script_name);
+        add(s.home / ".local" / "share" / "wsm" / "guest" / script_name);
     }
-    cand.push_back(s.root / "src" / "lsm-guest" / source_subdir / script_name);
-    cand.push_back(s.exe_dir / ".." / ".." / "src" / "lsm-guest" / source_subdir / script_name);
-    cand.push_back(s.current_path / "src" / "lsm-guest" / source_subdir / script_name);
+    add(s.root / "src" / "lsm-guest" / source_subdir / script_name);
+    add(s.exe_dir / ".." / ".." / "src" / "lsm-guest" / source_subdir / script_name);
+    // Dev-build layout: lsmd runs from deep inside a source
+    // checkout (build/windows/bin/Release/lsmd.exe on Windows,
+    // build/.../bin on Linux) while the data root is elsewhere
+    // (AppData/Local/LSM) and carries no share tree, so none of
+    // the candidates above reach the checkout's scripts and a
+    // fresh install died at Stage 4/10 with "The installer
+    // preparation script is missing" (DESKTOP-AQUBLRL,
+    // 2026-12-28). Walk the exe_dir ancestors (bounded, never
+    // the filesystem root itself) for an installed share tree or
+    // the checkout src tree; installed payloads still win because
+    // every explicit candidate above is searched first.
+    {
+        fs::path anc = s.exe_dir.parent_path();
+        for (int depth = 0; depth < 6 && !anc.empty() &&
+                            anc != anc.root_path();
+             ++depth, anc = anc.parent_path()) {
+            add(anc / "share" / "lsm" / "guest" / script_name);
+            add(anc / "share" / "wsm" / "guest" / script_name);
+            add(anc / "src" / "lsm-guest" / source_subdir / script_name);
+        }
+    }
+    add(s.current_path / "src" / "lsm-guest" / source_subdir / script_name);
     return cand;
 }
 inline std::filesystem::path first_existing(
