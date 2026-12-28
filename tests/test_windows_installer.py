@@ -9343,5 +9343,72 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 218", self.docs)
 
+    def test_runtime_build_initialises_fresh_msys2_keyring(self):
+        # Parity item 219: on a clean machine setup installed
+        # MSYS2 with winget and immediately ran the reims-vgpu
+        # build, whose pacman calls failed signature checks
+        # against a never-initialised keyring. The build script
+        # (the single path first-run setup and the legacy wrapper
+        # take) now initialises the keyring first when pubring.gpg
+        # is missing or implausibly small, and leaves a populated
+        # keyring alone.
+        ps1 = read("scripts/build-wsm-runtime.ps1")
+        self.assertIn("parity item 219", ps1)
+        # Idempotent judgement: populated pubring measured 44,079
+        # bytes, --init alone leaves a few KB, fresh install has
+        # none; the 16 KiB threshold sits between them.
+        self.assertIn(
+            '"etc\\pacman.d\\gnupg\\pubring.gpg"', ps1)
+        self.assertIn("$keyringMinBytes = 16384", ps1)
+        self.assertIn("function Test-Msys2KeyringReady", ps1)
+        self.assertIn(
+            "(Get-Item $keyringPubring).Length -ge "
+            "$keyringMinBytes", ps1)
+        # Both pacman-key steps, init before populate, in the
+        # MSYS shell (keyring shared by every MSYSTEM); the build
+        # stays CLANG64 afterwards.
+        self.assertIn("pacman-key --init", ps1)
+        self.assertIn("pacman-key --populate msys2", ps1)
+        self.assertLess(ps1.index("set -e\npacman-key --init"),
+                        ps1.rindex("pacman-key --populate msys2"))
+        self.assertIn('$env:MSYSTEM = "MSYS"', ps1)
+        self.assertLess(ps1.index('$env:MSYSTEM = "MSYS"'),
+                        ps1.index('$env:MSYSTEM = "CLANG64"'))
+        # Order: winget install, then keyring, then the build's
+        # install-ctl.sh run.
+        self.assertLess(
+            ps1.index("winget install --id MSYS2.MSYS2"),
+            ps1.index("set -e\npacman-key --init"))
+        self.assertLess(
+            ps1.rindex("pacman-key --populate msys2"),
+            ps1.rindex("scripts/install-ctl.sh --yes"))
+        # Already-initialised is a no-op, failures stop loudly:
+        # pacman-key exit and a still-small pubring both throw
+        # named errors instead of falling into the build.
+        self.assertIn("already initialised; not re-initialising",
+                      ps1)
+        self.assertIn(
+            "MSYS2 pacman keyring initialisation failed", ps1)
+        self.assertIn(
+            "refusing to build with an uninitialised MSYS2 "
+            "keyring", ps1)
+        # -DryRun says which of the two it would do.
+        dry = ps1[ps1.index("if ($DryRun)"):
+                  ps1.index("would run scripts/install-ctl.sh")]
+        self.assertIn("would initialise the MSYS2 pacman "
+                      "keyring", dry)
+        self.assertIn("would not re-initialise it", dry)
+        # First-run setup reaches the keyring only through this
+        # script; no second pacman path exists to fix.
+        self.assertIn("build-wsm-runtime.ps1", self.setup)
+        self.assertNotIn("pacman", self.setup)
+        wrapper = read("scripts/build-lsm-runtime.ps1")
+        self.assertIn("build-wsm-runtime.ps1", wrapper)
+        self.assertIn(
+            "219. \u2705 Windows runtime build",
+            self.parity)
+        self.assertIn(
+            "parity item 219", self.docs)
+
 if __name__ == "__main__":
     unittest.main()
