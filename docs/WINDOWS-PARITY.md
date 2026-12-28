@@ -7431,6 +7431,55 @@ Linux packaging scripts only.
     `sh`/WSL2 added. Real-hardware
     add-builtin refusal 🔬.
 
+
+213. ✅ Windows provision stop names what it
+    cannot stop (endpoint/CLI audit,
+    continuing items 42-212).
+    `POST /api/provision/stop` is
+    Windows-only (Linux has no such route
+    and no Manager/CLI caller uses it). It
+    cancelled only the legacy provisioning
+    job -- today only the template-save
+    copy runs there -- discarded the
+    `TerminateProcess` result, and answered
+    200 `{"ok":true}` unconditionally,
+    even while a real macOS setup, import
+    or app installation was running, none
+    of which this route can stop: the
+    caller was told the work had stopped
+    when it had not. The shared
+    `lsm/provision_stop_answers.hpp` now
+    carries the decision: the legacy job
+    is still cancelled when it runs (its
+    copy is independent of the real work,
+    and the item 209 gate already refuses
+    to start it while that work runs, so
+    the overlap is a race), a cancel that
+    fails is a 409 `could not stop the
+    provisioning job`, and real work
+    still running is a 409 naming it
+    (`macOS setup is running and cannot
+    be stopped from here.` / `An import
+    is running and cannot be stopped from
+    here.` / `An app installation is
+    running and cannot be stopped from
+    here.`, new wording because the
+    existing busy refusals say work is
+    running, not that this route cannot
+    stop it) instead of the claiming
+    200. Nothing running stays the
+    idempotent 200 `{"ok":true}` -- the
+    requested state already holds -- and
+    the legacy reader thread now clears
+    the process handle under the mutex
+    before closing it, so the cancel
+    check cannot read a closed handle.
+    Pinned by both-OS
+    `lsm_provision_stop_answers_tests`
+    and a contract test. Linux
+    behaviour/strings unchanged, no host
+    `sh`/WSL2 added. Real-hardware
+    provision-stop refusal 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

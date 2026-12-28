@@ -8938,5 +8938,78 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 212", self.docs)
 
+
+    def test_provision_stop_names_what_it_cannot_stop(self):
+        # Parity item 213: the Windows-only
+        # POST /api/provision/stop cancelled
+        # only the legacy job, discarded the
+        # TerminateProcess result, and
+        # answered 200 {"ok":true} even
+        # while a real setup/import/
+        # app-install it cannot stop was
+        # running. The decision now names
+        # the running work with a 409, a
+        # failed cancel is a 409, and
+        # nothing running stays the
+        # idempotent 200.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "provision_stop_answers.hpp")
+        self.assertIn("Parity item 213", header)
+        for fn in ("provision_stop_decision",
+                   "ProvisionStopDecision"):
+            self.assertIn(fn, header)
+        for text in (
+                "macOS setup is running and ",
+                "An import is running and ",
+                "An app installation is running ",
+                "cannot be stopped from ",
+                "could not stop the provisioning "):
+            self.assertIn(text, header)
+        self.assertIn(
+            '#include "lsm/'
+            'provision_stop_answers.hpp"',
+            self.daemon)
+        route_at = self.daemon.index(
+            'path == "/api/provision/stop"')
+        route = self.daemon[route_at:route_at + 2000]
+        self.assertIn(
+            "provision_stop_decision(", route)
+        self.assertIn(
+            "provisioner.busy()", route)
+        self.assertIn("import_running()", route)
+        self.assertIn("installer.busy()", route)
+        self.assertIn(
+            "kProvisionStopCancelError", route)
+        # The unconditional success answer
+        # is gone: the 200 is one branch of
+        # the decision, after the cancel.
+        self.assertLess(
+            route.index("provision.cancel()"),
+            route.index('"{\\"ok\\":true}"'))
+        self.assertNotIn(
+            "provision.cancel();\n"
+            "            resp = http_response(200",
+            route)
+        # cancel() reports its result and
+        # the reader thread clears the
+        # handle under the mutex before
+        # closing it.
+        self.assertIn("bool cancel() {",
+                      self.daemon)
+        self.assertIn(
+            "return TerminateProcess(proc, 1)",
+            self.daemon)
+        tests = read(
+            "tests/"
+            "lsm_provision_stop_answers_tests.cpp")
+        self.assertIn("item 213", tests)
+        self.assertIn(
+            "213. \u2705 Windows provision stop "
+            "names what it",
+            self.parity)
+        self.assertIn(
+            "parity item 213", self.docs)
+
 if __name__ == "__main__":
     unittest.main()
