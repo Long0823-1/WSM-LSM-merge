@@ -8358,6 +8358,50 @@ Linux packaging scripts only.
     Real-hardware
     compositor-verify answers
     🔬.
+232. ✅ Guest provisioning and
+    agent scripts resolve from a
+    dev build inside a source
+    checkout. The shared lookup
+    (`lsm/guest_script_lookup.hpp`)
+    searched the asset dir, the
+    installed `share\lsm\guest`
+    (then compat `share\wsm\guest`)
+    trees beside the exe/root/home
+    and fixed source-checkout
+    paths, so `lsmd.exe` running
+    from `build\windows\bin\Release`
+    with the data root elsewhere
+    (`%LOCALAPPDATA%\LSM`, no share
+    tree) reached none of the
+    checkout scripts and a fresh
+    install died at Stage 4/10
+    with "The installer
+    preparation script is
+    missing" (DESKTOP-AQUBLRL,
+    2026-12-28). The lookup now
+    also searches a share tree
+    beside the exe itself and
+    walks the exe_dir ancestors
+    (bounded, never the
+    filesystem root, deduped)
+    for a share tree or the
+    checkout `src\lsm-guest`
+    tree, after every explicit
+    installed-payload candidate,
+    so installed payloads still
+    win. Both provisioners and
+    the agent-script callers
+    share the change; Linux
+    candidate order otherwise
+    unchanged, no host
+    `sh`/WSL2 added. Pinned by
+    both-OS
+    `lsm_guest_script_lookup_tests`
+    (candidate order, dev-build
+    layout, exe-side share
+    shadowing) and a contract
+    test. Real-hardware resume
+    past Stage 4/10 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
