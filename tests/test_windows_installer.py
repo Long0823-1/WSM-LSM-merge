@@ -9544,5 +9544,48 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 221", self.docs)
 
 
+    def test_daemon_answers_sent_in_full(self):
+        # Parity item 222: Linux sends every daemon
+        # answer through a send_all loop; Windows
+        # issued one send() per answer and discarded
+        # the result, so a partial send truncated a
+        # large response under a head promising the
+        # full Content-Length.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "daemon_http_send.hpp")
+        self.assertIn("Parity item 222", header)
+        self.assertIn("daemon_http_send_all", header)
+        # Windows: all ten response sites go through
+        # the shared loop; the only raw send() left
+        # in the daemon is inside the wrapper.
+        self.assertEqual(
+            self.daemon.count(
+                "send_all_response(client, resp);"),
+            10)
+        self.assertEqual(
+            self.daemon.count("send(client,"), 1)
+        self.assertIn(
+            "daemon_http_send_all(", self.daemon)
+        self.assertNotIn(
+            "resp.c_str(), static_cast<int>(resp.size())",
+            self.daemon)
+        # Linux keeps its loop, through the same
+        # shared helper.
+        linux_daemon = read(
+            "src/lsm-runtime/src/lsmd_linux.cpp")
+        self.assertIn(
+            "daemon_http_send_all(", linux_daemon)
+        self.assertIn("MSG_NOSIGNAL", linux_daemon)
+        self.assertIn(
+            "Parity item 222",
+            read("tests/lsm_daemon_http_send_tests.cpp"))
+        self.assertIn(
+            "222. \u2705 Windows daemon answers",
+            self.parity)
+        self.assertIn(
+            "parity item 222", self.docs)
+
+
 if __name__ == "__main__":
     unittest.main()

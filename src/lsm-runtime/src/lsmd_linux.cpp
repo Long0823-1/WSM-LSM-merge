@@ -46,6 +46,7 @@
 #include "lsm/daemon_query.hpp"
 #include "lsm/daemon_http_request.hpp"
 #include "lsm/daemon_http_response.hpp"
+#include "lsm/daemon_http_send.hpp"
 #include "lsm/daemon_args.hpp"
 #include "lsm/daemon_ui_file.hpp"
 #include "lsm/setup_plan_answers.hpp"
@@ -156,7 +157,13 @@ bool json_bool(const std::string& body,const std::string& key,bool fallback){
 long long json_ll(const std::string& body,const std::string& key,long long fallback){
  return lsm::runtime::daemon_json_ll(body,key,fallback);
 }
-bool send_all(int s,const std::string& d){size_t o=0;while(o<d.size()){ssize_t n=::send(s,d.data()+o,d.size()-o,MSG_NOSIGNAL);if(n<=0)return false;o+=static_cast<size_t>(n);}return true;}
+// Shared with Windows (parity item 222);
+// the partial-send loop and bytes are
+// unchanged.
+bool send_all(int s,const std::string& d){
+ return lsm::runtime::daemon_http_send_all(d,[s](const char* p,size_t n)->long long{
+  return static_cast<long long>(::send(s,p,n,MSG_NOSIGNAL));});
+}
 // Shared with Windows (parity item 111);
 // the head and bytes are unchanged.
 std::string http_resp(int code,const std::string& body,const std::string& type="application/json; charset=utf-8"){

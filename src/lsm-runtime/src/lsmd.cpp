@@ -106,6 +106,7 @@
 #include "lsm/daemon_query.hpp"
 #include "lsm/daemon_http_request.hpp"
 #include "lsm/daemon_http_response.hpp"
+#include "lsm/daemon_http_send.hpp"
 #include "lsm/daemon_args.hpp"
 #include "lsm/daemon_ui_file.hpp"
 #include "lsm/setup_plan_answers.hpp"
@@ -277,6 +278,20 @@ std::string http_response(
     return lsm::runtime::daemon_http_response(
         code, body, lsm::core::resolve_manager_port(),
         content_type);
+}
+
+// Send a whole daemon response (parity item 222): the Linux
+// send_all loop, so a partial Winsock send no longer truncates
+// a large answer under a head promising the full
+// Content-Length. Chunks stay within int range for send().
+bool send_all_response(SOCKET client, const std::string& resp) {
+    return lsm::runtime::daemon_http_send_all(
+        resp, [client](const char* p, std::size_t n) -> long long {
+            return send(client, p,
+                        static_cast<int>(
+                            std::min<std::size_t>(n, 1u << 20)),
+                        0);
+        });
 }
 
 // Visible error page for a missing Manager UI. Plain-text 404s render
@@ -4126,7 +4141,7 @@ int main(int argc, char** argv) {
             const std::string resp = http_response(
                 lsm::runtime::kDaemonHttpHeadersTooLargeCode,
                 lsm::runtime::daemon_http_headers_too_large_json());
-            send(client, resp.c_str(), static_cast<int>(resp.size()), 0);
+            send_all_response(client, resp);
             closesocket(client);
             continue;
         }
@@ -6868,7 +6883,7 @@ int main(int argc, char** argv) {
                     resp = http_response(
                         lsm::runtime::kAppLaunchInvalidVmHttpCode,
                         lsm::runtime::app_launch_invalid_vm_json());
-                    send(client, resp.c_str(), static_cast<int>(resp.size()), 0);
+                    send_all_response(client, resp);
                     closesocket(client);
                     continue;
                 }
@@ -6878,7 +6893,7 @@ int main(int argc, char** argv) {
                         "{\"ok\":false,\"restart_required\":true,\"error\":\"Select "
                         "this VM and restart WSM first; the Windows daemon serves "
                         "one VM at a time for launch/install.\"}");
-                    send(client, resp.c_str(), static_cast<int>(resp.size()), 0);
+                    send_all_response(client, resp);
                     closesocket(client);
                     continue;
                 }
@@ -7060,7 +7075,7 @@ int main(int argc, char** argv) {
                 if (!vm_name.empty() && !valid_vm_name(vm_name)) {
                     resp = http_response(400,
                         lsm::runtime::app_install_invalid_vm_json());
-                    send(client, resp.c_str(), static_cast<int>(resp.size()), 0);
+                    send_all_response(client, resp);
                     closesocket(client);
                     continue;
                 }
@@ -7069,7 +7084,7 @@ int main(int argc, char** argv) {
                         "{\"ok\":false,\"restart_required\":true,\"error\":\"Select "
                         "this VM and restart WSM first; the Windows daemon serves "
                         "one VM at a time for launch/install.\"}");
-                    send(client, resp.c_str(), static_cast<int>(resp.size()), 0);
+                    send_all_response(client, resp);
                     closesocket(client);
                     continue;
                 }
@@ -7087,7 +7102,7 @@ int main(int argc, char** argv) {
                 // body is a 400, not a job that then fails.
                 resp = http_response(400,
                     lsm::runtime::app_install_path_required_json());
-                send(client, resp.c_str(), static_cast<int>(resp.size()), 0);
+                send_all_response(client, resp);
                 closesocket(client);
                 continue;
             }
@@ -7102,7 +7117,7 @@ int main(int argc, char** argv) {
                 if (!vm_name.empty() && !valid_vm_name(vm_name)) {
                     resp = http_response(400,
                         lsm::runtime::app_install_invalid_vm_json());
-                    send(client, resp.c_str(), static_cast<int>(resp.size()), 0);
+                    send_all_response(client, resp);
                     closesocket(client);
                     continue;
                 }
@@ -7111,7 +7126,7 @@ int main(int argc, char** argv) {
                         "{\"ok\":false,\"restart_required\":true,\"error\":\"Select "
                         "this VM and restart WSM first; the Windows daemon serves "
                         "one VM at a time for launch/install.\"}");
-                    send(client, resp.c_str(), static_cast<int>(resp.size()), 0);
+                    send_all_response(client, resp);
                     closesocket(client);
                     continue;
                 }
@@ -7128,7 +7143,7 @@ int main(int argc, char** argv) {
             if (lsm::runtime::app_install_body_missing(app)) {
                 resp = http_response(400,
                     lsm::runtime::app_install_path_required_json());
-                send(client, resp.c_str(), static_cast<int>(resp.size()), 0);
+                send_all_response(client, resp);
                 closesocket(client);
                 continue;
             }
@@ -7528,7 +7543,7 @@ int main(int argc, char** argv) {
                     method, path));
         }
 
-        send(client, resp.c_str(), static_cast<int>(resp.size()), 0);
+        send_all_response(client, resp);
         closesocket(client);
     }
 
