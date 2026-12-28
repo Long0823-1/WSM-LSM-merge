@@ -8246,6 +8246,61 @@ Linux packaging scripts only.
     Real-hardware
     hide-runtime-windows
     answers 🔬.
+230. ✅ Windows doctor, setup
+    plan and setup preflight
+    gate on the Vulkan 1.3 floor
+    reims-vgpu requires. The
+    Windows GPU probe reported
+    `vulkan_supported` for any
+    enumerated Vulkan device and
+    preflight never looked at the
+    GPU at all, so a measured
+    Vulkan 1.1.95 driver (Intel
+    UHD Graphics 620, 2019
+    driver) passed doctor and
+    Stage 1/10, downloaded
+    ~18 GB of macOS, and only
+    failed at Stage 4/10 when
+    the installer QEMU refused
+    the device
+    (`rt-refused-no-device`).
+    The requirement now lives in
+    shared `lsm/host_probe.hpp`
+    (`vulkan_api_meets_requirement`
+    / `gpu_vulkan_ready` /
+    `vulkan_requirement_message`):
+    the probe picks a device
+    that meets the floor over a
+    discrete one below it and
+    reports `vulkan_supported`
+    only at 1.3+, doctor answers
+    `vulkan_required_api` /
+    `vulkan_ready`, names the
+    GPU and version found on
+    stderr and exits 1 below the
+    floor, `GET /api/setup/plan`
+    carries `vulkan_ready` /
+    `vulkan_api` / `gpu_name` so
+    the review screen warns and
+    disables Install before any
+    download, and preflight
+    stops at Stage 1/10 with the
+    same wording (a VM already
+    running is not gated, as
+    with the memory check).
+    Pinned by both-OS
+    `lsm_host_probe_tests`, the
+    setup-plan answer test and a
+    contract test. Linux does
+    not gate on a probed API
+    version: its plan answers
+    the ready default with empty
+    strings, and its behaviour
+    is otherwise unchanged; no
+    host `sh`/WSL2 added.
+    Real-hardware below-floor
+    doctor/plan/preflight
+    answers 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

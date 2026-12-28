@@ -9881,6 +9881,96 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 229", self.docs)
 
+    def test_vulkan_floor_gates_doctor_plan_preflight(self):
+        # Parity item 230: a Vulkan
+        # 1.1 driver passed doctor
+        # and Stage 1/10 preflight,
+        # downloaded ~18 GB, and
+        # only failed at installer
+        # boot when reims-vgpu
+        # refused the device.
+        header = read(
+            "src/lsm-core/include/lsm/"
+            "host_probe.hpp")
+        self.assertIn("Parity item 230", header)
+        for fn in (
+                "vulkan_api_meets_requirement",
+                "gpu_vulkan_ready",
+                "vulkan_requirement_message"):
+            self.assertIn(fn, header)
+        # The probe no longer calls
+        # any enumerated device
+        # supported, and a device
+        # meeting the floor outranks
+        # a discrete one below it.
+        probe = read(
+            "src/lsm-core/src/"
+            "host_probe.cpp")
+        self.assertNotIn(
+            "info.vulkan_supported = true;",
+            probe)
+        self.assertIn(
+            "info.vulkan_supported = "
+            "vulkan_api_meets_requirement(",
+            probe)
+        self.assertIn(
+            '\\"vulkan_ready\\"', probe)
+        # Doctor exits on the floor
+        # and names it on stderr;
+        # stdout stays JSON.
+        doctor = self.cli.split(
+            'if (cmd == "doctor")')[1].split(
+            'if (cmd == "vm-cmd")')[0]
+        self.assertIn(
+            "gpu_vulkan_ready("
+            "report.primary_gpu)", doctor)
+        self.assertIn(
+            "std::cerr << lsm::core::"
+            "vulkan_requirement_message(",
+            doctor)
+        # Preflight stops before the
+        # download, and the plan
+        # carries the answer the
+        # review screen gates on.
+        provisioner = read(
+            "src/lsm-runtime/src/"
+            "provisioner.cpp")
+        self.assertIn(
+            "Vulkan preflight failed: ",
+            provisioner)
+        self.assertIn(
+            "Setup stopped before "
+            "downloading or starting "
+            "macOS", provisioner)
+        self.assertIn(
+            "p.vulkan_ready = "
+            "lsm::core::gpu_vulkan_ready(gpu);",
+            provisioner)
+        plan = read(
+            "src/lsm-runtime/include/lsm/"
+            "setup_plan_answers.hpp")
+        for field in ('\\"vulkan_ready\\"',
+                      '\\"vulkan_api\\"',
+                      '\\"gpu_name\\"'):
+            self.assertIn(field, plan)
+        self.assertIn(
+            "plan.vulkan_ready = "
+            "p.vulkan_ready;", self.daemon)
+        setup_js = read(
+            "src/lsm-manager/setup.js")
+        self.assertIn(
+            "e.vulkan_ready === false",
+            setup_js)
+        self.assertIn(
+            "Parity item 230",
+            read("tests/"
+                 "lsm_host_probe_tests.cpp"))
+        self.assertIn(
+            "230. \u2705 Windows",
+            self.parity)
+        self.assertIn(
+            "parity item 230", self.docs)
+
 
 if __name__ == "__main__":
     unittest.main()

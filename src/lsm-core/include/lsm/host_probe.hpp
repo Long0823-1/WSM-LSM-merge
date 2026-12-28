@@ -36,6 +36,60 @@ struct GpuAdapterInfo {
     bool is_discrete = false;
 };
 
+// Parity item 230: reims-vgpu (metal2vulkan) refuses a host GPU
+// below Vulkan 1.3 (rt-refused-no-device), but the Windows probe
+// reported vulkan_supported for any enumerated device, so doctor
+// exited 0 and setup preflight passed on a Vulkan 1.1 driver and
+// only failed at installer boot, after the macOS download. The
+// requirement and its wording live here so doctor, the setup
+// plan and preflight all answer the same way.
+inline constexpr uint32_t kRequiredVulkanMajor = 1;
+inline constexpr uint32_t kRequiredVulkanMinor = 3;
+
+inline bool vulkan_api_meets_requirement(uint32_t major, uint32_t minor) {
+    return major > kRequiredVulkanMajor ||
+           (major == kRequiredVulkanMajor && minor >= kRequiredVulkanMinor);
+}
+
+// A GPU WSM can actually start macOS on: a Vulkan device was
+// found and it meets the 1.3 floor. On Linux vulkan_supported is
+// ICD presence with no probed API version, so this stays false
+// there; Linux doctor/preflight do not gate on it.
+inline bool gpu_vulkan_ready(const GpuAdapterInfo& gpu) {
+    return gpu.vulkan_supported &&
+           vulkan_api_meets_requirement(gpu.vulkan_api_major,
+                                        gpu.vulkan_api_minor);
+}
+
+inline std::string vulkan_api_string(const GpuAdapterInfo& gpu) {
+    return std::to_string(gpu.vulkan_api_major) + "." +
+           std::to_string(gpu.vulkan_api_minor) + "." +
+           std::to_string(gpu.vulkan_api_patch);
+}
+
+// Empty when the GPU is ready; otherwise the refusal shown by
+// doctor and setup preflight, naming what was found.
+inline std::string vulkan_requirement_message(const GpuAdapterInfo& gpu) {
+    if (gpu_vulkan_ready(gpu)) return {};
+    const std::string required =
+        std::to_string(kRequiredVulkanMajor) + "." +
+        std::to_string(kRequiredVulkanMinor);
+    if (gpu.vulkan_api_major == 0 && gpu.vulkan_api_minor == 0) {
+        return "No Vulkan " + required +
+               " GPU was found on this PC. WSM needs a GPU and graphics "
+               "driver with Vulkan " +
+               required +
+               " or newer to display macOS. Update the graphics driver, "
+               "then try again.";
+    }
+    return "The GPU" +
+           (gpu.name.empty() ? std::string() : " \"" + gpu.name + "\"") +
+           " provides Vulkan " + vulkan_api_string(gpu) +
+           ", but WSM needs Vulkan " + required +
+           " or newer to display macOS. Update the graphics driver, "
+           "then try again.";
+}
+
 struct HostSystemReport {
     std::string os_version;
     std::string cpu_name;

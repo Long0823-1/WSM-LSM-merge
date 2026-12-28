@@ -5493,6 +5493,9 @@ int main(int argc, char** argv) {
             lsm::runtime::SetupPlanAnswer plan;
             plan.reuse_installer = p.reuse_installer;
             plan.hypervisor_ready = p.whpx_ready;
+            plan.vulkan_ready = p.vulkan_ready;
+            plan.vulkan_api = p.vulkan_api;
+            plan.gpu_name = p.gpu_name;
             plan.macos_name = p.macos_name;
             plan.download_bytes = p.download_bytes;
             plan.disk_needed_bytes = p.disk_needed_bytes;

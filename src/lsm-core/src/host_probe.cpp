@@ -260,22 +260,37 @@ GpuAdapterInfo probe_primary_gpu() {
                 if (fnEnumPhys(inst, &devCount, nullptr) == 0 && devCount > 0) {
                     std::vector<VkPhysicalDevice> devs(devCount);
                     if (fnEnumPhys(inst, &devCount, devs.data()) == 0) {
+                        // Parity item 230: pick a device WSM can
+                        // use. A discrete GPU below the Vulkan 1.3
+                        // floor must not shadow an integrated one
+                        // that meets it, and a device below the
+                        // floor is not "supported" just for
+                        // enumerating (the old answer let doctor
+                        // and preflight pass a Vulkan 1.1 driver).
                         VkPhysicalDevice chosen = devs[0];
                         VkPhysicalDeviceProperties chosenProps{};
+                        int chosenRank = -1;
                         for (auto d : devs) {
                             VkPhysicalDeviceProperties p{};
                             fnGetProps(d, &p);
-                            if (p.deviceType == 2) { // VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU
+                            const uint32_t major = (p.apiVersion >> 22) & 0x7Fu;
+                            const uint32_t minor = (p.apiVersion >> 12) & 0x3FFu;
+                            const bool meets =
+                                vulkan_api_meets_requirement(major, minor);
+                            const bool discrete =
+                                p.deviceType == 2; // VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU
+                            const int rank = (meets ? 2 : 0) + (discrete ? 1 : 0);
+                            if (rank > chosenRank) {
                                 chosen = d;
                                 chosenProps = p;
-                                break;
+                                chosenRank = rank;
                             }
-                            if (chosen == d) chosenProps = p;
                         }
-                        info.vulkan_supported = true;
                         info.vulkan_api_major = (chosenProps.apiVersion >> 22) & 0x7Fu;
                         info.vulkan_api_minor = (chosenProps.apiVersion >> 12) & 0x3FFu;
                         info.vulkan_api_patch = chosenProps.apiVersion & 0xFFFu;
+                        info.vulkan_supported = vulkan_api_meets_requirement(
+                            info.vulkan_api_major, info.vulkan_api_minor);
                         if (info.name.empty()) {
                             info.name = chosenProps.deviceName;
                             info.vendor_id = chosenProps.vendorID;
@@ -361,6 +376,9 @@ std::string host_report_to_json(const HostSystemReport& r) {
         << "    \"vulkan_api\": \"" << r.primary_gpu.vulkan_api_major << "."
                                     << r.primary_gpu.vulkan_api_minor << "."
                                     << r.primary_gpu.vulkan_api_patch << "\",\n"
+        << "    \"vulkan_required_api\": \"" << kRequiredVulkanMajor << "."
+                                           << kRequiredVulkanMinor << "\",\n"
+        << "    \"vulkan_ready\": " << (gpu_vulkan_ready(r.primary_gpu) ? "true" : "false") << ",\n"
         << "    \"ext_external_memory_win32\": " << (r.primary_gpu.ext_external_memory_win32 ? "true" : "false") << ",\n"
         << "    \"ext_external_semaphore_win32\": " << (r.primary_gpu.ext_external_semaphore_win32 ? "true" : "false") << "\n"
         << "  }\n"

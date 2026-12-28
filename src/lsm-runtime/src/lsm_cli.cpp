@@ -2510,7 +2510,14 @@ int main(int argc, char** argv) {
     if (cmd == "doctor") {
         auto report = lsm::core::probe_host_system(lsm::core::resolve_lsm_root() + "");
         std::cout << lsm::core::host_report_to_json(report) << "\n";
-        return (report.whpx.partition_create_verified && report.primary_gpu.vulkan_supported) ? 0 : 1;
+        // Parity item 230: a Vulkan device below 1.3 is not
+        // ready, however well it enumerates; name it on stderr
+        // (stdout stays the JSON report) and exit 1.
+        if (!lsm::core::gpu_vulkan_ready(report.primary_gpu)) {
+            std::cerr << lsm::core::vulkan_requirement_message(report.primary_gpu) << "\n";
+        }
+        return (report.whpx.partition_create_verified &&
+                lsm::core::gpu_vulkan_ready(report.primary_gpu)) ? 0 : 1;
     }
 
     if (cmd == "vm-cmd") {
