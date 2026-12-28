@@ -1060,8 +1060,10 @@ jobs:
               -Method Post -ContentType "application/json" `
               -Body (@{ source_kind = "vm"; source_vm_name = "alpha"; path = $srcRoot;
                         vm_name = "importedvm"; cpus = 4; memory_mib = 8192;
-                        display_mode = "window"; agent_iso = $false;
-                        csr_profile = "sip" } | ConvertTo-Json)
+                        display_mode = "window"; agent_iso = $false } | ConvertTo-Json)
+            # (No csr_profile here: an explicit choice always
+            # applies since parity item 239, and this fixture's
+            # opencore.qcow2 is not a real image to patch.)
             if (-not $import.ok -or $import.mode -ne "import") { throw "setup/import not accepted" }
             $progress = $null
             for ($i = 0; $i -lt 60; $i++) {

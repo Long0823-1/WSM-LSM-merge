@@ -15,13 +15,31 @@ const S = { step: "welcome", mode: "fresh", runtime: "full", accepted: false, en
   csr: { profile: "sip", custom: "", temporary: true, boot_args: "", boot_args_confirmed: false } };
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+// Parity item 239 (audit C): every answer is normalised to an
+// object whose ok tells the truth. An HTTP error or a non-JSON
+// body used to read as {} -- ok undefined, which the begin/
+// import checks treated as success and walked into the
+// progress screen for a job that never started.
 async function api(path, opts = {}) {
+  let r;
   try {
-    const r = await fetch(API + path, { ...opts,
+    r = await fetch(API + path, { ...opts,
       headers: { ...(opts.body ? { "Content-Type": "application/json" } : {}), ...(opts.headers || {}) } });
-    try { return await r.json(); } catch { return {}; }
   } catch { return { ok: false, error: "Could not reach the local setup service." }; }
+  let body = null;
+  try { body = await r.json(); } catch { /* non-JSON below */ }
+  if (!body || typeof body !== "object" || Array.isArray(body))
+    return { ok: false, status: r.status,
+             error: `The local setup service answered HTTP ${r.status} without a usable reply.` };
+  if (!r.ok && body.ok === undefined) body.ok = false;
+  if (body.ok === false && !body.error)
+    body.error = `The local setup service refused the request (HTTP ${r.status}).`;
+  return body;
 }
+const isWindows = () => (S.env && S.env.platform) === "windows";
+const homePlaceholder = (rest) => isWindows()
+  ? "C:\\Users\\you\\" + rest.replaceAll("/", "\\")
+  : "/home/you/" + rest;
 const post = (path, body) => api(path, { method: "POST", body: JSON.stringify(body || {}) });
 const gb = (b) => (Number(b) / 1e9).toFixed(1).replace(/\.0$/, "") + " GB";
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) =>
@@ -36,6 +54,15 @@ const CHECK = `<svg viewBox="0 0 12 12"><path d="M2.5 6.5l2.2 2.2 4.8-5"/></svg>
 let dialogSeq = 0;
 const dialogWaiters = new Map();
 function sendDialogRequest(url) {
+  // Windows shell (parity item 239): WebView2 has no frame-
+  // navigation capture in the bundled header, so the request
+  // rides chrome.webview.postMessage; the Qt shell keeps the
+  // hidden-iframe scheme navigation below.
+  if (window.chrome && window.chrome.webview &&
+      typeof window.chrome.webview.postMessage === "function") {
+    window.chrome.webview.postMessage(url);
+    return;
+  }
   // Hidden iframe to the registered lsm-dialog scheme; the Qt shell's
   // scheme handler opens the native picker and replies with an empty page.
   const frame = document.createElement("iframe");
@@ -184,7 +211,10 @@ function storageInfoHtml(info) {
     ? `<div class="warn"><b>Warning: this storage is on ${esc(info.filesystem_type || "tmpfs")} (RAM-backed, e.g. /tmp).</b>
        It is usually far too small for a macOS VM and its contents vanish on reboot.
        Choose a folder on a real disk instead.</div>` : "";
-  const warn = tmpfsWarn + (info.has_vm
+  const warn = tmpfsWarn +
+    (info.error ? `<div class="warn"><b>${esc(info.error)}</b></div>` : "") +
+    (info.warning ? `<div class="warn">${esc(info.warning)}</div>` : "") +
+    (info.has_vm
     ? `<div class="warn">This location already contains a VM. Continuing may reuse or overwrite that VM's data — pick an empty folder unless that is what you intend.</div>`
     : info.has_existing_data
     ? `<div class="warn">This folder already contains data. Setup will add its files alongside it.</div>` : "");
@@ -201,7 +231,7 @@ function storageSectionHtml() {
         <label class="field-label" for="storage-path-input">Storage location</label>
         <div class="path-row">
           <input id="storage-path-input" type="text" spellcheck="false" autocomplete="off"
-                 placeholder="/home/you/.local/share/lsm" value="${esc(S.storage.path)}">
+                 placeholder="${esc(homePlaceholder(".local/share/lsm"))}" value="${esc(S.storage.path)}">
           <button class="btn picker" id="choose-storage" type="button">Choose storage location…</button>
           <button class="btn" id="apply-storage" type="button">Check &amp; use typed path</button>
         </div>
@@ -220,12 +250,16 @@ async function applyStorage(path, { apply = true } = {}) {
   path = String(path || "").trim();
   if (!path) { say("Enter a storage path first.", "bad"); return false; }
   say("Checking this location…", "");
-  const v = await post("/api/setup/storage/validate", { path });
+  // Mode-specific floor (parity item 239): fresh needs the
+  // full install space; an import only its required bytes.
+  const modeBody = { path, mode: S.mode,
+                     required_bytes: S.mode === "import" ? importRequiredBytes() : 0 };
+  const v = await post("/api/setup/storage/validate", modeBody);
   if (v.storage) { S.storage.info = v.storage; if (infoBox) infoBox.innerHTML = storageInfoHtml(v.storage); }
-  if (!v.ok) { say(v.error || "This location cannot be used.", "bad"); return false; }
+  if (v.ok !== true) { say(v.error || "This location cannot be used.", "bad"); return false; }
   if (!apply) { say("This location looks usable.", "ok"); return true; }
-  const r = await post("/api/setup/storage", { path });
-  if (!r.ok) { say(r.error || "Could not switch the storage location.", "bad"); return false; }
+  const r = await post("/api/setup/storage", modeBody);
+  if (r.ok !== true) { say(r.error || "Could not switch the storage location.", "bad"); return false; }
   S.storage.path = r.storage_path || (r.storage && r.storage.path) || path;
   S.storage.appliedPath = S.storage.path;
   if (r.storage) { S.storage.info = r.storage; if (infoBox) infoBox.innerHTML = storageInfoHtml(r.storage); }
@@ -363,6 +397,10 @@ function csrPayload() {
     custom = "0x" + raw.replace(/^0x/i, "").toUpperCase();
   }
   const bootArgs = c.boot_args.trim();
+  // Daemon limit (parity item 239): 512 bytes, no controls.
+  if (new TextEncoder().encode(bootArgs).length > 512 ||
+      /[\u0000-\u001f\u007f]/.test(bootArgs))
+    return fail("Boot arguments must be at most 512 bytes without control characters or newlines.", "boot-args");
   if (bootArgs && !c.boot_args_confirmed)
     return fail("Tick the confirmation box to apply these boot arguments, or clear the field.", "boot-args-confirmed");
   setMsg(msg, "", "");
@@ -373,6 +411,19 @@ function csrPayload() {
 // Plan defaults seed the form once; user edits are never overwritten.
 function seedFromPlan(e) {
   if (!e) return;
+  // Resume seed (parity item 239): recorded non-secret
+  // settings fill the account form once; user edits and the
+  // password (never recorded) are untouched.
+  const rec = e.recorded_settings;
+  if (rec && !S.account.username && !S.accountSeeded) {
+    S.accountSeeded = true;
+    S.account = { username: rec.username || "",
+                  display_name: rec.display_name || "",
+                  language: rec.language || S.account.language,
+                  region: rec.region || S.account.region,
+                  keyboard: rec.keyboard || S.account.keyboard,
+                  timezone: rec.timezone || S.account.timezone };
+  }
   if (!S.storage.path) {
     S.storage.path = (e.storage && e.storage.path) || e.storage_path || "";
     S.storage.appliedPath = S.storage.path;
@@ -445,7 +496,7 @@ async function inspectImport() {
   if (!path) { setMsg(msg, c.kind === "vm" ? "Choose an LSM VM folder or LSM root first." : "Choose or type a disk image path first.", "bad"); return false; }
   setMsg(msg, c.kind === "vm" ? "Inspecting the VM…" : "Inspecting the image…", "");
   const r = await post("/api/setup/import/inspect", { path });
-  if (!r.ok) {
+  if (r.ok !== true) {
     c.info = null; c.candidates = []; c.inspectedPath = "";
     const box = document.getElementById("import-info"); if (box) box.innerHTML = "";
     const sel = document.getElementById("import-source-vm-field"); if (sel) sel.hidden = true;
@@ -456,10 +507,14 @@ async function inspectImport() {
   if (r.storage) { S.storage.info = r.storage;
     const sb = document.getElementById("storage-info");
     if (sb) sb.innerHTML = storageInfoHtml(r.storage); }
+  if (r.storage_path) S.storage.appliedPath = r.storage_path;
   c.required_bytes = r.required_bytes || 0;
   const box = document.getElementById("import-info");
   if (r.kind === "vm-folder") {
+    // Kind follows the inspected source (parity item 239),
+    // and the segmented control follows the kind.
     c.kind = "vm"; c.candidates = r.candidates || [];
+    S.syncImportKind?.();
     if (!c.candidates.some((v) => v.name === c.source_vm_name))
       c.source_vm_name = c.candidates[0]?.name || "";
     const cand = selectedCandidate();
@@ -492,10 +547,32 @@ async function inspectImport() {
       : "LSM VM looks usable. The source VM will not be modified.", "ok");
     return true;
   }
+  c.kind = "disk"; c.candidates = [];
+  S.syncImportKind?.();
   c.info = r.info || {};
   if (box) box.innerHTML = importInfoHtml(c.info);
   setMsg(msg, "Image looks usable. The original file will not be modified.", "ok");
   return true;
+}
+
+// Parity item 239: a plan that says setup cannot proceed
+// (fetch failure, ok=false, missing required assets) blocks
+// the start button with a retry instead of failing at begin.
+// Assets gate fresh installs only; imports do not need them.
+function planBlockMessage(e, { assets = true } = {}) {
+  if (!e || typeof e !== "object") return "Could not read the setup plan.";
+  if (assets && e.assets_error) return e.assets_error;
+  if (e.ok === false) {
+    if (!assets && e.assets_error && e.error === e.assets_error) return "";
+    return e.error || "Setup cannot start yet.";
+  }
+  return "";
+}
+function retryButton(label, fn) {
+  const b = document.createElement("button");
+  b.className = "btn"; b.type = "button"; b.textContent = label;
+  b.onclick = fn;
+  return b;
 }
 
 const VIEWS = {
@@ -582,7 +659,7 @@ const VIEWS = {
           <div class="field" data-field="acct-password">
             <label class="field-label" for="acct-password">Password</label>
             <input id="acct-password" type="password" autocomplete="new-password">
-            <p class="field-note">4–128 characters</p>
+            <p class="field-note">4–128 bytes</p>
           </div>
           <div class="field" data-field="acct-password2">
             <label class="field-label" for="acct-password2">Confirm password</label>
@@ -679,12 +756,23 @@ const VIEWS = {
         timezone: combos["acct-timezone"].value,
       };
       const errors = []; // [fieldId, message]
+      // Daemon-identical validation (parity item 239): the
+      // reserved names, and display-name/password limits in
+      // UTF-8 bytes (the daemon counts bytes, so a multibyte
+      // password the UI called 128 characters was refused
+      // only at Install).
+      const byteLen = (v) => new TextEncoder().encode(v).length;
+      const hasControl = (v) => /[\u0000-\u001f\u007f]/.test(v);
       if (!/^[a-z_][a-z0-9_-]{0,30}$/.test(S.account.username))
         errors.push(["acct-username", "Account name must start with a lowercase letter or _ and use lowercase letters, digits, - or _ (max 31)."]);
-      if (!S.account.display_name)
-        errors.push(["acct-display", "Display name must not be empty."]);
-      if (pw.length < 4 || pw.length > 128)
-        errors.push(["acct-password", "Password must be 4–128 characters."]);
+      else if (["root", "admin", "daemon", "nobody", "loginwindow",
+                "_mbsetupuser", "setup", "guest"].includes(S.account.username))
+        errors.push(["acct-username", "That account name is reserved by macOS; choose another."]);
+      if (!S.account.display_name || byteLen(S.account.display_name) > 64 ||
+          hasControl(S.account.display_name))
+        errors.push(["acct-display", "Display name must be 1–64 bytes without control characters."]);
+      if (byteLen(pw) < 4 || byteLen(pw) > 128 || hasControl(pw))
+        errors.push(["acct-password", "Password must be 4–128 bytes without control characters or newlines."]);
       if (pw !== pw2)
         errors.push(["acct-password2", "Passwords do not match."]);
       if (!/^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(S.account.language) || S.account.language.length > 35)
@@ -721,7 +809,10 @@ const VIEWS = {
 
   async review() {
     S.mode = "fresh"; syncRail("review");
-    S.env = S.env || await api("/api/setup/plan");
+    // Re-read the plan on every entry (parity item 239):
+    // free space, assets and readiness may have changed
+    // since the account step.
+    S.env = await api("/api/setup/plan");
     const e = S.env || {};
     seedFromPlan(e);
     const reuse = e.reuse_installer;
@@ -768,41 +859,49 @@ const VIEWS = {
       ["Back", () => go("account")]);
     const refreshWarnings = () => {
       const box = document.getElementById("review-warnings"); box.innerHTML = "";
-      const free = S.storage.info?.free_bytes ?? e.free_bytes;
-      const lowSpace = typeof free === "number" && free < (e.disk_needed_bytes || 40e9);
+      const env = S.env || e;
+      const free = S.storage.info?.free_bytes ?? env.free_bytes;
+      const lowSpace = typeof free === "number" && free < (env.disk_needed_bytes || 40e9);
       if (typeof free === "number") document.getElementById("fact-free").textContent = gb(free);
-      if (e.whpx_ready === false) {
+      const planBlock = planBlockMessage(env);
+      if (planBlock) {
         const w = document.createElement("div"); w.className = "err";
-        w.textContent = "KVM is not available. Check /dev/kvm permissions and virtualization in BIOS/UEFI.";
+        w.setAttribute("role", "alert");
+        w.textContent = planBlock;
         box.appendChild(w);
-        const retry = document.createElement("button");
-        retry.className = "btn"; retry.type = "button"; retry.textContent = "Check again";
-        retry.onclick = async () => { S.env = null; await go("review"); };
-        box.appendChild(retry);
+        box.appendChild(retryButton("Check again", async () => { await go("review"); }));
       }
-      if (e.vulkan_ready === false) {
+      if (env.whpx_ready === false) {
         const w = document.createElement("div"); w.className = "err";
-        const found = e.vulkan_api && e.vulkan_api !== "0.0.0"
-          ? `The GPU${e.gpu_name ? ` "${e.gpu_name}"` : ""} provides Vulkan ${e.vulkan_api}, but WSM needs Vulkan 1.3 or newer to display macOS.`
+        w.textContent = isWindows()
+          ? "Windows Hypervisor Platform (WHPX) is not available. Enable virtualization in BIOS/UEFI and the Windows Hypervisor Platform feature, then check again."
+          : "KVM is not available. Check /dev/kvm permissions and virtualization in BIOS/UEFI.";
+        box.appendChild(w);
+        box.appendChild(retryButton("Check again", async () => { await go("review"); }));
+      }
+      if (env.vulkan_ready === false) {
+        const w = document.createElement("div"); w.className = "err";
+        const found = env.vulkan_api && env.vulkan_api !== "0.0.0"
+          ? `The GPU${env.gpu_name ? ` "${env.gpu_name}"` : ""} provides Vulkan ${env.vulkan_api}, but WSM needs Vulkan 1.3 or newer to display macOS.`
           : "No Vulkan 1.3 GPU was found on this PC. WSM needs a GPU and graphics driver with Vulkan 1.3 or newer to display macOS.";
         w.textContent = `${found} Update the graphics driver, then check again. Setup has not downloaded anything yet.`;
         box.appendChild(w);
-        const retry = document.createElement("button");
-        retry.className = "btn"; retry.type = "button"; retry.textContent = "Check again";
-        retry.onclick = async () => { S.env = null; await go("review"); };
-        box.appendChild(retry);
+        box.appendChild(retryButton("Check again", async () => { await go("review"); }));
       }
       if (lowSpace) {
         const w = document.createElement("div"); w.className = "err";
-        w.textContent = `There isn't enough free space at the chosen storage location: setup needs about ${gb(e.disk_needed_bytes || 40e9)} and ${gb(free)} is free. Free some space or choose another storage location.`;
+        w.textContent = `There isn't enough free space at the chosen storage location: setup needs about ${gb(env.disk_needed_bytes || 40e9)} and ${gb(free)} is free. Free some space or choose another storage location.`;
         box.appendChild(w);
+        // Freed space is re-measured, not cached (item 239).
+        box.appendChild(retryButton("Check free space again", async () => { await go("review"); }));
       }
       if (!S.account.username || !S.password) {
         const w = document.createElement("div"); w.className = "warn";
         w.textContent = "Your macOS account has not been entered yet. Go back to Account before installing.";
         box.appendChild(w);
       }
-      footEl.querySelector(".primary").disabled = lowSpace || e.whpx_ready === false || e.vulkan_ready === false;
+      footEl.querySelector(".primary").disabled =
+        !!planBlock || lowSpace || env.whpx_ready === false || env.vulkan_ready === false;
     };
     bindStorage(async () => {
       // Free space / drive facts follow the newly applied location.
@@ -814,7 +913,7 @@ const VIEWS = {
 
   async import() {
     S.mode = "import"; syncRail("import");
-    S.env = S.env || await api("/api/setup/plan");
+    S.env = await api("/api/setup/plan");
     const e = S.env || {};
     seedFromPlan(e);
     const c = S.importCfg;
@@ -833,7 +932,7 @@ const VIEWS = {
           <label class="field-label" for="import-path" id="import-path-label">Image path</label>
           <div class="path-row">
             <input id="import-path" type="text" spellcheck="false" autocomplete="off"
-                   placeholder="/home/you/macos.img.gz" value="${esc(c.path)}">
+                   placeholder="${esc(homePlaceholder("macos.img.gz"))}" value="${esc(c.path)}">
             <button class="btn picker" id="choose-image" type="button">Choose disk image…</button>
             <button class="btn" id="inspect-image" type="button">Inspect</button>
           </div>
@@ -916,8 +1015,9 @@ const VIEWS = {
       document.getElementById("import-path-note").textContent = vm
         ? "A VM folder containing vm.toml, or an LSM root containing several VMs. Disk, OpenCore/SMBIOS, firmware/NVRAM and settings are carried over."
         : "Supported: raw, img, img.gz, VMDK, VDI, qcow2, VHD, VHDX and similar disk images.";
-      pathInput.placeholder = vm ? "/home/you/.local/share/lsm" : "/home/you/macos.img.gz";
+      pathInput.placeholder = vm ? homePlaceholder(".local/share/lsm") : homePlaceholder("macos.img.gz");
     };
+    S.syncImportKind = syncKind;
     pane.querySelectorAll("[data-kind]").forEach((b) => (b.onclick = () => {
       if (c.kind !== b.dataset.kind) { c.kind = b.dataset.kind; c.info = null; c.candidates = []; c.inspectedPath = "";
         document.getElementById("import-info").innerHTML = "";
@@ -959,6 +1059,15 @@ const VIEWS = {
     pane.querySelectorAll("[data-display]").forEach((b) => (b.onclick = () => { c.display_mode = b.dataset.display; syncDisplay(); }));
     syncDisplay();
     document.getElementById("import-agent-iso").addEventListener("change", (ev) => { c.agent_iso = ev.target.checked; });
+    const planBlock = planBlockMessage(e, { assets: false });
+    if (planBlock) {
+      const host = document.getElementById("import-error");
+      const w = document.createElement("div");
+      w.className = "err"; w.setAttribute("role", "alert");
+      w.textContent = planBlock;
+      host.appendChild(w);
+      host.appendChild(retryButton("Check again", async () => { await go("import"); }));
+    }
     const footEl = foot(["Import", async (ev) => {
         const btn = ev?.currentTarget || footEl.querySelector(".primary");
         btn.disabled = true; btn.classList.add("busy"); btn.textContent = "Starting import…";
@@ -966,6 +1075,7 @@ const VIEWS = {
         finally { if (document.body.contains(btn)) { btn.disabled = false; btn.classList.remove("busy"); btn.textContent = "Import"; } }
       }, true],
       ["Back", () => go("runtime")]);
+    if (planBlock) footEl.querySelector(".primary").disabled = true;
   },
   install() {
     const phases = phasesFor(S.mode);
@@ -1007,7 +1117,10 @@ const VIEWS = {
         <span class="burst">${bits}</span>
       </div>
       <h2>You're all set</h2>
-      <p class="lede">The macOS runtime is ready. Open any .dmg, .pkg or .zip, or drop it on the Manager, and it installs with an icon on your Desktop.</p>`;
+      <p class="lede">${S.installMode === "import" || S.mode === "import"
+        ? `Your imported macOS${S.doneVm ? ` (VM “${esc(S.doneVm)}”)` : ""} is ready. It kept its own user accounts; boot it from Mac Apps or VM Settings.`
+        : "The macOS runtime is ready. Open any .dmg, .pkg or .zip, or drop it on the Manager, and it installs with an icon on your Desktop."}</p>
+      ${S.doneDetail ? `<div class="notice">${esc(S.doneDetail)}</div>` : ""}`;
     foot(["Open Manager", () => (location.href = "/"), true]);
   },
 };
@@ -1025,11 +1138,15 @@ const PHASES = [
   { id: "guest-sync", name: "Guest integration & apps" },
   { id: "done", name: "Done" },
 ];
+// Explicit stage contract (parity item 239): the daemon
+// reports these ids at these indices, in work order
+// (inspect -> convert/copy -> create -> OpenCore -> agent
+// ISO -> first boot -> check -> guest sync -> done).
 const IMPORT_PHASES = [
   { id: "preflight", name: "Checking" },
   { id: "inspect", name: "Inspecting source" },
-  { id: "vm-create", name: "Creating VM" },
   { id: "convert", name: "Converting disk" },
+  { id: "vm-create", name: "Creating VM" },
   { id: "opencore", name: "Applying OpenCore options" },
   { id: "agent-iso", name: "Mounting agent ISO" },
   { id: "first-boot", name: "Preparing first boot" },
@@ -1042,6 +1159,15 @@ const VM_IMPORT_PHASES = IMPORT_PHASES.map((p) =>
   : p.id === "inspect" ? { id: "inspect", name: "Inspecting VM" } : p);
 const phasesFor = (mode, kind) => mode !== "import" ? PHASES
   : (kind || S.importCfg.kind) === "vm" ? VM_IMPORT_PHASES : IMPORT_PHASES;
+
+// Daemon-identical VM name rule (parity item 239), checked
+// in the UI before the import request instead of after it:
+// 1-63 ASCII letters/digits/-/_/. , no leading - or ., no "..".
+function validVmName(name) {
+  return /^[A-Za-z0-9._-]{1,63}$/.test(name) &&
+         !name.startsWith("-") && !name.startsWith(".") &&
+         !name.includes("..");
+}
 
 function showSetupError(boxId, text) {
   const host = document.getElementById(boxId) || pane;
@@ -1062,14 +1188,18 @@ async function startInstall() {
     showSetupError("review-error", "Fix the storage location above before installing.");
     return;
   }
+  const planBlock = planBlockMessage(S.env);
+  if (planBlock) { showSetupError("review-error", planBlock); return; }
   S.accepted = true;
   const r = await post("/api/setup/begin",
     { runtime: S.runtime, license_accepted: S.accepted, ...S.account, password: S.password || "", ...csr });
-  S.password = "";
-  if (r.ok === false) {
+  if (r.ok !== true) {
+    // Keep the password (parity item 239): a refused begin
+    // must not force re-typing it to retry.
     showSetupError("review-error", r.error || "Setup could not be started.");
     return;
   }
+  S.password = "";
   go("install");
 }
 
@@ -1082,6 +1212,12 @@ async function startImport() {
   const memory = Number(document.getElementById("import-memory")?.value ?? c.memory_mib);
   if (!c.path) { showSetupError("import-error", c.kind === "vm" ? "Choose an LSM VM folder or LSM root first." : "Choose or type a disk image path first."); return; }
   if (!c.vm_name) { showSetupError("import-error", "Give the imported VM a name."); return; }
+  if (!validVmName(c.vm_name)) {
+    showSetupError("import-error",
+      "VM name must be 1–63 letters, digits, - _ or . , must not start with - or ., and must not contain \"..\".");
+    document.getElementById("import-vm-name")?.focus();
+    return;
+  }
   if (!Number.isInteger(cpus) || cpus < 1 || cpus > 64) {
     showSetupError("import-error", "CPUs must be a whole number between 1 and 64."); return;
   }
@@ -1114,7 +1250,7 @@ async function startImport() {
     path: c.path, vm_name: c.vm_name, cpus, memory_mib: memory,
     display_mode: c.display_mode, agent_iso: !!c.agent_iso, ...csr,
   });
-  if (r.ok === false) {
+  if (r.ok !== true) {
     showSetupError("import-error", r.error || "Import could not be started.");
     return;
   }
@@ -1162,10 +1298,34 @@ function renderElapsed(s) {
   ].filter(Boolean).join(" · ");
 }
 
+let pollFailures = 0;
 async function poll() {
   clearTimeout(S.timer);
   const s = await api("/api/setup/progress");
   const ring = document.getElementById("ring"); if (!ring) return;
+  if (s.ok === false || !s.state) {
+    // Consecutive poll failures are shown, not silently
+    // rendered as stage 1 (parity item 239); polling keeps
+    // retrying and the last good progress stays on screen.
+    pollFailures++;
+    const err = document.getElementById("err");
+    if (err && pollFailures >= 2) {
+      err.innerHTML = "";
+      const box = document.createElement("div");
+      box.className = "warn"; box.setAttribute("role", "alert");
+      box.textContent =
+        `Lost contact with the local setup service (${pollFailures} failed checks). ` +
+        "Setup continues in the background; this screen reconnects automatically.";
+      err.appendChild(box);
+    }
+    S.timer = setTimeout(poll, 2000);
+    return;
+  }
+  if (pollFailures) {
+    pollFailures = 0;
+    const err = document.getElementById("err");
+    if (err) err.innerHTML = "";
+  }
   lastProgress = s; lastProgressAt = Date.now();
   // The backend's mode is authoritative once setup is running (e.g. after a
   // window reopen): swap the checklist/title to match it.
@@ -1180,7 +1340,12 @@ async function poll() {
   const phases = phasesFor(S.installMode || S.mode, s.source_kind);
   const total = numOrNull(s.stage_total) ?? numOrNull(s.stage_count) ?? phases.length;
   const idx = Math.max(1, Math.min(total, s.stage_index || 1));
-  const stageName = s.stage_name || (phases[idx - 1] || {}).name || s.stage || "";
+  // The UI name map wins (parity item 239): the daemon's
+  // stage_name is the raw stage id ("installer-prep"), not
+  // a display name.
+  const stageId = s.stage || s.stage_name || "";
+  const stageName = (phases.find((p) => p.id === stageId) || {}).name ||
+    (phases[idx - 1] || {}).name || stageId;
   const osLabel = OS_LABELS[String(s.os_kind || s.os || s.os_id || "").toLowerCase()] || s.os_label || "";
   const vmName = s.vm_name || s.job_vm_name || "";
   document.getElementById("install-title").textContent =
@@ -1268,7 +1433,12 @@ async function poll() {
                    ["Save diagnostic report", async () => { const r = await api("/api/diagnostics/export", { method: "POST" }); box.textContent = r.ok ? "Report saved to " + r.path : "Couldn't save the report."; }]);
     return;
   }
-  if (s.state === "ready") { setTimeout(() => go("done"), 700); return; }
+  if (s.state === "ready") {
+    S.doneDetail = s.detail || s.current_activity || "";
+    S.doneTitle = s.title || "";
+    S.doneVm = s.vm_name || s.job_vm_name || "";
+    setTimeout(() => go("done"), 700); return;
+  }
   S.timer = setTimeout(poll, 2000);
 }
 

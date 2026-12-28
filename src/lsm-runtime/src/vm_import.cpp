@@ -2,6 +2,7 @@
 #include "lsm/disk_import.hpp"
 #include "lsm/runtime_asset_carry.hpp"
 #include "lsm/setup_options.hpp"
+#include "lsm/home_path.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cstring>
@@ -74,14 +75,9 @@ std::string win_error(DWORD e){
 std::string read_file(const fs::path&p){std::ifstream f(p);return {std::istreambuf_iterator<char>(f),std::istreambuf_iterator<char>()};}
 std::string trim(std::string s){size_t a=s.find_first_not_of(" \t\r\n"),b=s.find_last_not_of(" \t\r\n");return a==std::string::npos?"":s.substr(a,b-a+1);}
 fs::path expand(const std::string&s){
- if(s=="~"||s.rfind("~/",0)==0||s.rfind("~\\",0)==0){
-  const char*h=getenv("HOME");
-#ifdef _WIN32
-  if(!h||!*h)h=getenv("USERPROFILE");
-#endif
-  if(h&&*h)return fs::path(h)/s.substr(s.size()>1?2:1);
- }
- return s;
+ // Parity item 239: the shared ~ rule (home_path.hpp).
+ std::string out,error;
+ return expand_home_path(s,out,error)?fs::path(out):fs::path(s);
 }
 fs::path canon(const fs::path&p){std::error_code ec;auto c=fs::weakly_canonical(fs::absolute(p,ec),ec);return ec?p:c;}
 bool inside(const fs::path&p,const fs::path&base){

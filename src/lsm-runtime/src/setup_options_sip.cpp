@@ -347,6 +347,11 @@ bool parse_csr_options_json(const std::string& body, CsrOptions& out,
       return false;
     }
     options.profile = v->str;
+    // Parity item 239: naming a
+    // profile is an explicit choice
+    // and applies always (see
+    // CsrOptions::explicit_choice).
+    options.explicit_choice = true;
   }
   bool have_custom = false;
   uint32_t custom_value = 0;

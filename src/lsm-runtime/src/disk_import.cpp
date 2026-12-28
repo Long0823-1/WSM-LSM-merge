@@ -1,6 +1,7 @@
 // Disk image inspection and copy-convert import. Source is read-only.
 #include "lsm/disk_import.hpp"
 #include "lsm/qemu_img.hpp"
+#include "lsm/home_path.hpp"
 #ifdef _WIN32
 #include "lsm/gzip_inflate.hpp"
 #endif
@@ -768,8 +769,11 @@ fail:
 
 }  // namespace
 
-bool disk_inspect(const std::string& path, DiskImageInfo& out,
+bool disk_inspect(const std::string& path_in, DiskImageInfo& out,
                   std::string& error) {
+  // Parity item 239: the shared ~ rule, as storage/import use.
+  std::string path;
+  if (!expand_home_path(path_in, path, error)) return false;
   std::error_code ec;
   if (!fs::is_regular_file(path, ec)) {
     error = "not a regular file: " + path;
@@ -933,9 +937,11 @@ bool disk_check_free_space(const std::string& dest_dir,
   return true;
 }
 
-bool disk_import(const std::string& path, const std::string& dest_dir,
+bool disk_import(const std::string& path_in, const std::string& dest_dir,
                  const std::string& name, DiskImportMode mode,
                  DiskImportResult& out, std::string& error) {
+  std::string path;
+  if (!expand_home_path(path_in, path, error)) return false;
   out = {};
   if (!disk_inspect(path, out.info, error)) return false;
   std::error_code ec;

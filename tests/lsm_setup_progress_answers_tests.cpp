@@ -190,6 +190,44 @@ int main() {
     assert(setup_progress_import_bytes_done(0, "") == 0);
     assert(setup_progress_import_bytes_done(
                0, (vm_dir / "missing").string()) == 0);
+    // Parity item 239: a VM-folder import copies into the
+    // sibling ".<name>.importing.<pid>" tmp folder, so its
+    // bytes count before the rename into dest_dir; and
+    // measured bytes never claim more than the total
+    // (temporaries beside the output double-count).
+    const fs::path tmp_dir =
+        vm_dir.parent_path() /
+        ("." + vm_dir.filename().string() + ".importing.1234");
+    fs::remove_all(tmp_dir, ec);
+    fs::create_directories(tmp_dir);
+    {
+        std::ofstream f(tmp_dir / "disk.qcow2", std::ios::binary);
+        f << std::string(80000, 'q');
+    }
+    const fs::path empty_dest = vm_dir / "empty-vm";
+    fs::create_directories(empty_dest);
+    const fs::path named_dest =
+        vm_dir.parent_path() / "lsm-setup-progress-item239-vm";
+    fs::remove_all(named_dest, ec);
+    fs::create_directories(named_dest);
+    const fs::path named_tmp =
+        vm_dir.parent_path() /
+        ".lsm-setup-progress-item239-vm.importing.99";
+    fs::remove_all(named_tmp, ec);
+    fs::create_directories(named_tmp);
+    {
+        std::ofstream f(named_tmp / "disk.qcow2", std::ios::binary);
+        f << std::string(80000, 'q');
+    }
+    assert(setup_progress_import_bytes_done(
+               0, named_dest.string()) >= 80000);
+    assert(setup_progress_import_bytes_done(
+               0, disk_dest, 100000) == 100000);
+    assert(setup_progress_import_bytes_done(
+               500000, disk_dest, 100000) == 100000);
+    fs::remove_all(tmp_dir, ec);
+    fs::remove_all(named_dest, ec);
+    fs::remove_all(named_tmp, ec);
     fs::remove_all(vm_dir, ec);
 
     // Parity item 188: the fresh-install

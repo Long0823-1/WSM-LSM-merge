@@ -1621,6 +1621,15 @@ $("vm-sip-restore").onclick = async () => {
 let vmDialogSeq = 0;
 const vmDialogWaiters = new Map();
 function sendVmDialogRequest(url) {
+  // Windows shell (parity item 239): WebView2 has no frame-
+  // navigation capture in the bundled header, so the request
+  // rides chrome.webview.postMessage; the Qt shell keeps the
+  // hidden-iframe scheme navigation below.
+  if (window.chrome && window.chrome.webview &&
+      typeof window.chrome.webview.postMessage === "function") {
+    window.chrome.webview.postMessage(url);
+    return;
+  }
   const frame = document.createElement("iframe");
   frame.hidden = true;
   frame.src = url;
@@ -2250,6 +2259,27 @@ async function pollPermissions() {
 }
 pollPermissions();
 setInterval(() => { if (!document.hidden) pollPermissions(); }, 15000);
+// Parity item 239 (audit C): "Repair the runtime" starts the
+// repair endpoint and watches its progress, instead of merely
+// linking to the setup wizard (which, with a VM present,
+// bounced straight back to the Manager and repaired nothing).
+$("runtime-repair")?.addEventListener("click", async () => {
+  if (!confirm("Repair the runtime? First-boot setup (account, key, auto-login, sudo) runs again on the installed macOS. Open Mac apps will close.")) return;
+  const button = $("runtime-repair");
+  button.disabled = true;
+  try {
+    // Empty body = the served VM at its recorded SSH port
+    // (the endpoint's "<vm> <port>" text contract).
+    const r = await api("/api/setup/repair", { method: "POST", body: "" });
+    if (r.ok !== true) { toast(r.error || "Couldn't start runtime repair.", "bad"); return; }
+    toast("Repair started. Watch setup progress.");
+    location.href = "/setup";
+  } catch {
+    toast("Couldn't start runtime repair.", "bad");
+  } finally {
+    button.disabled = false;
+  }
+});
 $("perm-repair")?.addEventListener("click", async () => {
   if (!confirm("Repair guest integration? macOS will restart into Recovery once, grant Accessibility/PostEvent, enable Remote Login, update the guest agent and sync apps/icons. No macOS password is needed. Open Mac apps will close.")) return;
   const button = $("perm-repair");

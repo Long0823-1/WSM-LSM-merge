@@ -71,7 +71,10 @@ int main() {
         "{\"ok\":true}";
     expect(
         setup_plan_json(linux),
-        "{\"reuse_installer\":true,"
+        "{\"ok\":true,\"error\":\"\","
+        "\"assets_error\":\"\","
+        "\"platform\":\"\","
+        "\"reuse_installer\":true,"
         "\"whpx_ready\":true,"
         "\"kvm_ready\":true,"
         // Parity item 230: Linux
@@ -97,6 +100,7 @@ int main() {
         "\"cpus\":6,"
         "\"memory_mib\":8192,"
         "\"display_mode\":\"window\","
+        "\"recorded_settings\":null,"
         "\"storage\":{\"ok\":true}}",
         "linux plan");
 
@@ -107,6 +111,20 @@ int main() {
     // fields, and a backslash path
     // escapes the Linux way.
     SetupPlanAnswer win;
+    // Parity item 239: missing assets block at review;
+    // platform drives UI wording; recorded non-secret
+    // settings seed a resume.
+    win.ok = false;
+    win.error = "Required setup files are missing (x).";
+    win.assets_error = win.error;
+    win.platform = "windows";
+    win.has_recorded_settings = true;
+    win.recorded_username = "taro";
+    win.recorded_display_name = "Taro Yamada";
+    win.recorded_language = "ja-JP";
+    win.recorded_region = "JP";
+    win.recorded_keyboard = "com.apple.keylayout.Japanese";
+    win.recorded_timezone = "Asia/Tokyo";
     win.hypervisor_ready = false;
     // Parity item 230: a probed
     // Vulkan 1.1 GPU answers not
@@ -132,7 +150,13 @@ int main() {
     win.storage_json = "{}";
     expect(
         setup_plan_json(win),
-        "{\"reuse_installer\":false,"
+        "{\"ok\":false,"
+        "\"error\":\"Required setup "
+        "files are missing (x).\","
+        "\"assets_error\":\"Required "
+        "setup files are missing (x).\","
+        "\"platform\":\"windows\","
+        "\"reuse_installer\":false,"
         "\"whpx_ready\":false,"
         "\"kvm_ready\":false,"
         "\"vulkan_ready\":false,"
@@ -156,6 +180,14 @@ int main() {
         "\"cpus\":4,"
         "\"memory_mib\":8192,"
         "\"display_mode\":\"desktop\","
+        "\"recorded_settings\":{"
+        "\"username\":\"taro\","
+        "\"display_name\":\"Taro Yamada\","
+        "\"language\":\"ja-JP\","
+        "\"region\":\"JP\","
+        "\"keyboard\":\"com.apple."
+        "keylayout.Japanese\","
+        "\"timezone\":\"Asia/Tokyo\"},"
         "\"storage\":{}}",
         "windows plan");
 
