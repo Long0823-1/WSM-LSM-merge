@@ -496,7 +496,14 @@ bool picker_selection_centroid_from_pixels(const std::vector<uint8_t>& px,
  // Lit bound 10% and area-scaled gray bound: at 1200x680 the
  // picker icons alone are 6.1-6.3% lit with 360-385 gray samples
  // (G83 2026-12-26); the old 5% / fixed-300 bounds missed it.
- if(!n||lit*10>=n||gray*50<n)return false;
+ // Gray floor 1% of samples, not 2%: at the 880x496 headless
+ // setup frame the selection rectangle is only 82/6820 samples
+ // (1.20%, lit 2.6%, cx 0.457; DESKTOP-AQUBLRL Tahoe Stage 7,
+ // 2026-12-28), so 2% never detected it. 1% still excludes a
+ // black screen (no gray), the Apple-logo screen (white logo
+ // above the 80-180 band, thin progress bar well under 1%) and
+ // normal UI (lit far past 10%); pinned by 880x496 tests.
+ if(!n||lit*10>=n||gray*100<n)return false;
  cx=sx/static_cast<double>(gray)/w;
  return true;
 }

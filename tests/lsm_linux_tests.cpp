@@ -390,7 +390,38 @@ int main(){
      fill(484,248,644,408,120);
      fill(316,272,428,384,200);
      fill(780,272,892,384,200);
-     CHECK(picker_selection_centroid_from_pixels(px,w,h,cx)&&cx>0.44&&cx<0.49);}}
+     CHECK(picker_selection_centroid_from_pixels(px,w,h,cx)&&cx>0.44&&cx<0.49);}
+    // 880x496 headless setup frame (DESKTOP-AQUBLRL Tahoe Stage 7,
+    // 2026-12-28): the real picker measured n=6820 sampled,
+    // lit=178 (2.6%), gray=82 (1.20%), cx=0.457 with Macintosh HD
+    // selected, but the old gray>=2% floor rejected it and
+    // Recovery selection retried forever. This synthetic frame
+    // matches those ratios (gray 78/6820=1.14%, lit 174/6820=
+    // 2.55%, cx~0.455) and must detect; black, fully lit and an
+    // Apple-logo-like screen (white logo above the gray band plus
+    // a thin gray progress bar, ~0.4% gray) must not.
+    {int w=880,h=496;
+     auto fill880=[](std::vector<uint8_t>& px,int x0,int y0,int x1,int y1,uint8_t v){
+       for(int y=y0;y<y1;++y)for(int x=x0;x<x1;++x){
+         uint8_t* pp=&px[(static_cast<size_t>(y)*880+x)*3];
+         pp[0]=pp[1]=pp[2]=v;}};
+     std::vector<uint8_t> px(static_cast<size_t>(w)*h*3,0);
+     fill880(px,352,216,456,264,120);
+     fill880(px,240,216,304,264,200);
+     fill880(px,496,216,560,264,200);
+     CHECK(picker_selection_centroid_from_pixels(px,w,h,cx)&&cx>0.44&&cx<0.46);
+     std::vector<uint8_t> black880(static_cast<size_t>(w)*h*3,0);
+     CHECK(!picker_selection_centroid_from_pixels(black880,w,h,cx));
+     std::vector<uint8_t> lit880(static_cast<size_t>(w)*h*3,200);
+     CHECK(!picker_selection_centroid_from_pixels(lit880,w,h,cx));
+     std::vector<uint8_t> logo(static_cast<size_t>(w)*h*3,0);
+     for(int y=0;y<h;++y)for(int x=0;x<w;++x){
+       int dx=x-440,dy=y-220;
+       if(dx*dx+dy*dy<40*40){
+         uint8_t* pp=&logo[(static_cast<size_t>(y)*w+x)*3];
+         pp[0]=pp[1]=pp[2]=255;}}
+     fill880(logo,340,312,540,320,100);
+     CHECK(!picker_selection_centroid_from_pixels(logo,w,h,cx));}}
    // Existing NVRAM without Delete: entry is added exactly once.
    {std::ofstream f(cfgp);f<<"<?xml version=\"1.0\"?>\n<plist version=\"1.0\">\n<dict>\n"
      "\t<key>NVRAM</key>\n\t<dict>\n\t\t<key>Add</key>\n\t\t<dict>\n"

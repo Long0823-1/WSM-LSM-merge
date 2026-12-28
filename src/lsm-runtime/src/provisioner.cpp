@@ -1754,7 +1754,17 @@ bool Provisioner::restart_vm() {
 // fresh install 2026-12-26, picker never detected, Recovery never
 // selected); at 1920x1080 the same picker is under 5%. The gray
 // bound scales with the sampled area for the same reason (360-385
-// samples at 1200x680, against the old fixed 300 floor).
+// samples at 1200x680, against the old fixed 300 floor), and its
+// floor is 1% of samples, not 2%: at the 880x496 headless setup
+// frame the selection rectangle measures only 82 of 6820 samples
+// (1.20%, lit 2.6%, cx 0.457; DESKTOP-AQUBLRL Tahoe Stage 7,
+// 2026-12-28), so the 2% floor never detected that picker and
+// Recovery selection retried forever. 1% still excludes the
+// look-alikes: a black screen has no gray, the Apple-logo screen's
+// white logo sits above the 80-180 gray band and its thin progress
+// bar is well under 1% of samples, and any normal UI is lit far
+// past the 10% bound. Pinned by the 880x496 synthetic cases in
+// tests/lsm_linux_tests.cpp.
 bool picker_selection_centroid_from_pixels(const std::vector<uint8_t>& px,
                                            int w, int h, double& cx) {
     if (w < 100 || h < 100 || px.size() < static_cast<size_t>(w) * h * 3) return false;
@@ -1768,7 +1778,7 @@ bool picker_selection_centroid_from_pixels(const std::vector<uint8_t>& px,
                 q[0] >= 80 && q[0] <= 180 && std::abs(q[0] - q[1]) < 18 &&
                 std::abs(q[1] - q[2]) < 18) { ++gray; sx += x; }
         }
-    if (!n || lit * 10 >= n || gray * 50 < n) return false;
+    if (!n || lit * 10 >= n || gray * 100 < n) return false;
     cx = sx / static_cast<double>(gray) / w;
     return true;
 }
