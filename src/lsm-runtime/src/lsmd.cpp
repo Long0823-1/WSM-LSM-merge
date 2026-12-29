@@ -1251,17 +1251,35 @@ int main(int argc, char** argv) {
         std::snprintf(buf, sizeof(buf), "%g", pct / 100.0);
         return std::string(buf);
     };
+    // Parity item 248: verified save.
+    // Both files are read back raw
+    // and judged by the shared
+    // display_scale_persisted();
+    // callers apply to the session
+    // only on true, so the session
+    // never claims a scale that
+    // did not persist.
     auto save_display_scale = [&](const std::string& v) {
         std::error_code sec;
         std::filesystem::create_directories(lsm_root + "\\runtime\\config", sec);
-        std::ofstream(lsm_root + "\\runtime\\config\\display-scale") << v << "\n";
+        { std::ofstream f(lsm_root + "\\runtime\\config\\display-scale");
+          f << v << "\n"; }
         // Legacy alias for older Manager/CLI builds.
-        if (v == "auto") {
-            std::ofstream(lsm_root + "\\runtime\\config\\ui-scale") << "auto\n";
-        } else {
-            std::ofstream(lsm_root + "\\runtime\\config\\ui-scale")
-                << std::llround(std::atof(v.c_str()) * 100.0) << "\n";
-        }
+        { std::ofstream f(lsm_root + "\\runtime\\config\\ui-scale");
+          f << lsm::runtime::display_scale_legacy_alias(v) << "\n"; }
+        auto read_back = [&](const char* name, bool& ok) {
+            std::ifstream f(lsm_root + "\\runtime\\config\\" + name);
+            std::string s;
+            ok = static_cast<bool>(std::getline(f, s));
+            while (!s.empty() && (s.back() == '\r' || s.back() == ' '))
+                s.pop_back();
+            return s;
+        };
+        bool ok = false, legacy_ok = false;
+        const std::string back = read_back("display-scale", ok);
+        const std::string legacy_back = read_back("ui-scale", legacy_ok);
+        return lsm::runtime::display_scale_persisted(
+            v, back, ok, legacy_back, legacy_ok);
     };
     auto host_dpi_scale = [&]() {
         const UINT dpi = GetDpiForSystem();
@@ -1361,7 +1379,42 @@ int main(int argc, char** argv) {
     // Desktop mode). A VM started with REIMS_VGPU_WINDOW=0 has no
     // desktop window to raise; callers must say a restart is needed
     // instead of claiming the desktop opened.
+    // Parity item 248: verified
+    // persist, judged by the shared
+    // display_mode_persisted() on
+    // the raw file read back. The
+    // settings endpoints persist
+    // through here first and apply
+    // to the session only on true.
+    auto persist_display_mode = [&](const std::string& mode) {
+        std::error_code dec;
+        std::filesystem::create_directories(lsm_root + "\\runtime\\config", dec);
+        { std::ofstream f(lsm_root + "\\runtime\\config\\display-mode");
+          f << mode << "\n"; }
+        std::ifstream f(lsm_root + "\\runtime\\config\\display-mode");
+        std::string back;
+        const bool ok = static_cast<bool>(std::getline(f, back));
+        while (!back.empty() && (back.back() == '\r' || back.back() == ' '))
+            back.pop_back();
+        return lsm::runtime::display_mode_persisted(mode, back, ok);
+    };
     auto apply_display_mode = [&](const std::string& mode, bool persist) {
+        // Persist before applying
+        // (item 248): the Dock apply
+        // below re-reads the file, so
+        // it must already hold the
+        // new mode. Callers that must
+        // not diverge session from
+        // persisted state gate on
+        // persist_display_mode()
+        // themselves and pass false;
+        // the desktop-open callers
+        // still show the desktop for
+        // this session and only log a
+        // persistence failure.
+        if (persist && !persist_display_mode(mode))
+            std::cerr << "[lsmd] could not persist display mode "
+                      << mode << "\n";
         const bool desktop = mode == "desktop";
         g_desktop_mode.store(desktop);
         compositor.set_windows_visible(!desktop);
@@ -1373,11 +1426,6 @@ int main(int argc, char** argv) {
         guest_bridge.send_frame(lsm::proto::Channel::Window,
                                 lsm::proto::MsgType::SetRootlessVisible,
                                 &ev, sizeof(ev));
-        if (persist) {
-            std::error_code dec;
-            std::filesystem::create_directories(lsm_root + "\\runtime\\config", dec);
-            std::ofstream(lsm_root + "\\runtime\\config\\display-mode") << mode << "\n";
-        }
         // Dock follows the mode (visible on the desktop, hidden in
         // WindowMode). Forced: the guest script itself dedups, and
         // a guest re-hidden by the trim must self-heal even when
@@ -2319,13 +2367,37 @@ int main(int argc, char** argv) {
         }
         // Apply.
         if (has("display_mode")) {
+            const std::string previous_vm_mode =
+                vm_setting(name, "display_mode");
             if (!save_vm_setting(name, "display_mode", get("display_mode"))) {
                 code = 500; return err_json("could not save VM display mode");
             }
-            if (name == current_vm) apply_display_mode(get("display_mode"), true);
+            if (name == current_vm) {
+                // Item 248: the global file
+                // must persist (verified)
+                // before the session
+                // follows; on failure the
+                // per-VM save is rolled
+                // back so global, per-VM
+                // and session stay agreed.
+                if (!persist_display_mode(get("display_mode"))) {
+                    save_vm_setting(name, "display_mode",
+                                    previous_vm_mode);
+                    code = lsm::runtime::
+                        display_mode_persist_http_code(false);
+                    return lsm::runtime::
+                        display_mode_persist_error_json();
+                }
+                apply_display_mode(get("display_mode"), false);
+            }
         }
         if (has("rootless_scale")) {
-            save_display_scale(get("rootless_scale"));
+            if (!save_display_scale(get("rootless_scale"))) {
+                code = lsm::runtime::
+                    display_scale_persist_http_code(false);
+                return lsm::runtime::
+                    display_scale_persist_error_json();
+            }
             apply_ui_scale();
         }
         if (has("guest_performance")) {
@@ -6489,12 +6561,19 @@ int main(int argc, char** argv) {
                 lsm::runtime::parse_ui_scale_post(
                     extract_http_body(req));
             if (post.ok) {
-                save_display_scale(post.is_auto
-                    ? "auto"
-                    : lsm::runtime::ui_scale_ratio_string(post.percent));
-                apply_ui_scale();
-                resp = http_response(200,
-                    lsm::runtime::ui_scale_success_json());
+                if (!save_display_scale(post.is_auto
+                        ? "auto"
+                        : lsm::runtime::ui_scale_ratio_string(post.percent))) {
+                    resp = http_response(
+                        lsm::runtime::
+                            display_scale_persist_http_code(false),
+                        lsm::runtime::
+                            display_scale_persist_error_json());
+                } else {
+                    apply_ui_scale();
+                    resp = http_response(200,
+                        lsm::runtime::ui_scale_success_json());
+                }
             } else {
                 resp = http_response(400,
                     lsm::runtime::ui_scale_error_json(
@@ -6518,8 +6597,13 @@ int main(int argc, char** argv) {
             if (!lsm::runtime::display_scale_valid(scale)) {
                 resp = http_response(400,
                     err_json("rootless scale must be auto or 0.5-3"));
+            } else if (!save_display_scale(scale)) {
+                resp = http_response(
+                    lsm::runtime::
+                        display_scale_persist_http_code(false),
+                    lsm::runtime::
+                        display_scale_persist_error_json());
             } else {
-                save_display_scale(scale);
                 apply_ui_scale();
                 resp = http_response(200,
                     "{\"ok\":true,\"rootless_scale\":\"" + scale +
@@ -6540,13 +6624,42 @@ int main(int argc, char** argv) {
             const std::string mode =
                 lsm::runtime::display_mode_from_body(
                     extract_http_body(req));
+            const std::string previous_mode =
+                display_mode_setting();
             if (!lsm::runtime::display_mode_valid(mode)) {
                 resp = http_response(400,
                     "{\"ok\":false,\"error\":\"display mode must be window or desktop\"}");
+            } else if (std::filesystem::is_directory(
+                           vm_dir_for(current_vm)) &&
+                       !save_vm_setting(current_vm,
+                                        "display_mode", mode)) {
+                // Item 248: per-VM first,
+                // checked; nothing else
+                // has changed yet.
+                resp = http_response(
+                    lsm::runtime::
+                        display_mode_persist_http_code(false),
+                    lsm::runtime::
+                        display_mode_persist_error_json());
+            } else if (!persist_display_mode(mode)) {
+                // Roll the per-VM save
+                // back to the still-
+                // persisted global mode so
+                // the two never disagree;
+                // the session was not
+                // applied either.
+                if (std::filesystem::is_directory(
+                        vm_dir_for(current_vm)))
+                    save_vm_setting(current_vm,
+                                    "display_mode",
+                                    previous_mode);
+                resp = http_response(
+                    lsm::runtime::
+                        display_mode_persist_http_code(false),
+                    lsm::runtime::
+                        display_mode_persist_error_json());
             } else {
-                const bool raised = apply_display_mode(mode, true);
-                if (std::filesystem::is_directory(vm_dir_for(current_vm)))
-                    save_vm_setting(current_vm, "display_mode", mode);
+                const bool raised = apply_display_mode(mode, false);
                 const bool running = runtime.status().pid != 0;
                 // Desktop with no QEMU window to raise (started with
                 // REIMS_VGPU_WINDOW=0) only takes effect at next start.

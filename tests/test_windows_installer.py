@@ -11117,6 +11117,96 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 246", self.docs)
 
+    def test_display_settings_verify_persisted(self):
+        # Parity item 248: the Windows
+        # display-mode/display-scale
+        # saves discarded their write
+        # results and answered 200
+        # regardless. Display-mode
+        # applied to the session
+        # first (Dock apply re-reads
+        # the file), so an
+        # unpersisted mode reverted
+        # silently at the next start;
+        # display-scale apply re-read
+        # the old file, so the
+        # session stayed on the old
+        # scale while the answer
+        # claimed the new one. Both
+        # now persist, read back raw
+        # and apply only on verified
+        # persistence.
+        win = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        self.assertIn(
+            "display_mode_persisted(", win)
+        self.assertIn(
+            "display_scale_persisted(", win)
+        self.assertIn(
+            "display_scale_legacy_alias(", win)
+        self.assertIn(
+            "persist_display_mode(", win)
+        # No caller discards the
+        # scale save any more.
+        self.assertNotIn(
+            "\n            save_display_scale(",
+            win)
+        self.assertNotIn(
+            "\n                save_display_scale(",
+            win)
+        mode_block = win.split(
+            'method == "POST" && '
+            'path == "/api/settings/'
+            'display-mode"')[1].split(
+            'path == "/api/settings/'
+            'display-backend"')[0]
+        self.assertIn(
+            "display_mode_persist_error_json(",
+            mode_block)
+        # Persist (verified) before
+        # the session apply.
+        self.assertLess(
+            mode_block.index(
+                "persist_display_mode(mode)"),
+            mode_block.index(
+                "apply_display_mode(mode, false)"))
+        scale_block = win.split(
+            'method == "POST" && '
+            'path == "/api/settings/'
+            'display-scale"')[1].split(
+            'path == "/api/settings/'
+            'display-mode"')[0]
+        self.assertIn(
+            "display_scale_persist_error_json(",
+            scale_block)
+        self.assertLess(
+            scale_block.index(
+                "save_display_scale(scale)"),
+            scale_block.index(
+                "apply_ui_scale()"))
+        for header_name, needle in (
+                ("display_mode_answers.hpp",
+                 "display_mode_persisted"),
+                ("display_scale_answers.hpp",
+                 "display_scale_persisted")):
+            header = read(
+                "src/lsm-runtime/include/lsm/"
+                + header_name)
+            self.assertIn(
+                "Parity item 248", header)
+            self.assertIn(needle, header)
+        for tests_name in (
+                "lsm_display_mode_answers_tests.cpp",
+                "lsm_display_scale_answers_tests.cpp"):
+            tests = read("tests/" + tests_name)
+            self.assertIn("item 248", tests)
+        self.assertIn(
+            "248. \u2705 Windows",
+            self.parity)
+        self.assertIn(
+            "parity item 248", self.docs)
+
+
 
     def test_missing_installer_image_repaired(self):
         # Parity item 247: a never-installed
