@@ -1,5 +1,6 @@
 #include "lsm/paths.hpp"
 #include "lsm/app_registry.hpp"
+#include "lsm/internal_save_answers.hpp"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -12,6 +13,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <sstream>
 
 namespace lsm::runtime {
@@ -567,9 +569,22 @@ bool migrate_legacy_app_registry(const std::string& root, const std::string& own
         if (!mine.save()) return false;
     }
     fs::create_directories(dest.parent_path(), ec);
-    std::ofstream marker(dest.parent_path() / ".legacy-owner", std::ios::trunc);
-    marker << owner_vm << "\n";
-    return static_cast<bool>(marker);
+    {
+        std::ofstream marker(dest.parent_path() / ".legacy-owner", std::ios::trunc);
+        marker << owner_vm << "\n";
+        marker.close();
+    }
+    // Parity item 255: persisted means read back after close;
+    // the pre-close stream state cannot see a failed flush,
+    // and a claim that never landed let a VM served later
+    // claim the legacy app library too. Every caller
+    // discards this result, so the failure logs here.
+    const bool persisted = internal_save_readback_matches(
+        owner_vm, legacy_app_registry_owner(root));
+    const std::string log = legacy_owner_claim_log(
+        "app library", owner_vm, persisted);
+    if (!log.empty()) std::cerr << "[lsm] " << log << "\n";
+    return persisted;
 }
 
 namespace {

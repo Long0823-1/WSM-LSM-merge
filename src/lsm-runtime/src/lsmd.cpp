@@ -1000,6 +1000,48 @@ int main(int argc, char** argv) {
     apps.load();
     const std::string hidden_apps_file =
         lsm::runtime::hidden_apps_path(lsm_root, current_vm);
+    // Parity item 255: the legacy owner claims below (and
+    // their copies) discarded their results, so a claim that
+    // never landed let a VM served later claim the record
+    // too. Persisted means read back after close (items
+    // 248/252/253); a failure logs the shared line naming
+    // the record and VM, answers unchanged.
+    auto claim_legacy_owner = [&](const std::string& record,
+                                  const std::string& owner_file) {
+        {
+            std::ofstream out(owner_file, std::ios::trunc);
+            out << current_vm << "\n";
+            out.close();
+        }
+        std::string saved;
+        {
+            std::ifstream in(owner_file);
+            std::getline(in, saved);
+            while (!saved.empty() &&
+                   (saved.back() == '\r' ||
+                    saved.back() == '\n' ||
+                    saved.back() == ' '))
+                saved.pop_back();
+        }
+        const std::string log =
+            lsm::runtime::legacy_owner_claim_log(
+                record, current_vm,
+                lsm::runtime::internal_save_readback_matches(
+                    current_vm, saved));
+        if (!log.empty())
+            std::cerr << "[lsmd] " << log << "\n";
+    };
+    auto copy_legacy_record = [&](const std::string& record,
+                                  const std::string& from,
+                                  const std::string& to) {
+        std::error_code cec;
+        std::filesystem::copy_file(from, to, cec);
+        const std::string log =
+            lsm::runtime::legacy_record_copy_log(
+                record, current_vm, !cec);
+        if (!log.empty())
+            std::cerr << "[lsmd] " << log << "\n";
+    };
     {
         // Parity item 69: pre-per-VM hidden-apps.txt was copied
         // into whichever VM was served, with no owner recorded,
@@ -1042,17 +1084,17 @@ int main(int argc, char** argv) {
                 if (lsm::runtime::hidden_apps_should_migrate(
                         std::filesystem::exists(hidden_apps_file, hec),
                         true, recorded, library_owner, current_vm)) {
-                    hec.clear();
-                    std::filesystem::copy_file(legacy_hidden,
-                                               hidden_apps_file, hec);
+                    copy_legacy_record("hidden-apps list",
+                                       legacy_hidden,
+                                       hidden_apps_file);
                 }
                 // Claim even when the per-VM list already existed
                 // (or the copy failed and a later start of this
                 // same VM retries it): the legacy list is this
                 // VM's, never a later-served VM's.
                 if (recorded.empty())
-                    std::ofstream(hidden_owner_file, std::ios::trunc)
-                        << current_vm << "\n";
+                    claim_legacy_owner("hidden-apps list",
+                                       hidden_owner_file);
             }
         }
     }
@@ -1089,17 +1131,16 @@ int main(int argc, char** argv) {
                 if (lsm::runtime::recent_apps_should_migrate(
                         std::filesystem::exists(recent_file, rec), true,
                         recorded, current_vm)) {
-                    rec.clear();
-                    std::filesystem::copy_file(legacy_recent, recent_file,
-                                               rec);
+                    copy_legacy_record("recent-apps list",
+                                       legacy_recent, recent_file);
                 }
                 // Claim even when the per-VM list already existed
                 // (or the copy failed and a later start of this
                 // same VM retries it): the legacy list is this
                 // VM's, never a later-served VM's.
                 if (recorded.empty())
-                    std::ofstream(recent_owner_file, std::ios::trunc)
-                        << current_vm << "\n";
+                    claim_legacy_owner("recent-apps list",
+                                       recent_owner_file);
             }
         }
     }
@@ -1118,7 +1159,8 @@ int main(int argc, char** argv) {
         // recent-apps above, so a VM served later never
         // inherits it.
         const auto claim_legacy_marker =
-            [&](const std::string& per_vm_file,
+            [&](const std::string& record,
+                const std::string& per_vm_file,
                 const std::string& legacy_file,
                 const std::string& owner_file) {
                 std::error_code mec;
@@ -1141,23 +1183,23 @@ int main(int argc, char** argv) {
                 if (lsm::runtime::post_setup_should_migrate(
                         std::filesystem::exists(per_vm_file, mec), true,
                         recorded, current_vm)) {
-                    mec.clear();
-                    std::filesystem::copy_file(legacy_file, per_vm_file,
-                                               mec);
+                    copy_legacy_record(record, legacy_file,
+                                       per_vm_file);
                 }
                 // Claim even when the per-VM marker already
                 // existed (or the copy failed and a later start
                 // of this same VM retries it): the legacy marker
                 // is this VM's, never a later-served VM's.
                 if (recorded.empty())
-                    std::ofstream(owner_file, std::ios::trunc)
-                        << current_vm << "\n";
+                    claim_legacy_owner(record, owner_file);
             };
         claim_legacy_marker(
+            "setup-cleaned marker",
             lsm::runtime::setup_cleaned_path(lsm_root, current_vm),
             lsm::runtime::legacy_setup_cleaned_path(lsm_root),
             lsm::runtime::legacy_setup_cleaned_owner_path(lsm_root));
         claim_legacy_marker(
+            "compact-pending marker",
             lsm::runtime::compact_pending_path(lsm_root, current_vm),
             lsm::runtime::legacy_compact_pending_path(lsm_root),
             lsm::runtime::legacy_compact_pending_owner_path(lsm_root));
@@ -3785,7 +3827,31 @@ int main(int argc, char** argv) {
             share_token.clear();
             for (int i = 0; i < 32; ++i) share_token.push_back(hex[rd() % 16]);
             std::filesystem::create_directories(lsm_root + "\\runtime\\config");
-            std::ofstream(share_token_file, std::ios::trunc) << share_token << "\n";
+            {
+                std::ofstream out(share_token_file, std::ios::trunc);
+                out << share_token << "\n";
+                out.close();
+            }
+            // Parity item 255: a token that never landed is
+            // regenerated at the next start, silently killing
+            // the guest mount; log it (never the token).
+            std::string saved;
+            {
+                std::ifstream in(share_token_file);
+                std::getline(in, saved);
+                while (!saved.empty() &&
+                       (saved.back() == '\r' ||
+                        saved.back() == '\n' ||
+                        saved.back() == ' '))
+                    saved.pop_back();
+            }
+            const std::string log =
+                lsm::runtime::share_token_persist_log(
+                    "Windows drives",
+                    lsm::runtime::internal_save_readback_matches(
+                        share_token, saved));
+            if (!log.empty())
+                std::cerr << "[lsmd] " << log << "\n";
         }
     }
     // Same port resolution as Linux (WSM_WEBDAV_PORT,
@@ -4320,8 +4386,31 @@ int main(int argc, char** argv) {
             std::error_code ec;
             std::filesystem::create_directories(
                 lsm_root + "\\runtime\\config", ec);
-            std::ofstream(shared_token_file, std::ios::trunc)
-                << shared_token << "\n";
+            {
+                std::ofstream out(shared_token_file,
+                                  std::ios::trunc);
+                out << shared_token << "\n";
+                out.close();
+            }
+            // Parity item 255: as the Windows-drives token
+            // above; the label names the VM, never the token.
+            std::string saved;
+            {
+                std::ifstream in(shared_token_file);
+                std::getline(in, saved);
+                while (!saved.empty() &&
+                       (saved.back() == '\r' ||
+                        saved.back() == '\n' ||
+                        saved.back() == ' '))
+                    saved.pop_back();
+            }
+            const std::string log =
+                lsm::runtime::share_token_persist_log(
+                    "shared folders of " + shared_vm,
+                    lsm::runtime::internal_save_readback_matches(
+                        shared_token, saved));
+            if (!log.empty())
+                std::cerr << "[lsmd] " << log << "\n";
         }
     }
     std::mutex shared_mu;

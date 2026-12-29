@@ -96,6 +96,65 @@ int main() {
            "location in the previous root's "
            "storage-location.txt");
 
+    // Parity item 255: the legacy owner
+    // claims/copies, the share tokens and
+    // the offline CLI vm delete fixup.
+    assert(internal_save_readback_matches(
+        "TahoeFresh", "TahoeFresh"));
+    assert(!internal_save_readback_matches(
+        "TahoeFresh", ""));
+    assert(!internal_save_readback_matches(
+        "TahoeFresh", "lsm-default"));
+    assert(legacy_owner_claim_log(
+               "hidden-apps list", "TahoeFresh",
+               true)
+               .empty());
+    assert(legacy_owner_claim_log(
+               "hidden-apps list", "TahoeFresh",
+               false) ==
+           "could not record TahoeFresh as "
+           "the owner of the legacy "
+           "hidden-apps list; a VM served "
+           "later could claim it too");
+    assert(legacy_owner_claim_log(
+               "saved password", "lsm-default",
+               false) ==
+           "could not record lsm-default as "
+           "the owner of the legacy saved "
+           "password; a VM served later "
+           "could claim it too");
+    assert(legacy_record_copy_log(
+               "recent-apps list", "TahoeFresh",
+               true)
+               .empty());
+    assert(legacy_record_copy_log(
+               "recent-apps list", "TahoeFresh",
+               false) ==
+           "could not copy the legacy "
+           "recent-apps list to TahoeFresh; "
+           "the copy is retried at the next "
+           "start of that VM");
+    assert(share_token_persist_log(
+               "Windows drives", true)
+               .empty());
+    assert(share_token_persist_log(
+               "shared folders of TahoeFresh",
+               false) ==
+           "could not persist the shared "
+           "folders of TahoeFresh share "
+           "token; a new token is generated "
+           "at the next daemon start and the "
+           "guest mount must be re-applied");
+    assert(vm_delete_current_fixup_log(
+               "TahoeFresh", true)
+               .empty());
+    assert(vm_delete_current_fixup_log(
+               "TahoeFresh", false) ==
+           "could not update the saved "
+           "current VM after deleting "
+           "TahoeFresh; it still names the "
+           "deleted VM at the next launch");
+
     std::cout << "internal save answers ok\n";
     return 0;
 }

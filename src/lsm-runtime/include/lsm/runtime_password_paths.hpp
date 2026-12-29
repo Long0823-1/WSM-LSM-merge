@@ -1,8 +1,10 @@
 #pragma once
+#include "lsm/internal_save_answers.hpp"
 #include "lsm/served_vm.hpp"
 
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <string>
 
 namespace lsm::runtime {
@@ -144,6 +146,14 @@ inline void migrate_legacy_runtime_password(const std::string& root,
             recorded, vm_name)) {
         ec.clear();
         std::filesystem::copy_file(legacy, per_vm, ec);
+        // Parity item 255: a copy or claim that never landed
+        // is logged naming the VM (never the password); the
+        // claim below still records this VM as owner so no
+        // later VM inherits the legacy password.
+        const std::string log = legacy_record_copy_log(
+            "saved password", vm_name, !ec);
+        if (!log.empty())
+            std::cerr << "[lsm] " << log << "\n";
     }
     ec.clear();
     if (runtime_password_should_migrate(
@@ -151,11 +161,26 @@ inline void migrate_legacy_runtime_password(const std::string& root,
             legacy_pending_exists, recorded, vm_name)) {
         ec.clear();
         std::filesystem::copy_file(legacy_pending, per_vm_pending, ec);
+        const std::string log = legacy_record_copy_log(
+            "pending saved password", vm_name, !ec);
+        if (!log.empty())
+            std::cerr << "[lsm] " << log << "\n";
     }
-    if (recorded.empty())
-        std::ofstream(legacy_runtime_password_owner_path(root),
-                      std::ios::trunc)
-            << vm_name << "\n";
+    if (recorded.empty()) {
+        {
+            std::ofstream owner(
+                legacy_runtime_password_owner_path(root),
+                std::ios::trunc);
+            owner << vm_name << "\n";
+            owner.close();
+        }
+        const std::string log = legacy_owner_claim_log(
+            "saved password", vm_name,
+            internal_save_readback_matches(
+                vm_name, legacy_runtime_password_owner(root)));
+        if (!log.empty())
+            std::cerr << "[lsm] " << log << "\n";
+    }
 }
 
 }  // namespace lsm::runtime

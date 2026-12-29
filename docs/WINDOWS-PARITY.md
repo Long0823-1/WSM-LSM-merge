@@ -9512,6 +9512,46 @@ Linux packaging scripts only.
     `lsm_usb_daemon_answers_tests` and
     `lsm_internal_save_answers_tests`
     extended. Real-hardware readback 🔬.
+255. ✅ Legacy owner claims, share tokens
+    and the offline delete fixup no longer
+    fail silently. The legacy owner claims
+    -- the hidden-apps and recent-apps
+    lists, the setup-cleaned and
+    compact-pending markers (Windows), the
+    app library's `.legacy-owner` and the
+    saved-password owner (shared) -- were
+    written unchecked beside their legacy
+    copies, so a claim that never landed
+    let a VM served later claim the record
+    too and inherit another VM's list,
+    marker or password, the cross-VM leak
+    items 59/60/62/69 closed, with no
+    trace. The share tokens (the
+    Windows-drives and per-VM
+    shared-folder tokens on Windows, the
+    WebDAV tokens on Linux) were likewise
+    unchecked, so a token that never landed
+    regenerated at the next daemon start
+    and the guest mount silently pointed at
+    a dead token. And the offline CLI
+    `vm delete` current-VM fixups (the
+    Linux settings/env rewrite, the Windows
+    `selected-vm` write/remove) discarded
+    their results behind the deleted
+    success line, so the saved current VM
+    could keep naming the deleted VM at the
+    next launch. Every one now closes and
+    reads back through the shared
+    `internal_save_readback_matches`
+    verdict (`lsm/internal_save_answers.hpp`)
+    and a failure logs (daemon) or warns on
+    stderr (CLI) the shared line naming the
+    record and VM -- never a token or
+    password value -- with answers and
+    success lines unchanged, like items
+    253/254. Both-OS
+    `lsm_internal_save_answers_tests`
+    extended. Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

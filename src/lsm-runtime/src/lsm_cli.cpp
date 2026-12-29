@@ -1,6 +1,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include "lsm/host_probe.hpp"
+#include "lsm/internal_save_answers.hpp"
 #include "lsm/vm_manager.hpp"
 #include "lsm/qmp_unix.hpp"
 #include "lsm/compositor.hpp"
@@ -683,12 +684,47 @@ static int run_vm_cli(int argc, char** argv) {
                 const auto selected_file =
                     std::filesystem::path(root) / "runtime" / "config" /
                     "selected-vm";
+                // Parity item 255: the offline fixup discarded
+                // its result behind the deleted success line,
+                // so the saved selection could keep naming
+                // the deleted VM. The VM is already deleted
+                // and the success line is unchanged; a save
+                // that did not persist warns on stderr naming
+                // the deleted VM, like the Linux CLI.
+                bool persisted = false;
                 if (next.empty()) {
                     std::error_code sec;
                     std::filesystem::remove(selected_file, sec);
+                    std::error_code xec;
+                    persisted = !std::filesystem::exists(
+                        selected_file, xec);
                 } else {
-                    std::ofstream out(selected_file, std::ios::trunc);
-                    out << next << "\n";
+                    {
+                        std::ofstream out(selected_file,
+                                          std::ios::trunc);
+                        out << next << "\n";
+                        out.close();
+                    }
+                    std::string saved;
+                    {
+                        std::ifstream in(selected_file);
+                        std::getline(in, saved);
+                        while (!saved.empty() &&
+                               (saved.back() == '\r' ||
+                                saved.back() == '\n' ||
+                                saved.back() == ' '))
+                            saved.pop_back();
+                    }
+                    persisted =
+                        lsm::runtime::internal_save_readback_matches(
+                            next, saved);
+                }
+                {
+                    const std::string log =
+                        lsm::runtime::vm_delete_current_fixup_log(
+                            name, persisted);
+                    if (!log.empty())
+                        std::cerr << "Warning: " << log << "\n";
                 }
                 if (was_current)
                     std::cout << lsm::runtime::vm_delete_current_message(

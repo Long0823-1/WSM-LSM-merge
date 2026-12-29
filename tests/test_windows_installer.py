@@ -11655,6 +11655,111 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 254", self.docs)
 
 
+    def test_legacy_owner_token_and_delete_fixup_saves_logged(self):
+        # Parity item 255: the last discarded
+        # internal saves. The legacy owner
+        # claims (hidden/recent lists,
+        # setup-cleaned/compact-pending
+        # markers, app-library .legacy-owner,
+        # saved-password owner) and their
+        # copies were unchecked, so a claim
+        # that never landed let a VM served
+        # later claim the record too. The
+        # share tokens were unchecked, so an
+        # unlanded token regenerated at the
+        # next start and killed the guest
+        # mount. The offline CLI vm delete
+        # fixups discarded their results
+        # behind the success line. Answers
+        # and success lines unchanged; a
+        # failure logs/warns the shared line
+        # naming the record and VM (never a
+        # token or password value).
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "internal_save_answers.hpp")
+        self.assertIn(
+            "Parity item 255", header)
+        for fn in ("internal_save_readback_"
+                   "matches",
+                   "legacy_owner_claim_log",
+                   "legacy_record_copy_log",
+                   "share_token_persist_log",
+                   "vm_delete_current_fixup_log"):
+            self.assertIn(fn, header)
+        # Windows daemon: one claim/copy
+        # helper pair serves hidden, recent
+        # and both markers; both tokens log.
+        self.assertEqual(
+            self.daemon.count(
+                "claim_legacy_owner(\""), 2)
+        self.assertEqual(
+            self.daemon.count(
+                "copy_legacy_record(\""), 2)
+        self.assertEqual(
+            self.daemon.count(
+                "share_token_persist_log("), 2)
+        self.assertNotIn(
+            "std::ofstream(hidden_owner_file",
+            self.daemon)
+        self.assertNotIn(
+            "std::ofstream(recent_owner_file",
+            self.daemon)
+        self.assertNotIn(
+            "std::ofstream(owner_file",
+            self.daemon)
+        # Shared app-library and password
+        # claims verify by read-back and log
+        # where every caller discards them.
+        registry = read(
+            "src/lsm-runtime/src/"
+            "app_registry.cpp")
+        self.assertIn(
+            "legacy_owner_claim_log(", registry)
+        self.assertIn(
+            "internal_save_readback_matches(",
+            registry)
+        password = read(
+            "src/lsm-runtime/include/lsm/"
+            "runtime_password_paths.hpp")
+        self.assertIn(
+            "legacy_owner_claim_log(", password)
+        self.assertEqual(
+            password.count(
+                "legacy_record_copy_log("), 2)
+        # Linux daemon: both WebDAV tokens log.
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertEqual(
+            linux.count(
+                "share_token_persist_log("), 2)
+        # Offline CLI vm delete fixups warn on
+        # both OSes; Linux also warns the env
+        # rewrite through the item 254 line.
+        cli_linux = read(
+            "src/lsm-runtime/src/"
+            "lsm_cli_linux.cpp")
+        self.assertIn(
+            "vm_delete_current_fixup_log(",
+            cli_linux)
+        self.assertIn(
+            "env_file_persist_log(", cli_linux)
+        cli = read(
+            "src/lsm-runtime/src/lsm_cli.cpp")
+        self.assertIn(
+            "vm_delete_current_fixup_log(", cli)
+        tests = read(
+            "tests/"
+            "lsm_internal_save_answers_"
+            "tests.cpp")
+        self.assertIn("item 255", tests)
+        self.assertIn(
+            "255. \u2705 Legacy owner",
+            self.parity)
+        self.assertIn(
+            "parity item 255", self.docs)
+
     def test_whpx_probe_tolerates_crlf_output(self):
         # Parity item 251: QEMU prints CRLF on Windows and .NET
         # regex $ anchors before \n only, so (?m)^whpx$ never

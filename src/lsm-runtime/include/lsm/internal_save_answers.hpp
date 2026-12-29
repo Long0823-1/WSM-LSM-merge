@@ -149,4 +149,88 @@ inline std::string storage_marker_persist_log(
            "root's storage-location.txt";
 }
 
+// Parity item 255: the last internal
+// saves. The legacy owner claims (the
+// hidden-apps / recent-apps lists, the
+// setup-cleaned / compact-pending
+// markers, the app library's
+// .legacy-owner and the saved-password
+// owner) were written unchecked, so a
+// claim that never landed let a VM
+// served later claim the record too
+// and inherit another VM's list,
+// marker or password -- the exact
+// cross-VM leak items 59/60/62/69
+// closed -- with no trace; the legacy
+// copies beside them were likewise
+// discarded. The share tokens (the
+// Windows-drives token and the per-VM
+// shared-folder token on Windows, the
+// WebDAV tokens on Linux) were written
+// unchecked, so a token that never
+// landed was regenerated at the next
+// daemon start and the guest mount
+// silently pointed at a dead token.
+// And the offline CLI vm delete
+// current-VM fixups (the Linux
+// settings/env rewrite, the Windows
+// selected-vm write/remove) discarded
+// their results behind the deleted
+// success line, so the saved current
+// VM could keep naming the deleted VM
+// at the next launch. None of these
+// change an answer or a success line:
+// a save that did not persist logs
+// (daemon) or warns (CLI) naming the
+// record and VM through the shared
+// lines below. The token value itself
+// is never logged.
+inline bool internal_save_readback_matches(
+    const std::string& expected,
+    const std::string& read_back) {
+    return read_back == expected;
+}
+
+inline std::string legacy_owner_claim_log(
+    const std::string& record,
+    const std::string& vm_name, bool persisted) {
+    if (persisted) return "";
+    return "could not record " + vm_name +
+           " as the owner of the legacy " +
+           record +
+           "; a VM served later could claim "
+           "it too";
+}
+
+inline std::string legacy_record_copy_log(
+    const std::string& record,
+    const std::string& vm_name, bool copied) {
+    if (copied) return "";
+    return "could not copy the legacy " +
+           record + " to " + vm_name +
+           "; the copy is retried at the "
+           "next start of that VM";
+}
+
+inline std::string share_token_persist_log(
+    const std::string& label, bool persisted) {
+    if (persisted) return "";
+    return "could not persist the " + label +
+           " share token; a new token is "
+           "generated at the next daemon "
+           "start and the guest mount must "
+           "be re-applied";
+}
+
+inline std::string vm_delete_current_fixup_log(
+    const std::string& deleted_vm,
+    bool persisted) {
+    if (persisted) return "";
+    return "could not update the saved "
+           "current VM after deleting " +
+           deleted_vm +
+           "; it still names the deleted VM "
+           "at the next launch";
+}
+
 }  // namespace lsm::runtime
