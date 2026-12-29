@@ -1,4 +1,5 @@
 #include "lsm/updater.hpp"
+#include "lsm/daemon_toggle_answers.hpp"
 #include "lsm/update_install_answers.hpp"
 #include "lsm/update_status_answers.hpp"
 #include "lsm/updater_release.hpp"
@@ -185,13 +186,32 @@ std::string Updater::state_json() const {
         s.error, s.checked_at);
 }
 
-void Updater::set_automatic(bool on) {
+bool Updater::set_automatic(bool on) {
+    // Parity item 277: the marker
+    // (present = on, as the
+    // constructor reads it) is read
+    // back after the write/remove;
+    // only a verified marker is a
+    // persisted toggle, and the
+    // in-memory state follows the
+    // marker, not the request.
     std::error_code ec;
     const std::string marker = root_ + "\\runtime\\config\\auto-update";
-    if (on) { fs::create_directories(root_ + "\\runtime\\config", ec); std::ofstream(marker) << "on\n"; }
-    else fs::remove(marker, ec);
-    std::lock_guard<std::mutex> l(mu_);
-    st_.automatic = on;
+    if (on) {
+        fs::create_directories(root_ + "\\runtime\\config", ec);
+        std::ofstream out(marker, std::ios::trunc);
+        out << "on\n";
+        out.close();
+    } else fs::remove(marker, ec);
+    std::error_code vec;
+    const bool marker_present = fs::exists(marker, vec);
+    const bool persisted = update_auto_toggle_persisted(
+        on, marker_present, !vec);
+    if (!vec) {
+        std::lock_guard<std::mutex> l(mu_);
+        st_.automatic = marker_present;
+    }
+    return persisted;
 }
 
 bool Updater::detect_winget() const { return false; }  // no winget package; the release installer is the delivery vehicle

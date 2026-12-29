@@ -4173,7 +4173,10 @@ struct Daemon{
    }
    if(path=="/api/update/status"&&lsm::runtime::daemon_route_any_method(path))return updater.state_json();
    if(method=="POST"&&path=="/api/update/check"){updater.check_async();return ok_json(true);}
-   if(method=="POST"&&path=="/api/update/auto"){updater.set_automatic(lsm::runtime::daemon_toggle_on(body));return lsm::runtime::daemon_toggle_success_json();}
+   // Parity item 277: only a toggle verified persisted
+   // (read back from update-auto.txt) earns {"ok":true};
+   // an unpersisted one is a 500 carrying the error.
+   if(method=="POST"&&path=="/api/update/auto"){bool persisted=updater.set_automatic(lsm::runtime::daemon_toggle_on(body));code=lsm::runtime::update_auto_toggle_http_code(persisted);return lsm::runtime::update_auto_toggle_answer_json(persisted);}
    if(method=="POST"&&path=="/api/update/install"){
      // Shared with Windows (parity item 194);
      // the refusal is decided before anything

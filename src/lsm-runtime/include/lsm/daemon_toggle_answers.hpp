@@ -132,4 +132,52 @@ inline std::string idle_shutdown_toggle_answer_json(
         "settings.");
 }
 
+// Parity item 277: whether a
+// POST /api/update/auto toggle
+// actually persisted. Both
+// daemons discarded the save
+// result (Windows: the
+// auto-update marker write/remove,
+// present = on at the next start;
+// Linux: the update-auto.txt
+// on/off write) and answered
+// {"ok":true} regardless, with the
+// in-memory state following the
+// request, so the toggle could
+// silently reverse at the next
+// start -- automatic updates
+// staying on after being turned
+// off, or never turning on. The
+// verdict is the persisted state
+// read back after the write (the
+// same value the next start
+// reads), not the write call's
+// own result; a state that cannot
+// be read back proves neither.
+// Only a verified toggle earns
+// the {"ok":true} answer, as
+// with idle-shutdown above
+// (parity item 246); the success
+// bytes are unchanged.
+inline bool update_auto_toggle_persisted(
+    bool enabled, bool readback_enabled,
+    bool readback_ok) {
+    return readback_ok &&
+           enabled == readback_enabled;
+}
+
+inline int update_auto_toggle_http_code(
+    bool persisted) {
+    return persisted ? 200 : 500;
+}
+
+inline std::string update_auto_toggle_answer_json(
+    bool persisted) {
+    if (persisted)
+        return daemon_toggle_success_json();
+    return daemon_toggle_error_json(
+        "Could not change automatic update "
+        "settings.");
+}
+
 }  // namespace lsm::runtime

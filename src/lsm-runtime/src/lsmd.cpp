@@ -7484,10 +7484,19 @@ int main(int argc, char** argv) {
             // Linux contract (parity item 100):
             // body containing "on" is on,
             // anything else off, {"ok":true}.
-            updater.set_automatic(lsm::runtime::daemon_toggle_on(
-                extract_http_body(req)));
-            resp = http_response(200,
-                                 lsm::runtime::daemon_toggle_success_json());
+            // Parity item 277: only a toggle
+            // verified persisted earns that
+            // answer; an unpersisted one is a
+            // 500 carrying the error, like
+            // idle-shutdown (parity item 246).
+            const bool persisted = updater.set_automatic(
+                lsm::runtime::daemon_toggle_on(
+                    extract_http_body(req)));
+            resp = http_response(
+                lsm::runtime::update_auto_toggle_http_code(
+                    persisted),
+                lsm::runtime::update_auto_toggle_answer_json(
+                    persisted));
         } else if (method == "POST" && path == "/api/update/install") {
             // The installer replaces LSM's programs only while macOS is stopped: shut it down
             // the same way Settings > Shut down does, then hand over to the installer.

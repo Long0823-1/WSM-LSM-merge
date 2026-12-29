@@ -48,7 +48,12 @@ public:
     UpdateState state() const;
     std::string state_json() const;
     void check_async();                       // no-op while a check runs
-    void set_automatic(bool on);
+    // Parity item 277: returns whether the
+    // toggle persisted (read back as the
+    // next start reads it); the in-memory
+    // state follows the persisted state,
+    // never an unpersisted request.
+    bool set_automatic(bool on);
     // Starts the update in a process of its own (it outlives lsmd, which the installer closes).
     // The runtime must already be stopped.
     bool install(std::string& error);

@@ -3834,11 +3834,15 @@ class WindowsNativeParityContract(unittest.TestCase):
         # answers through the verified-
         # persistence wrapper, which keeps
         # the toggle success bytes verbatim;
-        # auto-start and update/auto still
-        # answer directly.
+        # parity item 277 does the same for
+        # update/auto, leaving auto-start
+        # answering directly.
         self.assertEqual(
             self.daemon.count(
-                "daemon_toggle_success_json()"), 2)
+                "daemon_toggle_success_json()"), 1)
+        self.assertIn(
+            "update_auto_toggle_answer_json(",
+            self.daemon)
         self.assertIn(
             "idle_shutdown_toggle_answer_json(",
             self.daemon)
@@ -3856,9 +3860,16 @@ class WindowsNativeParityContract(unittest.TestCase):
         linux = read("src/lsm-runtime/src/lsmd_linux.cpp")
         self.assertEqual(
             linux.count("daemon_toggle_on(body)"), 3)
+        # Parity item 277: update/auto
+        # answers through the verified-
+        # persistence wrapper on Linux
+        # too.
         self.assertEqual(
             linux.count(
-                "daemon_toggle_success_json()"), 3)
+                "daemon_toggle_success_json()"), 2)
+        self.assertIn(
+            "update_auto_toggle_answer_json(",
+            linux)
         self.assertEqual(
             linux.count(
                 "daemon_toggle_enabled_json("), 2)
@@ -10871,6 +10882,46 @@ class WindowsNativeParityContract(unittest.TestCase):
             "276. \u2705", self.parity)
         self.assertIn(
             "parity item 276", self.docs)
+
+    def test_update_auto_toggle_persisted(self):
+        # Parity item 277: both
+        # daemons discarded the
+        # update/auto save result
+        # (Windows auto-update
+        # marker, Linux
+        # update-auto.txt) and
+        # answered {"ok":true}
+        # regardless.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "daemon_toggle_answers.hpp")
+        self.assertIn("Parity item 277", header)
+        self.assertIn(
+            "update_auto_toggle_persisted(",
+            header)
+        for path in (
+                "src/lsm-runtime/src/updater.cpp",
+                "src/lsm-runtime/src/"
+                "updater_linux.cpp",
+                "src/lsm-runtime/src/lsmd.cpp",
+                "src/lsm-runtime/src/"
+                "lsmd_linux.cpp"):
+            src = read(path)
+            self.assertIn("Parity item 277", src)
+            self.assertIn("set_automatic(", src)
+        self.assertIn(
+            "bool set_automatic(bool on);",
+            read("src/lsm-runtime/include/lsm/"
+                 "updater.hpp"))
+        self.assertIn(
+            "Parity item 277",
+            read("tests/"
+                 "lsm_daemon_toggle_answers_"
+                 "tests.cpp"))
+        self.assertIn(
+            "277. \u2705", self.parity)
+        self.assertIn(
+            "parity item 277", self.docs)
 
     def test_guest_scripts_resolve_from_dev_build(self):
         # Parity item 232: lsmd.exe
