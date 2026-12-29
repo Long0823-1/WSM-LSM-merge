@@ -82,7 +82,13 @@ ClipboardBridge::~ClipboardBridge() { stop(); }
 bool ClipboardBridge::start(TextCallback on_host_clipboard_change) {
     if (impl_->running.load()) return true;
     impl_->on_change = std::move(on_host_clipboard_change);
-    std::atomic<bool> ready{false};
+    // Parity item 294: report whether the monitor
+    // actually started. This used to return true
+    // unconditionally, so a failed window creation
+    // or clipboard-listener registration left host
+    // copies silently never reaching the runtime.
+    // 0 = pending, 1 = started, -1 = failed.
+    std::atomic<int> ready{0};
 
     impl_->thread = std::thread([this, &ready]() {
         WNDCLASSEXW wc{};
@@ -90,17 +96,33 @@ bool ClipboardBridge::start(TextCallback on_host_clipboard_change) {
         wc.lpfnWndProc = Impl::WndProc;
         wc.hInstance = GetModuleHandleW(nullptr);
         wc.lpszClassName = L"LsmClipboardMonitorClass";
-        RegisterClassExW(&wc);
+        // An already-registered class (a restart of
+        // the monitor in this process) still creates
+        // its window fine below.
+        if (!RegisterClassExW(&wc) &&
+            GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+            ready.store(-1);
+            return;
+        }
 
         impl_->hwnd = CreateWindowExW(
             0, L"LsmClipboardMonitorClass", L"LsmClip", 0,
             0, 0, 0, 0, HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr
         );
+        if (!impl_->hwnd) {
+            ready.store(-1);
+            return;
+        }
         SetWindowLongPtrW(impl_->hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(impl_.get()));
         impl_->thread_id = GetCurrentThreadId();
-        AddClipboardFormatListener(impl_->hwnd);
+        if (!AddClipboardFormatListener(impl_->hwnd)) {
+            DestroyWindow(impl_->hwnd);
+            impl_->hwnd = nullptr;
+            ready.store(-1);
+            return;
+        }
         impl_->running.store(true);
-        ready.store(true);
+        ready.store(1);
 
         MSG msg{};
         while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
@@ -115,7 +137,14 @@ bool ClipboardBridge::start(TextCallback on_host_clipboard_change) {
         impl_->running.store(false);
     });
 
-    while (!ready.load()) Sleep(1);
+    while (ready.load() == 0) Sleep(1);
+    if (ready.load() < 0) {
+        // The thread has exited; join it so a later
+        // start can retry instead of overwriting a
+        // joinable thread.
+        if (impl_->thread.joinable()) impl_->thread.join();
+        return false;
+    }
     return true;
 }
 
