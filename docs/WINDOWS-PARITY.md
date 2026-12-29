@@ -10479,6 +10479,30 @@ Linux packaging scripts only.
     unchanged. Both-OS `lsm_app_install_status_tests`
     extended (all combinations). Real-hardware
     readback 🔬.
+282. ✅ A failed share link/sidebar follow-up step is
+    named, and an incomplete sidebar setup writes no
+    done marker. After a successful Windows-folders
+    share mount, WindowStreamer::mount_share discarded
+    the follow-up guest command's result (it even
+    ended in `true`): a failed Windows
+    Desktop/Documents/Downloads home link, Finder
+    sidebar add or save-dialog defaults write always
+    looked successful, and the .finder-sidebar marker
+    was touched regardless, so a sidebar setup that
+    never landed was never retried. The guest command
+    now verifies each link it makes, tracks every
+    step, writes the marker only when the sidebar
+    step completed and exits nonzero otherwise; the
+    shared `lsm/app_install_status.hpp`
+    share_link_warning names the failure in
+    window-stream.log (no guest/host path, share URL
+    or guest error text) while the mount verdict
+    itself stays successful. Linux mounts no WebDAV
+    share into the guest this way, so there is no
+    Linux site to align. Success behaviour and bytes
+    are unchanged. Both-OS
+    `lsm_app_install_status_tests` extended (all
+    combinations). Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
