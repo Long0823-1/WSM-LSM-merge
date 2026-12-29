@@ -9765,6 +9765,33 @@ Linux packaging scripts only.
     text. Both-OS
     `lsm_app_library_save_answers_tests`
     added. Real-hardware readback 🔬.
+262. ✅ register_app no longer claims a
+    staging copy it discarded. The
+    fs/Applications staging copy (both
+    OSes, shared AppRegistry) shared one
+    unread error_code between
+    create_directories and copy_file, so
+    a blocked staging folder, a full disk
+    or a locked destination still
+    registered the app with nothing
+    staged for native guest-side
+    installation, and the no-.app-inside
+    error claimed the original was
+    "(staged original in fs/Applications
+    ...)" even when that copy had
+    failed. Staging now counts only when
+    the folder is ready and the staged
+    file is the source itself or matches
+    its size after a reported copy
+    (shared `lsm/app_staging_answers.hpp`);
+    a partial copy is removed instead of
+    left looking staged, a failure stops
+    the registration naming the package,
+    and the no-app error text is
+    unchanged, now only reachable after
+    a verified staging. Both-OS
+    `lsm_app_staging_answers_tests`
+    added. Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
