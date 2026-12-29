@@ -4264,6 +4264,8 @@ struct Daemon{
      std::vector<uint8_t> px(640*400*4);for(size_t i=0;i<px.size();i+=4){px[i]=0x40;px[i+1]=0x80;px[i+2]=0xff;px[i+3]=0xff;}
      compositor.present_bgra_frame(d.window_id,640,400,640*4,px.data());return lsm::runtime::compositor_test_success_json();
    }
+   // Item 287: synchronous destroy; false means the test
+   // window is already gone, so success is right here.
    if(method=="POST"&&path=="/api/compositor/close-test"){compositor.destroy_window(0x57534d);return lsm::runtime::compositor_test_success_json();}
 
    if(path=="/api/smbios/models"&&lsm::runtime::daemon_route_any_method(path))return lsm::runtime::smbios_models_json();

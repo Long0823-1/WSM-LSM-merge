@@ -2937,6 +2937,10 @@ int main(int argc, char** argv) {
                              compositor_verify_failure_message(
                                  outcome);
         Sleep(250);
+        // Best-effort on purpose (parity item
+        // 287): stop() follows immediately and
+        // its pump cleanup destroys every
+        // tracked window.
         comp.destroy_window(1001);
         Sleep(100);
         comp.stop();

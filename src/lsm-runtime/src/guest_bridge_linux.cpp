@@ -1,4 +1,5 @@
 #include "lsm/guest_bridge.hpp"
+#include "lsm/app_install_status.hpp"
 #include <arpa/inet.h>
 #include <algorithm>
 #include <atomic>
@@ -172,6 +173,7 @@ void GuestBridge::io_loop(){
  std::vector<uint8_t> payload;
  std::vector<uint8_t> span_buf; // reused band-decode span (no per-frame alloc)
  std::unordered_map<uint64_t,uint64_t> last_frame_ts;
+ std::unordered_map<uint64_t,bool> create_warned; // item 287: named once per window
  while(running_){
   int s=::socket(AF_INET,SOCK_STREAM|SOCK_CLOEXEC,0);
   if(s<0){std::this_thread::sleep_for(std::chrono::milliseconds(500));continue;}
@@ -188,7 +190,7 @@ void GuestBridge::io_loop(){
   {std::lock_guard<std::mutex> lk(send_mutex_);sock_=static_cast<uintptr_t>(s);}
   // New guest session: window ids from a previous boot are meaningless.
   compositor_.clear_windows();
-  last_frame_ts.clear();
+  last_frame_ts.clear();create_warned.clear();
   session_frames_=0;
   connected_=true;
   while(running_){
@@ -201,9 +203,15 @@ void GuestBridge::io_loop(){
        auto nl=full.rfind('\n');
        if(nl!=std::string::npos&&full.find('.',nl)!=std::string::npos){
          title=full.substr(0,nl);identity=full.substr(nl+1);}
-       compositor_.create_or_update_window(d,title,identity);}
+       // Parity item 287: the result used to be discarded, so a
+       // failed host-window creation left the window missing
+       // silently; the agent's descriptor heartbeat retries it.
+       // Name it once per window (no title: it may hold a
+       // document name), like the other bridge drops.
+       if(compositor_.create_or_update_window(d,title,identity))create_warned.erase(d.window_id);
+       else{bool&warned=create_warned[d.window_id];const std::string warning=bridge_window_create_warning(false,warned);if(!warning.empty())std::fprintf(stderr,"[bridge] %s\n",warning.c_str());warned=true;}}
    }else if(type==proto::MsgType::WindowDestroyed){
-     if(payload.size()>=sizeof(uint64_t)){uint64_t id=0;std::memcpy(&id,payload.data(),sizeof(id));last_frame_ts.erase(id);compositor_.destroy_window(id);}
+     if(payload.size()>=sizeof(uint64_t)){uint64_t id=0;std::memcpy(&id,payload.data(),sizeof(id));last_frame_ts.erase(id);create_warned.erase(id);compositor_.destroy_window(id);}
    }else if(type==proto::MsgType::WindowFrame){
      if(payload.size()>sizeof(proto::WindowFrameHeader)){proto::WindowFrameHeader fh{};std::memcpy(&fh,payload.data(),sizeof(fh));size_t avail=payload.size()-sizeof(fh);size_t need=static_cast<size_t>(fh.stride)*fh.height;
        // Capture-time ordering: polling captures can finish after a
@@ -431,7 +439,9 @@ void GuestBridge::io_loop(){
      counter("dirty_rect_rows=",guest_dirty_rect_rows_);
      counter("dirty_rect_frame_rows=",guest_dirty_rect_frame_rows_);
    }else if(type==proto::MsgType::ClipboardData){
-     if(!payload.empty())clipboard_.set_host_text(std::string(reinterpret_cast<const char*>(payload.data()),payload.size()));
+     // Parity item 287: name a guest copy that never reached
+     // the host clipboard (the text itself is never logged).
+     if(!payload.empty()){const std::string warning=bridge_clipboard_warning(clipboard_.set_host_text(std::string(reinterpret_cast<const char*>(payload.data()),payload.size())));if(!warning.empty())std::fprintf(stderr,"[bridge] %s\n",warning.c_str());}
    }else if(type==proto::MsgType::AudioPcmOut){
      if(payload.size()>sizeof(proto::AudioPcmHeader)){proto::AudioPcmHeader ah{};std::memcpy(&ah,payload.data(),sizeof(ah));size_t avail=payload.size()-sizeof(ah);size_t need=static_cast<size_t>(ah.frame_count)*ah.channels*sizeof(float);
        if(need>0&&need<=avail)audio_.write_float_pcm(reinterpret_cast<const float*>(payload.data()+sizeof(ah)),ah.frame_count);}

@@ -3876,7 +3876,24 @@ int main(int argc, char** argv) {
 
     // Shared clipboard: Windows <-> the Mac apps (text).
     clipboard.start([&](const std::string& text) { streamer.set_guest_clipboard(text); });
-    streamer.set_on_guest_clipboard([&](const std::string& text) { clipboard.set_host_text(text); });
+    streamer.set_on_guest_clipboard([&](const std::string& text) {
+        // Parity item 287: name a guest copy that
+        // never reached the host clipboard instead
+        // of discarding set_host_text's result
+        // (the text itself is never logged).
+        // OpenClipboard contention is transient, so
+        // retry once before naming it.
+        if (clipboard.set_host_text(text)) return;
+        Sleep(50);
+        const std::string warning =
+            lsm::runtime::bridge_clipboard_warning(
+                clipboard.set_host_text(text));
+        if (!warning.empty())
+            std::ofstream(lsm_root +
+                              "\\logs\\window-stream.log",
+                          std::ios::app)
+                << warning << "\n";
+    });
 
     // (The old in-guest agent bridge isn't started: windows, input and launching go through the
     // streamer, and nothing listens on the agent port, so it only spun reconnecting.)
@@ -7626,7 +7643,11 @@ int main(int argc, char** argv) {
                 // must not outlive the verdict; the
                 // destroy queues behind it on the
                 // pump thread.
-                if (create_queued)
+                if (create_queued &&
+                    !compositor.destroy_window(9001))
+                    // Parity item 287: retry the
+                    // cleanup destroy once; the
+                    // answer is already the 409.
                     compositor.destroy_window(9001);
                 resp = http_response(
                     lsm::runtime::kCompositorTestFailureHttpCode,
@@ -7659,9 +7680,35 @@ int main(int argc, char** argv) {
                                         outcome)));
             }
         } else if (method == "POST" && path == "/api/compositor/close-test") {
-            compositor.destroy_window(9001);
-            resp = http_response(
-                200, lsm::runtime::compositor_test_success_json());
+            // Parity item 287: the destroy result
+            // used to be discarded behind the
+            // success bytes. Retry it once, then
+            // judge it: a destroy that never
+            // landed while the compositor runs is
+            // the 409 failure shape, as on
+            // test-window. Success bytes are
+            // unchanged.
+            bool destroyed =
+                compositor.destroy_window(9001);
+            if (!destroyed)
+                destroyed =
+                    compositor.destroy_window(9001);
+            resp =
+                lsm::runtime::
+                        compositor_close_test_succeeded(
+                            destroyed,
+                            compositor.is_running())
+                    ? http_response(
+                          200,
+                          lsm::runtime::
+                              compositor_test_success_json())
+                    : http_response(
+                          lsm::runtime::
+                              kCompositorTestFailureHttpCode,
+                          lsm::runtime::
+                              compositor_test_error_json(
+                                  lsm::runtime::
+                                      compositor_close_test_error_text()));
         // GET /api/provision/status is answered by
         // the setup-progress handler above (parity
         // item 97), and POST /api/provision/start by

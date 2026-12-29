@@ -126,7 +126,15 @@ void ClipboardBridge::stop() {
 bool ClipboardBridge::set_host_text(const std::string& utf8_text) {
     std::wstring w = utf8_to_wide(utf8_text);
     if (!OpenClipboard(impl_->hwnd)) return false;
-    EmptyClipboard();
+    // Parity item 287: report whether the text
+    // actually landed; this used to return true
+    // even when EmptyClipboard/SetClipboardData
+    // failed, so callers naming a failed copy
+    // (item 287) would still have seen success.
+    if (!EmptyClipboard()) {
+        CloseClipboard();
+        return false;
+    }
     size_t bytes = (w.size() + 1) * sizeof(wchar_t);
     HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, bytes);
     if (!hMem) {
@@ -134,10 +142,20 @@ bool ClipboardBridge::set_host_text(const std::string& utf8_text) {
         return false;
     }
     void* dst = GlobalLock(hMem);
+    if (!dst) {
+        GlobalFree(hMem);
+        CloseClipboard();
+        return false;
+    }
     std::memcpy(dst, w.c_str(), bytes);
     GlobalUnlock(hMem);
     impl_->suppress_next.store(true);
-    SetClipboardData(CF_UNICODETEXT, hMem);
+    if (!SetClipboardData(CF_UNICODETEXT, hMem)) {
+        impl_->suppress_next.store(false);
+        GlobalFree(hMem);
+        CloseClipboard();
+        return false;
+    }
     CloseClipboard();
     return true;
 }

@@ -10614,6 +10614,47 @@ Linux packaging scripts only.
     Success behaviour and bytes are unchanged.
     Both-OS `lsm_app_install_status_tests` extended
     (all combinations). Real-hardware readback 🔬.
+287. ✅ A failed guest-window create and a failed
+    guest->host clipboard copy are named, and
+    close-test judges its destroy. The guest
+    bridge discarded create_or_update_window's
+    result (Windows PostMessage, Linux host-window
+    creation), so a window could stay missing
+    silently; it is now named once per window
+    (window-stream.log on Windows, [bridge] stderr
+    on Linux; no title echoed) while the agent's
+    descriptor heartbeat retries it, cleared when
+    a create lands or the window is destroyed. A
+    guest copy that never reached the host
+    clipboard was likewise discarded (bridge on
+    both OSes, and the Windows streamer's
+    on_guest_clipboard, which now retries once for
+    OpenClipboard contention); each failed copy is
+    named and the text is never logged, and the
+    Windows clipboard bridge now reports
+    EmptyClipboard/SetClipboardData failures
+    instead of success. POST
+    /api/compositor/close-test discarded the
+    destroy result behind the success bytes; the
+    Windows daemon retries it once and answers the
+    409 failure shape when it never lands while
+    the compositor runs (shared
+    compositor_close_test_succeeded; success bytes
+    unchanged, a stopped compositor stays silent
+    success, Linux's synchronous destroy already
+    means gone on false). Audited and left
+    best-effort on purpose: bridge present (the
+    create may still be queued, the next frame
+    retries), bridge audio (a full buffer is
+    backpressure), benchmark_present's bench-window
+    destroy (the id is reused and the CLI stops
+    the compositor right after), and the CLI
+    compositor-verify destroy (stop() follows
+    immediately). Success behaviour and bytes are
+    unchanged. Both-OS
+    lsm_app_install_status_tests and
+    lsm_compositor_test_answers_tests extended
+    (all combinations). Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

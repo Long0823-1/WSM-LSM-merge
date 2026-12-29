@@ -699,4 +699,38 @@ inline std::string bridge_window_destroy_warning(
            "retried.";
 }
 
+// Parity item 287: the guest bridge also discarded
+// create_or_update_window's and the clipboard
+// bridge's results. A failed create (Windows
+// PostMessage, Linux host-window creation) left
+// the guest window missing with nothing logged;
+// the agent's descriptor heartbeat (~2 s) retries
+// it, so the failure is named once per window
+// until a create lands. A failed guest->host
+// clipboard copy left older text on the host
+// clipboard, also silently; copies arrive only on
+// change, so each failed copy is named (the text
+// itself is never logged). The bridge's present
+// and audio results stay best-effort on purpose:
+// a present can fail because the create is still
+// queued and the next frame retries, and an audio
+// write fails on a full buffer (backpressure) or
+// an uninitialised device, with the next chunk
+// following. Success behaviour is unchanged.
+inline std::string bridge_window_create_warning(
+    bool created, bool already_warned) {
+    if (created || already_warned) return {};
+    return "Couldn't show a macOS runtime window "
+           "on this PC; it may stay missing while "
+           "showing it is retried.";
+}
+
+inline std::string bridge_clipboard_warning(
+    bool applied) {
+    if (applied) return {};
+    return "Couldn't copy text from the macOS "
+           "runtime to this PC's clipboard; "
+           "pasting here may give older text.";
+}
+
 }  // namespace lsm::runtime

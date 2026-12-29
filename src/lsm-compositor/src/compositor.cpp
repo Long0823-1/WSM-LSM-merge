@@ -1127,6 +1127,11 @@ RootlessCompositor::PerfMetrics RootlessCompositor::benchmark_present(uint32_t w
     }
     auto t_end = std::chrono::steady_clock::now();
 
+    // Best-effort on purpose (parity item 287):
+    // the bench window id is reused by the next
+    // benchmark pass and the CLI stops the
+    // compositor right after, whose pump cleanup
+    // destroys every tracked window.
     destroy_window(bench_wid);
     Sleep(50);
 
