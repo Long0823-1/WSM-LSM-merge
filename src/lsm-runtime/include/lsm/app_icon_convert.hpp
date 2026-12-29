@@ -261,4 +261,35 @@ inline std::string app_icon_cache_warning(
                 : "; no cached icon is available");
 }
 
+// Parity item 271: the Windows app installer's icon
+// fetch itself was silent. Item 270 named a failed
+// png_to_ico after copy_from_guest succeeded, but a
+// failed copy (the guest produced no icon PNG, SSH
+// dropped, the cache folder unwritable) fell through
+// with nothing naming it, and the registry recorded
+// whatever PNG already sat in the cache -- a stale
+// icon from an earlier install, kept unnamed. The
+// fetch now lands on a .tmp sibling and only renames
+// over the cached PNG once it arrived whole, so a
+// failed or partial copy cannot truncate the previous
+// icon either; the failure is named through the same
+// item 269 warm decision (previous cache kept vs none
+// available) while the install still succeeds, as
+// registration is its product and apps-sync / the icon
+// routes retry. Linux has no equivalent fetch: its
+// install job registers a local bundle and converts
+// the local icon (item 269), so there is no Linux
+// site to align. Success bytes and stage are
+// unchanged; the line names the app, never a path.
+inline std::string app_icon_fetch_warning(
+    const std::string& app_name, AppIconCacheWarm warm) {
+    if (warm == AppIconCacheWarm::Ready) return {};
+    const std::string name =
+        app_name.empty() ? "app" : app_name;
+    return "could not fetch app icon for " + name +
+           (warm == AppIconCacheWarm::FailedStaleCache
+                ? "; the previous cached icon is kept"
+                : "; no cached icon is available");
+}
+
 } // namespace lsm::runtime

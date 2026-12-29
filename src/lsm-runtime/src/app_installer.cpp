@@ -344,7 +344,36 @@ void AppInstaller::run(uint64_t, std::string path, bool open_after, bool builtin
         // product and the shortcut/icon routes retry the
         // conversion -- so stage and success bytes are
         // unchanged.
-        if (streamer_.copy_from_guest(a.png, png)) {
+        // Parity item 271: the copy_from_guest fetch
+        // itself was silent, so a guest that produced no
+        // icon PNG (or a dropped SSH copy) registered
+        // whatever stale PNG already sat in the cache
+        // with nothing naming it. The fetch lands on a
+        // .tmp sibling and renames over the cached PNG
+        // only once it arrived whole, so a failed or
+        // partial copy cannot truncate the previous icon
+        // either; a failed fetch logs the shared
+        // app_icon_fetch_warning line (previous cache
+        // kept vs none available) and the install still
+        // succeeds. No guest icon path at all stays
+        // silent, like a conversion never attempted.
+        const std::string png_tmp = png + ".tmp";
+        bool fetched = false;
+        if (!a.png.empty() &&
+            streamer_.copy_from_guest(a.png, png_tmp)) {
+            std::error_code rename_ec;
+            fs::rename(png_tmp, png, rename_ec);
+            if (rename_ec) {
+                // Rename-over-existing is not portable;
+                // retry once without the old cache file
+                // (the item 261 library-save pattern).
+                fs::remove(png, ec);
+                rename_ec.clear();
+                fs::rename(png_tmp, png, rename_ec);
+            }
+            fetched = !rename_ec;
+        }
+        if (fetched) {
             const bool converted = png_to_ico(png, ico);
             const std::string warning =
                 app_icon_cache_warning(
@@ -352,6 +381,16 @@ void AppInstaller::run(uint64_t, std::string path, bool open_after, bool builtin
                     app_icon_cache_warm(
                         true, converted,
                         app_icon_cache_usable(ico)));
+            if (!warning.empty())
+                std::cerr << "[lsmd] " << warning << "\n";
+        } else {
+            fs::remove(png_tmp, ec);
+            const std::string warning =
+                app_icon_fetch_warning(
+                    a.name,
+                    app_icon_cache_warm(
+                        !a.png.empty(), false,
+                        app_icon_cache_usable(png)));
             if (!warning.empty())
                 std::cerr << "[lsmd] " << warning << "\n";
         }
