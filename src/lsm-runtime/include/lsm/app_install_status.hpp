@@ -1221,4 +1221,33 @@ inline std::string vanished_window_pointer_warning(
            "another app.";
 }
 
+// Parity item 299: the Windows compositor
+// reports pointer input in window-local points
+// (the streamer adds the guest window origin
+// itself), while the guest agent posts bridge
+// input at absolute guest coordinates, as the
+// Linux compositor already reports it. A bridge
+// (non-streamer) window's click/scroll/move was
+// therefore posted at its window-local point as
+// an absolute guest point, landing near the
+// top-left of the guest screen in another app
+// unless the guest window sat at the origin.
+// Translate by the tracked guest origin; with no
+// tracked origin the point cannot be placed, so
+// it is not delivered (a button release still
+// passes at the local point, so a held button
+// cannot stick -- the caller decides that).
+struct BridgePointerPoint {
+    bool deliver = false;
+    int32_t x = 0;
+    int32_t y = 0;
+};
+
+inline BridgePointerPoint bridge_pointer_guest_point(
+    bool origin_known, int32_t origin_x, int32_t origin_y,
+    int32_t local_x, int32_t local_y) {
+    if (!origin_known) return {};
+    return {true, origin_x + local_x, origin_y + local_y};
+}
+
 }  // namespace lsm::runtime

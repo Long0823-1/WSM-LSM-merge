@@ -814,6 +814,28 @@ int main() {
            "so copies made here may briefly not "
            "reach the macOS runtime.");
 
+    // Parity item 299: bridge pointer input is
+    // translated from window-local to absolute
+    // guest coordinates by the tracked origin;
+    // an unknown origin is not delivered.
+    {
+        const auto at_origin =
+            bridge_pointer_guest_point(true, 0, 0, 10, 20);
+        assert(at_origin.deliver && at_origin.x == 10 &&
+               at_origin.y == 20);
+        const auto shifted =
+            bridge_pointer_guest_point(true, 300, 140, 10, 20);
+        assert(shifted.deliver && shifted.x == 310 &&
+               shifted.y == 160);
+        const auto negative =
+            bridge_pointer_guest_point(true, -50, 30, 10, 20);
+        assert(negative.deliver && negative.x == -40 &&
+               negative.y == 50);
+        const auto unknown =
+            bridge_pointer_guest_point(false, 300, 140, 10, 20);
+        assert(!unknown.deliver);
+    }
+
     std::cout << "lsm_app_install_status_tests: ok\n";
     return 0;
 }

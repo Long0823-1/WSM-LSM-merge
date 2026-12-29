@@ -3111,4 +3111,8 @@ bool RootlessCompositor::window_screen_rect(uint64_t id,int& l,int& t,int& r,int
  std::lock_guard<std::recursive_mutex> lk(impl_->mu);auto it=impl_->wins.find(id);if(it==impl_->wins.end())return false;
  l=it->second.desc.bounds.x;t=it->second.desc.bounds.y;r=l+it->second.client_w;b=t+it->second.client_h;return true;
 }
+bool RootlessCompositor::window_guest_origin(uint64_t id,int& x,int& y) const {
+ std::lock_guard<std::recursive_mutex> lk(impl_->mu);auto it=impl_->wins.find(id);if(it==impl_->wins.end())return false;
+ x=it->second.desc.bounds.x;y=it->second.desc.bounds.y;return true;
+}
 } // namespace lsm::compositor

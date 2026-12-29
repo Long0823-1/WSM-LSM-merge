@@ -11118,6 +11118,34 @@ Linux packaging scripts only.
     `lsm_app_install_status_tests` extended
     (restart-decision combinations and warning).
     Real-hardware readback 🔬.
+299. ✅ Bridge-window pointer input is posted
+    at the guest point it was aimed at. The
+    Windows compositor reports pointer input in
+    window-local points (the streamer adds the
+    guest window origin itself), while the guest
+    agent posts bridge input at absolute guest
+    coordinates, as the Linux compositor already
+    reports it -- so a bridge (non-streamer)
+    window's click, scroll and move landed near
+    the top-left of the guest screen, in another
+    app, unless the guest window sat at the
+    origin. The bridge fallback now translates by
+    the tracked guest origin (shared
+    `lsm/app_install_status.hpp`
+    bridge_pointer_guest_point, compositor
+    window_guest_origin on both OSes); with no
+    tracked origin a press/scroll is held back and
+    named once per episode in window-stream.log
+    (item 297 warning), a release still passes so
+    a held button cannot stick, and move stays
+    best-effort. Input-test injection likewise
+    reports window-local points like physical
+    input instead of double-counting the origin
+    for streamer windows. Success behaviour and
+    bytes are otherwise unchanged. Both-OS
+    `lsm_app_install_status_tests` extended
+    (translation combinations). Real-hardware
+    readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
