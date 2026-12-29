@@ -138,6 +138,31 @@ int main() {
   CHECK(garbage.stage_index == 1 && garbage.started == 0);
   CHECK(garbage.stage == "preflight");
 
+  // Parity item 274: the per-VM import-state marker record is
+  // the existing source=/converted= bytes, and it counts as
+  // recorded only when the read-back holds exactly that record
+  // (or its CRLF rendering); a missing/truncated read-back is
+  // a failure the job names by VM.
+  const std::string marker =
+      import_state_content("D:\\img\\tahoe.qcow2",
+                           "C:\\WSM\\vms\\Tahoe\\imported\\Tahoe.qcow2");
+  CHECK(marker == "source=D:\\img\\tahoe.qcow2\n"
+                  "converted=C:\\WSM\\vms\\Tahoe\\imported\\"
+                  "Tahoe.qcow2\n");
+  CHECK(import_state_persisted(marker, marker, true));
+  CHECK(import_state_persisted(
+      marker,
+      "source=D:\\img\\tahoe.qcow2\r\n"
+      "converted=C:\\WSM\\vms\\Tahoe\\imported\\Tahoe.qcow2\r\n",
+      true));
+  CHECK(!import_state_persisted(marker, "", true));
+  CHECK(!import_state_persisted(marker, "source=D:\\img\\tahoe.qcow2\n",
+                                true));
+  CHECK(!import_state_persisted(marker, marker, false));
+  CHECK(import_state_error("Tahoe", true).empty());
+  CHECK(import_state_error("Tahoe", false).find(
+            "import state of VM 'Tahoe'") != std::string::npos);
+
   if (failures) {
     std::cerr << failures << " import job state test(s) failed\n";
     return 1;
