@@ -37,6 +37,19 @@ int main() {
   CHECK(cpu_pinning_parse("bogus\n")); // unknown text: default
   CHECK(!cpu_pinning_parse("  off \r\n"));
 
+  // Parity item 267: the save verdict needs a good stream after
+  // close and the exact serialized bytes read back; a lost "off"
+  // (missing/empty/stale-on file) is not persisted even though
+  // the parse defaults to on.
+  CHECK(cpu_pinning_persisted(true, true, "on\n", true));
+  CHECK(cpu_pinning_persisted(false, true, "off\n", true));
+  CHECK(!cpu_pinning_persisted(false, true, "on\n", true));
+  CHECK(!cpu_pinning_persisted(true, true, "off\n", true));
+  CHECK(!cpu_pinning_persisted(false, true, "", true));
+  CHECK(!cpu_pinning_persisted(true, true, "", false));
+  CHECK(!cpu_pinning_persisted(true, false, "on\n", true));
+  CHECK(!cpu_pinning_persisted(false, true, "off\r\n", true));
+
   // Thread-name parse mirrors Linux: "CPU <n>/<accel>" only.
   CHECK(cpu_pinning_vcpu_index("CPU 0/KVM") == 0);
   CHECK(cpu_pinning_vcpu_index("CPU 3/WHPX") == 3);

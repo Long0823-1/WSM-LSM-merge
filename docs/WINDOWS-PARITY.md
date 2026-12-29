@@ -9929,6 +9929,33 @@ Linux packaging scripts only.
     refused by a directory in the
     file's place keeping the legacy
     file). Real-hardware readback 🔬.
+267. ✅ The CPU pinning save no longer
+    answers saved over a setting it did
+    not land. The Windows cpu-pinning
+    save returned the stream state
+    before close and never read the
+    file back -- the last of the
+    settings saves items 248/252/253
+    verified -- so a full disk or a
+    locked destination still answered
+    success, applied the session, and
+    the parse default (on) silently
+    reverted a lost "off" at the next
+    start; the Linux settings save
+    already reads back byte-for-byte.
+    The save now counts only when the
+    stream is good after close and the
+    file reads back as exactly the
+    serialized "on\n"/"off\n" just
+    written (shared
+    `lsm/cpu_pinning.hpp`
+    cpu_pinning_persisted); the
+    failure answer ("could not save
+    CPU pinning", 500, no apply) and
+    the success answer are unchanged.
+    Both-OS `lsm_cpu_pinning_tests`
+    extended. Real-hardware readback
+    🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
