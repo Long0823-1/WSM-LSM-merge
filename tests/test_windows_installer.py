@@ -11526,6 +11526,61 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 290", self.docs)
 
+    def test_present_action_text_send_named(self):
+        # Parity item 291: the Windows present
+        # stage (GetBuffer/Present), discrete
+        # window-action sends and Linux
+        # committed-text sends discarded their
+        # results, so a blank/stale window, an
+        # un-closed window or lost typed text
+        # vanished silently while connected.
+        hdr = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_install_status.hpp")
+        self.assertIn("Parity item 291", hdr)
+        self.assertIn(
+            "bridge_window_action_send_warning(",
+            hdr)
+        self.assertIn(
+            "bridge_input_text_send_warning(", hdr)
+        comp_h = read(
+            "src/lsm-compositor/include/lsm/"
+            "compositor.hpp")
+        self.assertIn("Parity item 291", comp_h)
+        self.assertIn(
+            "compositor_present_warning(", comp_h)
+        comp = read(
+            "src/lsm-compositor/src/"
+            "compositor.cpp")
+        self.assertIn("Parity item 291", comp)
+        for token in ("present_warned",
+                      "present_failed()"):
+            self.assertIn(token, comp)
+        linux = read(
+            "src/lsm-runtime/src/lsmd_linux.cpp")
+        self.assertIn("Parity item 291", linux)
+        self.assertIn(
+            "bridge_window_action_send_warning(",
+            linux)
+        self.assertIn(
+            "bridge_input_text_send_warning(",
+            linux)
+        self.assertIn(
+            "could not send text to guest", linux)
+        lsmd = read("src/lsm-runtime/src/lsmd.cpp")
+        self.assertIn("Parity item 291", lsmd)
+        self.assertIn(
+            "bridge_window_action_send_warning(",
+            lsmd)
+        self.assertIn(
+            "Parity item 291",
+            read("tests/"
+                 "lsm_app_install_status_tests.cpp"))
+        self.assertIn(
+            "291. \u2705", self.parity)
+        self.assertIn(
+            "parity item 291", self.docs)
+
     def test_guest_scripts_resolve_from_dev_build(self):
         # Parity item 232: lsmd.exe
         # running from

@@ -232,10 +232,13 @@ void GuestBridge::io_loop() {
                     size_t avail = payload.size() - sizeof(fh);
                     size_t needed = static_cast<size_t>(fh.stride) * fh.height;
                     if (fh.pixel_format == 0 && needed > 0 && needed <= avail) {
-                        // Best-effort on purpose (item
-                        // 287): a present can fail while
-                        // the create is still queued and
-                        // the next frame retries.
+                        // A present can fail while the
+                        // create is still queued (silent,
+                        // item 287) and the next frame
+                        // retries; a present-stage failure
+                        // after the swapchain is ready is
+                        // named by the compositor itself
+                        // once per window (item 291).
                         compositor_.present_bgra_frame(fh.window_id, fh.width, fh.height, fh.stride, pixels,
                                                        fh.dirty_x, fh.dirty_y, fh.dirty_w, fh.dirty_h);
                     }

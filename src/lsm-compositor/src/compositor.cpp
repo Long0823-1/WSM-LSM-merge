@@ -94,6 +94,10 @@ struct WindowEntry {
     // failure was already named (mutex-guarded;
     // cleared on success, entry dies on destroy).
     bool swapchain_warned = false;
+    // Parity item 291: this window's present
+    // failure was already named (mutex-guarded;
+    // cleared on success, entry dies on destroy).
+    bool present_warned = false;
 };
 
 struct CreateUpdatePayload {
@@ -1192,8 +1196,28 @@ bool RootlessCompositor::present_bgra_frame(uint64_t window_id, uint32_t width, 
 
     if (!impl_->ensure_swapchain(entry, width, height)) return false;
 
+    // Parity item 291: name a present-stage
+    // failure (GetBuffer / Present1 / Present)
+    // once per window instead of leaving a blank
+    // or stale window whose every frame fails
+    // silently; the window-not-found return above
+    // (create still queued, item 287) and the
+    // swapchain stage (item 290) stay as they are.
+    auto present_failed = [&]() {
+        const std::string warning =
+            compositor_present_warning(
+                false, entry.present_warned);
+        if (!warning.empty() &&
+            !impl_->create_failure_log_path.empty())
+            std::ofstream(impl_->create_failure_log_path,
+                          std::ios::app)
+                << warning << "\n";
+        entry.present_warned = true;
+        return false;
+    };
     ComPtr<ID3D11Texture2D> backbuffer;
-    if (FAILED(entry.swap_chain->GetBuffer(0, IID_PPV_ARGS(&backbuffer)))) return false;
+    if (FAILED(entry.swap_chain->GetBuffer(0, IID_PPV_ARGS(&backbuffer))))
+        return present_failed();
 
     bool partial = (!full_frame && dirty_w > 0 && dirty_h > 0 &&
                     dirty_x + dirty_w <= width && dirty_y + dirty_h <= height &&
@@ -1213,20 +1237,22 @@ bool RootlessCompositor::present_bgra_frame(uint64_t window_id, uint32_t width, 
         params.pDirtyRects = &dirty_rect;
         HRESULT hr = entry.swap_chain->Present1(0, 0, &params);
         if (SUCCEEDED(hr)) {
+            entry.present_warned = false;
             if (count_frame) entry.frames_presented++;
             return true;
         }
-        return false;
+        return present_failed();
     }
 
     D3D11_BOX box{0, 0, 0, width, height, 1};
     impl_->d3d_context->UpdateSubresource(backbuffer.Get(), 0, &box, bgra_pixels, stride, 0);
     HRESULT hr = entry.swap_chain->Present(0, 0);
     if (SUCCEEDED(hr)) {
+        entry.present_warned = false;
         if (count_frame) entry.frames_presented++;
         return true;
     }
-    return false;
+    return present_failed();
 }
 
 RootlessCompositor::PerfMetrics RootlessCompositor::benchmark_present(uint32_t width, uint32_t height,

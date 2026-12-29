@@ -61,6 +61,35 @@ inline std::string compositor_swapchain_warning(
            "retried.";
 }
 
+// Parity item 291: after ensure_swapchain
+// succeeds, a Windows present could still fail
+// at GetBuffer / Present1 / Present (device
+// lost, driver reset) and every caller discarded
+// it -- the bridge as best-effort (item 287:
+// the create may still be queued, which is the
+// window-not-found case and stays silent) and
+// the streamer by skipping the frame -- so a
+// window stayed blank or stale forever with
+// nothing logged while the next frame retried
+// the same failing present. The compositor now
+// names that stage once per window in the same
+// log as items 289/290 (no title, which may
+// hold a document name); a later successful
+// present or destroy resets the naming. Linux
+// presents through its own surface, where
+// stale-geometry and buffer-busy drops are
+// already counted (and banded present drops
+// logged), so it needs no such log. Success
+// behaviour is unchanged.
+inline std::string compositor_present_warning(
+    bool presented, bool already_warned) {
+    if (presented || already_warned) return {};
+    return "Couldn't show a macOS runtime "
+           "window's contents on this PC; it may "
+           "stay blank or stale while showing "
+           "them is retried.";
+}
+
 struct WindowSummary {
     uint64_t window_id = 0;
     uint32_t pid = 0;

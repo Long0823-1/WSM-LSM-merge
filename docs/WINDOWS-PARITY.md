@@ -10778,6 +10778,57 @@ Linux packaging scripts only.
     `lsm_app_install_status_tests` extended
     (all combinations). Real-hardware readback
     🔬.
+291. ✅ A failed present stage, discrete
+    window-action send and committed-text send
+    are named instead of vanishing silently. On
+    Windows a present that failed at GetBuffer /
+    Present1 / Present after ensure_swapchain
+    succeeded (device lost, driver reset) was
+    discarded by every caller -- the bridge as
+    best-effort (item 287) and the streamer by
+    skipping the frame -- so a window stayed
+    blank or stale with nothing logged while the
+    next frame retried the same failing present;
+    the compositor now names that stage once per
+    window in `window-stream.log` (shared
+    `lsm/compositor.hpp`
+    compositor_present_warning; no title; a
+    later successful present or destroy resets
+    the naming, and the window-not-found case --
+    create still queued -- stays silent). A
+    discrete window action (minimize / maximize
+    / restore / close) forwarded over the guest
+    bridge likewise discarded its send result on
+    both OSes and is not superseded by the next
+    event, so a connected failure is named once
+    per failure episode
+    (bridge_window_action_send_warning; Windows
+    `window-stream.log`, Linux daemon log).
+    Committed IME text on Linux
+    (on_input_text; Windows sends text as key
+    events) is named the same way
+    (bridge_input_text_send_warning, text never
+    logged), and the Linux input-test text
+    action now answers 409 instead of claiming
+    success for a frame that never reached the
+    guest. Audited and left best-effort on
+    purpose: move/resize/focus window actions
+    and move/scroll sends (superseded by the
+    next event), disconnected sends (documented
+    no-op), Linux present drops (stale-geometry
+    and buffer-busy already counted, banded
+    present drops already logged), and streamer
+    input (on_key/on_mouse_button queue to the
+    input thread, which retries the QMP
+    input-send-event and logs a still-unacked
+    delivery; a completely covered click is
+    consumed with its raise already named, item
+    284; unmapped keys, extra buttons and
+    auto-repeat are intentionally swallowed).
+    Success behaviour and bytes are unchanged.
+    Both-OS `lsm_app_install_status_tests`
+    extended (all combinations). Real-hardware
+    readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
