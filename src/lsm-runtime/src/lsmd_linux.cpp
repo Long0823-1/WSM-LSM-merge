@@ -264,6 +264,7 @@ struct Daemon{
  Settings settings;InstallJob install;ImportJob import_job;std::thread import_thread;ExportJob export_job;std::thread export_thread;
  std::atomic<int> next_job{1};
  std::atomic<bool> input_send_warned{false}; // item 290: name bridge input loss once per episode
+ lsm::runtime::HeldBridgeInput held_bridge_input; // item 300: release bridge-held keys/buttons on focus lost
  std::atomic<bool> window_action_send_warned{false}; // item 291
  std::atomic<bool> input_text_send_warned{false}; // item 291
  std::atomic<bool> rootless_visible_send_warned{false}; // item 292
@@ -852,13 +853,48 @@ struct Daemon{
  // the bridge, naming a connected failure once
  // per episode instead of dropping it silently.
  template<typename Ev>
- void send_bridge_input(lsm::proto::MsgType type,const Ev& e){
+ bool send_bridge_input(lsm::proto::MsgType type,const Ev& e){
    bool was_connected=bridge.is_connected();
    bool sent=bridge.send_frame(lsm::proto::Channel::Window,type,&e,sizeof(e));
-   if(sent){input_send_warned.store(false);return;}
+   if(sent){input_send_warned.store(false);return true;}
    std::string warning=lsm::runtime::bridge_input_send_warning(
      sent,was_connected,input_send_warned.load());
    if(!warning.empty()){input_send_warned.store(true);daemon_log(warning);}
+   return false;
+ }
+ // Parity item 300: host focus was lost, so the
+ // releases matching bridge presses already in
+ // the guest may never arrive; send them now
+ // (buttons first, modifiers 0) instead of
+ // leaving keys/buttons stuck there. A release
+ // whose send fails is recorded again, so the
+ // next focus loss retries it. Linux leave
+ // events carry no destination, so moving focus
+ // between our own windows also releases here
+ // (unlike Windows, which can tell): audited
+ // and left -- a modifier still physically held
+ // re-asserts through the next event's modifier
+ // mask, and a held key's repeat simply stops
+ // until it is pressed again, which is the safe
+ // side of the asymmetry.
+ void release_held_bridge_input(){
+   auto releases=held_bridge_input.take_releases();
+   for(const auto& held:releases.buttons){
+     lsm::proto::InputMouseButtonEvent e{};
+     e.window_id=held.window_id;e.x=held.x;e.y=held.y;
+     e.button=held.button;e.clicks=held.clicks;e.pressed=0;
+     if(!send_bridge_input(lsm::proto::MsgType::InputMouseButton,e))
+       held_bridge_input.note_button(held.window_id,held.x,held.y,
+         held.button,held.clicks,true,true);
+   }
+   for(const auto& held:releases.keys){
+     lsm::proto::InputKeyEvent e{};
+     e.window_id=held.window_id;e.vk_code=held.vk_code;
+     e.mac_keycode=held.mac_keycode;e.pressed=0;
+     if(!send_bridge_input(lsm::proto::MsgType::InputKey,e))
+       held_bridge_input.note_key(held.window_id,held.vk_code,
+         held.mac_keycode,true,true);
+   }
  }
  bool ensure_compositor(){
    if(settings.display_mode!="window"){
@@ -897,9 +933,18 @@ struct Daemon{
      return false;
    }
    lsm::compositor::InputCallbacks cb;
-   cb.on_key=[this](const lsm::proto::InputKeyEvent& e){send_bridge_input(lsm::proto::MsgType::InputKey,e);};
-   cb.on_mouse_move=[this](const lsm::proto::InputMouseMoveEvent& e){bridge.send_frame(lsm::proto::Channel::Window,lsm::proto::MsgType::InputMouseMove,&e,sizeof(e));};
-   cb.on_mouse_button=[this](const lsm::proto::InputMouseButtonEvent& e){send_bridge_input(lsm::proto::MsgType::InputMouseButton,e);};
+   // Parity item 300: record landed bridge
+   // presses so focus lost can release them in
+   // the guest (release_held_bridge_input).
+   cb.on_key=[this](const lsm::proto::InputKeyEvent& e){
+     bool sent=send_bridge_input(lsm::proto::MsgType::InputKey,e);
+     held_bridge_input.note_key(e.window_id,e.vk_code,e.mac_keycode,e.pressed!=0,sent);};
+   cb.on_mouse_move=[this](const lsm::proto::InputMouseMoveEvent& e){
+     held_bridge_input.note_pointer_move(e.x,e.y);
+     bridge.send_frame(lsm::proto::Channel::Window,lsm::proto::MsgType::InputMouseMove,&e,sizeof(e));};
+   cb.on_mouse_button=[this](const lsm::proto::InputMouseButtonEvent& e){
+     bool sent=send_bridge_input(lsm::proto::MsgType::InputMouseButton,e);
+     held_bridge_input.note_button(e.window_id,e.x,e.y,e.button,e.clicks,e.pressed!=0,sent);};
    cb.on_scroll=[this](const lsm::proto::InputScrollEvent& e){bridge.send_frame(lsm::proto::Channel::Window,lsm::proto::MsgType::InputScroll,&e,sizeof(e));};
    // Parity item 291: name a connected discrete
    // window-action send failure once per episode;
@@ -911,7 +956,7 @@ struct Daemon{
      std::string warning=lsm::runtime::bridge_window_action_send_warning(
        sent,was_connected,window_action_send_warned.load(),e.action);
      if(!warning.empty()){window_action_send_warned.store(true);daemon_log(warning);}};
-   cb.on_focus_lost=[this](uint64_t){};
+   cb.on_focus_lost=[this](uint64_t){release_held_bridge_input();}; // item 300
    // Parity item 291: committed IME text is not
    // superseded by the next event; name a
    // connected send failure once per episode

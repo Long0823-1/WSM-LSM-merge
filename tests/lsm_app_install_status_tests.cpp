@@ -836,6 +836,100 @@ int main() {
         assert(!unknown.deliver);
     }
 
+    // Parity item 300: bridge presses whose send
+    // landed are released in the guest on focus
+    // lost instead of sticking there; only a
+    // landed press is recorded and only a landed
+    // release clears it.
+    {
+        HeldBridgeInput held;
+        // Focus lost with nothing held sends
+        // nothing, twice over.
+        assert(held.empty());
+        assert(held.take_releases().empty());
+        assert(held.take_releases().empty());
+        // Releasing something never pressed is a
+        // no-op.
+        held.note_key(7, 0x41, 0x00, false, true);
+        held.note_button(7, 10, 20, 0, 1, false, true);
+        assert(held.empty());
+        // A press whose send failed is not
+        // recorded (it never reached the guest).
+        held.note_key(7, 0x41, 0x00, true, false);
+        held.note_button(7, 10, 20, 0, 1, true, false);
+        assert(held.empty());
+        // Press then release: nothing left for
+        // focus lost.
+        held.note_key(7, 0x41, 0x00, true, true);
+        held.note_button(7, 10, 20, 0, 1, true, true);
+        assert(!held.empty());
+        held.note_key(7, 0x41, 0x00, false, true);
+        held.note_button(7, 12, 22, 0, 1, false, true);
+        assert(held.empty());
+        assert(held.take_releases().empty());
+        // A release whose send failed stays
+        // recorded, so focus lost retries it.
+        held.note_key(7, 0x41, 0x00, true, true);
+        held.note_key(7, 0x41, 0x00, false, false);
+        assert(!held.empty());
+        const auto retried = held.take_releases();
+        assert(retried.keys.size() == 1 &&
+               retried.buttons.empty());
+        assert(held.empty());
+    }
+    {
+        // Repeat presses of one key (host
+        // auto-repeat) are one entry, released
+        // once; distinct keys/buttons mix, and a
+        // held button releases at the last point
+        // it was seen.
+        HeldBridgeInput held;
+        held.note_key(7, 0xA0, 0x38, true, true);   // shift
+        held.note_key(7, 0x41, 0x00, true, true);   // A
+        held.note_key(7, 0x41, 0x00, true, true);   // repeat
+        held.note_key(7, 0x41, 0x00, true, true);   // repeat
+        held.note_button(7, 100, 200, 0, 1, true, true);
+        held.note_button(7, 110, 210, 1, 2, true, true);
+        held.note_pointer_move(300, 400);
+        const auto releases = held.take_releases();
+        assert(releases.keys.size() == 2);
+        assert(releases.keys[0].mac_keycode == 0x00 &&
+               releases.keys[0].vk_code == 0x41 &&
+               releases.keys[0].window_id == 7);
+        assert(releases.keys[1].mac_keycode == 0x38);
+        assert(releases.buttons.size() == 2);
+        assert(releases.buttons[0].button == 0 &&
+               releases.buttons[0].x == 300 &&
+               releases.buttons[0].y == 400 &&
+               releases.buttons[0].clicks == 1);
+        assert(releases.buttons[1].button == 1 &&
+               releases.buttons[1].x == 300 &&
+               releases.buttons[1].y == 400 &&
+               releases.buttons[1].clicks == 2);
+        // Cleared by the focus loss: a second one
+        // (capture-changed echo) sends nothing,
+        // and the late physical releases are
+        // no-ops.
+        assert(held.empty());
+        assert(held.take_releases().empty());
+        held.note_key(7, 0x41, 0x00, false, true);
+        held.note_button(7, 300, 400, 0, 1, false, true);
+        assert(held.empty());
+        // Re-press after focus lost records and
+        // releases afresh.
+        held.note_key(8, 0x42, 0x0B, true, true);
+        held.note_button(8, 50, 60, 2, 1, true, true);
+        const auto again = held.take_releases();
+        assert(again.keys.size() == 1 &&
+               again.keys[0].mac_keycode == 0x0B &&
+               again.keys[0].window_id == 8);
+        assert(again.buttons.size() == 1 &&
+               again.buttons[0].button == 2 &&
+               again.buttons[0].x == 50 &&
+               again.buttons[0].y == 60);
+        assert(held.empty());
+    }
+
     std::cout << "lsm_app_install_status_tests: ok\n";
     return 0;
 }

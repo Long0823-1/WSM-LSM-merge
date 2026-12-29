@@ -11146,6 +11146,54 @@ Linux packaging scripts only.
     `lsm_app_install_status_tests` extended
     (translation combinations). Real-hardware
     readback 🔬.
+300. ✅ Bridge-held keys and buttons are
+    released in the guest when host focus or
+    capture is lost. A key/button forwarded
+    over the guest-agent bridge stuck in the
+    guest when focus/capture went away
+    (Alt-Tab, UAC, lock, capture stolen): the
+    matching release never reached the host
+    window, the Linux on_focus_lost was empty,
+    and the Windows one released only the
+    streamer's QMP input; the Windows
+    compositor also took SetCapture on press
+    with no WM_CAPTURECHANGED/WM_CANCELMODE
+    handling, so a stolen capture never even
+    reported the loss. Both daemons now record
+    every bridge press whose send landed
+    (shared `lsm/app_install_status.hpp`
+    HeldBridgeInput: one entry per mac keycode,
+    so auto-repeat does not stack releases;
+    buttons at the last guest point seen) and
+    send the matching releases (buttons first,
+    modifiers 0) through the same named send
+    as ordinary input (item 290); only a landed
+    release clears the record, so a failed
+    release is retried at the next focus loss.
+    The Windows compositor reports capture
+    stolen/cancelled as focus lost, except
+    capture moving to one of our own windows
+    (as with WM_KILLFOCUS) and our own
+    ReleaseCapture after a normal button-up,
+    which must not release a key still held.
+    Audited and left best-effort on purpose:
+    Linux leave events carry no destination, so
+    focus moving between our own windows also
+    releases bridge input there (a held
+    modifier re-asserts via the next event's
+    mask; a held key's repeat stops until
+    re-pressed), the streamer resize-drag
+    button (not in its held set; its phase-2
+    release still runs when the modal loop
+    ends), and mouse move/scroll (nothing held
+    to stick). Success behaviour and bytes are
+    otherwise unchanged. Both-OS
+    `lsm_app_install_status_tests` extended
+    (press/release, repeat press, unpressed
+    release, failed sends, focus-lost
+    empty/non-empty, key+button mix, re-press
+    after focus lost). Real-hardware
+    readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

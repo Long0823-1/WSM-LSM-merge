@@ -11947,6 +11947,42 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 299", self.docs)
 
+    def test_bridge_held_input_released_on_focus_lost(self):
+        # Parity item 300: bridge-held keys/buttons
+        # stuck in the guest when host focus/capture
+        # was lost; only the streamer QMP path
+        # released held input, and the Windows
+        # compositor never reported a stolen
+        # capture.
+        hdr = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_install_status.hpp")
+        self.assertIn("Parity item 300", hdr)
+        self.assertIn("HeldBridgeInput", hdr)
+        self.assertIn("take_releases", hdr)
+        for path in (
+                "src/lsm-runtime/src/lsmd.cpp",
+                "src/lsm-runtime/src/lsmd_linux.cpp"):
+            daemon = read(path)
+            self.assertIn("Parity item 300", daemon)
+            self.assertIn("held_bridge_input", daemon)
+            self.assertIn("take_releases", daemon)
+        comp = read(
+            "src/lsm-compositor/src/compositor.cpp")
+        self.assertIn("Parity item 300", comp)
+        self.assertIn("WM_CAPTURECHANGED", comp)
+        self.assertIn("WM_CANCELMODE", comp)
+        self.assertIn(
+            "suppress_capture_changed", comp)
+        self.assertIn(
+            "Parity item 300",
+            read("tests/"
+                 "lsm_app_install_status_tests.cpp"))
+        self.assertIn(
+            "300. \u2705", self.parity)
+        self.assertIn(
+            "parity item 300", self.docs)
+
     def test_guest_scripts_resolve_from_dev_build(self):
         # Parity item 232: lsmd.exe
         # running from
