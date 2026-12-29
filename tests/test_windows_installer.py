@@ -12331,6 +12331,61 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 263", self.docs)
 
+    def test_legacy_payload_writes_verified(self):
+        # Parity item 264: make_payload
+        # streamed authorized_keys,
+        # password and kcpassword (plus a
+        # minted saved password and a
+        # re-derived SSH public key)
+        # unchecked; item 260 tightening
+        # succeeds on an empty file, so a
+        # failed write still answered
+        # payload success.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "payload_write_answers.hpp")
+        self.assertIn("Parity item 264", header)
+        for fn in ("payload_write_landed(",
+                   "payload_write_error("):
+            self.assertIn(fn, header)
+        self.assertIn(
+            '"Could not write the setup "',
+            header)
+        self.assertIn(
+            '#include "lsm/'
+            'payload_write_answers.hpp"',
+            self.provisioner)
+        self.assertIn(
+            "payload_write_landed(good, "
+            "read_all(path) == data)",
+            self.provisioner)
+        for name in ('"authorized_keys"',
+                     '"password"',
+                     '"kcpassword"',
+                     '"id_ed25519.pub"',
+                     '"saved password"'):
+            self.assertIn(name, self.provisioner)
+        # The old unchecked streams are
+        # gone.
+        self.assertNotIn(
+            'std::ofstream(dir + "\\\\password"',
+            self.provisioner)
+        self.assertNotIn(
+            'std::ofstream(pwfile, '
+            'std::ios::binary | '
+            'std::ios::trunc) << pw;',
+            self.provisioner)
+        tests = read(
+            "tests/"
+            "lsm_payload_write_answers_"
+            "tests.cpp")
+        self.assertIn("item 264", tests)
+        self.assertIn(
+            "264. \u2705 The legacy payload writes",
+            self.parity)
+        self.assertIn(
+            "parity item 264", self.docs)
+
     def test_whpx_probe_tolerates_crlf_output(self):
         # Parity item 251: QEMU prints CRLF on Windows and .NET
         # regex $ anchors before \n only, so (?m)^whpx$ never

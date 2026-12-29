@@ -9828,6 +9828,36 @@ Linux packaging scripts only.
     `lsm_template_save_answers_tests`
     extended. Real-hardware readback
     🔬.
+264. ✅ The legacy payload writes no
+    longer claim a payload they did not
+    land. `Provisioner::make_payload`
+    (Windows fixed-account setup/repair)
+    streamed authorized_keys, password
+    and kcpassword into the offline
+    payload -- and a freshly minted
+    saved password and a re-derived SSH
+    public key beside it -- without
+    checking any stream; item 260's
+    tighten-and-verify succeeds on an
+    empty file, so a full disk or a
+    locked destination still answered
+    payload success and the guest was
+    set up with no SSH key, no
+    auto-login password, or a saved
+    password that never matched the
+    payload one. Each write now counts
+    only when the stream is good after
+    close and the file reads back
+    byte-for-byte (shared
+    `lsm/payload_write_answers.hpp`,
+    contents never logged); a failure
+    removes the partial payload (or the
+    unsaved minted password) and stops
+    setup naming the file. The
+    fresh-install payload writer already
+    verified its writes. Both-OS
+    `lsm_payload_write_answers_tests`
+    added. Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
