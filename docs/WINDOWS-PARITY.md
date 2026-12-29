@@ -10955,6 +10955,59 @@ Linux packaging scripts only.
     `lsm_app_install_status_tests` extended
     (all combinations). Real-hardware
     readback 🔬.
+295. ✅ A covered-window raise names the input
+    that asked, a covered window that cannot be
+    raised is named instead of eating input
+    silently, and the audio bridge drops
+    failed-start leftovers. The item 284 raise
+    warning called every failure a held-back
+    click, but a scroll and a host focus change
+    reach the same raise; it now names the
+    click/scroll/focus change (shared
+    `lsm/app_install_status.hpp`
+    CoveredWindowInput, the click wording
+    verbatim). A completely covered window
+    whose bundle id is unknown could not be
+    raised at all, so its click/scroll/focus
+    was consumed silently on every attempt
+    (covered_window_unraisable_warning, once
+    per window per episode in
+    `window-stream.log`, app display name
+    only), and a host focus change for such a
+    window never tried the visible title-bar
+    click that needs no bundle id, leaving the
+    host window reading as focused while
+    keystrokes went to the guest's frontmost
+    app; the window list also kept the first
+    owner/bundle it saw, so a bundle id
+    reported later never replaced an empty
+    one. The audio bridge likewise kept
+    failed-start leftovers: Windows kept the
+    enumerator/device/clients, COM reference
+    and device name from a failed initialize
+    (status kept naming the device), claimed
+    success when GetBufferSize failed (every
+    write then found no room), underflowed
+    the available-room count when padding
+    passed the buffer size, and claimed a
+    chunk landed when ReleaseBuffer failed;
+    Linux claimed success when the PCM player
+    could not even exec and kept claiming it
+    after the player died (an exec-error pipe
+    now reports the failed start the item 294
+    warning names, and a failed write drops
+    the initialized/device claim). Audited
+    and left best-effort on purpose: a covered
+    click/scroll inside the 300 ms raise
+    throttle (a raise was just attempted), the
+    consumed input itself when the raise lands
+    (the window coming to the front is the
+    feedback), and per-chunk audio writes
+    (item 287). Success behaviour and bytes
+    are unchanged. Both-OS
+    `lsm_app_install_status_tests` extended
+    (all combinations). Real-hardware
+    readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

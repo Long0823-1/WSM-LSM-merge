@@ -1071,4 +1071,88 @@ inline std::string session_watcher_warning(
            "or restarts.";
 }
 
+// Parity item 295: the covered-window raise
+// (item 284) named every failure as a held-back
+// click, but a scroll and a host focus change
+// reach the same raise, so their failures were
+// logged as a click the user never made. A
+// completely covered window whose bundle id is
+// unknown could not be raised at all: the
+// click/scroll/focus was consumed silently on
+// every attempt, and a host focus change for
+// such a window never even tried the visible
+// title-bar click that needs no bundle id (the
+// host window read as focused while keystrokes
+// went to the guest's frontmost app). The
+// window list also kept the first owner/bundle
+// it saw, so a bundle id reported later never
+// replaced an empty one. The raise warning now
+// names the input that asked (the click
+// wording is item 284's verbatim), the
+// unraisable case is named once per window per
+// episode, and the audio bridge's remaining
+// initialization leftovers are cleared so a
+// failed start cannot read as a live device:
+// Windows kept the enumerator/device/clients,
+// COM reference and device name from a failed
+// initialize (status kept naming the device)
+// and claimed success when GetBufferSize
+// failed (every write then found no room);
+// Linux claimed success when the player could
+// not even exec, and kept claiming it after
+// the player died. Audited and left
+// best-effort on purpose: a covered click or
+// scroll inside the 300 ms raise throttle (a
+// raise was just attempted; retrying the
+// input is the recovery), the consumed input
+// itself when the raise lands (the window
+// coming to the front is the feedback), and
+// per-chunk audio writes (item 287). App
+// display name only; no bundle id, device
+// name or error text echoed. Success
+// behaviour and bytes are unchanged.
+enum class CoveredWindowInput { Click, Scroll, Focus };
+
+inline std::string covered_window_raise_warning(
+    const std::string& app_name, bool raised,
+    CoveredWindowInput input) {
+    if (raised) return {};
+    const std::string name =
+        app_name.empty() ? "app" : app_name;
+    if (input == CoveredWindowInput::Scroll)
+        return "Couldn't bring " + name +
+               " to the front in the macOS runtime; "
+               "the scroll that asked for it was held "
+               "back, so scroll its window again.";
+    if (input == CoveredWindowInput::Focus)
+        return "Couldn't bring " + name +
+               " to the front in the macOS runtime; "
+               "the focus change that asked for it "
+               "was held back, so focus its window "
+               "again.";
+    return "Couldn't bring " + name +
+           " to the front in the macOS runtime; "
+           "the click that asked for it was held "
+           "back, so click its window again.";
+}
+
+inline std::string covered_window_unraisable_warning(
+    const std::string& app_name,
+    CoveredWindowInput input, bool already_warned) {
+    if (already_warned) return {};
+    const std::string name =
+        app_name.empty() ? "app" : app_name;
+    const char* asked =
+        input == CoveredWindowInput::Scroll
+            ? "scroll"
+            : input == CoveredWindowInput::Focus
+                  ? "focus change"
+                  : "click";
+    return "Couldn't bring " + name +
+           " to the front in the macOS runtime; "
+           "its window is covered there and no "
+           "raise could be sent for it, so the " +
+           asked + " was held back.";
+}
+
 }  // namespace lsm::runtime
