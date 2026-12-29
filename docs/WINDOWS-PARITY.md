@@ -10503,6 +10503,29 @@ Linux packaging scripts only.
     are unchanged. Both-OS
     `lsm_app_install_status_tests` extended (all
     combinations). Real-hardware readback 🔬.
+283. ✅ A failed Setup Assistant dismiss step is
+    named per failed half. On an unrecognised Setup
+    Assistant screen (20 s), WindowStreamer::
+    setup_assistant_loop discarded its guest
+    command's result (it even ended in `true`): a
+    MiniBuddy relaunch flag that would not clear, or
+    a leftover Setup Assistant that would not end,
+    looked handled and was never retried. The guest
+    command now reads the flag back after deleting
+    it (absent is cleared, so the normal no-flag
+    case stays silent), tracks a failed process
+    lookup or SIGTERM (a kill that fails only
+    because the assistant already exited is not a
+    failure), and reports the two failures as
+    distinct exit-code bits; the shared
+    `lsm/app_install_status.hpp`
+    setup_assistant_dismiss_warning names the
+    failure in window-stream.log (no guest path or
+    guest error text). Linux has no WindowStreamer
+    setup-assistant site to align. Success
+    behaviour and bytes are unchanged. Both-OS
+    `lsm_app_install_status_tests` extended (all
+    combinations). Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

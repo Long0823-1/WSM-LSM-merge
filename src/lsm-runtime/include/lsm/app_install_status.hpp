@@ -474,6 +474,44 @@ inline std::string share_link_warning(bool ok) {
            "missing there.";
 }
 
+// Parity item 283: the unhandled Setup Assistant step
+// (WindowStreamer::setup_assistant_loop, after 20 s on
+// an unrecognised screen) discarded its guest result --
+// the command even ended in `true`, so a MiniBuddy
+// relaunch flag that would not clear, or a leftover
+// Setup Assistant that would not end, looked exactly
+// like a handled one and was never retried (the step
+// runs once per unhandled episode). The guest command
+// now reads the flag back after deleting it (an absent
+// flag is the cleared state, so the normal no-flag
+// case stays silent), tracks a failed process lookup
+// or SIGTERM, and reports the two failures as distinct
+// exit-code bits; the streamer logs this shared
+// warning (empty when both steps landed) to
+// window-stream.log. No guest path or guest error
+// text is echoed. Linux has no WindowStreamer
+// setup-assistant site to align; the wording lives
+// here so both OSes pin it. Success behaviour and
+// bytes are unchanged.
+inline std::string setup_assistant_dismiss_warning(
+    bool launch_flag_cleared, bool assistant_ended) {
+    if (launch_flag_cleared && assistant_ended)
+        return "";
+    if (!launch_flag_cleared && !assistant_ended)
+        return "Couldn't clear the Setup Assistant "
+               "relaunch flag or end the leftover "
+               "Setup Assistant in the macOS "
+               "runtime; it may stay on screen and "
+               "show again at the next login.";
+    if (!launch_flag_cleared)
+        return "Couldn't clear the Setup Assistant "
+               "relaunch flag in the macOS runtime; "
+               "it may show again at the next login.";
+    return "Couldn't end the leftover Setup "
+           "Assistant in the macOS runtime; it may "
+           "stay on screen until it is answered.";
+}
+
 // Parity item 279: the Windows clipboard push into the
 // guest (WindowStreamer::set_guest_clipboard) discarded
 // its guest pbcopy result, and the dedup record was set
