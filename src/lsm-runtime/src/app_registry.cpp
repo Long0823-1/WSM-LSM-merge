@@ -2,6 +2,7 @@
 #include "lsm/app_registry.hpp"
 #include "lsm/internal_save_answers.hpp"
 #include "lsm/app_library_save_answers.hpp"
+#include "lsm/app_staging_answers.hpp"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -430,11 +431,51 @@ bool AppRegistry::register_app(const std::string& raw_path, AppBundleInfo& out, 
     };
 
     if (fs::is_regular_file(path)) {
-        // Also stage original package into W:\Applications (F:\LSM\fs\Applications) for native guest-side installation
+        // Also stage original package into W:\Applications (F:\LSM\fs\Applications) for native guest-side installation.
+        // Parity item 262: the staging result
+        // decides, instead of being discarded
+        // behind a registered answer (and a
+        // "staged original" claim) when the
+        // copy never landed.
+        const fs::path staging_dir =
+            fs::path(lsm::core::resolve_lsm_root()) / "fs" / "Applications";
+        const fs::path staged = staging_dir / fs::path(path).filename();
         std::error_code copy_ec;
-        fs::create_directories(lsm::core::resolve_lsm_root() + "/fs/Applications", copy_ec);
-        fs::copy_file(path, fs::path(lsm::core::resolve_lsm_root() + "/fs/Applications") / fs::path(path).filename(),
-                      fs::copy_options::overwrite_existing, copy_ec);
+        fs::create_directories(staging_dir, copy_ec);
+        copy_ec.clear();
+        const bool staging_dir_ready = fs::is_directory(staging_dir, copy_ec);
+        copy_ec.clear();
+        const bool already_staged = staging_dir_ready &&
+            fs::exists(staged, copy_ec) && !copy_ec &&
+            fs::equivalent(path, staged, copy_ec) && !copy_ec;
+        bool copy_reported = false;
+        if (staging_dir_ready && !already_staged) {
+            copy_ec.clear();
+            copy_reported = fs::copy_file(
+                path, staged,
+                fs::copy_options::overwrite_existing, copy_ec) && !copy_ec;
+        }
+        std::error_code staged_ec, source_ec;
+        const bool dest_size_matches =
+            fs::is_regular_file(staged, staged_ec) && !staged_ec &&
+            fs::file_size(staged, staged_ec) ==
+                fs::file_size(path, source_ec) &&
+            !staged_ec && !source_ec;
+        if (!app_staging_copy_landed(staging_dir_ready, already_staged,
+                                     copy_reported, dest_size_matches)) {
+            // A partial copy must not stay
+            // behind looking staged; an intact
+            // previous copy (size still
+            // matching) and a same-named folder
+            // are left alone.
+            std::error_code rm_ec;
+            if (staging_dir_ready && !already_staged &&
+                !dest_size_matches &&
+                fs::is_regular_file(staged, rm_ec))
+                fs::remove(staged, rm_ec);
+            err = app_staging_copy_error(fs::path(path).filename().string());
+            return false;
+        }
 
         if (is_nested_container(path)) {
             std::string stem = fs::path(path).stem().string();
@@ -483,7 +524,7 @@ bool AppRegistry::register_app(const std::string& raw_path, AppBundleInfo& out, 
             }
 
             if (!found_app) {
-                err = "No valid macOS .app bundle found inside extracted package (staged original in fs/Applications for native macOS installation).";
+                err = app_staging_no_app_error();
                 return false;
             }
         }

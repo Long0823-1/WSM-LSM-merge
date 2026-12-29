@@ -12243,6 +12243,50 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 261", self.docs)
 
+    def test_app_staging_copy_verified(self):
+        # Parity item 262: register_app
+        # discarded the fs/Applications
+        # staging copy result and still
+        # registered, and the no-app error
+        # claimed the original was staged
+        # even when the copy had failed.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_staging_answers.hpp")
+        self.assertIn("Parity item 262", header)
+        for fn in ("app_staging_copy_landed(",
+                   "app_staging_copy_error(",
+                   "app_staging_no_app_error("):
+            self.assertIn(fn, header)
+        self.assertIn(
+            '"Could not stage " + filename +',
+            header)
+        self.assertIn(
+            "original in fs/Applications for ",
+            header)
+        registry = read(
+            "src/lsm-runtime/src/app_registry.cpp")
+        self.assertIn("app_staging_copy_landed(", registry)
+        self.assertIn(
+            "err = app_staging_copy_error(", registry)
+        self.assertIn(
+            "err = app_staging_no_app_error();", registry)
+        self.assertNotIn(
+            'fs::create_directories('
+            'lsm::core::resolve_lsm_root() + '
+            '"/fs/Applications", copy_ec);',
+            registry)
+        tests = read(
+            "tests/"
+            "lsm_app_staging_answers_"
+            "tests.cpp")
+        self.assertIn("item 262", tests)
+        self.assertIn(
+            "262. \u2705 register_app",
+            self.parity)
+        self.assertIn(
+            "parity item 262", self.docs)
+
     def test_whpx_probe_tolerates_crlf_output(self):
         # Parity item 251: QEMU prints CRLF on Windows and .NET
         # regex $ anchors before \n only, so (?m)^whpx$ never
