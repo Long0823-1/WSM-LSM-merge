@@ -1928,10 +1928,15 @@ void WindowStreamer::capture_loop() {
             frames_.fetch_add(1);
             if (diag_wait_.exchange(false)) diag_lat_ms_.store(now_ms() - last_input_ms_.load());
             // Find the yellow/green title-bar buttons (BGRA) in the top-left corner.
-            if (o.full || o.y0 < 56) {
+            // Parity item 304: the scan region is a guest-point extent
+            // (110x56) in frame pixels, so it scales with the frame
+            // density; the centres are stored in guest points.
+            const int scan_h = compositor::caption_scan_extent(56, sy);
+            const int scan_w = compositor::caption_scan_extent(110, sx);
+            if (o.full || o.y0 < scan_h) {
                 long yx = 0, yy = 0, yn = 0, gx = 0, gy = 0, gn = 0;
-                for (int ry = 0; ry < std::min(o.ph, 56); ++ry)
-                    for (int rx = 0; rx < std::min(o.pw, 110); ++rx) {
+                for (int ry = 0; ry < std::min(o.ph, scan_h); ++ry)
+                    for (int rx = 0; rx < std::min(o.pw, scan_w); ++rx) {
                         const uint8_t* q = &o.px[(static_cast<size_t>(ry) * o.pw + rx) * 4];
                         if (q[3] < 200) continue;
                         if (q[2] > 220 && q[1] > 150 && q[1] < 215 && q[0] < 110) { yx += rx; yy += ry; ++yn; }
@@ -1940,8 +1945,21 @@ void WindowStreamer::capture_loop() {
                 std::lock_guard<std::mutex> lk2(mu_);
                 auto w = wins_.find(o.wid);
                 if (w != wins_.end()) {
-                    if (yn > 30) { w->second.min_x = static_cast<int>(yx / yn); w->second.min_y = static_cast<int>(yy / yn); }
-                    if (gn > 30) { w->second.zoom_x = static_cast<int>(gx / gn); w->second.zoom_y = static_cast<int>(gy / gn); }
+                    // The pixel-count threshold scales with the
+                    // density squared (button area in frame pixels).
+                    const long min_px = std::max(1L, std::lround(30.0 * sx * sy));
+                    if (yn > min_px) {
+                        const auto c = compositor::caption_guest_point(
+                            static_cast<int>(yx / yn), static_cast<int>(yy / yn),
+                            w->second.w, w->second.h, o.pw, o.ph);
+                        if (c.x >= 0 && c.y >= 0) { w->second.min_x = c.x; w->second.min_y = c.y; }
+                    }
+                    if (gn > min_px) {
+                        const auto c = compositor::caption_guest_point(
+                            static_cast<int>(gx / gn), static_cast<int>(gy / gn),
+                            w->second.w, w->second.h, o.pw, o.ph);
+                        if (c.x >= 0 && c.y >= 0) { w->second.zoom_x = c.x; w->second.zoom_y = c.y; }
+                    }
                 }
             }
             {
@@ -2296,9 +2314,11 @@ int WindowStreamer::hit_caption(uint64_t window_id, int x, int y) {
         if (auto it = frames_by_win_.find(g.wid); it != frames_by_win_.end() && g.w > 0 && g.h > 0 &&
             x >= 0 && y >= 0 && x < g.w && y < g.h && !it->second.px.empty()) {
             const auto& frame = it->second;
-            const int px = std::clamp(x * frame.w / g.w, 0, frame.w - 1);
-            const int py = std::clamp(y * frame.h / g.h, 0, frame.h - 1);
-            if (frame.px[(static_cast<size_t>(py) * frame.w + px) * 4 + 3] < 16) return HTTRANSPARENT;
+            // Parity item 304: (x, y) are guest points, the frame is
+            // bounds x density pixels; convert before sampling.
+            const auto fp = compositor::caption_frame_point(x, y, g.w, g.h, frame.w, frame.h);
+            if (fp.x >= 0 && fp.y >= 0 &&
+                frame.px[(static_cast<size_t>(fp.y) * frame.w + fp.x) * 4 + 3] < 16) return HTTRANSPARENT;
         }
     }
     if (!app_layer(g.layer)) return 0;
@@ -2313,11 +2333,20 @@ int WindowStreamer::hit_caption(uint64_t window_id, int x, int y) {
     auto it = frames_by_win_.find(g.wid);
     if (it == frames_by_win_.end()) return 0;
     const Frame& f = it->second;
-    if (x >= f.w - 8 || y >= f.h) return 0;
+    // Parity item 304: sample the frame at the pointer's frame
+    // pixel, stepping by the density so the neighbourhood below
+    // covers the same guest-point extent at any density (at
+    // density 1 this is exactly the old sampling).
+    const auto fp = compositor::caption_frame_point(x, y, g.w, g.h, f.w, f.h);
+    if (fp.x < 0 || fp.y < 0) return 0;
+    const int step_x = compositor::caption_sample_step(g.w, f.w);
+    const int step_y = compositor::caption_sample_step(g.h, f.h);
+    const int fx = fp.x, fy = fp.y;
+    if (fx >= f.w - 8 * step_x || fy >= f.h) return 0;
     // The bar can be grabbed wherever nothing sharp is drawn: plain title bar, Safari's glass
     // toolbar with a gradient behind it, or the title text. A click there that doesn't move the
     // window is handed to the app (compositor), so buttons and fields on the bar still work.
-    const uint8_t* c = &f.px[(static_cast<size_t>(y) * f.w + x) * 4];
+    const uint8_t* c = &f.px[(static_cast<size_t>(fy) * f.w + fx) * 4];
     auto px_at = [&](int xx, int yy) { return &f.px[(static_cast<size_t>(yy) * f.w + xx) * 4]; };
     auto diff = [](const uint8_t* a, const uint8_t* b) {
         return std::max(std::abs(a[0] - b[0]), std::max(std::abs(a[1] - b[1]), std::abs(a[2] - b[2])));
@@ -2325,23 +2354,23 @@ int WindowStreamer::hit_caption(uint64_t window_id, int x, int y) {
     // 1. Smooth: no edge between neighbouring pixels (icons, glyphs and outlines have edges).
     bool smooth = true;
     for (int dy = -5; dy <= 5 && smooth; ++dy) {
-        int yy = y + dy;
-        if (yy < 0 || yy + 1 >= f.h) continue;
+        int yy = fy + dy * step_y;
+        if (yy < 0 || yy + step_y >= f.h) continue;
         for (int dx = -7; dx <= 7; ++dx) {
-            int xx = x + dx;
-            if (xx < 0 || xx + 1 >= f.w) continue;
+            int xx = fx + dx * step_x;
+            if (xx < 0 || xx + step_x >= f.w) continue;
             const uint8_t* q = px_at(xx, yy);
-            if (diff(q, px_at(xx + 1, yy)) > 8 || diff(q, px_at(xx, yy + 1)) > 8) { smooth = false; break; }
+            if (diff(q, px_at(xx + step_x, yy)) > 8 || diff(q, px_at(xx, yy + step_y)) > 8) { smooth = false; break; }
         }
     }
     if (smooth) return 2;  // HTCAPTION
     // 2. The window's title: grey anti-aliased text on mostly plain bar.
     int plain = 0, total = 0;
     for (int dy = -5; dy <= 5; ++dy) {
-        int yy = y + dy;
+        int yy = fy + dy * step_y;
         if (yy < 0 || yy >= f.h) continue;
         for (int dx = -7; dx <= 7; ++dx) {
-            int xx = x + dx;
+            int xx = fx + dx * step_x;
             if (xx < 0 || xx >= f.w) continue;
             const uint8_t* q = px_at(xx, yy);
             ++total;

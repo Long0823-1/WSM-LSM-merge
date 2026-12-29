@@ -814,7 +814,18 @@ struct RootlessCompositor::Impl {
                     }
                 }
                 if (fullscreen) return 0;
-                if (msg == WM_SIZE && wParam == SIZE_MINIMIZED) break;
+                // Parity item 304: maximized is a
+                // host state like fullscreen /
+                // minimized (item 301): its
+                // work-area size/origin is not
+                // guest geometry, and no
+                // pre-maximize bounds are
+                // remembered to restore from.
+                if (msg == WM_SIZE &&
+                    !window_size_action_due(
+                        static_cast<int32_t>(wParam)))
+                    break;
+                if (IsZoomed(hwnd)) break;
                 if (!self->callbacks.on_window_action) break;
                 RECT client{};
                 if (!GetClientRect(hwnd, &client)) break;

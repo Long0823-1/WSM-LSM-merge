@@ -12004,7 +12004,7 @@ class WindowsNativeParityContract(unittest.TestCase):
             "compositor.cpp")
         self.assertIn("Parity item 301", comp)
         self.assertIn("GetWindowRect", comp)
-        self.assertIn("SIZE_MINIMIZED", comp)
+        self.assertIn("window_size_action_due", comp)  # item 304
         self.assertNotIn(
             "LOWORD(lParam) / k", comp)
         self.assertIn(
@@ -12101,6 +12101,56 @@ class WindowsNativeParityContract(unittest.TestCase):
             "303. \u2705", self.parity)
         self.assertIn(
             "parity item 303", self.docs)
+
+    def test_caption_hit_test_frame_density(self):
+        # Parity item 304: hit_caption gets
+        # guest points but sampled the
+        # retained frame (bounds x density
+        # pixels) as if they were frame
+        # pixels, and the detected
+        # yellow/green centres were stored
+        # in frame pixels, so at density
+        # other than 1 the sampling read
+        # the wrong place and the traffic
+        # lights never hit. A maximized
+        # host window also sent its
+        # work-area size/origin to the
+        # guest as Resize/Move.
+        hdr = read(
+            "src/lsm-compositor/include/lsm/"
+            "compositor.hpp")
+        self.assertIn("Parity item 304", hdr)
+        self.assertIn("caption_frame_point", hdr)
+        self.assertIn("caption_guest_point", hdr)
+        self.assertIn("caption_scan_extent", hdr)
+        self.assertIn("window_size_action_due", hdr)
+        streamer = read(
+            "src/lsm-runtime/src/"
+            "window_streamer.cpp")
+        self.assertIn("Parity item 304", streamer)
+        self.assertIn(
+            "compositor::caption_frame_point",
+            streamer)
+        self.assertIn(
+            "compositor::caption_guest_point",
+            streamer)
+        self.assertIn(
+            "compositor::caption_scan_extent",
+            streamer)
+        comp = read(
+            "src/lsm-compositor/src/"
+            "compositor.cpp")
+        self.assertIn("Parity item 304", comp)
+        self.assertIn("window_size_action_due", comp)
+        self.assertIn("IsZoomed", comp)
+        self.assertIn(
+            "Parity item 304",
+            read("tests/"
+                 "lsm_app_install_status_tests.cpp"))
+        self.assertIn(
+            "304. \u2705", self.parity)
+        self.assertIn(
+            "parity item 304", self.docs)
 
     def test_guest_scripts_resolve_from_dev_build(self):
         # Parity item 232: lsmd.exe
