@@ -96,6 +96,8 @@
 // verbatim. Linux behaviour/strings are
 // unchanged.
 #include <cstdint>
+#include <map>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -1249,5 +1251,120 @@ inline BridgePointerPoint bridge_pointer_guest_point(
     if (!origin_known) return {};
     return {true, origin_x + local_x, origin_y + local_y};
 }
+
+// Parity item 300: a key or mouse button held
+// over the guest-agent bridge stuck in the
+// guest when host focus/capture was lost
+// (Alt-Tab, UAC, lock, capture stolen): the
+// matching release was never delivered to the
+// host window, and only the Windows streamer
+// (QMP) path released its held input on focus
+// loss -- the Linux on_focus_lost was empty
+// and the Windows one released streamer input
+// only. Both daemons now record every bridge
+// press whose send landed and, on focus lost,
+// send the matching releases (modifiers 0, so
+// no modifier flag stays asserted) through
+// the same named send as ordinary input
+// (item 290). Only a landed press is recorded
+// and only a landed release clears the record,
+// so a failed release is retried at the next
+// focus loss instead of sticking silently. A
+// key is one entry per mac keycode -- the
+// only identity the guest sees -- so host
+// auto-repeat presses do not stack up
+// releases; a button is one entry per button,
+// kept at the last guest point it was seen
+// (press, repeat press or move while held),
+// so a held drag releases where the pointer
+// was. Releasing something never pressed (or
+// already released at an earlier focus loss)
+// is a no-op. Success behaviour and bytes are
+// otherwise unchanged.
+struct HeldBridgeKey {
+    uint64_t window_id = 0;
+    uint32_t vk_code = 0;
+    uint32_t mac_keycode = 0;
+};
+struct HeldBridgeButton {
+    uint64_t window_id = 0;
+    int32_t x = 0;
+    int32_t y = 0;
+    uint8_t button = 0;
+    uint16_t clicks = 1;
+};
+struct HeldBridgeReleases {
+    std::vector<HeldBridgeKey> keys;
+    std::vector<HeldBridgeButton> buttons;
+    bool empty() const {
+        return keys.empty() && buttons.empty();
+    }
+};
+
+class HeldBridgeInput {
+  public:
+    void note_key(uint64_t window_id, uint32_t vk_code,
+                  uint32_t mac_keycode, bool pressed,
+                  bool sent) {
+        if (!sent) return;
+        std::lock_guard<std::mutex> lk(mu_);
+        if (pressed)
+            keys_[mac_keycode] = {window_id, vk_code,
+                                  mac_keycode};
+        else
+            keys_.erase(mac_keycode);
+    }
+    void note_button(uint64_t window_id, int32_t x,
+                     int32_t y, uint8_t button,
+                     uint16_t clicks, bool pressed,
+                     bool sent) {
+        if (!sent) return;
+        std::lock_guard<std::mutex> lk(mu_);
+        if (pressed)
+            buttons_[button] = {window_id, x, y, button,
+                                clicks};
+        else
+            buttons_.erase(button);
+    }
+    // A held button releases where the pointer
+    // last was, not where it was pressed.
+    void note_pointer_move(int32_t x, int32_t y) {
+        std::lock_guard<std::mutex> lk(mu_);
+        for (auto& [button, held] : buttons_) {
+            (void)button;
+            held.x = x;
+            held.y = y;
+        }
+    }
+    // Focus lost: everything still held is to be
+    // released in the guest, and the record is
+    // cleared so a second focus loss (or the
+    // capture-changed echo of our own release)
+    // sends nothing again.
+    HeldBridgeReleases take_releases() {
+        std::lock_guard<std::mutex> lk(mu_);
+        HeldBridgeReleases out;
+        for (const auto& [mac, key] : keys_) {
+            (void)mac;
+            out.keys.push_back(key);
+        }
+        for (const auto& [button, held] : buttons_) {
+            (void)button;
+            out.buttons.push_back(held);
+        }
+        keys_.clear();
+        buttons_.clear();
+        return out;
+    }
+    bool empty() const {
+        std::lock_guard<std::mutex> lk(mu_);
+        return keys_.empty() && buttons_.empty();
+    }
+
+  private:
+    mutable std::mutex mu_;
+    std::map<uint32_t, HeldBridgeKey> keys_;
+    std::map<uint8_t, HeldBridgeButton> buttons_;
+};
 
 }  // namespace lsm::runtime

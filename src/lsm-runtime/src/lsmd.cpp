@@ -1258,12 +1258,18 @@ int main(int argc, char** argv) {
     // the input silently; disconnected stays a
     // silent no-op.
     std::atomic<bool> input_send_warned{false};
+    // Parity item 300: bridge presses whose send
+    // landed are recorded, so focus/capture lost
+    // can release them in the guest instead of
+    // leaving them stuck there (the streamer
+    // already releases its own held input).
+    lsm::runtime::HeldBridgeInput held_bridge_input;
     auto send_bridge_input = [&](lsm::proto::MsgType type,
                                  const void* ev, uint32_t size) {
         const bool was_connected = guest_bridge.is_connected();
         const bool sent = guest_bridge.send_frame(
             lsm::proto::Channel::Window, type, ev, size);
-        if (sent) { input_send_warned.store(false); return; }
+        if (sent) { input_send_warned.store(false); return true; }
         const std::string warning =
             lsm::runtime::bridge_input_send_warning(
                 sent, was_connected,
@@ -1274,10 +1280,15 @@ int main(int argc, char** argv) {
                           std::ios::app)
                 << warning << "\n";
         }
+        return false;
     };
     input_cbs.on_key = [&](const lsm::proto::InputKeyEvent& ev) {
         if (streamer.on_key(ev)) return;
-        send_bridge_input(lsm::proto::MsgType::InputKey, &ev, sizeof(ev));
+        const bool sent = send_bridge_input(
+            lsm::proto::MsgType::InputKey, &ev, sizeof(ev));
+        held_bridge_input.note_key(ev.window_id, ev.vk_code,
+                                   ev.mac_keycode,
+                                   ev.pressed != 0, sent);
     };
     // Parity item 299: bridge (non-streamer)
     // pointer input arrives window-local but the
@@ -1318,6 +1329,9 @@ int main(int argc, char** argv) {
         if (streamer.on_mouse_move(ev)) return;
         const auto point = bridge_point(ev.window_id, ev.x, ev.y);
         if (!point.deliver) return;
+        // Item 300: a held bridge button releases
+        // at the last guest point it was seen.
+        held_bridge_input.note_pointer_move(point.x, point.y);
         lsm::proto::InputMouseMoveEvent out = ev;
         out.x = point.x; out.y = point.y;
         guest_bridge.send_frame(lsm::proto::Channel::Window, lsm::proto::MsgType::InputMouseMove, &out, sizeof(out));
@@ -1333,7 +1347,11 @@ int main(int argc, char** argv) {
         }
         lsm::proto::InputMouseButtonEvent out = ev;
         if (point.deliver) { out.x = point.x; out.y = point.y; }
-        send_bridge_input(lsm::proto::MsgType::InputMouseButton, &out, sizeof(out));
+        const bool sent = send_bridge_input(
+            lsm::proto::MsgType::InputMouseButton, &out, sizeof(out));
+        held_bridge_input.note_button(out.window_id, out.x, out.y,
+                                      out.button, out.clicks,
+                                      out.pressed != 0, sent);
     };
     input_cbs.on_scroll = [&](const lsm::proto::InputScrollEvent& ev) {
         if (streamer.on_scroll(ev)) return;
@@ -1378,7 +1396,46 @@ int main(int argc, char** argv) {
 
     input_cbs.hit_caption = [&](uint64_t id, int x, int y) { return streamer.hit_caption(id, x, y); };
     input_cbs.on_files_dropped = [&](uint64_t id, const std::vector<std::wstring>& paths) { streamer.open_dropped_files(id, paths); };
-    input_cbs.on_focus_lost = [&](uint64_t) { streamer.on_focus_lost(); };
+    // Parity item 300: focus/capture lost also
+    // releases bridge-held keys/buttons in the
+    // guest (buttons first, modifiers 0), not
+    // only the streamer's QMP input. A release
+    // whose send fails is recorded again, so the
+    // next focus loss retries it; with nothing
+    // held this sends nothing, so the extra
+    // capture-changed call after a normal
+    // button-up is harmless.
+    input_cbs.on_focus_lost = [&](uint64_t) {
+        streamer.on_focus_lost();
+        const auto releases = held_bridge_input.take_releases();
+        for (const auto& held : releases.buttons) {
+            lsm::proto::InputMouseButtonEvent ev{};
+            ev.window_id = held.window_id;
+            ev.x = held.x; ev.y = held.y;
+            ev.button = held.button;
+            ev.clicks = held.clicks;
+            ev.pressed = 0;
+            if (!send_bridge_input(
+                    lsm::proto::MsgType::InputMouseButton,
+                    &ev, sizeof(ev)))
+                held_bridge_input.note_button(
+                    held.window_id, held.x, held.y,
+                    held.button, held.clicks, true, true);
+        }
+        for (const auto& held : releases.keys) {
+            lsm::proto::InputKeyEvent ev{};
+            ev.window_id = held.window_id;
+            ev.vk_code = held.vk_code;
+            ev.mac_keycode = held.mac_keycode;
+            ev.pressed = 0;
+            if (!send_bridge_input(
+                    lsm::proto::MsgType::InputKey,
+                    &ev, sizeof(ev)))
+                held_bridge_input.note_key(
+                    held.window_id, held.vk_code,
+                    held.mac_keycode, true, true);
+        }
+    };
     input_cbs.on_resize = [&](uint64_t id, int phase, int edge, int x, int y, int w, int h) {
         streamer.on_resize_drag(id, phase, edge, x, y, w, h);
     };

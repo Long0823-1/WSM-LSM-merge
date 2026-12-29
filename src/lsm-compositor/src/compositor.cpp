@@ -149,6 +149,14 @@ struct RootlessCompositor::Impl {
     // reading as already applied.
     std::atomic<bool> visible_post_pending{false};
     std::atomic<bool> rescale_post_pending{false};
+    // Parity item 300: our own ReleaseCapture
+    // after a normal button-up also raises
+    // WM_CAPTURECHANGED; that one must not read
+    // as focus/capture lost (a key still held
+    // would be released in the guest). Set only
+    // while we actually hold capture, consumed
+    // by the capture-changed it raises.
+    std::atomic<bool> suppress_capture_changed{false};
     std::thread pump_thread;
     DWORD pump_thread_id = 0;
     HWND control_hwnd = nullptr;
@@ -538,6 +546,38 @@ struct RootlessCompositor::Impl {
                 }
                 break;
             }
+            case WM_CAPTURECHANGED:
+            case WM_CANCELMODE: {
+                // Parity item 300: capture stolen
+                // (Alt-Tab, UAC, lock) or a cancelled
+                // modal loop means the button-up (and
+                // possibly key-up) will never arrive
+                // here, so held input must be
+                // released in the guest exactly as on
+                // focus lost. Capture moving to one
+                // of our own windows keeps input held
+                // (as with WM_KILLFOCUS above), and
+                // our own ReleaseCapture after a
+                // normal button-up is suppressed --
+                // otherwise a key still physically
+                // held would be released in the guest
+                // by an ordinary click. A second call
+                // (WM_CANCELMODE, then the capture
+                // change it causes) finds nothing
+                // held and is harmless.
+                if (msg == WM_CAPTURECHANGED &&
+                    self->suppress_capture_changed.exchange(false))
+                    break;
+                bool to_own = false;
+                if (msg == WM_CAPTURECHANGED && lParam) {
+                    std::lock_guard<std::recursive_mutex> lock(self->mutex);
+                    to_own = self->hwnd_to_id.count(
+                                 reinterpret_cast<HWND>(lParam)) != 0;
+                }
+                if (!to_own && self->callbacks.on_focus_lost)
+                    self->callbacks.on_focus_lost(wid);
+                break;
+            }
             case WM_NCHITTEST:
                 if (self->callbacks.hit_caption && (GetWindowLongW(hwnd, GWL_STYLE) & WS_POPUP) &&
                     !(GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_NOACTIVATE)) {
@@ -730,7 +770,16 @@ struct RootlessCompositor::Impl {
                 const bool pressed = msg != WM_LBUTTONUP && msg != WM_RBUTTONUP && msg != WM_MBUTTONUP;
                 // Keep receiving moves while a button is held (drags that leave the window).
                 if (pressed) SetCapture(hwnd);
-                else if (!(wParam & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON))) ReleaseCapture();
+                else if (!(wParam & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON))) {
+                    // Item 300: this release is ours,
+                    // not a capture steal. The flag is
+                    // consumed by the WM_CAPTURECHANGED
+                    // this raises (only set while we
+                    // hold capture, so one is raised).
+                    if (GetCapture() == hwnd)
+                        self->suppress_capture_changed.store(true);
+                    ReleaseCapture();
+                }
                 if (self->callbacks.on_mouse_button) {
                     proto::InputMouseButtonEvent ev{};
                     ev.window_id = wid;
