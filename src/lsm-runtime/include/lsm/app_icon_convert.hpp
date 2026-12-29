@@ -125,37 +125,47 @@ inline bool app_icon_convert_file(const std::string& icon_path,
 // rewritten in place) never reached the shortcut -- the
 // .ico from the first conversion stayed forever. Linux
 // shortcuts name icon_path itself, so they always show the
-// current icon. The cached .ico is (re)built when the
-// source exists and the .ico is missing, empty, or older
-// than the source; with no usable source an existing .ico
-// is kept as the fallback it already was.
-inline bool app_icon_ico_needs_refresh(bool ico_exists,
-                                       uint64_t ico_size,
+// current icon. The cached icon is (re)built when the
+// source exists and the cache is missing, empty, or older
+// than the source; with no usable source an existing cache
+// is kept as the fallback it already was. Parity item 270
+// generalises the decision from the Windows .ico cache to
+// every cached icon (the names were app_icon_ico_*): the
+// Linux daemon icon route converted an .icns source only
+// when no cached PNG existed, so a refreshed .icns never
+// reached the Manager -- the first conversion's PNG was
+// served forever, and an empty cache file was served as
+// the icon. Both OSes now ask this one decision.
+inline bool app_icon_cache_needs_refresh(bool cache_exists,
+                                       uint64_t cache_size,
                                        bool source_exists,
-                                       bool source_newer_than_ico) {
+                                       bool source_newer_than_cache) {
     return source_exists &&
-           (!ico_exists || ico_size == 0 || source_newer_than_ico);
+           (!cache_exists || cache_size == 0 ||
+            source_newer_than_cache);
 }
 
-inline bool app_icon_ico_refresh_needed(const std::string& ico_path,
-                                        const std::string& source_path) {
+inline bool app_icon_cache_refresh_needed(
+    const std::string& cache_path,
+    const std::string& source_path) {
     namespace fs = std::filesystem;
     std::error_code ec;
     const bool source_exists = !source_path.empty() &&
         fs::is_regular_file(source_path, ec);
-    const bool ico_exists = !ico_path.empty() &&
-        fs::is_regular_file(ico_path, ec);
-    const uint64_t ico_size = ico_exists
-        ? static_cast<uint64_t>(fs::file_size(ico_path, ec))
+    const bool cache_exists = !cache_path.empty() &&
+        fs::is_regular_file(cache_path, ec);
+    const uint64_t cache_size = cache_exists
+        ? static_cast<uint64_t>(fs::file_size(cache_path, ec))
         : 0;
     bool source_newer = false;
-    if (ico_exists && source_exists) {
-        std::error_code src_ec, ico_ec;
+    if (cache_exists && source_exists) {
+        std::error_code src_ec, cache_ec;
         const auto src_time = fs::last_write_time(source_path, src_ec);
-        const auto ico_time = fs::last_write_time(ico_path, ico_ec);
-        source_newer = !src_ec && !ico_ec && src_time > ico_time;
+        const auto cache_time =
+            fs::last_write_time(cache_path, cache_ec);
+        source_newer = !src_ec && !cache_ec && src_time > cache_time;
     }
-    return app_icon_ico_needs_refresh(ico_exists, ico_size,
+    return app_icon_cache_needs_refresh(cache_exists, cache_size,
                                       source_exists, source_newer);
 }
 
@@ -184,11 +194,12 @@ inline AppIconShortcutIcon app_icon_shortcut_icon(
                : AppIconShortcutIcon::Ready;
 }
 
-inline bool app_icon_ico_usable(const std::string& ico_path) {
+inline bool app_icon_cache_usable(const std::string& cache_path) {
     namespace fs = std::filesystem;
     std::error_code ec;
-    return !ico_path.empty() && fs::is_regular_file(ico_path, ec) &&
-           fs::file_size(ico_path, ec) > 0 && !ec;
+    return !cache_path.empty() &&
+           fs::is_regular_file(cache_path, ec) &&
+           fs::file_size(cache_path, ec) > 0 && !ec;
 }
 
 // The named refusal for the CLI (after "Error: ", with a
@@ -215,7 +226,14 @@ inline const char* app_icon_conversion_failure_message() {
 // line, not a failed import: no cached icon left, or
 // the previous cached icon kept. Success bytes, stage
 // and exit codes are unchanged; the line names the app,
-// never a full path.
+// never a full path. Parity item 270: the Windows app
+// installer's png_to_ico was the last discarded result --
+// the icon PNG copied from the guest converted to the
+// cached .ico with its failure thrown away, so an install
+// finished over a missing or stale .ico unnamed. It names
+// the failure through this same decision (daemon log line,
+// install still succeeds); the Linux install job's
+// conversion already did (item 269).
 enum class AppIconCacheWarm {
     Ready,
     FailedNoCache,

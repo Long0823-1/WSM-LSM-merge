@@ -3631,8 +3631,8 @@ class WindowsNativeParityContract(unittest.TestCase):
         for fn in (
                 "app_icon_convert_bytes",
                 "app_icon_convert_file",
-                "app_icon_ico_needs_refresh",
-                "app_icon_ico_refresh_needed"):
+                "app_icon_cache_needs_refresh",
+                "app_icon_cache_refresh_needed"):
             self.assertIn(fn, header)
         # Both OSes' convert_icns_to_ico run
         # the shared file conversion; the
@@ -3660,11 +3660,11 @@ class WindowsNativeParityContract(unittest.TestCase):
         # exists-only gate.
         self.assertEqual(
             self.cli.count(
-                "app_icon_ico_refresh_needed(ico,"),
+                "app_icon_cache_refresh_needed(ico,"),
             2)
         self.assertEqual(
             self.daemon.count(
-                "app_icon_ico_refresh_needed(ico,"),
+                "app_icon_cache_refresh_needed(ico,"),
             2)
         self.assertNotIn(
             "if (!std::filesystem::exists(ico) && "
@@ -10232,7 +10232,7 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn("Parity item 233", header)
         for fn in (
                 "app_icon_shortcut_icon",
-                "app_icon_ico_usable",
+                "app_icon_cache_usable",
                 "app_icon_conversion_"
                 "failure_message",
                 "ConversionFailed"):
@@ -10276,13 +10276,13 @@ class WindowsNativeParityContract(unittest.TestCase):
                 "const bool converted = "
                 "!refresh ||", block)
             self.assertNotIn(
-                "app_icon_ico_refresh_"
+                "app_icon_cache_refresh_"
                 "needed(ico, info.icon_path))\n"
                 "                lsm::runtime::"
                 "convert_icns_to_ico",
                 block)
             self.assertNotIn(
-                "app_icon_ico_refresh_"
+                "app_icon_cache_refresh_"
                 "needed(ico, a.icon_path))\n"
                 "                lsm::runtime::"
                 "convert_icns_to_ico",
@@ -10394,6 +10394,92 @@ class WindowsNativeParityContract(unittest.TestCase):
             "269. \u2705", self.parity)
         self.assertIn(
             "parity item 269", self.docs)
+
+    def test_icon_freshness_shared_and_installer_named(self):
+        # Parity item 270: the
+        # Windows app installer's
+        # png_to_ico result was
+        # discarded after the icon
+        # PNG was copied from the
+        # guest, and the Linux
+        # daemon icon route
+        # converted an .icns source
+        # only when no cached PNG
+        # existed, serving the
+        # first conversion forever.
+        # The item 201 freshness
+        # decision is generalised
+        # (app_icon_cache_*) and
+        # asked by both OSes; the
+        # installer names a failed
+        # conversion through the
+        # item 269 decision while
+        # the install still
+        # succeeds.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_icon_convert.hpp")
+        self.assertIn("Parity item 270", header)
+        for fn in (
+                "app_icon_cache_needs_refresh",
+                "app_icon_cache_refresh_needed",
+                "app_icon_cache_usable"):
+            self.assertIn(fn, header)
+        for old in (
+                "app_icon_ico_needs_refresh",
+                "app_icon_ico_refresh_needed",
+                "app_icon_ico_usable"):
+            self.assertNotIn(old, header)
+        installer = read(
+            "src/lsm-runtime/src/"
+            "app_installer.cpp")
+        self.assertIn(
+            "Parity item 270", installer)
+        self.assertIn(
+            '#include "lsm/app_icon_convert.hpp"',
+            installer)
+        self.assertIn(
+            "const bool converted = png_to_ico(png, ico);",
+            installer)
+        self.assertIn(
+            "app_icon_cache_warning(", installer)
+        self.assertIn(
+            '"[lsmd] "', installer)
+        self.assertNotIn(
+            "png_to_ico(png, ico);",
+            installer.replace(
+                "const bool converted = "
+                "png_to_ico(png, ico);", ""))
+        linux_daemon = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        icon = linux_daemon.split(
+            "std::string icon_png(")[1].split(
+            "bool add_hostfwds(")[0]
+        self.assertIn(
+            "Parity item 270", icon)
+        self.assertIn(
+            "app_icon_cache_refresh_needed"
+            "(out.string(),info.icon_path)",
+            icon)
+        self.assertNotIn(
+            "if(!fs::exists(out))", icon)
+        # The Windows routes ask
+        # the same decision.
+        daemon = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        self.assertIn(
+            "app_icon_cache_refresh_needed"
+            "(ico, info.icon_path)", daemon)
+        self.assertIn(
+            "Parity item 270",
+            read("tests/"
+                 "lsm_app_icon_convert_"
+                 "tests.cpp"))
+        self.assertIn(
+            "270. ✅", self.parity)
+        self.assertIn(
+            "parity item 270", self.docs)
 
     def test_guest_scripts_resolve_from_dev_build(self):
         # Parity item 232: lsmd.exe

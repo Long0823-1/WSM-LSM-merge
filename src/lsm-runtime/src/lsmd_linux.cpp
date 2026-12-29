@@ -1061,13 +1061,19 @@ struct Daemon{
    fs::path out=fs::path(reg.icon_cache_dir())/(id+".png");
    if(found&&!info.icon_path.empty()&&fs::exists(info.icon_path)){
      if(fs::path(info.icon_path).extension()==".png")return read_file(info.icon_path);
+     // Parity item 270: rebuild a missing/empty/stale
+     // cached PNG from the current .icns source (the
+     // shared item 201 freshness decision the Windows
+     // .ico cache uses), not only a missing one -- a
+     // refreshed .icns used to leave the first
+     // conversion's PNG served forever.
      // Parity item 269: a failed conversion is logged by
      // name; the answer bytes/status are unchanged.
-     if(!fs::exists(out)){
+     if(lsm::runtime::app_icon_cache_refresh_needed(out.string(),info.icon_path)){
        bool converted=lsm::runtime::convert_icns_to_ico(info.icon_path,out.string());
        std::string warning=lsm::runtime::app_icon_cache_warning(info.name,
          lsm::runtime::app_icon_cache_warm(true,converted,
-           lsm::runtime::app_icon_ico_usable(out.string())));
+           lsm::runtime::app_icon_cache_usable(out.string())));
        if(!warning.empty())daemon_log(warning);
      }
    }
@@ -1248,7 +1254,7 @@ struct Daemon{
          bool converted=lsm::runtime::convert_icns_to_ico(info.icon_path,icon);
          std::string warning=lsm::runtime::app_icon_cache_warning(info.name,
            lsm::runtime::app_icon_cache_warm(true,converted,
-             lsm::runtime::app_icon_ico_usable(icon)));
+             lsm::runtime::app_icon_cache_usable(icon)));
          if(!warning.empty())daemon_log(warning);
        }
        // No desktop shortcut on install/launch either: only the

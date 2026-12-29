@@ -10020,6 +10020,47 @@ Linux packaging scripts only.
     Both-OS `lsm_app_icon_convert_tests`
     extended. Real-hardware readback
     🔬.
+270. ✅ The last discarded icon
+    conversion is named and the
+    Linux icon cache is kept fresh.
+    The Windows app installer's
+    png_to_ico result was thrown
+    away after the icon PNG was
+    copied from the guest, so an
+    install finished over a missing
+    or stale cached .ico unnamed;
+    it now logs the shared item 269
+    app_icon_cache_warning line
+    (app name only, previous cache
+    kept vs none available) while
+    the install still succeeds, as
+    the Linux install job already
+    did. The Linux daemon icon
+    route converted an .icns source
+    only when no cached PNG
+    existed, so a refreshed .icns
+    never reached the Manager --
+    the first conversion's PNG was
+    served forever and an empty
+    cache file was served as the
+    icon. The item 201 freshness
+    decision is generalised from
+    the Windows .ico cache to every
+    cached icon
+    (`app_icon_cache_needs_refresh`
+    / `app_icon_cache_refresh_needed`
+    / `app_icon_cache_usable`,
+    renamed from `app_icon_ico_*`)
+    and both OSes ask it: a
+    missing, empty or stale cache
+    rebuilds from the current
+    source, a current cache stays,
+    and no source keeps the cache
+    fallback. Success bytes, stage
+    and exit codes are unchanged.
+    Both-OS `lsm_app_icon_convert_tests`
+    extended. Real-hardware readback
+    🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
