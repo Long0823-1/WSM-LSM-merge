@@ -2982,13 +2982,15 @@ RootlessCompositor::PerfMetrics RootlessCompositor::benchmark_present(uint32_t w
  BenchMetrics agg=bench_metrics(times);
  m.frames=agg.frames;m.avg_us=agg.avg_us;m.p50_us=agg.p50_us;m.p99_us=agg.p99_us;m.fps=m.avg_us>0?1e6/m.avg_us:0;return m;
 }
-void RootlessCompositor::clear_windows(){
+bool RootlessCompositor::clear_windows(){
+ // Parity item 286: synchronous destroy, so the clear
+ // always lands; true matches the Windows contract.
  std::lock_guard<std::recursive_mutex> lk(impl_->mu);
  if(impl_->use_wayland()){
    for(auto&kv:impl_->wins)impl_->wl_destroy_window_locked(kv.second);
    impl_->wins.clear();
    if(impl_->wl_dpy)impl_->wl.display_flush(impl_->wl_dpy);
-   return;
+   return true;
  }
  for(auto&kv:impl_->wins){
    if(kv.second.gc&&impl_->dpy)impl_->x.free_gc(impl_->dpy,kv.second.gc);
@@ -2996,6 +2998,7 @@ void RootlessCompositor::clear_windows(){
  }
  impl_->wins.clear();impl_->by_win.clear();
  if(impl_->dpy)impl_->x.flush(impl_->dpy);
+ return true;
 }
 std::vector<WindowSummary> RootlessCompositor::list_windows() const {
  std::lock_guard<std::recursive_mutex> lk(impl_->mu);std::vector<WindowSummary> out;

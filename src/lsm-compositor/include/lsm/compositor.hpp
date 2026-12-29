@@ -212,7 +212,11 @@ public:
     std::vector<WindowSummary> list_windows() const;
     // Drop every tracked window (guest disconnected / VM stopped or
     // restarted): summaries from a previous boot must not linger.
-    void clear_windows();
+    // Returns whether every destroy landed (parity item 286): on
+    // Windows a destroy is a PostMessage that can fail, leaving the
+    // entry tracked for a later clear/stop; Linux destroys
+    // synchronously and always reports true.
+    bool clear_windows();
 
     // Groups the window on the taskbar with its app's shortcut (AppUserModelID) and sets its icon.
     bool set_window_identity(uint64_t window_id, const std::string& app_user_model_id,

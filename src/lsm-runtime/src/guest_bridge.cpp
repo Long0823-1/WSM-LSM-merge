@@ -1,10 +1,15 @@
 #include "lsm/guest_bridge.hpp"
 
+#include "lsm/app_install_status.hpp"
+
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
 
 #include <cstring>
+#include <fstream>
+#include <map>
+#include <utility>
 #include <vector>
 
 #pragma comment(lib, "ws2_32.lib")
@@ -39,8 +44,10 @@ bool send_exact(SOCKET s, const void* buf, size_t len) {
 
 GuestBridge::GuestBridge(compositor::RootlessCompositor& compositor,
                          services::ClipboardBridge& clipboard,
-                         services::WasapiAudioBridge& audio)
-    : compositor_(compositor), clipboard_(clipboard), audio_(audio) {}
+                         services::WasapiAudioBridge& audio,
+                         std::string log_path)
+    : compositor_(compositor), clipboard_(clipboard), audio_(audio),
+      log_path_(std::move(log_path)) {}
 
 GuestBridge::~GuestBridge() {
     stop();
@@ -88,6 +95,27 @@ bool GuestBridge::send_frame(proto::Channel ch, proto::MsgType type, const void*
 
 void GuestBridge::io_loop() {
     std::vector<uint8_t> payload;
+    // Parity item 286: window ids whose host destroy
+    // PostMessage failed, mapped to whether the failure
+    // was already named. Only this thread touches it.
+    std::map<uint64_t, bool> pending_destroy;
+    auto retry_pending_destroy = [&] {
+        if (pending_destroy.empty()) return;
+        if (!compositor_.is_running()) {
+            // The pump thread's exit cleanup destroys
+            // every tracked window; nothing is left to
+            // close, so drop the pendings silently.
+            pending_destroy.clear();
+            return;
+        }
+        for (auto it = pending_destroy.begin();
+             it != pending_destroy.end();) {
+            if (compositor_.destroy_window(it->first))
+                it = pending_destroy.erase(it);
+            else
+                ++it;
+        }
+    };
 
     while (running_.load()) {
         SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -115,6 +143,7 @@ void GuestBridge::io_loop() {
         connected_.store(true);
 
         while (running_.load()) {
+            retry_pending_destroy();
             proto::FrameHeader hdr{};
             if (!recv_exact(s, &hdr, sizeof(hdr))) break;
             if (!proto::validate_header(hdr)) break;
@@ -134,13 +163,34 @@ void GuestBridge::io_loop() {
                     size_t max_title = payload.size() - sizeof(desc);
                     size_t tlen = (desc.title_len < max_title) ? desc.title_len : max_title;
                     std::string title(reinterpret_cast<const char*>(payload.data() + sizeof(desc)), tlen);
+                    // A recreated id supersedes a pending
+                    // destroy of its previous incarnation.
+                    pending_destroy.erase(desc.window_id);
                     compositor_.create_or_update_window(desc, title);
                 }
             } else if (msg_type == proto::MsgType::WindowDestroyed) {
                 if (payload.size() >= sizeof(uint64_t)) {
                     uint64_t wid = 0;
                     std::memcpy(&wid, payload.data(), sizeof(wid));
-                    compositor_.destroy_window(wid);
+                    // Parity item 286: the result used to
+                    // be discarded and the bridge keeps no
+                    // tracking, so a failed PostMessage
+                    // left a ghost host window the agent
+                    // never reports again. Keep it pending
+                    // for retry on later frames and name it
+                    // once. A failure while the compositor
+                    // is not running is silent: the pump
+                    // cleanup destroys tracked windows.
+                    if (!compositor_.destroy_window(wid) &&
+                        compositor_.is_running()) {
+                        bool& warned = pending_destroy[wid];
+                        const std::string warning =
+                            bridge_window_destroy_warning(false, warned);
+                        if (!warning.empty() && !log_path_.empty())
+                            std::ofstream(log_path_, std::ios::app)
+                                << warning << "\n";
+                        warned = true;
+                    }
                 }
             } else if (msg_type == proto::MsgType::WindowFrame) {
                 if (payload.size() > sizeof(proto::WindowFrameHeader)) {

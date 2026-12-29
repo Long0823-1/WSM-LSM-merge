@@ -401,6 +401,22 @@ int main() {
            "it may stay on screen while hiding is "
            "retried.");
 
+    // Parity item 286: an agent-reported window whose
+    // host destroy never landed is named once while
+    // the bridge retries it; success and
+    // already-warned are silent, and no window title
+    // or id is echoed.
+    assert(bridge_window_destroy_warning(true, false)
+               .empty());
+    assert(bridge_window_destroy_warning(true, true)
+               .empty());
+    assert(bridge_window_destroy_warning(false, true)
+               .empty());
+    assert(bridge_window_destroy_warning(false, false) ==
+           "Couldn't close a Windows window after it "
+           "closed in the macOS runtime; it may stay "
+           "on screen while closing is retried.");
+
     std::cout << "lsm_app_install_status_tests: ok\n";
     return 0;
 }

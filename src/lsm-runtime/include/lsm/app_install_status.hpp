@@ -673,4 +673,30 @@ inline std::string menubar_destroy_warning(
            "hiding is retried.";
 }
 
+// Parity item 286: the Windows guest bridge
+// discarded destroy_window's result when the
+// guest agent reported a window destroyed, and it
+// keeps no tracking of its own, so a failed
+// PostMessage left a ghost host window the agent
+// never reports again. The bridge now keeps the
+// failed destroy pending, retries it on later
+// agent frames, and names it once per window in
+// window-stream.log. The agent frame carries only
+// the window id (the title may hold a document
+// name), so no app or window name is echoed. A
+// destroy that fails because the compositor is
+// not running is not named: the pump thread's
+// exit cleanup destroys every tracked window.
+// Linux destroys synchronously (false there means
+// already gone), so its bridge site needs no
+// pending set. Success behaviour is unchanged.
+inline std::string bridge_window_destroy_warning(
+    bool destroyed, bool already_warned) {
+    if (destroyed || already_warned) return {};
+    return "Couldn't close a Windows window after "
+           "it closed in the macOS runtime; it may "
+           "stay on screen while closing is "
+           "retried.";
+}
+
 }  // namespace lsm::runtime

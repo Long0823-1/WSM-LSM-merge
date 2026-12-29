@@ -10583,6 +10583,37 @@ Linux packaging scripts only.
     unchanged. Both-OS
     `lsm_app_install_status_tests` extended (all
     combinations). Real-hardware readback 🔬.
+286. ✅ A failed host destroy of an agent-reported closed
+    window is named and retried, and clear_windows
+    reports incomplete clears. The Windows guest
+    bridge discarded destroy_window's result on
+    WindowDestroyed and keeps no tracking of its
+    own, so a failed PostMessage left a ghost host
+    window the agent never reports again; it now
+    keeps the destroy pending, retries it on later
+    agent frames (a recreated id supersedes the
+    pending destroy, a stopped compositor drops it
+    silently because the pump exit cleanup destroys
+    every tracked window), and names it once per
+    window in window-stream.log (shared
+    `lsm/app_install_status.hpp`
+    bridge_window_destroy_warning; the frame carries
+    only the window id and the title may hold a
+    document name, so nothing is echoed).
+    clear_windows likewise discarded every destroy
+    result behind a clear that claimed success; it
+    now retries the failures once and returns
+    whether every destroy landed, still-failing
+    entries staying tracked for a later clear or
+    the stop cleanup. There is no Windows
+    clear_windows caller today (DesktopMode hides
+    via set_windows_visible, stop destroys via the
+    pump cleanup, both intentional); Linux destroys
+    synchronously, so its bridge site needs no
+    pending set and its clear always returns true.
+    Success behaviour and bytes are unchanged.
+    Both-OS `lsm_app_install_status_tests` extended
+    (all combinations). Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

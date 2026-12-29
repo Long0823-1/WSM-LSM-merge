@@ -16,9 +16,13 @@ namespace lsm::runtime {
 // and forwards host input/clipboard events back to the guest.
 class GuestBridge {
 public:
+    // log_path (Windows): window-stream.log, where a failed
+    // host destroy is named once per window (parity item
+    // 286). Empty on Linux, whose destroy is synchronous.
     GuestBridge(compositor::RootlessCompositor& compositor,
                 services::ClipboardBridge& clipboard,
-                services::WasapiAudioBridge& audio);
+                services::WasapiAudioBridge& audio,
+                std::string log_path = {});
     ~GuestBridge();
 
     GuestBridge(const GuestBridge&) = delete;
@@ -67,6 +71,7 @@ private:
     compositor::RootlessCompositor& compositor_;
     services::ClipboardBridge& clipboard_;
     services::WasapiAudioBridge& audio_;
+    std::string log_path_;
 
     std::string host_ = "127.0.0.1";
     uint16_t port_ = 4445;
