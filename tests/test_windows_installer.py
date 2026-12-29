@@ -12065,6 +12065,60 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 258", self.docs)
 
+    def test_webdav_mutations_verify_landed(self):
+        # Parity item 259: WebDAV PUT/
+        # DELETE/MOVE/COPY/MKCOL
+        # answered success without
+        # verifying the state landed
+        # (see header). Both servers
+        # decide through the shared
+        # verdicts.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "webdav_mutation_answers.hpp")
+        self.assertIn("Parity item 259", header)
+        for fn in ("webdav_put_persisted(",
+                   "webdav_delete_status(",
+                   "webdav_overwrite_ready(",
+                   "webdav_mkcol_status("):
+            self.assertIn(fn, header)
+        for path in (
+                "src/lsm-runtime/src/"
+                "webdav_server.cpp",
+                "src/lsm-runtime/src/"
+                "webdav_server_linux.cpp"):
+            src = read(path)
+            for fn in ("webdav_put_persisted(",
+                       "webdav_delete_status(",
+                       "webdav_overwrite_ready(",
+                       "webdav_mkcol_status("):
+                self.assertIn(fn, src, path)
+            self.assertNotIn(
+                "remove_all(dtarget,ec);ec.clear()",
+                src)
+            self.assertNotIn(
+                "remove_all(d.path, ec);\n"
+                "                    ec.clear();",
+                src)
+        linux = read(
+            "src/lsm-runtime/src/"
+            "webdav_server_linux.cpp")
+        self.assertNotIn(
+            "create_directories(target,ec)",
+            linux)
+        self.assertNotIn(
+            "remove_all(target,ec)>0", linux)
+        tests = read(
+            "tests/"
+            "lsm_webdav_mutation_answers_"
+            "tests.cpp")
+        self.assertIn("item 259", tests)
+        self.assertIn(
+            "259. \u2705 WebDAV write",
+            self.parity)
+        self.assertIn(
+            "parity item 259", self.docs)
+
     def test_whpx_probe_tolerates_crlf_output(self):
         # Parity item 251: QEMU prints CRLF on Windows and .NET
         # regex $ anchors before \n only, so (?m)^whpx$ never

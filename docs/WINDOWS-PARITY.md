@@ -9668,6 +9668,44 @@ Linux packaging scripts only.
     and `lsm_setup_lock_tests`
     extended. Real-hardware
     readback 🔬.
+259. ✅ WebDAV write mutations no
+    longer answer success for state
+    that never landed. Linux PUT
+    discarded the write/close
+    results and wrote a short body
+    as a complete file after
+    truncating the old content;
+    Windows PUT judged the stream
+    before close, so a close
+    failure still answered 201/204.
+    Linux DELETE answered 204 when
+    remove_all removed something
+    even if children stayed, and
+    404 when everything failed but
+    the target existed. MOVE/COPY
+    on both OSes cleared the
+    destination removal error
+    unconditionally, so a directory
+    COPY merged into leftovers
+    behind a 204. Linux MKCOL
+    created missing parents where
+    Windows and WebDAV answer 409.
+    Both servers now decide through
+    the shared
+    `lsm/webdav_mutation_answers.hpp`
+    verdicts (PUT persisted only
+    with the whole body and a good
+    stream after close, DELETE
+    verified gone, overwrite only
+    into a removed destination,
+    MKCOL 405/409/201/403), with
+    success statuses unchanged and
+    only a false success becoming
+    the existing failure status.
+    Both-OS
+    `lsm_webdav_mutation_answers_tests`
+    added. Real-hardware
+    readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

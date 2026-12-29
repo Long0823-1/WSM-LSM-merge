@@ -1,4 +1,5 @@
 #include "lsm/webdav_server.hpp"
+#include "lsm/webdav_mutation_answers.hpp"
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
@@ -210,11 +211,24 @@ void WebDavServer::serve(uintptr_t sockv){
    respond(s,200,method=="HEAD"?"":data,"application/octet-stream");::close(s);return;
  }
  if(method=="PUT"){
+   if(!webdav_put_persisted(body.size()>=content_length,true)){respond(s,500,"cannot write");return;}
    fs::create_directories(target.parent_path(),ec);std::ofstream f(target,std::ios::binary|std::ios::trunc);
-   if(!f){respond(s,500,"cannot write");return;}f.write(body.data(),body.size());respond(s,201,"");::close(s);return;
+   if(!f){respond(s,500,"cannot write");return;}
+   f.write(body.data(),body.size());f.close();
+   respond(s,webdav_put_persisted(true,static_cast<bool>(f))?201:500,"");::close(s);return;
  }
- if(method=="DELETE"){bool ok=fs::remove_all(target,ec)>0;respond(s,ok?204:404,"");return;}
- if(method=="MKCOL"){bool ok=fs::create_directories(target,ec);respond(s,ok?201:405,"");return;}
+ if(method=="DELETE"){
+   bool existed=fs::exists(target,ec);
+   if(existed)fs::remove_all(target,ec);
+   std::error_code ec2;bool still=existed&&fs::exists(target,ec2);
+   respond(s,webdav_delete_status(existed,static_cast<bool>(ec),still||static_cast<bool>(ec2)),"");return;
+ }
+ if(method=="MKCOL"){
+   bool exists=fs::exists(target,ec);
+   bool parent=fs::is_directory(target.parent_path(),ec);
+   bool created=!exists&&parent&&fs::create_directory(target,ec);
+   respond(s,webdav_mkcol_status(exists,parent,created),"");return;
+ }
  if(method=="MOVE"||method=="COPY"){
    std::string dest=headers["destination"];
    size_t scheme=dest.find("://");
@@ -230,7 +244,10 @@ void WebDavServer::serve(uintptr_t sockv){
    if(!fs::exists(target,ec)){respond(s,404,"not found");return;}
    bool existed=fs::exists(dtarget,ec);
    if(existed&&headers["overwrite"]=="F"){respond(s,412,"destination exists");return;}
-   if(existed)fs::remove_all(dtarget,ec);ec.clear();
+   if(existed)fs::remove_all(dtarget,ec);
+   {std::error_code ec2;bool still=existed&&fs::exists(dtarget,ec2);
+    if(!webdav_overwrite_ready(existed,still||static_cast<bool>(ec2))){respond(s,409,"destination not removed");::close(s);return;}}
+   ec.clear();
    if(method=="MOVE")fs::rename(target,dtarget,ec);
    else fs::copy(target,dtarget,fs::copy_options::recursive|fs::copy_options::overwrite_existing,ec);
    respond(s,ec?409:(existed?204:201),"");::close(s);return;

@@ -1,4 +1,5 @@
 #include "lsm/webdav_server.hpp"
+#include "lsm/webdav_mutation_answers.hpp"
 #include "lsm/shared_folders_linux.hpp"
 
 #include <winsock2.h>
@@ -642,8 +643,8 @@ void WebDavServer::serve(uintptr_t sock) {
                 std::ofstream f(t.path, std::ios::binary | std::ios::trunc);
                 auto write = [&](const char* p, size_t n) { f.write(p, static_cast<std::streamsize>(n)); return true; };
                 bool got = chunked ? c.read_chunked(write) : c.read_body(clen, write);
-                bool wrote = static_cast<bool>(f);
                 f.close();
+                bool wrote = webdav_put_persisted(got, static_cast<bool>(f));
                 if (!got) break;
                 out = !wrote ? response(403, "Forbidden") : existed ? response(204, "No Content") : response(201, "Created");
             }
@@ -652,13 +653,25 @@ void WebDavServer::serve(uintptr_t sock) {
             if (t.root || t.segs.size() < 2) out = response(403, "Forbidden");
             else if (t.litter) out = response(204, "No Content");
             else if (!exists) out = response(404, "Not Found");
-            else { fs::remove_all(t.path, ec); out = ec ? response(403, "Forbidden") : response(204, "No Content"); }
+            else {
+                fs::remove_all(t.path, ec);
+                std::error_code ec2;
+                bool still = fs::exists(t.path, ec2);
+                int st = webdav_delete_status(true, static_cast<bool>(ec),
+                                              still || static_cast<bool>(ec2));
+                out = st == 204 ? response(204, "No Content") : response(403, "Forbidden");
+            }
         } else if (r.method == "MKCOL") {
             drain();
             if (t.root || t.segs.size() < 2 || t.litter) out = response(403, "Forbidden");
             else if (exists) out = response(405, "Method Not Allowed");
-            else if (!fs::is_directory(t.path.parent_path(), ec)) out = response(409, "Conflict");
-            else out = fs::create_directory(t.path, ec) ? response(201, "Created") : response(403, "Forbidden");
+            else {
+                bool parent = fs::is_directory(t.path.parent_path(), ec);
+                bool created = parent && fs::create_directory(t.path, ec);
+                int st = webdav_mkcol_status(false, parent, created);
+                out = st == 201 ? response(201, "Created")
+                      : st == 409 ? response(409, "Conflict") : response(403, "Forbidden");
+            }
         } else if (r.method == "MOVE" || r.method == "COPY") {
             drain();
             Target d;
@@ -676,10 +689,17 @@ void WebDavServer::serve(uintptr_t sock) {
                     out = response(412, "Precondition Failed");
                 } else {
                     if (dest_existed) fs::remove_all(d.path, ec);
-                    ec.clear();
-                    if (r.method == "MOVE") fs::rename(t.path, d.path, ec);
-                    else fs::copy(t.path, d.path, fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
-                    out = ec ? response(409, "Conflict") : dest_existed ? response(204, "No Content") : response(201, "Created");
+                    std::error_code ec2;
+                    bool still = dest_existed && fs::exists(d.path, ec2);
+                    if (!webdav_overwrite_ready(dest_existed,
+                                                still || static_cast<bool>(ec2))) {
+                        out = response(409, "Conflict");
+                    } else {
+                        ec.clear();
+                        if (r.method == "MOVE") fs::rename(t.path, d.path, ec);
+                        else fs::copy(t.path, d.path, fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
+                        out = ec ? response(409, "Conflict") : dest_existed ? response(204, "No Content") : response(201, "Created");
+                    }
                 }
             }
         } else if (r.method == "PROPPATCH") {
