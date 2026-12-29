@@ -7624,7 +7624,11 @@ int main(int argc, char** argv) {
             // setup/import/app-install, a missing disk/NVRAM or a
             // legacy job already running refuses 409 before anything
             // is overwritten, and a copy that cannot start is a 409
-            // with the error instead of 200 {"ok":false}.
+            // with the error instead of 200 {"ok":false}. The copy
+            // command itself verifies both files landed before it
+            // claims the template saved (parity item 263): a failed
+            // copy exits 1 naming the failure instead of printing
+            // the saved line at exit 0 over a stale template.
             const auto served = lsm::runtime::diagnostic_vm_paths(
                 std::filesystem::path(lsm::core::resolve_lsm_root()), current_vm);
             const auto gate = lsm::runtime::template_save_gate(

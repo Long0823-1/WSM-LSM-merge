@@ -9792,6 +9792,42 @@ Linux packaging scripts only.
     a verified staging. Both-OS
     `lsm_app_staging_answers_tests`
     added. Real-hardware readback 🔬.
+263. ✅ The template save copy no longer
+    claims a saved template it did not
+    land. `POST /api/template/save`
+    (gated by item 209) ran Copy-Item
+    -Force twice and then printed
+    "Reusable runtime template saved
+    to ..." unconditionally; a locked
+    destination, a full disk or a
+    vanished source is a
+    non-terminating Copy-Item error,
+    so powershell.exe still exited 0
+    and the legacy job completed
+    successfully at 100% over the
+    previous template -- or a
+    half-copied pair, new disk beside
+    old NVRAM -- while telemetry
+    `has_template` kept reading the
+    stale disk as current. The copy
+    command (shared
+    `lsm/template_save_answers.hpp`)
+    now stops on the first error,
+    copies both files to `.tmp`
+    siblings with -LiteralPath,
+    verifies each landed at the source
+    size, and only then moves the pair
+    over the template and prints the
+    saved line; a failure removes the
+    `.tmp` files, names itself
+    ("Reusable runtime template save
+    failed: ...") and exits 1, so the
+    job reports the exit code instead.
+    The saved line and the success
+    answer are unchanged. Both-OS
+    `lsm_template_save_answers_tests`
+    extended. Real-hardware readback
+    🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
