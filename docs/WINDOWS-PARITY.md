@@ -9163,6 +9163,43 @@ Linux packaging scripts only.
     from the persisted one.
     Success bytes unchanged.
     Real-hardware readback 🔬.
+247. ✅ A never-installed VM
+    whose configured installer
+    image was removed from the
+    shared installers folder is
+    repaired before boot instead
+    of failing Stage 4/10
+    ("The macOS installer didn't
+    start") on every retry: setup
+    reused the existing runtime
+    definition, reims-ctl refused
+    the start because vm.toml
+    pointed at a missing image,
+    and nothing re-downloaded it
+    (G83 lsm-default, created
+    2026-12-25, 1.5 MiB disk,
+    measured 2026-12-29). Shared
+    `lsm/installer_repair.hpp`
+    judges a provably
+    never-installed disk (under
+    256 MiB allocated, no
+    lsm-installing checkpoint, not
+    ready) with a missing or
+    unconfigured installer; both
+    provisioners then download
+    the image again (a throwaway
+    create lands it in the shared
+    folder) and `reims-ctl insert`
+    it into the existing VM,
+    preserving its disk, OpenCore
+    identity and settings. An
+    installed disk with the
+    installer ejected is the
+    normal finished state and is
+    never repaired. Both-OS
+    `lsm_installer_repair_tests`.
+    Real-hardware repair and the
+    fresh install after it 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

@@ -11118,5 +11118,48 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 246", self.docs)
 
 
+    def test_missing_installer_image_repaired(self):
+        # Parity item 247: a never-installed
+        # VM whose configured installer image
+        # was removed from the shared
+        # installers folder failed Stage 4/10
+        # on every retry, because setup reused
+        # the runtime definition and nothing
+        # re-downloaded the image (G83
+        # lsm-default, 2026-12-29). Both
+        # provisioners now repair it before
+        # boot and insert the image into the
+        # existing VM.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "installer_repair.hpp")
+        self.assertIn(
+            "Parity item 247", header)
+        self.assertIn(
+            "installer_repair_needed", header)
+        self.assertIn(
+            "vm_toml_installer_path", header)
+        for src in (
+                "src/lsm-runtime/src/"
+                "provisioner.cpp",
+                "src/lsm-runtime/src/"
+                "provisioner_linux.cpp"):
+            body = read(src)
+            self.assertIn(
+                "installer_repair_needed(", body)
+            self.assertIn(
+                "lsm-installer-fetch", body)
+            self.assertIn("insert", body)
+        tests = read(
+            "tests/"
+            "lsm_installer_repair_tests.cpp")
+        self.assertIn("item 247", tests)
+        self.assertIn(
+            "247. \u2705 A never-installed VM",
+            self.parity)
+        self.assertIn(
+            "parity item 247", self.docs)
+
+
 if __name__ == "__main__":
     unittest.main()
