@@ -10435,6 +10435,32 @@ Linux packaging scripts only.
     are unchanged. Both-OS
     `lsm_app_install_status_tests` extended (all
     combinations). Real-hardware readback 🔬.
+280. ✅ Post-setup cleanup failures are named, and an
+    incomplete cleanup writes no done marker.
+    WindowStreamer::post_setup_cleanup discarded its
+    lsm-shrink.sh copy and guest-run results, returning
+    silently to retry at the next start, so the
+    installer's ~17 GB guest leftovers could stay
+    forever indistinguishable from a cleaned VM; and
+    downloaded installer images that failed to remove
+    were skipped while the setup-cleaned marker was
+    still written, claiming them gone and never
+    retrying. The shared `lsm/post_setup_cleanup.hpp`
+    post_setup_guest_cleanup_log and
+    post_setup_installer_cleanup_log now name the
+    failure in the daemon log (VM only; no host/guest
+    path or guest error text), a scan/removal failure
+    is counted, and post_setup_installer_cleanup_complete
+    gates the marker so an incomplete cleanup retries
+    at the next start. App prewarm was audited in the
+    same pass and left unchanged: it only warms page
+    cache in a detached guest job, keeps no state, and
+    a miss just means a cold first launch -- intentional
+    best-effort. Linux has no post-setup cleanup site
+    to align. Success behaviour, marker bytes and the
+    download-lock deferral are unchanged. Both-OS
+    `lsm_post_setup_cleanup_tests` extended (all
+    combinations). Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

@@ -1008,10 +1008,22 @@ void WindowStreamer::post_setup_cleanup() {
     // Confirmed working: we got here because macOS booted, logged in, answers over SSH and its
     // window watcher runs. Inside macOS: the installer's own 17 GB copy ("Previous Content").
     std::string out;
-    if (!copy_to_guest(find_guest_agent_script_windows(root_, "lsm-shrink.sh"),
-                       "Library/Caches/LSM/lsm-shrink.sh") ||
-        guest_exec("taskpolicy -b zsh ~/Library/Caches/LSM/lsm-shrink.sh --leftovers-only", &out, 15 * 60 * 1000) != 0)
+    // Parity item 280: name a failed copy/guest run instead of
+    // returning silently; the leftovers stay and the next start
+    // retries, but now the log says so (no path/guest text).
+    const bool shrink_copied = copy_to_guest(
+        find_guest_agent_script_windows(root_, "lsm-shrink.sh"),
+        "Library/Caches/LSM/lsm-shrink.sh");
+    const bool shrink_ok =
+        shrink_copied &&
+        guest_exec("taskpolicy -b zsh ~/Library/Caches/LSM/lsm-shrink.sh --leftovers-only", &out, 15 * 60 * 1000) == 0;
+    if (!shrink_ok) {
+        std::cerr << "[lsmd] "
+                  << lsm::runtime::post_setup_guest_cleanup_log(
+                         vm_, shrink_copied, shrink_ok)
+                  << "\n";
         return;  // try again next start
+    }
     // On Windows: the downloaded installer / recovery images. Only finished ones: a .part is a
     // download in progress (deleting it killed one), and nothing while a download holds the lock.
     uint64_t freed = 0;
@@ -1028,12 +1040,57 @@ void WindowStreamer::post_setup_cleanup() {
         if (snap != INVALID_HANDLE_VALUE) CloseHandle(snap);
         if (downloading) return;                                   // try again next start
     }
-    for (auto& e : fs::directory_iterator(inst, ec)) {
-        auto ext = e.path().extension().string();
-        for (auto& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-        if (!e.is_regular_file(ec) || (ext != ".img" && ext != ".dmg" && ext != ".pkg")) continue;
-        uint64_t sz = e.file_size(ec);
-        if (fs::remove(e.path(), ec)) freed += sz;
+    // Parity item 280: a scan or removal failure is counted,
+    // not skipped -- the setup-cleaned marker below is only
+    // written for a complete cleanup, so a failed removal
+    // retries at the next start instead of being claimed gone.
+    bool scan_ok = true;
+    int failed_removals = 0;
+    ec.clear();
+    if (fs::exists(inst, ec)) {
+        fs::directory_iterator it(inst, ec);
+        if (ec) scan_ok = false;
+        const fs::directory_iterator end;
+        // Collect first, remove after: deleting while a
+        // directory scan is open can skip the next entry,
+        // which would leave an image behind a written marker.
+        std::vector<std::pair<fs::path, uint64_t>> images;
+        while (scan_ok && it != end) {
+            const auto& e = *it;
+            auto ext = e.path().extension().string();
+            for (auto& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            if (ext == ".img" || ext == ".dmg" || ext == ".pkg") {
+                std::error_code entry_ec;
+                const bool regular = e.is_regular_file(entry_ec);
+                if (entry_ec) {
+                    ++failed_removals;
+                } else if (regular) {
+                    uint64_t sz = e.file_size(entry_ec);
+                    if (entry_ec) sz = 0;
+                    images.emplace_back(e.path(), sz);
+                }
+            }
+            it.increment(ec);
+            if (ec) scan_ok = false;
+        }
+        for (const auto& [path, sz] : images) {
+            std::error_code remove_ec;
+            if (fs::remove(path, remove_ec))
+                freed += sz;
+            else
+                ++failed_removals;
+        }
+    } else if (ec) {
+        scan_ok = false;
+    }
+    if (!lsm::runtime::post_setup_installer_cleanup_complete(
+            scan_ok, failed_removals)) {
+        std::cerr << "[lsmd] "
+                  << lsm::runtime::
+                         post_setup_installer_cleanup_log(
+                             vm_, scan_ok, failed_removals)
+                  << "\n";
+        return;  // try again next start, no marker written
     }
     // Parity item 258: both one-shot markers
     // close and read back; a write that never
