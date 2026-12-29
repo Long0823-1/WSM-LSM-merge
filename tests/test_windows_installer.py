@@ -12214,6 +12214,54 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 305", self.docs)
 
+    def test_drawn_frame_input_points(self):
+        # Parity item 306: pointer points
+        # are drawn-frame points (0 at the
+        # crop's left/top edge), but the
+        # streamer added the guest window
+        # origin verbatim, so input on a
+        # left/top-clipped window landed
+        # the clipped amount too far
+        # left/up; fullscreen map_point
+        # also mapped onto the full bounds
+        # instead of the drawn crop.
+        hdr = read(
+            "src/lsm-compositor/include/lsm/"
+            "compositor.hpp")
+        self.assertIn("Parity item 306", hdr)
+        self.assertIn(
+            "drawn_frame_guest_point", hdr)
+        self.assertIn(
+            "drawn_frame_window_point", hdr)
+        self.assertIn(
+            "drawn_source_extent", hdr)
+        streamer = read(
+            "src/lsm-runtime/src/"
+            "window_streamer.cpp")
+        self.assertIn("Parity item 306", streamer)
+        self.assertIn(
+            "compositor::"
+            "drawn_frame_guest_point",
+            streamer)
+        self.assertIn(
+            "compositor::"
+            "drawn_frame_window_point",
+            streamer)
+        self.assertNotIn("g.x + ev.x", streamer)
+        comp = read(
+            "src/lsm-compositor/src/"
+            "compositor.cpp")
+        self.assertIn("Parity item 306", comp)
+        self.assertIn("drawn_source_extent", comp)
+        self.assertIn(
+            "Parity item 306",
+            read("tests/"
+                 "lsm_app_install_status_tests.cpp"))
+        self.assertIn(
+            "306. \u2705", self.parity)
+        self.assertIn(
+            "parity item 306", self.docs)
+
     def test_guest_scripts_resolve_from_dev_build(self):
         # Parity item 232: lsmd.exe
         # running from

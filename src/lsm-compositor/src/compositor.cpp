@@ -304,12 +304,22 @@ struct RootlessCompositor::Impl {
         RECT client{}; GetClientRect(entry.hwnd, &client);
         const auto view = frame_view(entry, client.right, client.bottom);
         int mx = static_cast<int>(x), my = static_cast<int>(y);
-        // Window-local runtime points: the view covers the drawn part of the window.
-        int src_w = entry.bounds.width, src_h = entry.bounds.height;
+        // Drawn-frame runtime points: the view covers the drawn part of the window.
+        // Parity item 306: fullscreen mapped onto the full bounds while the
+        // drawn surface is the screen-clipped crop, stretching coordinates
+        // over the clipped strip; the source extent is the drawn crop in
+        // points in every state (unclipped / no surface: the old bounds).
+        int src_w, src_h;
         if (!entry.fullscreen) {
             const float k = drawn_scale.load();
             src_w = std::max(1, static_cast<int>(std::lround(view.width / k)));
             src_h = std::max(1, static_cast<int>(std::lround(view.height / k)));
+        } else {
+            const float d = std::max(0.25f, frame_density.load());
+            src_w = drawn_source_extent(entry.bounds.width,
+                                        static_cast<int32_t>(entry.surface_w), d);
+            src_h = drawn_source_extent(entry.bounds.height,
+                                        static_cast<int32_t>(entry.surface_h), d);
         }
         const bool inside = viewport_point(view, src_w, src_h, mx, my);
         x = static_cast<T>(mx); y = static_cast<T>(my);

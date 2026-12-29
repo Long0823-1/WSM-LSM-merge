@@ -2110,7 +2110,13 @@ bool WindowStreamer::on_mouse_move(const proto::InputMouseMoveEvent& ev) {
     if (!lookup(ev.window_id, g)) return false;
     // Hover alone stays on VNC (no screendump churn), but right after a click, key or scroll
     // the pointer is usually walking through a menu or popover: keep frames fast meanwhile.
-    queue_abs(g.x + ev.x, g.y + ev.y, now_ms() - last_press_ms_.load() < 2500);
+    // Parity item 306: ev is a drawn-frame point (0 at the crop's
+    // left/top edge); a left/top-clipped window's crop starts at
+    // guest (0, 0), not at g.x/g.y.
+    const auto guest_point = compositor::drawn_frame_guest_point(
+        ev.x, ev.y, g.x, g.y);
+    queue_abs(guest_point.x, guest_point.y,
+              now_ms() - last_press_ms_.load() < 2500);
     return true;
 }
 
@@ -2166,14 +2172,20 @@ bool WindowStreamer::on_mouse_button(const proto::InputMouseButtonEvent& ev) {
     if (g.wid == kMenuBarWid && ev.pressed) menubar_click_ms_.store(now_ms());
     release_held_input(false, {}, static_cast<int>(ev.button));
     if (!ev.pressed && (suppressed_buttons_.fetch_and(~bit) & bit)) return true;
-    if (ev.pressed && !focus_guest_window(g, true, g.x + ev.x, g.y + ev.y)) {
+    // Parity item 306: drawn-frame -> absolute guest point (see
+    // on_mouse_move); the close-button area is window-relative.
+    const auto guest_point = compositor::drawn_frame_guest_point(
+        ev.x, ev.y, g.x, g.y);
+    const auto window_point = compositor::drawn_frame_window_point(
+        ev.x, ev.y, g.x, g.y);
+    if (ev.pressed && !focus_guest_window(g, true, guest_point.x, guest_point.y)) {
         suppressed_buttons_.fetch_or(bit); return true;
     }
-    if (ev.pressed && ev.button == 0 && app_layer(g.layer) && ev.x >= 0 && ev.x < 90 && ev.y >= 0 && ev.y < 44) {
+    if (ev.pressed && ev.button == 0 && app_layer(g.layer) && window_point.x >= 0 && window_point.x < 90 && window_point.y >= 0 && window_point.y < 44) {
         std::lock_guard<std::mutex> lk(mu_);   // the red close button area of the title bar
         user_close_ms_[g.pid] = now_ms();
     }
-    queue_abs(g.x + ev.x, g.y + ev.y);
+    queue_abs(guest_point.x, guest_point.y);
     {
         std::lock_guard<std::mutex> lk(held_mu_);
         if (ev.pressed) held_buttons_ |= bit;
@@ -2210,9 +2222,13 @@ bool WindowStreamer::on_scroll(const proto::InputScrollEvent& ev) {
         return true;
     }
     release_held_input(false);
-    if (!focus_guest_window(g, true, g.x + ev.x, g.y + ev.y,
+    // Parity item 306: drawn-frame -> absolute guest point (see
+    // on_mouse_move).
+    const auto guest_point = compositor::drawn_frame_guest_point(
+        ev.x, ev.y, g.x, g.y);
+    if (!focus_guest_window(g, true, guest_point.x, guest_point.y,
                             CoveredWindowInput::Scroll)) return true;
-    queue_abs(g.x + ev.x, g.y + ev.y);
+    queue_abs(guest_point.x, guest_point.y);
     // Parity item 302: delta_x was dropped here,
     // so horizontal scrolling never reached the
     // guest through the streamer either. Each axis

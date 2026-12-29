@@ -11423,6 +11423,55 @@ Linux packaging scripts only.
     (crop offset / clipped conversion /
     step / title-band combinations).
     Real-hardware readback 🔬.
+306. ✅ Pointer input on a left/top-clipped
+    window lands where it is drawn, and
+    fullscreen maps onto the drawn crop, on
+    Windows. The compositor reports
+    drawn-frame points (0 at the retained
+    crop's left/top edge, item 305), but the
+    streamer's hover / click / scroll
+    handlers added the guest window origin
+    verbatim (g.x + ev.x): for a window
+    clipped by the guest screen's left/top
+    edge the crop starts at guest (0, 0), so
+    every pointer event landed the clipped
+    amount too far left/up -- off-screen,
+    clamped to the screen edge, in another
+    app -- and the red close-button area
+    check read drawn points as
+    window-relative. The absolute guest
+    point is now the crop's guest origin
+    plus the drawn point and the
+    close-button check uses the
+    window-relative point (shared
+    `lsm/compositor.hpp`
+    drawn_frame_guest_point /
+    drawn_frame_window_point; unclipped
+    windows identical). Fullscreen had the
+    same mismatch inside map_point: it
+    mapped the fitted view onto the full
+    bounds while the drawn surface is the
+    screen-clipped crop, stretching
+    coordinates over the clipped strip and
+    feeding hit_caption bounds points where
+    it expects drawn-frame points; the
+    mapped source extent is now the drawn
+    crop in points (drawn_source_extent:
+    surface / density capped at the bounds,
+    no surface keeps the bounds), so
+    fullscreen reports drawn-frame points
+    like every other state. Audited and
+    left as a feature gap (item 305):
+    host-maximize aspect resize (sync
+    placement suppression + fitted drawing
+    in the maximized client first); item
+    304's no-Move/Resize while maximized
+    stands. Success behaviour and bytes are
+    otherwise unchanged. Both-OS
+    `lsm_app_install_status_tests` extended
+    (unclipped / clipped / one-axis points,
+    crop extent combinations).
+    Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
