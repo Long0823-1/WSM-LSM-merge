@@ -199,4 +199,48 @@ inline const char* app_icon_conversion_failure_message() {
     return "could not convert app icon";
 }
 
+// Parity item 269: the remaining convert_icns_to_ico
+// callers name a failed conversion instead of discarding
+// it. Item 233 covered the shortcut routes; the CLI
+// import/open cache warm-up (both OSes), the Linux
+// daemon install job and both daemons' icon route still
+// threw the result away, so an app whose source icon
+// exists but does not convert imported / installed /
+// answered its icon route over a missing cached icon --
+// or, worse, a stale one from an earlier conversion --
+// with nothing naming the failure anywhere. The import
+// and install themselves still succeed (registration is
+// their product, and the shortcut/icon routes retry the
+// conversion), so the failure is a named warning/log
+// line, not a failed import: no cached icon left, or
+// the previous cached icon kept. Success bytes, stage
+// and exit codes are unchanged; the line names the app,
+// never a full path.
+enum class AppIconCacheWarm {
+    Ready,
+    FailedNoCache,
+    FailedStaleCache
+};
+
+inline AppIconCacheWarm app_icon_cache_warm(
+    bool attempted, bool convert_ok, bool cache_usable) {
+    if (!attempted || convert_ok)
+        return AppIconCacheWarm::Ready;
+    return cache_usable
+               ? AppIconCacheWarm::FailedStaleCache
+               : AppIconCacheWarm::FailedNoCache;
+}
+
+inline std::string app_icon_cache_warning(
+    const std::string& app_name, AppIconCacheWarm warm) {
+    if (warm == AppIconCacheWarm::Ready) return {};
+    const std::string name =
+        app_name.empty() ? "app" : app_name;
+    return std::string(app_icon_conversion_failure_message()) +
+           " for " + name +
+           (warm == AppIconCacheWarm::FailedStaleCache
+                ? "; the previous cached icon is kept"
+                : "; no cached icon is available");
+}
+
 } // namespace lsm::runtime

@@ -10269,9 +10269,8 @@ class WindowsNativeParityContract(unittest.TestCase):
             "failed_json()", route)
         # The discarded-result form
         # is gone from all three
-        # sites (import/open keep
-        # the Linux best-effort
-        # conversion).
+        # sites (import/open are
+        # parity item 269).
         for block in (relink, shortcut, route):
             self.assertIn(
                 "const bool converted = "
@@ -10308,6 +10307,93 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 233", self.docs)
 
 
+
+    def test_icon_cache_warm_failure_named(self):
+        # Parity item 269: the
+        # remaining
+        # convert_icns_to_ico
+        # callers discarded the
+        # result -- CLI import/open
+        # on both OSes, the Linux
+        # daemon install job and
+        # both daemons' icon route
+        # -- so a source icon that
+        # does not convert left a
+        # missing or stale cached
+        # icon with nothing naming
+        # it. Import/install still
+        # succeed; the failure is a
+        # named warning/log line.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_icon_convert.hpp")
+        self.assertIn("Parity item 269", header)
+        for fn in (
+                "app_icon_cache_warm",
+                "app_icon_cache_warning",
+                "FailedNoCache",
+                "FailedStaleCache"):
+            self.assertIn(fn, header)
+        cli = read(
+            "src/lsm-runtime/src/lsm_cli.cpp")
+        imp = cli.split(
+            'if ((cmd == "import"')[1].split(
+            'if (cmd == "register-shell")')[0]
+        self.assertIn(
+            "app_icon_cache_warning(", imp)
+        self.assertIn('"Warning: "', imp)
+        self.assertNotIn(
+            "\n            lsm::runtime::"
+            "convert_icns_to_ico(info.icon_path, ico_out);",
+            cli)
+        linux_cli = read(
+            "src/lsm-runtime/src/"
+            "lsm_cli_linux.cpp")
+        limp = linux_cli.split(
+            'if((cmd=="import"')[1].split(
+            'if(cmd=="app-shortcut"')[0]
+        self.assertIn(
+            "app_icon_cache_warning(", limp)
+        self.assertIn('"Warning: "', limp)
+        self.assertNotIn(
+            "if(!info.icon_path.empty())"
+            "lsm::runtime::convert_icns_to_ico",
+            linux_cli)
+        daemon = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        icon = daemon.split(
+            "icon_png_cached(")[1].split(
+            "export_diagnostics(")[0]
+        self.assertIn(
+            "app_icon_cache_warning(", icon)
+        self.assertIn('"[lsmd] "', icon)
+        self.assertNotIn(
+            "\n        lsm::runtime::"
+            "convert_icns_to_ico(info.icon_path, ico);",
+            daemon)
+        linux_daemon = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertIn("Parity item 269", linux_daemon)
+        self.assertGreaterEqual(
+            linux_daemon.count(
+                "daemon_log(warning)"), 2)
+        self.assertNotIn(
+            ")lsm::runtime::convert_icns_to_ico",
+            linux_daemon)
+        self.assertNotIn(
+            "if(!info.icon_path.empty())"
+            "lsm::runtime::convert_icns_to_ico",
+            linux_daemon)
+        self.assertIn(
+            "Parity item 269",
+            read("tests/"
+                 "lsm_app_icon_convert_"
+                 "tests.cpp"))
+        self.assertIn(
+            "269. \u2705", self.parity)
+        self.assertIn(
+            "parity item 269", self.docs)
 
     def test_guest_scripts_resolve_from_dev_build(self):
         # Parity item 232: lsmd.exe

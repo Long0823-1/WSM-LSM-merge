@@ -158,6 +158,41 @@ int main() {
         (fs::temp_directory_path() /
          "lsm-app-icon-convert-tests-missing.ico").string()));
 
+    // Parity item 269: the CLI import/open warm-up, the
+    // Linux daemon install job and both icon routes name
+    // a failed conversion instead of discarding it. Not
+    // attempted (no source icon) and converted both stay
+    // silent; a failure names the app and whether a
+    // previous cached icon is kept or none is available.
+    using Warm = AppIconCacheWarm;
+    assert(app_icon_cache_warm(false, false, false) ==
+           Warm::Ready);
+    assert(app_icon_cache_warm(false, false, true) ==
+           Warm::Ready);
+    assert(app_icon_cache_warm(true, true, false) ==
+           Warm::Ready);
+    assert(app_icon_cache_warm(true, true, true) ==
+           Warm::Ready);
+    assert(app_icon_cache_warm(true, false, false) ==
+           Warm::FailedNoCache);
+    assert(app_icon_cache_warm(true, false, true) ==
+           Warm::FailedStaleCache);
+    assert(app_icon_cache_warning("Example", Warm::Ready)
+               .empty());
+    assert(app_icon_cache_warning(
+               "Example", Warm::FailedNoCache) ==
+           "could not convert app icon for Example; "
+           "no cached icon is available");
+    assert(app_icon_cache_warning(
+               "Example", Warm::FailedStaleCache) ==
+           "could not convert app icon for Example; "
+           "the previous cached icon is kept");
+    // No name still names the failure, never a path.
+    assert(app_icon_cache_warning(
+               "", Warm::FailedNoCache) ==
+           "could not convert app icon for app; "
+           "no cached icon is available");
+
     // File form + mtime staleness, in a scratch directory.
     const fs::path dir = fs::temp_directory_path() /
                          "lsm-app-icon-convert-tests";

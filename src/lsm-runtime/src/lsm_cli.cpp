@@ -2708,8 +2708,20 @@ int main(int argc, char** argv) {
             return 1;
         }
         std::string ico_out = lsm::runtime::app_icon_cache_path(lsm::core::resolve_lsm_root(), info.id, ".ico");
+        // Parity item 269: the import still succeeds, but
+        // a failed icon conversion is named instead of
+        // discarded over a missing/stale cached .ico.
         if (!info.icon_path.empty()) {
-            lsm::runtime::convert_icns_to_ico(info.icon_path, ico_out);
+            const bool converted =
+                lsm::runtime::convert_icns_to_ico(info.icon_path, ico_out);
+            const std::string warning =
+                lsm::runtime::app_icon_cache_warning(
+                    info.name,
+                    lsm::runtime::app_icon_cache_warm(
+                        true, converted,
+                        lsm::runtime::app_icon_ico_usable(ico_out)));
+            if (!warning.empty())
+                std::cerr << "Warning: " << warning << ".\n";
         }
         std::cout << lsm::runtime::app_import_success_message(
             info.name, info.id,

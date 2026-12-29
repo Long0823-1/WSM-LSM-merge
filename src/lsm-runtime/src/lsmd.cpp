@@ -435,8 +435,21 @@ std::string icon_png_cached(const std::string& root, const lsm::runtime::AppBund
     // Parity item 201: rebuild a missing/empty/stale .ico
     // from the current icon_path (usually the apps-sync
     // cached PNG), not only a missing one.
-    if (lsm::runtime::app_icon_ico_refresh_needed(ico, info.icon_path))
-        lsm::runtime::convert_icns_to_ico(info.icon_path, ico);
+    // Parity item 269: a failed refresh is logged by
+    // name; the answer bytes/status are unchanged (the
+    // stale .ico below, or the 404 when none remains).
+    if (lsm::runtime::app_icon_ico_refresh_needed(ico, info.icon_path)) {
+        const bool converted =
+            lsm::runtime::convert_icns_to_ico(info.icon_path, ico);
+        const std::string warning =
+            lsm::runtime::app_icon_cache_warning(
+                info.name,
+                lsm::runtime::app_icon_cache_warm(
+                    true, converted,
+                    lsm::runtime::app_icon_ico_usable(ico)));
+        if (!warning.empty())
+            std::cerr << "[lsmd] " << warning << "\n";
+    }
     std::ifstream f(ico, std::ios::binary);
     if (!f) return {};
     std::string d((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());

@@ -1,5 +1,6 @@
 // LSM Linux CLI / app launcher / manager launcher (argv0-selected).
 #include "lsm/app_registry.hpp"
+#include "lsm/app_icon_convert.hpp"
 #include "lsm/internal_save_answers.hpp"
 #include "lsm/btm_profile.hpp"
 #include "lsm/compositor.hpp"
@@ -416,8 +417,15 @@ int main(int argc,char** argv){
    auto reg=cli_apps(root);reg.load();lsm::runtime::AppBundleInfo info;std::string err;
    if(!reg.register_app(argv[2],info,err)){std::cerr<<"Import failed: "<<err<<"\n";return 1;}
    std::string icon=(fs::path(reg.icon_cache_dir())/(info.id+".png")).string();
-   if(!info.icon_path.empty())lsm::runtime::convert_icns_to_ico(info.icon_path,icon);
-   (void)icon;
+   // Parity item 269: as on Windows -- the import still
+   // succeeds, a failed icon conversion is named.
+   if(!info.icon_path.empty()){
+     bool converted=lsm::runtime::convert_icns_to_ico(info.icon_path,icon);
+     std::string warning=lsm::runtime::app_icon_cache_warning(info.name,
+       lsm::runtime::app_icon_cache_warm(true,converted,
+         lsm::runtime::app_icon_ico_usable(icon)));
+     if(!warning.empty())std::cerr<<"Warning: "<<warning<<".\n";
+   }
    std::cout<<lsm::runtime::app_import_success_message(info.name,info.id,lsm::runtime::arch_to_string(info.arch));return 0;
  }
  if(cmd=="app-shortcut"&&argc>=3){
