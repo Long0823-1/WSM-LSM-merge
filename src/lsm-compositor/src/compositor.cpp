@@ -1185,13 +1185,33 @@ bool RootlessCompositor::set_window_identity(uint64_t window_id, const std::stri
     return applied;
 }
 
-void RootlessCompositor::clear_windows() {
+bool RootlessCompositor::clear_windows() {
     std::vector<uint64_t> ids;
     {
         std::lock_guard<std::recursive_mutex> lock(impl_->mutex);
         for (const auto& [id, e] : impl_->windows) ids.push_back(id);
     }
-    for (uint64_t id : ids) destroy_window(id);
+    // Parity item 286: every destroy result used to be
+    // discarded, so a failed PostMessage left a ghost
+    // host window behind a clear that claimed success.
+    // Retry the failures once; any still failing stay
+    // tracked (handle_destroy never ran) for a later
+    // clear or the pump thread's stop cleanup, and the
+    // caller learns the clear was incomplete. There is
+    // no Windows caller today (DesktopMode hides via
+    // set_windows_visible, stop destroys via the pump
+    // cleanup); Linux callers clear synchronously.
+    std::vector<uint64_t> failed;
+    for (uint64_t id : ids)
+        if (!destroy_window(id)) failed.push_back(id);
+    if (!failed.empty()) {
+        Sleep(50);
+        std::vector<uint64_t> still_failed;
+        for (uint64_t id : failed)
+            if (!destroy_window(id)) still_failed.push_back(id);
+        failed = std::move(still_failed);
+    }
+    return failed.empty();
 }
 
 bool RootlessCompositor::shift_retained_frame(uint64_t, uint32_t, uint32_t,

@@ -11262,6 +11262,60 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 285", self.docs)
 
+    def test_bridge_destroy_and_clear_named(self):
+        # Parity item 286: the
+        # Windows guest bridge
+        # discarded destroy_window's
+        # result on WindowDestroyed
+        # with no tracking of its
+        # own, so a failed
+        # PostMessage left a ghost
+        # host window never
+        # retried; clear_windows
+        # likewise discarded every
+        # destroy result behind a
+        # clear that claimed
+        # success.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_install_status.hpp")
+        self.assertIn("Parity item 286", header)
+        self.assertIn(
+            "bridge_window_destroy_warning(",
+            header)
+        bridge = read(
+            "src/lsm-runtime/src/"
+            "guest_bridge.cpp")
+        self.assertIn(
+            "Parity item 286", bridge)
+        self.assertIn("pending_destroy", bridge)
+        self.assertIn(
+            "bridge_window_destroy_warning(",
+            bridge)
+        self.assertIn(
+            "window-stream.log",
+            read("src/lsm-runtime/src/lsmd.cpp"))
+        comp = read(
+            "src/lsm-compositor/src/"
+            "compositor.cpp")
+        self.assertIn(
+            "Parity item 286", comp)
+        self.assertIn(
+            "bool RootlessCompositor::"
+            "clear_windows()", comp)
+        self.assertIn(
+            "bool clear_windows();",
+            read("src/lsm-compositor/include/lsm/"
+                 "compositor.hpp"))
+        self.assertIn(
+            "Parity item 286",
+            read("tests/"
+                 "lsm_app_install_status_tests.cpp"))
+        self.assertIn(
+            "286. \u2705", self.parity)
+        self.assertIn(
+            "parity item 286", self.docs)
+
     def test_guest_scripts_resolve_from_dev_build(self):
         # Parity item 232: lsmd.exe
         # running from

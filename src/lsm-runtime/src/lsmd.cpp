@@ -1232,7 +1232,8 @@ int main(int argc, char** argv) {
                                                       current_vm);
     }
 
-    lsm::runtime::GuestBridge guest_bridge(compositor, clipboard, audio);
+    lsm::runtime::GuestBridge guest_bridge(compositor, clipboard, audio,
+                                           lsm_root + "\\logs\\window-stream.log");
     // Mac app windows on the Windows desktop (window list over SSH, pixels and input over QMP).
     lsm::runtime::WindowStreamer streamer(compositor, lsm_root, current_vm);
     std::mutex apps_mu;  // the registry is shared by HTTP requests and the installer thread

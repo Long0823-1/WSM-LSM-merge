@@ -145,8 +145,8 @@ BandDecodePool& band_pool(){
  return *pool;
 }
 }
-GuestBridge::GuestBridge(compositor::RootlessCompositor& c,services::ClipboardBridge& cb,services::WasapiAudioBridge& a)
- :compositor_(c),clipboard_(cb),audio_(a){}
+GuestBridge::GuestBridge(compositor::RootlessCompositor& c,services::ClipboardBridge& cb,services::WasapiAudioBridge& a,std::string log_path)
+ :compositor_(c),clipboard_(cb),audio_(a),log_path_(std::move(log_path)){} // log_path unused: Linux destroy is synchronous (item 286)
 GuestBridge::~GuestBridge(){stop();}
 void GuestBridge::start(const std::string& host,uint16_t port){if(running_.exchange(true))return;host_=host;port_=port;thread_=std::thread(&GuestBridge::io_loop,this);}
 void GuestBridge::stop(){
