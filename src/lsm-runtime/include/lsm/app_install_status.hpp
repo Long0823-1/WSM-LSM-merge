@@ -1175,4 +1175,37 @@ inline std::string vanished_window_key_warning(
            "of going to another app.";
 }
 
+// Parity item 297: a click or scroll on a host
+// window whose guest window had vanished fell
+// through to the guest-agent bridge (the streamer
+// returned false on the failed lookup, unlike
+// on_key/on_window_action), which posted it at
+// the window-local coordinates as absolute guest
+// coordinates -- landing near the top-left of
+// the guest screen, in whatever app is there.
+// The press/scroll is now held back and named
+// once per episode; a button release still goes
+// through the streamer's own queue so a button
+// held while its window vanished cannot stick,
+// and non-streamer (bridge) windows keep the
+// bridge path. Mouse move over a vanished
+// window stays best-effort (item 296).
+inline std::string vanished_window_pointer_warning(
+    CoveredWindowInput input, bool already_warned) {
+    if (already_warned ||
+        input == CoveredWindowInput::Focus)
+        return {};
+    const char* what =
+        input == CoveredWindowInput::Scroll
+            ? "scroll"
+            : "click";
+    return std::string("Couldn't send that ") +
+           what +
+           " to the macOS runtime; its window is "
+           "no longer there, so the " +
+           what +
+           " was held back instead of landing in "
+           "another app.";
+}
+
 }  // namespace lsm::runtime

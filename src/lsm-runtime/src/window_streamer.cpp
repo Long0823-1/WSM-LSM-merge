@@ -2061,7 +2061,51 @@ bool WindowStreamer::on_mouse_move(const proto::InputMouseMoveEvent& ev) {
 
 bool WindowStreamer::on_mouse_button(const proto::InputMouseButtonEvent& ev) {
     GuestWin g;
-    if (!lookup(ev.window_id, g)) return false;
+    if (!lookup(ev.window_id, g)) {
+        // Parity item 297: a streamer window whose
+        // guest window has vanished used to fall
+        // through to the guest-agent bridge, which
+        // posted the click at the window-local
+        // coordinates as absolute guest coordinates
+        // (near the top-left of the guest screen, in
+        // another app). Hold the press back and name
+        // it once per episode; a release still goes
+        // through the streamer's own queue when the
+        // button was actually held in the guest, so
+        // it cannot stick. Non-streamer (bridge)
+        // windows keep the bridge path.
+        if ((ev.window_id & kIdBase) == 0) return false;
+        if (ev.pressed) {
+            if (ev.button <= 2) {
+                const int64_t now = now_ms();
+                const bool already_warned =
+                    now - last_vanished_pointer_warn_ms_.load() < 10000;
+                if (const std::string warning =
+                        vanished_window_pointer_warning(
+                            CoveredWindowInput::Click, already_warned);
+                    !warning.empty()) {
+                    last_vanished_pointer_warn_ms_ = now;
+                    std::ofstream(root_ + "\\logs\\window-stream.log",
+                                  std::ios::app)
+                        << warning << "\n";
+                }
+            }
+        } else if (ev.button <= 2) {
+            const uint32_t bit = 1u << ev.button;
+            bool was_held = false;
+            {
+                std::lock_guard<std::mutex> lk(held_mu_);
+                was_held = (held_buttons_ & bit) != 0;
+                held_buttons_ &= ~bit;
+            }
+            suppressed_buttons_.fetch_and(~bit);
+            if (was_held) {
+                const char* b = ev.button == 1 ? "right" : ev.button == 2 ? "middle" : "left";
+                queue_events(std::string("E{\"type\":\"btn\",\"data\":{\"down\":false,\"button\":\"") + b + "\"}}");
+            }
+        }
+        return true;
+    }
     if (ev.button > 2) return true;
     const uint32_t bit = 1u << ev.button;
     if (g.wid == kMenuBarWid && ev.pressed) menubar_click_ms_.store(now_ms());
@@ -2088,7 +2132,28 @@ bool WindowStreamer::on_mouse_button(const proto::InputMouseButtonEvent& ev) {
 
 bool WindowStreamer::on_scroll(const proto::InputScrollEvent& ev) {
     GuestWin g;
-    if (!lookup(ev.window_id, g)) return false;
+    if (!lookup(ev.window_id, g)) {
+        // Parity item 297: same bridge fall-through
+        // as on_mouse_button -- the scroll was posted
+        // at window-local coordinates as absolute
+        // guest coordinates. Hold it back and name
+        // it once per episode; non-streamer (bridge)
+        // windows keep the bridge path.
+        if ((ev.window_id & kIdBase) == 0) return false;
+        const int64_t now = now_ms();
+        const bool already_warned =
+            now - last_vanished_pointer_warn_ms_.load() < 10000;
+        if (const std::string warning =
+                vanished_window_pointer_warning(
+                    CoveredWindowInput::Scroll, already_warned);
+            !warning.empty()) {
+            last_vanished_pointer_warn_ms_ = now;
+            std::ofstream(root_ + "\\logs\\window-stream.log",
+                          std::ios::app)
+                << warning << "\n";
+        }
+        return true;
+    }
     release_held_input(false);
     if (!focus_guest_window(g, true, g.x + ev.x, g.y + ev.y,
                             CoveredWindowInput::Scroll)) return true;
