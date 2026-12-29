@@ -11200,6 +11200,68 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 284", self.docs)
 
+    def test_window_identity_and_destroy_named(self):
+        # Parity item 285: the
+        # taskbar identity thread
+        # dropped its final failure
+        # after 20 retries and
+        # set_window_identity
+        # reported success when the
+        # property store or icon
+        # load failed; a gone
+        # window / hidden menu bar
+        # was untracked whether or
+        # not destroy_window's
+        # PostMessage landed,
+        # leaving a ghost host
+        # window never retried.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_install_status.hpp")
+        self.assertIn("Parity item 285", header)
+        for fn in ("window_identity_warning(",
+                   "gone_window_destroy_warning(",
+                   "menubar_destroy_warning("):
+            self.assertIn(fn, header)
+        streamer = read(
+            "src/lsm-runtime/src/"
+            "window_streamer.cpp")
+        self.assertIn(
+            "Parity item 285", streamer)
+        for fn in ("window_identity_warning(",
+                   "gone_window_destroy_warning(",
+                   "menubar_destroy_warning("):
+            self.assertIn(fn, streamer)
+        # A failed destroy keeps the
+        # tracking entry for the
+        # next list / iteration.
+        self.assertIn(
+            "if (compositor_.destroy_window("
+            "kIdBase | wid)) {", streamer)
+        self.assertIn(
+            "destroy_warned",
+            read("src/lsm-runtime/include/lsm/"
+                 "window_streamer.hpp"))
+        comp = read(
+            "src/lsm-compositor/src/"
+            "compositor.cpp")
+        self.assertIn(
+            "Parity item 285", comp)
+        self.assertIn(
+            "id_set = SUCCEEDED(props->SetValue(",
+            comp)
+        self.assertIn(
+            "if (!big && !little) applied = false;",
+            comp)
+        self.assertIn(
+            "Parity item 285",
+            read("tests/"
+                 "lsm_app_install_status_tests.cpp"))
+        self.assertIn(
+            "285. \u2705", self.parity)
+        self.assertIn(
+            "parity item 285", self.docs)
+
     def test_guest_scripts_resolve_from_dev_build(self):
         # Parity item 232: lsmd.exe
         # running from

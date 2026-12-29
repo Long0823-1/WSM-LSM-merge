@@ -10549,6 +10549,40 @@ Linux packaging scripts only.
     unchanged. Both-OS
     `lsm_app_install_status_tests` extended (all
     combinations). Real-hardware readback 🔬.
+285. ✅ A failed taskbar identity and a failed host
+    window destroy are named and retried. The
+    identity/icon thread retried set_window_identity
+    20 times and dropped the final failure, and
+    set_window_identity itself reported success when
+    the property store or the icon load failed, so a
+    window could keep a generic taskbar identity
+    forever with nothing logged (the thread starts
+    only on the first host sync). A window that left
+    the guest list, and the menu bar strip being
+    hidden, were untracked whether or not
+    destroy_window's PostMessage landed, so a failed
+    post left a ghost host window that was never
+    retried. set_window_identity now reports whether
+    the requested identity/icon landed, the final
+    identity failure is named in window-stream.log
+    when the window is still tracked (closed
+    meanwhile is silent), and a failed destroy keeps
+    the tracking entry so the next window list / menu
+    bar iteration retries it, named once per window
+    (shared `lsm/app_install_status.hpp`
+    window_identity_warning /
+    gone_window_destroy_warning /
+    menubar_destroy_warning; app display name only,
+    no bundle id, icon path or host error text). The
+    menu bar pid-switch destroy stays best-effort:
+    the same host window id is recreated immediately
+    and a failed sync there already retries. Linux
+    destroys synchronously (false means already
+    gone) and has no WindowStreamer identity/destroy
+    site to align. Success behaviour and bytes are
+    unchanged. Both-OS
+    `lsm_app_install_status_tests` extended (all
+    combinations). Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
