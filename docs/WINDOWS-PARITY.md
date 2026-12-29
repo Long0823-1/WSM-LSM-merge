@@ -11047,6 +11047,38 @@ Linux packaging scripts only.
     `lsm_app_install_status_tests` extended (retry
     throttle and warning combinations).
     Real-hardware readback 🔬.
+297. ✅ A click or scroll on a vanished window is
+    held back instead of falling through to the
+    guest-agent bridge. The streamer on_mouse_button
+    and on_scroll returned false on a failed guest
+    window lookup (unlike on_key in item 296 and
+    on_window_action), so a press or scroll on a
+    host window whose guest window had vanished was
+    sent to the bridge and posted at the
+    window-local coordinates as absolute guest
+    coordinates -- landing near the top-left of the
+    guest screen, in whatever app is there. A
+    streamer-owned window that no longer resolves
+    now consumes the press/scroll and names it once
+    per episode in `window-stream.log` (shared
+    `lsm/app_install_status.hpp`
+    vanished_window_pointer_warning, click/scroll
+    named separately, 10 s throttle); a button
+    release still goes through the streamer's own
+    queue when the button was actually held in the
+    guest, so it cannot stick, and non-streamer
+    (bridge) windows keep the bridge path. Audited
+    and left best-effort on purpose: mouse move
+    over a vanished window (high-frequency, items
+    291/296), extra buttons (button > 2, already
+    swallowed), and the clipboard monitor thread
+    dying mid-run (GetMessage error exit is not
+    restarted or named; no realistic trigger found
+    yet, kept as a later candidate). Success
+    behaviour and bytes are unchanged. Both-OS
+    `lsm_app_install_status_tests` extended
+    (warning combinations). Real-hardware
+    readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

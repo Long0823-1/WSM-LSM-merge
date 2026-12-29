@@ -767,6 +767,33 @@ int main() {
            "there, so the key was held back instead "
            "of going to another app.");
 
+    // Parity item 297: a click/scroll on a host
+    // window whose guest window has vanished is
+    // named once per episode instead of falling
+    // through to the bridge at window-local
+    // coordinates; focus stays silent here (it is
+    // consumed by on_window_action).
+    assert(vanished_window_pointer_warning(
+               CoveredWindowInput::Click, true).empty());
+    assert(vanished_window_pointer_warning(
+               CoveredWindowInput::Scroll, true).empty());
+    assert(vanished_window_pointer_warning(
+               CoveredWindowInput::Focus, false).empty());
+    assert(vanished_window_pointer_warning(
+               CoveredWindowInput::Focus, true).empty());
+    assert(vanished_window_pointer_warning(
+               CoveredWindowInput::Click, false) ==
+           "Couldn't send that click to the macOS "
+           "runtime; its window is no longer there, "
+           "so the click was held back instead of "
+           "landing in another app.");
+    assert(vanished_window_pointer_warning(
+               CoveredWindowInput::Scroll, false) ==
+           "Couldn't send that scroll to the macOS "
+           "runtime; its window is no longer there, "
+           "so the scroll was held back instead of "
+           "landing in another app.");
+
     std::cout << "lsm_app_install_status_tests: ok\n";
     return 0;
 }

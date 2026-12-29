@@ -11825,6 +11825,39 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 296", self.docs)
 
+    def test_vanished_window_click_scroll(self):
+        # Parity item 297: on_mouse_button and
+        # on_scroll returned false on a failed
+        # guest-window lookup, so a click/scroll
+        # on a vanished streamer window fell
+        # through to the guest-agent bridge and
+        # was posted at window-local coordinates
+        # as absolute guest coordinates.
+        hdr = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_install_status.hpp")
+        self.assertIn("Parity item 297", hdr)
+        self.assertIn(
+            "vanished_window_pointer_warning(", hdr)
+        streamer = read(
+            "src/lsm-runtime/src/window_streamer.cpp")
+        self.assertIn("Parity item 297", streamer)
+        self.assertIn(
+            "vanished_window_pointer_warning(",
+            streamer)
+        self.assertIn(
+            "last_vanished_pointer_warn_ms_",
+            read("src/lsm-runtime/include/lsm/"
+                 "window_streamer.hpp"))
+        self.assertIn(
+            "Parity item 297",
+            read("tests/"
+                 "lsm_app_install_status_tests.cpp"))
+        self.assertIn(
+            "297. \u2705", self.parity)
+        self.assertIn(
+            "parity item 297", self.docs)
+
     def test_guest_scripts_resolve_from_dev_build(self):
         # Parity item 232: lsmd.exe
         # running from
