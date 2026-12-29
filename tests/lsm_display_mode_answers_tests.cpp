@@ -66,6 +66,39 @@ int main() {
     assert(!display_mode_valid(
         display_mode_from_body("rootless\n")));
 
+    // Parity item 248: persistence
+    // is the raw file read back.
+    // Only a readable file holding
+    // exactly the requested mode
+    // proves the change persisted;
+    // the old mode still on disk
+    // (write discarded/failed) and
+    // an unreadable file prove
+    // neither, and are answered
+    // the named 500 instead of a
+    // success that reverts at the
+    // next start.
+    assert(display_mode_persisted(
+        "desktop", "desktop", true));
+    assert(display_mode_persisted(
+        "window", "window", true));
+    assert(!display_mode_persisted(
+        "desktop", "window", true));
+    assert(!display_mode_persisted(
+        "window", "desktop", true));
+    assert(!display_mode_persisted(
+        "desktop", "", true));
+    assert(!display_mode_persisted(
+        "desktop", "desktop", false));
+    assert(display_mode_persist_http_code(
+               true) == 200);
+    assert(display_mode_persist_http_code(
+               false) == 500);
+    assert(display_mode_persist_error_json() ==
+           "{\"ok\":false,\"error\":\"Could "
+           "not change display mode "
+           "settings.\"}");
+
     std::cout << "display mode answers ok\n";
     return 0;
 }

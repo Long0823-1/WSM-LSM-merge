@@ -105,6 +105,56 @@ int main() {
     assert(!vm_settings_rootless_scale_valid("auto "));
     assert(!vm_settings_rootless_scale_valid(" auto"));
 
+    // Parity item 248: persistence
+    // is both files read back raw:
+    // display-scale verbatim and
+    // the legacy ui-scale percent
+    // alias in sync. A stale
+    // primary, a stale alias or an
+    // unreadable file proves
+    // neither and is answered the
+    // named 500 instead of a
+    // success the session never
+    // took. Form values stored
+    // verbatim (item 166) verify
+    // as written, raw.
+    assert(display_scale_legacy_alias("auto") ==
+           "auto");
+    assert(display_scale_legacy_alias("1.5") ==
+           "150");
+    assert(display_scale_legacy_alias("0.5") ==
+           "50");
+    assert(display_scale_legacy_alias("1.5x") ==
+           "150");
+    assert(display_scale_legacy_alias("nan") ==
+           "nan");
+    assert(display_scale_persisted(
+        "auto", "auto", true, "auto", true));
+    assert(display_scale_persisted(
+        "1.5", "1.5", true, "150", true));
+    assert(display_scale_persisted(
+        "1.5x", "1.5x", true, "150", true));
+    assert(display_scale_persisted(
+        "nan", "nan", true, "nan", true));
+    assert(!display_scale_persisted(
+        "1.5", "auto", true, "150", true));
+    assert(!display_scale_persisted(
+        "1.5", "1.5", true, "100", true));
+    assert(!display_scale_persisted(
+        "auto", "auto", true, "150", true));
+    assert(!display_scale_persisted(
+        "1.5", "1.5", false, "150", true));
+    assert(!display_scale_persisted(
+        "1.5", "1.5", true, "150", false));
+    assert(display_scale_persist_http_code(
+               true) == 200);
+    assert(display_scale_persist_http_code(
+               false) == 500);
+    assert(display_scale_persist_error_json() ==
+           "{\"ok\":false,\"error\":\"Could "
+           "not change display scale "
+           "settings.\"}");
+
     std::cout << "display scale answers ok\n";
     return 0;
 }

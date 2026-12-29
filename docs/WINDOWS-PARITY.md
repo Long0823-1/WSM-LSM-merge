@@ -9200,6 +9200,66 @@ Linux packaging scripts only.
     `lsm_installer_repair_tests`.
     Real-hardware repair and the
     fresh install after it 🔬.
+248. ✅ Windows daemon
+    display-mode/display-scale
+    saves verify what they
+    persist instead of
+    discarding the write result
+    and answering 200
+    regardless.
+    `POST /api/settings/display-mode`
+    applied the mode to the live
+    session first, then discarded
+    the `runtime\config\display-mode`
+    write and the per-VM
+    `lsm-settings.conf` save, so
+    an unpersisted mode silently
+    reverted at the next start
+    while session, Dock apply
+    (which re-reads the file)
+    and persisted state
+    disagreed; the per-VM save
+    is now checked first, the
+    global file is written and
+    read back raw (shared
+    `lsm/display_mode_answers.hpp`
+    `display_mode_persisted`),
+    the per-VM save rolls back
+    on failure, and the session
+    applies only after verified
+    persistence.
+    `POST /api/settings/display-scale`,
+    the sibling ui-scale POST
+    and the per-VM settings
+    form's `rootless_scale` /
+    current-VM `display_mode`
+    likewise verify: the scale
+    saver reads back both
+    `display-scale` verbatim
+    (form values like `1.5x`
+    stored as written, item 166)
+    and the legacy `ui-scale`
+    alias (shared
+    `lsm/display_scale_answers.hpp`
+    `display_scale_persisted`)
+    before applying, where
+    before apply re-read the old
+    file so the session stayed
+    on the old scale while the
+    answer claimed the new one.
+    An unpersisted change is a
+    500 "Could not change
+    display mode/scale
+    settings." like the share
+    (item 244) and idle-shutdown
+    (item 246) toggles; success
+    bytes unchanged, Linux
+    behaviour and strings
+    unchanged. Desktop-open
+    still shows the desktop for
+    the session and logs a
+    persistence failure.
+    Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
