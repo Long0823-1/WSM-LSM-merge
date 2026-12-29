@@ -69,7 +69,7 @@ public:
     // The Windows drives in macOS at ~/Windows (WebDavServer's URL); mounted each time the runtime
     // comes up, unmounted when switched off. Safe to call any time.
     void set_share(const std::string& url, bool on);
-    void mount_share();
+    bool mount_share();  // parity item 278: verdict, failures logged
     // Reconnects the window watcher now (after the runtime resumes).
     void kick();
 

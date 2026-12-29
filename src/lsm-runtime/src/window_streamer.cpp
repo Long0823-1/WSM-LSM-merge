@@ -514,7 +514,10 @@ std::string known_folder_guest(REFKNOWNFOLDERID id) {
 } // namespace
 
 bool WindowStreamer::reveal_windows_drives() {
-    mount_share();
+    // Parity item 278: a share that failed to mount is a failed
+    // reveal too -- opening the empty mount folder and reporting
+    // success hid the mount failure behind the item 224 answer.
+    if (!mount_share()) return false;
     // The caller answers from this result (parity item 224): a failed
     // guest open is a named 409, not a discarded exit code behind a 200.
     return quick("mkdir -p ~/Windows; open ~/Windows", nullptr, 15000) == 0;
@@ -529,6 +532,11 @@ void WindowStreamer::open_dropped_files(uint64_t host_window_id, const std::vect
     std::vector<std::wstring> list = paths;
     std::thread([this, bundle, list, share_on] {
         if (share_on) mount_share();
+        // Parity item 278: count what was staged and name any
+        // shortfall in window-stream.log instead of silently
+        // continuing past each failed file. Flow unchanged.
+        int staged = 0;
+        bool workspace_ok = true;
         std::string args;
         for (const auto& w : list) {
             std::string guest = share_on ? guest_path_of_windows(w) : std::string();
@@ -538,25 +546,34 @@ void WindowStreamer::open_dropped_files(uint64_t host_window_id, const std::vect
                 std::string safe;
                 for (char c : utf8_of(name)) safe += (std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '-' || c == '_') ? c : '_';
                 if (safe.empty() || std::filesystem::is_directory(w)) continue;
-                quick("mkdir -p ~/Downloads/LSM", nullptr, 10000);
+                if (quick("mkdir -p ~/Downloads/LSM", nullptr, 10000) != 0)
+                    workspace_ok = false;
                 std::string local;
                 try { local = std::filesystem::path(w).string(); } catch (...) { continue; }   // not representable in the ANSI code page
                 if (!copy_to_guest(local, "Downloads/LSM/" + safe)) continue;
                 guest = "$HOME/Downloads/LSM/" + safe;
             }
             args += " " + dq_home(guest);
+            ++staged;
         }
-        if (args.empty()) return;
-        bool ok_bundle = !bundle.empty();
-        for (char c : bundle) if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '-' || c == '_')) ok_bundle = false;
-        // Finder: show the items; any other app: open them with it.
-        if (ok_bundle && bundle == "com.apple.finder") quick("open -R" + args, nullptr, 20000);
-        else if (ok_bundle) quick("open -b " + bundle + args, nullptr, 20000);
-        else quick("open" + args, nullptr, 20000);
+        bool open_ok = false;
+        if (!args.empty()) {
+            bool ok_bundle = !bundle.empty();
+            for (char c : bundle) if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '-' || c == '_')) ok_bundle = false;
+            // Finder: show the items; any other app: open them with it.
+            if (ok_bundle && bundle == "com.apple.finder") open_ok = quick("open -R" + args, nullptr, 20000) == 0;
+            else if (ok_bundle) open_ok = quick("open -b " + bundle + args, nullptr, 20000) == 0;
+            else open_ok = quick("open" + args, nullptr, 20000) == 0;
+        }
+        if (const std::string warning = dropped_files_warning(
+                static_cast<int>(list.size()), staged, workspace_ok, open_ok);
+            !warning.empty())
+            std::ofstream(root_ + "\\logs\\window-stream.log", std::ios::app)
+                << warning << "\n";
     }).detach();
 }
 
-void WindowStreamer::mount_share() {
+bool WindowStreamer::mount_share() {
     std::string url;
     bool on;
     {
@@ -564,13 +581,25 @@ void WindowStreamer::mount_share() {
         url = share_url_;
         on = share_on_;
     }
-    if (url.empty()) return;
-    for (char c : url) if (c == '\'' || c == '"' || c == '\\') return;
+    if (url.empty()) return true;  // nothing configured: nothing to mount
+    // Parity item 278: the mount/unmount verdict is verified in
+    // the guest and any failure is named in window-stream.log
+    // (share_mount_warning) instead of discarded.
+    const auto verdict = [this, on](bool ok) {
+        if (const std::string warning = share_mount_warning(on, ok);
+            !warning.empty())
+            std::ofstream(root_ + "\\logs\\window-stream.log", std::ios::app)
+                << warning << "\n";
+        return ok;
+    };
+    for (char c : url) if (c == '\'' || c == '"' || c == '\\') return verdict(false);
     // macOS's own WebDAV client; -S: never show a dialog. Read-write because the server speaks
     // WebDAV class 2 (locks).
     if (on) {
-        quick("mkdir -p ~/Windows; mount | grep -q \" on $HOME/Windows \" || /sbin/mount_webdav -S -v Windows '" + url +
-              "' ~/Windows", nullptr, 30000);
+        const bool mounted =
+            quick("mkdir -p ~/Windows; mount | grep -q \" on $HOME/Windows \" || /sbin/mount_webdav -S -v Windows '" + url +
+                  "' ~/Windows; mount | grep -q \" on $HOME/Windows \"", nullptr, 30000) == 0;
+        if (!mounted) return verdict(false);
         // Your Windows Desktop, Documents and Downloads next to the Mac ones: links in the home
         // folder and in Finder's sidebar, and Save dialogs start in Windows Documents once, so
         // a document saved from a Mac app is simply in Documents on Windows.
@@ -589,8 +618,12 @@ void WindowStreamer::mount_share() {
                "[ -d \"$HOME/Windows Documents\" ] && defaults write -g NSNavLastRootDirectory -string \"$HOME/Windows Documents\"; "
                "mkdir -p ~/Library/Caches/LSM && touch ~/Library/Caches/LSM/.finder-sidebar; fi; true";
         quick(cmd, nullptr, 30000);
-    } else
-        quick("mount | grep -q \" on $HOME/Windows \" && umount ~/Windows; true", nullptr, 30000);
+        return verdict(true);
+    }
+    const bool unmounted =
+        quick("if mount | grep -q \" on $HOME/Windows \"; then umount ~/Windows; fi; "
+              "! mount | grep -q \" on $HOME/Windows \"", nullptr, 30000) == 0;
+    return verdict(unmounted);
 }
 
 void WindowStreamer::prewarm_apps() {

@@ -351,4 +351,74 @@ inline std::string guest_first_connect_warning(
     return "";
 }
 
+// Parity item 278: files dropped onto a Mac app window
+// (WindowStreamer::open_dropped_files) discarded every
+// step's result -- the guest Downloads folder mkdir, the
+// per-file copy (a failed file was a silent continue) and
+// the final guest open -- so a drop that opened nothing,
+// or only some of the files, looked exactly like a drop
+// that never happened. The streamer now logs this shared
+// warning (empty only when every dropped file was staged
+// and opened) to window-stream.log; the flow itself is
+// unchanged. No guest path, host path or guest error
+// text is echoed, only counts. Linux has no
+// WindowStreamer drop site to align; the wording lives
+// here so both OSes pin it. Success behaviour and bytes
+// are unchanged.
+inline std::string dropped_files_warning(int total, int staged,
+                                         bool workspace_ok,
+                                         bool open_ok) {
+    if (total <= 0) return "";
+    if (staged >= total && workspace_ok && open_ok) return "";
+    const std::string files =
+        std::to_string(total) + (total == 1 ? " dropped file" : " dropped files");
+    std::string warning;
+    if (staged <= 0)
+        warning = "Couldn't open any of the " + files +
+                  " in the macOS runtime";
+    else if (!open_ok)
+        warning = "Couldn't open the " + files +
+                  " in the macOS runtime";
+    else if (staged >= total)
+        warning = "Opened the " + files + " in the macOS runtime";
+    else
+        warning = "Opened " + std::to_string(staged) + " of the " +
+                  files + " in the macOS runtime; the rest "
+                  "couldn't be copied into it";
+    if (!workspace_ok)
+        warning += "; the dropped-files folder couldn't be "
+                   "prepared there";
+    else if (staged > 0 && staged < total && !open_ok)
+        warning += "; only " + std::to_string(staged) +
+                   " could be copied into it";
+    return warning + ".";
+}
+
+// Parity item 278: the Windows-folders share mount
+// (WindowStreamer::mount_share) discarded its guest
+// mount/unmount result, and the follow-up link/sidebar
+// step silently no-opped when the mount had failed, so
+// a share that never mounted looked like a healthy one
+// -- reveal_windows_drives even opened the empty mount
+// folder and reported success (the fs/open 409 of item
+// 224 never fired). mount_share now verifies the
+// mounted/unmounted state in the guest, logs this shared
+// warning (empty when the requested state was reached)
+// to window-stream.log and returns the verdict, so the
+// reveal answers RevealFailed instead of opening an
+// empty folder. No guest path, share URL or guest error
+// text is echoed. Linux mounts no WebDAV share into the
+// guest this way; the wording lives here so both OSes
+// pin it. Success behaviour and bytes are unchanged.
+inline std::string share_mount_warning(bool on, bool ok) {
+    if (ok) return "";
+    if (on)
+        return "Couldn't mount the Windows folders share "
+               "in the macOS runtime; Windows files won't "
+               "be visible there until it mounts.";
+    return "Couldn't unmount the Windows folders share "
+           "in the macOS runtime; it may still be visible "
+           "there.";
+}
+
 }  // namespace lsm::runtime

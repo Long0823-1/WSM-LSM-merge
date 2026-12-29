@@ -10363,6 +10363,44 @@ Linux packaging scripts only.
     `lsm_daemon_toggle_answers_tests`
     extended. Real-hardware
     readback 🔬.
+278. ✅ Dropped-file and share-mount
+    failures are no longer silent.
+    WindowStreamer::open_dropped_files
+    discarded the guest Downloads
+    folder mkdir, each per-file copy
+    (a failed file was a silent
+    continue) and the final guest
+    open, so a drop that opened
+    nothing -- or only some files --
+    looked like a drop that never
+    happened; mount_share discarded
+    its mount/unmount result and the
+    link/sidebar step silently
+    no-opped after a failed mount,
+    so reveal_windows_drives could
+    open the empty mount folder and
+    report success. The shared
+    `lsm/app_install_status.hpp`
+    dropped_files_warning (counts
+    only; no guest/host path echoed)
+    and share_mount_warning (no
+    guest path or share URL echoed)
+    now name the shortfall in
+    window-stream.log, mount_share
+    verifies the mounted/unmounted
+    state in the guest and returns
+    the verdict, and a failed mount
+    makes the reveal answer
+    RevealFailed (item 224) instead
+    of opening an empty folder. The
+    drop flow itself is unchanged;
+    Linux has no WindowStreamer
+    drop/share-mount site to align.
+    Success behaviour and bytes are
+    unchanged. Both-OS
+    `lsm_app_install_status_tests`
+    extended (all combinations).
+    Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

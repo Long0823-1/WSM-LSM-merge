@@ -180,6 +180,47 @@ int main() {
            "script into the macOS runtime; trim, "
            "app prewarm and share mount were "
            "skipped for this connection.");
+    // Parity item 278: dropped-file shortfalls and share
+    // mount/unmount failures are named, success is silent;
+    // no guest/host path or share URL is echoed.
+    assert(dropped_files_warning(0, 0, true, false).empty());
+    assert(dropped_files_warning(3, 3, true, true).empty());
+    assert(dropped_files_warning(1, 1, true, true).empty());
+    assert(dropped_files_warning(1, 0, true, false) ==
+           "Couldn't open any of the 1 dropped file in the "
+           "macOS runtime.");
+    assert(dropped_files_warning(3, 0, false, false) ==
+           "Couldn't open any of the 3 dropped files in the "
+           "macOS runtime; the dropped-files folder couldn't "
+           "be prepared there.");
+    assert(dropped_files_warning(3, 2, true, true) ==
+           "Opened 2 of the 3 dropped files in the macOS "
+           "runtime; the rest couldn't be copied into it.");
+    assert(dropped_files_warning(3, 2, false, true) ==
+           "Opened 2 of the 3 dropped files in the macOS "
+           "runtime; the rest couldn't be copied into it; "
+           "the dropped-files folder couldn't be prepared "
+           "there.");
+    assert(dropped_files_warning(2, 2, true, false) ==
+           "Couldn't open the 2 dropped files in the macOS "
+           "runtime.");
+    assert(dropped_files_warning(3, 2, true, false) ==
+           "Couldn't open the 3 dropped files in the macOS "
+           "runtime; only 2 could be copied into it.");
+    assert(dropped_files_warning(2, 2, false, true) ==
+           "Opened the 2 dropped files in the macOS runtime; "
+           "the dropped-files folder couldn't be prepared "
+           "there.");
+    assert(share_mount_warning(true, true).empty());
+    assert(share_mount_warning(false, true).empty());
+    assert(share_mount_warning(true, false) ==
+           "Couldn't mount the Windows folders share in the "
+           "macOS runtime; Windows files won't be visible "
+           "there until it mounts.");
+    assert(share_mount_warning(false, false) ==
+           "Couldn't unmount the Windows folders share in "
+           "the macOS runtime; it may still be visible "
+           "there.");
     // The named failure rides the status JSON error
     // field while ok stays true (the install itself
     // succeeded).
