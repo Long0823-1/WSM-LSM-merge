@@ -1279,17 +1279,73 @@ int main(int argc, char** argv) {
         if (streamer.on_key(ev)) return;
         send_bridge_input(lsm::proto::MsgType::InputKey, &ev, sizeof(ev));
     };
+    // Parity item 299: bridge (non-streamer)
+    // pointer input arrives window-local but the
+    // guest agent posts it at absolute guest
+    // coordinates, so translate by the tracked
+    // guest origin (as the Linux compositor
+    // already reports it). With no tracked origin
+    // a press/scroll is held back and named once
+    // per episode instead of landing near the
+    // top-left of the guest screen; a release
+    // still passes so a held button cannot stick,
+    // and move stays best-effort.
+    std::atomic<int64_t> bridge_vanished_warn_ms{0};
+    auto bridge_point = [&](uint64_t window_id, int32_t x, int32_t y) {
+        int ox = 0, oy = 0;
+        const bool known =
+            compositor.window_guest_origin(window_id, ox, oy);
+        return lsm::runtime::bridge_pointer_guest_point(
+            known, ox, oy, x, y);
+    };
+    auto warn_bridge_vanished =
+        [&](lsm::runtime::CoveredWindowInput input) {
+            const int64_t now =
+                static_cast<int64_t>(GetTickCount64());
+            const bool already_warned =
+                now - bridge_vanished_warn_ms.load() < 10000;
+            const std::string warning =
+                lsm::runtime::vanished_window_pointer_warning(
+                    input, already_warned);
+            if (!warning.empty()) {
+                bridge_vanished_warn_ms.store(now);
+                std::ofstream(lsm_root + "\\logs\\window-stream.log",
+                              std::ios::app)
+                    << warning << "\n";
+            }
+        };
     input_cbs.on_mouse_move = [&](const lsm::proto::InputMouseMoveEvent& ev) {
         if (streamer.on_mouse_move(ev)) return;
-        guest_bridge.send_frame(lsm::proto::Channel::Window, lsm::proto::MsgType::InputMouseMove, &ev, sizeof(ev));
+        const auto point = bridge_point(ev.window_id, ev.x, ev.y);
+        if (!point.deliver) return;
+        lsm::proto::InputMouseMoveEvent out = ev;
+        out.x = point.x; out.y = point.y;
+        guest_bridge.send_frame(lsm::proto::Channel::Window, lsm::proto::MsgType::InputMouseMove, &out, sizeof(out));
     };
     input_cbs.on_mouse_button = [&](const lsm::proto::InputMouseButtonEvent& ev) {
         if (streamer.on_mouse_button(ev)) return;
-        send_bridge_input(lsm::proto::MsgType::InputMouseButton, &ev, sizeof(ev));
+        const auto point = bridge_point(ev.window_id, ev.x, ev.y);
+        if (!point.deliver && ev.pressed) {
+            if (ev.button <= 2)
+                warn_bridge_vanished(
+                    lsm::runtime::CoveredWindowInput::Click);
+            return;
+        }
+        lsm::proto::InputMouseButtonEvent out = ev;
+        if (point.deliver) { out.x = point.x; out.y = point.y; }
+        send_bridge_input(lsm::proto::MsgType::InputMouseButton, &out, sizeof(out));
     };
     input_cbs.on_scroll = [&](const lsm::proto::InputScrollEvent& ev) {
         if (streamer.on_scroll(ev)) return;
-        guest_bridge.send_frame(lsm::proto::Channel::Window, lsm::proto::MsgType::InputScroll, &ev, sizeof(ev));
+        const auto point = bridge_point(ev.window_id, ev.x, ev.y);
+        if (!point.deliver) {
+            warn_bridge_vanished(
+                lsm::runtime::CoveredWindowInput::Scroll);
+            return;
+        }
+        lsm::proto::InputScrollEvent out = ev;
+        out.x = point.x; out.y = point.y;
+        guest_bridge.send_frame(lsm::proto::Channel::Window, lsm::proto::MsgType::InputScroll, &out, sizeof(out));
     };
     // Parity item 291: name a connected discrete
     // window-action (close/minimize/maximize/

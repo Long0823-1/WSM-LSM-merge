@@ -11905,6 +11905,48 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 298", self.docs)
 
+    def test_bridge_pointer_coordinates(self):
+        # Parity item 299: Windows bridge
+        # (non-streamer) click/scroll/move arrived
+        # window-local but the guest agent posts
+        # bridge input at absolute guest
+        # coordinates, landing near the top-left
+        # of the guest screen; input-test also
+        # double-counted the origin for streamer
+        # windows.
+        hdr = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_install_status.hpp")
+        self.assertIn("Parity item 299", hdr)
+        self.assertIn(
+            "bridge_pointer_guest_point(", hdr)
+        comp_hdr = read(
+            "src/lsm-compositor/include/lsm/"
+            "compositor.hpp")
+        self.assertIn("window_guest_origin", comp_hdr)
+        for path in (
+                "src/lsm-compositor/src/compositor.cpp",
+                "src/lsm-compositor/src/"
+                "compositor_linux.cpp"):
+            self.assertIn(
+                "window_guest_origin", read(path))
+        daemon = read("src/lsm-runtime/src/lsmd.cpp")
+        self.assertIn("Parity item 299", daemon)
+        self.assertIn(
+            "bridge_pointer_guest_point(", daemon)
+        self.assertIn(
+            "Parity item 299",
+            read("src/lsm-compositor/src/"
+                 "compositor.cpp"))
+        self.assertIn(
+            "Parity item 299",
+            read("tests/"
+                 "lsm_app_install_status_tests.cpp"))
+        self.assertIn(
+            "299. \u2705", self.parity)
+        self.assertIn(
+            "parity item 299", self.docs)
+
     def test_guest_scripts_resolve_from_dev_build(self):
         # Parity item 232: lsmd.exe
         # running from

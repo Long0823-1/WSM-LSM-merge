@@ -1024,6 +1024,14 @@ bool RootlessCompositor::window_screen_rect(uint64_t window_id, int& left, int& 
     left = r.left; top = r.top; right = r.right; bottom = r.bottom;
     return true;
 }
+bool RootlessCompositor::window_guest_origin(uint64_t window_id, int& x, int& y) const {
+    std::lock_guard<std::recursive_mutex> lock(impl_->mutex);
+    auto it = impl_->windows.find(window_id);
+    if (it == impl_->windows.end()) return false;
+    x = it->second->bounds.x;
+    y = it->second->bounds.y;
+    return true;
+}
 RootlessCompositor::~RootlessCompositor() { stop(); }
 
 bool RootlessCompositor::start(InputCallbacks callbacks, std::string& err) {
@@ -1440,7 +1448,11 @@ bool RootlessCompositor::inject_input_for_test(uint64_t id, const std::string& a
         action == "left-down" || action == "left-up" || action == "scroll";
     if (point_action && (x < 0 || y < 0 || x >= e.bounds.width || y >= e.bounds.height))
         return false;
-    const int gx = e.bounds.x + x, gy = e.bounds.y + y;
+    // Parity item 299: window-local points, exactly as physical
+    // input reports them; the streamer adds the guest origin and
+    // the bridge fallback translates by it. Adding bounds here
+    // double-counted the origin for streamer windows.
+    const int gx = x, gy = y;
     auto button_event = [&](uint8_t button, uint16_t clicks, uint8_t pressed) {
         if (!cb.on_mouse_button) return false;
         proto::InputMouseMoveEvent me{}; me.window_id = id; me.x = gx; me.y = gy;

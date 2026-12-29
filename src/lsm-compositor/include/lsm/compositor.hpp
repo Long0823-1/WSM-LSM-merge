@@ -325,6 +325,10 @@ public:
     // The window's rectangle on the Windows desktop (pixels) as it is now, wherever the user
     // dragged it; false if there is no such window.
     bool window_screen_rect(uint64_t window_id, int& left, int& top, int& right, int& bottom) const;
+    // The tracked guest origin (descriptor bounds) of a window, for
+    // translating window-local pointer input to absolute guest
+    // coordinates (parity item 299); false if untracked.
+    bool window_guest_origin(uint64_t window_id, int& x, int& y) const;
 
 private:
     struct Impl;
