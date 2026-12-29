@@ -253,4 +253,46 @@ inline const char* app_install_library_stage() {
     return "Adding to library";
 }
 
+// Parity item 272: opening the app after installing
+// it is named when it fails. The Windows install job
+// discarded launch_app()'s result (and its error), so
+// an app that could not be opened -- the guest open
+// command failed -- finished ok:true under the stage
+// "<name> is installed" and the Manager toasted
+// "<name> is installed and opening" over a window
+// that never appeared. The install itself still
+// succeeds (registration is its product, as with the
+// item 269-271 icon warnings), but the failure is
+// named in the job's error field, its final stage
+// and the daemon log; the guest error text is not
+// echoed (it can carry guest paths), only the app
+// name. The Linux install job never opens the app
+// itself (opens only tells the Manager the app is
+// expected to open), so there is no Linux launch
+// site to align; the decision and stage live here
+// so both OSes pin them. Success stage bytes are
+// unchanged.
+inline std::string app_install_open_warning(
+    const std::string& app_name, bool open_after,
+    bool launched) {
+    if (!open_after || launched) return {};
+    const std::string name =
+        app_name.empty() ? "app" : app_name;
+    return "Couldn't open " + name +
+           " after installing it; it is in your apps.";
+}
+
+inline std::string app_install_final_stage(
+    const std::string& first_name, size_t app_count,
+    bool builtin, bool open_failed) {
+    std::string stage = app_count == 1
+        ? (first_name + (builtin ? " is ready" : " is installed"))
+        : (std::to_string(app_count) + " apps installed");
+    if (open_failed)
+        stage += app_count == 1
+            ? ", but it couldn't be opened"
+            : ", but " + first_name + " couldn't be opened";
+    return stage;
+}
+
 }  // namespace lsm::runtime

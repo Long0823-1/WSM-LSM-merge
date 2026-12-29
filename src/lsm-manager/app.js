@@ -449,7 +449,11 @@ async function pollInstall() {
       if (s.ok) {
         s.apps.forEach((a) => { state.justInstalled.add(a.id); });
         const names = s.apps.map((a) => a.name).join(", ");
-        if (s.opens === false) {
+        if (s.error) {
+          // Installed, but opening it failed (parity item 272): name
+          // it instead of claiming it is opening.
+          toast(s.error, "bad");
+        } else if (s.opens === false) {
           // Picked up by itself (an App Store download): it's in the library and app launcher now.
           toast(`${names} was added to your apps.`, "ok");
         } else {

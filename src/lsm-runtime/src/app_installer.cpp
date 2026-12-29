@@ -401,7 +401,17 @@ void AppInstaller::run(uint64_t, std::string path, bool open_after, bool builtin
         info.version = a.ver;
         info.bundle_path = a.app;                         // path inside the runtime
         info.executable_path = a.app;
-        info.icon_path = fs::exists(png, ec) ? png : std::string();
+        // Parity item 272: an empty cached PNG is not
+        // an icon. exists() registered a zero-byte
+        // cache (a guest fetch that arrived empty, a
+        // truncated earlier copy) as icon_path, so
+        // has_icon/icon_count counted it and the icon
+        // routes served nothing under its name; the
+        // item 271 warning already judged the same
+        // file unusable. Register only a usable cache;
+        // upsert then keeps any previous icon_path.
+        info.icon_path =
+            app_icon_cache_usable(png) ? png : std::string();
         info.arch = BinaryArch::Universal;
         {
             std::lock_guard<std::mutex> lk(registry_mu_);
@@ -431,15 +441,28 @@ void AppInstaller::run(uint64_t, std::string path, bool open_after, bool builtin
         st_.app_names = names;
     }
 
-    // 5. Open it.
+    // 5. Open it. Parity item 272: a failed open is
+    // named (error field, final stage, daemon log),
+    // not discarded under an "is installed" success;
+    // the install still succeeds and the guest error
+    // text (which can carry guest paths) is not
+    // echoed.
+    std::string open_warning;
     if (open_after) {
         set(95, "Opening " + names.front());
         std::string lerr;
-        streamer_.launch_app(ids.front(), lerr);
+        const bool launched = streamer_.launch_app(ids.front(), lerr);
+        open_warning = app_install_open_warning(
+            names.front(), open_after, launched);
+        if (!open_warning.empty())
+            std::cerr << "[lsmd] " << open_warning << "\n";
     }
     std::lock_guard<std::mutex> lk(mu_);
     st_.percent = 100;
-    st_.stage = names.size() == 1 ? (names.front() + (builtin ? " is ready" : " is installed")) : (std::to_string(names.size()) + " apps installed");
+    st_.stage = app_install_final_stage(
+        names.front(), names.size(), builtin,
+        !open_warning.empty());
+    st_.error = open_warning;
     st_.running = false;
     st_.done = true;
     st_.ok = true;

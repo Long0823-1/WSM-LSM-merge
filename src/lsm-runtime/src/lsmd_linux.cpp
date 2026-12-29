@@ -1059,7 +1059,10 @@ struct Daemon{
    auto reg=apps_for(name);
    {std::lock_guard<std::recursive_mutex> lk(mu);reg.load();found=reg.find(id,info);}
    fs::path out=fs::path(reg.icon_cache_dir())/(id+".png");
-   if(found&&!info.icon_path.empty()&&fs::exists(info.icon_path)){
+   // Parity item 272: an empty icon source is no
+   // source; fall through to the cached PNG instead
+   // of serving the empty file under its name.
+   if(found&&lsm::runtime::app_icon_cache_usable(info.icon_path)){
      if(fs::path(info.icon_path).extension()==".png")return read_file(info.icon_path);
      // Parity item 270: rebuild a missing/empty/stale
      // cached PNG from the current .icns source (the
@@ -1238,7 +1241,11 @@ struct Daemon{
        if(info.id.empty())info.id="local.builtin."+info.name;
        info.source="builtin";
        fs::path cached=fs::path(reg.icon_cache_dir())/(info.id+".png");
-       if(fs::exists(cached)){info.icon_path=cached.string();info.icon_source="guest";}
+       // Parity item 272: an empty cached PNG is not
+       // registered as the icon (the Windows
+       // installer's judgement); upsert keeps any
+       // previous icon_path instead.
+       if(lsm::runtime::app_icon_cache_usable(cached.string())){info.icon_path=cached.string();info.icon_source="guest";}
        {std::lock_guard<std::recursive_mutex> lk(mu);reg.load();reg.upsert(info);ok=reg.save();}
        if(!ok)err="could not save app registry";
      }else{
