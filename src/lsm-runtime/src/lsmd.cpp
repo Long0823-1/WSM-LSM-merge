@@ -6783,14 +6783,56 @@ int main(int argc, char** argv) {
             // carrying the error, not a 200
             // {"ok":false} with the create
             // result ignored.
-            if (!compositor.create_or_update_window(
-                    desc, "LSM Hardware Surface (RTX 3060 Ti)")) {
+            // Parity item 242: the create only
+            // queues a message to the compositor
+            // pump thread (Linux creates
+            // synchronously, so the window exists
+            // before the present). Poll the
+            // actual window list for the test
+            // window with the item 231 wait
+            // budget instead of guessing with a
+            // fixed 120 ms sleep that the pump
+            // thread had created it -- that
+            // answered a healthy compositor with
+            // 409 "could not present test frame"
+            // on a slow pump thread and
+            // misreported a window that never
+            // appeared as that same present
+            // failure.
+            const bool create_queued =
+                compositor.create_or_update_window(
+                    desc, "LSM Hardware Surface (RTX 3060 Ti)");
+            bool window_appeared = false;
+            if (create_queued) {
+                for (int attempt = 0;
+                     attempt < lsm::runtime::
+                                   kCompositorVerifyWindowWaitAttempts;
+                     ++attempt) {
+                    for (const auto& win :
+                         compositor.list_windows())
+                        if (win.window_id == desc.window_id)
+                            window_appeared = true;
+                    if (window_appeared) break;
+                    Sleep(lsm::runtime::
+                              kCompositorVerifyWindowWaitIntervalMs);
+                }
+            }
+            if (!create_queued || !window_appeared) {
+                const auto outcome =
+                    lsm::runtime::compositor_verify_outcome(
+                        create_queued, window_appeared, false);
+                // A create that lands after the wait
+                // must not outlive the verdict; the
+                // destroy queues behind it on the
+                // pump thread.
+                if (create_queued)
+                    compositor.destroy_window(9001);
                 resp = http_response(
                     lsm::runtime::kCompositorTestFailureHttpCode,
                     lsm::runtime::compositor_test_error_json(
-                        "could not create DirectComposition window"));
+                        lsm::runtime::
+                            compositor_test_error_text(outcome)));
             } else {
-            Sleep(120);
             std::vector<uint8_t> px(560u * 340u * 4u, 255);
             for (uint32_t y = 0; y < 340; ++y) {
                 for (uint32_t x = 0; x < 560; ++x) {
@@ -6802,13 +6844,18 @@ int main(int argc, char** argv) {
                 }
             }
             bool ok = compositor.present_bgra_frame(9001, 560, 340, 560 * 4, px.data());
+            const auto outcome =
+                lsm::runtime::compositor_verify_outcome(
+                    create_queued, window_appeared, ok);
             resp = ok ? http_response(
                             200,
                             lsm::runtime::compositor_test_success_json())
                       : http_response(
                             lsm::runtime::kCompositorTestFailureHttpCode,
                             lsm::runtime::compositor_test_error_json(
-                                "could not present test frame"));
+                                lsm::runtime::
+                                    compositor_test_error_text(
+                                        outcome)));
             }
         } else if (method == "POST" && path == "/api/compositor/close-test") {
             compositor.destroy_window(9001);

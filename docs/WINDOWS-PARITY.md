@@ -8982,6 +8982,28 @@ Linux packaging scripts only.
     cases in the Linux
     tests. Real-hardware
     Stage 7 pass 🔬.
+242. ✅ Windows daemon
+    `POST /api/compositor/test-window`
+    polls for the test window
+    instead of guessing with a
+    fixed Sleep(120) that the
+    pump thread had created it
+    (the fixed-sleep guess item
+    231 removed from the CLI;
+    Linux creates synchronously).
+    A slow pump thread no longer
+    answers a healthy compositor
+    with 409 "could not present
+    test frame", and a window
+    that never appears is named
+    "DirectComposition window did
+    not appear" (409) instead of
+    that same present failure.
+    Create/present texts, success
+    bytes and the 409 are
+    unchanged; a create landing
+    after the wait is destroyed.
+    Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
