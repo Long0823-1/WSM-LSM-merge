@@ -104,12 +104,19 @@ $script:RootWritable = $true
 # Never let git block on a credential prompt in an unattended run.
 $env:GIT_TERMINAL_PROMPT = "0"
 
-function Say($m) { Write-Output "==> $m" }
+# Write-Host, not Write-Output (parity item 245): log lines must
+# never join a function's return value -- in
+# build-wsm-runtime.ps1 that made the capacity verdict itself the
+# log line and refused every runtime build. No Say/Add-Result line
+# sits in a value-returning function here today; keep it that way
+# by construction. The host stream still reaches the console, the
+# transcript and a redirected child stdout.
+function Say($m) { Write-Host "==> $m" }
 function Add-Result($name, $status, $detail) {
     $script:Results += [pscustomobject]@{
         name = $name; status = $status; detail = [string]$detail
     }
-    Write-Output ("    [{0}] {1}: {2}" -f $status, $name, $detail)
+    Write-Host ("    [{0}] {1}: {2}" -f $status, $name, $detail)
     # -Strict covers every item, not just the ones that remembered
     # to check it: any missing/action-required/failed result fails
     # the run. Skipped-by-request and reboot-required do not (the

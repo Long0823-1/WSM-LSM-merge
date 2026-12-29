@@ -419,7 +419,11 @@ function Restore-Installer {
     & $Reims insert $Vm $saved
     if ($LASTEXITCODE -eq 0) {
         Remove-Item $SavedInstallerFile -Force
-        Write-Output "restored previous installer on ${Vm}: $saved (applies at next VM start)"
+        # Write-Host (parity item 245): Restore-Installer's
+        # $true/$false verdict is captured by its callers, so a
+        # Write-Output here joined the return value and the line
+        # was swallowed instead of shown.
+        Write-Host "restored previous installer on ${Vm}: $saved (applies at next VM start)"
         return $true
     }
     [Console]::Error.WriteLine("failed to restore previous installer $saved on $Vm; kept $SavedInstallerFile for retry")

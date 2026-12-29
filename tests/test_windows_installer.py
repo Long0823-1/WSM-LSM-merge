@@ -10875,6 +10875,99 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 242", self.docs)
 
+    def test_say_lines_never_pollute_return_values(self):
+        # Parity item 245: build-wsm-runtime.ps1's Say was
+        # Write-Output, and Get-CapacityProblem reports the
+        # per-drive capacity with Say before returning $null, so
+        # the log line itself became $capacityProblem and every
+        # runtime build refused with "capacity: drive C:\ free
+        # 103.5 GB, additional needed 29.6 GB ...; refusing to
+        # build" even with space to spare (G83 silent install,
+        # 2026-12-29) -- first-run setup's qemu-runtime step
+        # could never succeed. Say is Write-Host in every script
+        # that defines it (build-wsm-installer.ps1 already was),
+        # and no value-returning function in any host script may
+        # Write-Output: the output stream is the return value.
+        # (Write-Output in a function that returns nothing, like
+        # goldengate-install.ps1's machine-parsed LSM_PROGRESS2
+        # Progress-Line, stays allowed.)
+        runtime = read("scripts/build-wsm-runtime.ps1")
+        self.assertIn("function Get-CapacityProblem", runtime)
+        # The capacity report line itself is kept, not deleted.
+        self.assertIn('Say "capacity: drive $drive free', runtime)
+        for rel in ("scripts/build-wsm-runtime.ps1",
+                    "scripts/wsm-first-run-setup.ps1",
+                    "scripts/build-wsm-installer.ps1"):
+            self.assertIn(
+                'function Say($m) { Write-Host "==> $m" }',
+                read(rel), rel)
+
+        def code_only(text):
+            # Drop here-strings, quoted strings and comments so
+            # brace matching sees only code.
+            text = re.sub(r"@(['\"])\n.*?^\1@", "''", text,
+                          flags=re.M | re.S)
+            out = []
+            i = 0
+            while i < len(text):
+                ch = text[i]
+                if ch == "'":
+                    i += 1
+                    while i < len(text):
+                        if text[i] == "'":
+                            if text[i + 1:i + 2] == "'":
+                                i += 2
+                                continue
+                            i += 1
+                            break
+                        i += 1
+                    out.append("''")
+                elif ch == '"':
+                    i += 1
+                    while i < len(text):
+                        if text[i] == "`":
+                            i += 2
+                            continue
+                        if text[i] == '"':
+                            i += 1
+                            break
+                        i += 1
+                    out.append('""')
+                elif ch == "#":
+                    while i < len(text) and text[i] != "\n":
+                        i += 1
+                else:
+                    out.append(ch)
+                    i += 1
+            return "".join(out)
+
+        offenders = []
+        for path in sorted((ROOT / "scripts").glob("*.ps1")):
+            code = code_only(path.read_text(encoding="utf-8-sig"))
+            self.assertNotIn(
+                "function Say($m) { Write-Output", code, path.name)
+            for match in re.finditer(r"function\s+([\w-]+)", code):
+                start = code.find("{", match.end())
+                depth = 0
+                end = start
+                while end < len(code):
+                    if code[end] == "{":
+                        depth += 1
+                    elif code[end] == "}":
+                        depth -= 1
+                        if depth == 0:
+                            break
+                    end += 1
+                body = code[start:end]
+                returns_value = re.search(
+                    r"\breturn\s+(?![}\n;])\S", body)
+                if returns_value and "Write-Output" in body:
+                    offenders.append(
+                        "%s: %s" % (path.name, match.group(1)))
+        self.assertEqual([], offenders)
+        self.assertIn("245. \u2705", self.parity)
+        self.assertIn("parity item 245", self.docs)
+
 
     def test_intel_igpu_preset(self):
         # Parity item 243: Intel iGPU comfort preset -- shared
