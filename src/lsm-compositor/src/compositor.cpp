@@ -133,6 +133,12 @@ struct RootlessCompositor::Impl {
     InputCallbacks callbacks;
     std::atomic<bool> running{false};
     std::atomic<bool> windows_visible{true};
+    // Parity item 288: a control post to the pump
+    // that failed stays pending, so the next call
+    // with the same value retries it instead of
+    // reading as already applied.
+    std::atomic<bool> visible_post_pending{false};
+    std::atomic<bool> rescale_post_pending{false};
     std::thread pump_thread;
     DWORD pump_thread_id = 0;
     HWND control_hwnd = nullptr;
@@ -720,8 +726,16 @@ struct RootlessCompositor::Impl {
                     const float k = static_cast<float>(LOWORD(wParam)) / 96.0f;
                     if (k >= 0.5f && k <= 3.0f && k != self->ui_scale.load()) {
                         self->ui_scale.store(k);
+                        // Parity item 288: a failed
+                        // rescale post stays pending;
+                        // the next set_ui_scale with
+                        // this value retries it (the
+                        // k check above would
+                        // otherwise never re-post).
                         if (self->control_hwnd)
-                            PostMessageW(self->control_hwnd, WM_LSM_RESCALE, 0, 0);
+                            self->rescale_post_pending.store(
+                                PostMessageW(self->control_hwnd,
+                                             WM_LSM_RESCALE, 0, 0) == 0);
                     }
                 }
                 return 0;
@@ -876,11 +890,27 @@ struct RootlessCompositor::Impl {
 
 RootlessCompositor::RootlessCompositor() : impl_(std::make_unique<Impl>()) {}
 
-void RootlessCompositor::set_ui_scale(float scale) {
+bool RootlessCompositor::set_ui_scale(float scale) {
     const float k = std::clamp(scale, 0.5f, 3.0f);  // LSM display-scale range
-    if (impl_->ui_scale.exchange(k) == k) return;
-    if (impl_->control_hwnd) PostMessageW(impl_->control_hwnd, WM_LSM_RESCALE, 0, 0);
-    else impl_->drawn_scale.store(k);   // before start(): no windows yet
+    const bool changed = impl_->ui_scale.exchange(k) != k;
+    if (!impl_->control_hwnd) {
+        impl_->drawn_scale.store(k);   // before start(): no windows yet
+        impl_->rescale_post_pending.store(false);
+        return true;
+    }
+    // Parity item 288: an unchanged scale still
+    // re-posts while a previous rescale post is
+    // pending; the handler reads ui_scale when it
+    // runs, so a queued rescale covers this value.
+    if (!changed && !impl_->rescale_post_pending.load())
+        return true;
+    bool posted = PostMessageW(impl_->control_hwnd,
+                               WM_LSM_RESCALE, 0, 0) != 0;
+    if (!posted)
+        posted = PostMessageW(impl_->control_hwnd,
+                              WM_LSM_RESCALE, 0, 0) != 0;
+    impl_->rescale_post_pending.store(!posted);
+    return posted;
 }
 float RootlessCompositor::ui_scale() const { return impl_->drawn_scale.load(); }
 
@@ -980,24 +1010,57 @@ bool RootlessCompositor::start(InputCallbacks callbacks, std::string& err) {
 }
 
 void RootlessCompositor::stop() {
-    if (impl_->control_hwnd) {
-        PostMessageW(impl_->control_hwnd, WM_LSM_QUIT, 0, 0);
+    // Parity item 288: the quit post was discarded
+    // in front of an unconditional join(), so a
+    // failed post hung the caller instead of
+    // stopping the pump. Retry the post (with a
+    // thread-message fallback for a dead control
+    // window) until it lands or the pump exited.
+    while (impl_->pump_thread.joinable() &&
+           impl_->running.load()) {
+        bool posted = false;
+        if (impl_->control_hwnd)
+            posted = PostMessageW(impl_->control_hwnd,
+                                  WM_LSM_QUIT, 0, 0) != 0;
+        if (!posted && impl_->pump_thread_id)
+            posted = PostThreadMessageW(
+                         impl_->pump_thread_id,
+                         WM_QUIT, 0, 0) != 0;
+        if (posted) break;
+        Sleep(10);
     }
     if (impl_->pump_thread.joinable()) {
         impl_->pump_thread.join();
     }
 }
 
-void RootlessCompositor::set_windows_visible(bool visible) {
-    if (impl_->windows_visible.exchange(visible) == visible) return;
+bool RootlessCompositor::set_windows_visible(bool visible) {
+    const bool changed =
+        impl_->windows_visible.exchange(visible) != visible;
     // Never ShowWindow the rootless windows from here: they belong
     // to the pump thread, and a synchronous ShowWindow under the
     // compositor mutex deadlocks against its WindowProc (see
     // WM_LSM_SET_VISIBLE). Post it to the pump instead; windows
     // created later read windows_visible directly.
-    if (impl_->control_hwnd)
-        PostMessageW(impl_->control_hwnd, WM_LSM_SET_VISIBLE,
-                     visible ? 1 : 0, 0);
+    if (!impl_->control_hwnd) {
+        impl_->visible_post_pending.store(false);
+        return true;
+    }
+    // Parity item 288: an unchanged visibility
+    // still re-posts while a previous show/hide
+    // post is pending, so a failed post does not
+    // leave the windows shown/hidden for good.
+    if (!changed && !impl_->visible_post_pending.load())
+        return true;
+    bool posted = PostMessageW(impl_->control_hwnd,
+                               WM_LSM_SET_VISIBLE,
+                               visible ? 1 : 0, 0) != 0;
+    if (!posted)
+        posted = PostMessageW(impl_->control_hwnd,
+                              WM_LSM_SET_VISIBLE,
+                              visible ? 1 : 0, 0) != 0;
+    impl_->visible_post_pending.store(!posted);
+    return posted;
 }
 bool RootlessCompositor::windows_visible() const { return impl_->windows_visible.load(); }
 void RootlessCompositor::refresh_windows() {}

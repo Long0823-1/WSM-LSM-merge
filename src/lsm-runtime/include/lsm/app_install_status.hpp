@@ -733,4 +733,55 @@ inline std::string bridge_clipboard_warning(
            "pasting here may give older text.";
 }
 
+// Parity item 288: the compositor's own control
+// posts to its pump thread were discarded.
+// set_windows_visible and set_ui_scale exchanged
+// the new value in before posting, so a failed
+// PostMessage (WM_LSM_SET_VISIBLE /
+// WM_LSM_RESCALE) was never retried -- the same
+// value read as already applied -- and rootless
+// windows stayed visible in Desktop mode (or
+// hidden in Window mode), or kept the old scale
+// and input mapping, with nothing logged. The
+// WM_DPICHANGED rescale post had the same shape.
+// Both setters now report whether the post
+// landed and keep it pending so the next call
+// with the same value retries it; the daemon
+// names a failure through the lines below. The
+// pump quit posts (compositor and clipboard
+// stop) were likewise discarded in front of an
+// unconditional join(), so a failed post hung
+// the daemon instead of stopping it; stop now
+// retries the post (thread-message fallback)
+// until it lands or the pump has exited. Linux
+// applies visibility and scale synchronously,
+// so its setters always report applied. The
+// Manager WM_CLOSE post in the tray-quit path
+// stays best-effort on purpose: a wait and a
+// terminate fallback follow it. Success
+// behaviour and bytes are unchanged.
+inline std::string windows_visibility_warning(
+    bool visible, bool applied) {
+    if (applied) return {};
+    return visible
+        ? "Couldn't show the macOS runtime "
+          "windows on this PC; they may stay "
+          "hidden while showing them is "
+          "retried."
+        : "Couldn't hide the macOS runtime "
+          "windows on this PC; they may stay "
+          "on screen while hiding them is "
+          "retried.";
+}
+
+inline std::string ui_scale_apply_warning(
+    bool applied) {
+    if (applied) return {};
+    return "Couldn't apply the display scale "
+           "to the macOS runtime windows on "
+           "this PC; they may keep the "
+           "previous size while applying it "
+           "is retried.";
+}
+
 }  // namespace lsm::runtime
