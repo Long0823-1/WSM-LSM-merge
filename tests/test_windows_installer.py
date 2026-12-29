@@ -12509,6 +12509,44 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 266", self.docs)
 
+    def test_cpu_pinning_save_verified(self):
+        # Parity item 267: the Windows
+        # cpu-pinning save returned the
+        # pre-close stream state and never
+        # read the file back, so a failed
+        # flush answered saved and the
+        # parse default (on) silently
+        # reverted a lost "off" at the next
+        # start. The Linux settings save
+        # already reads back.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "cpu_pinning.hpp")
+        self.assertIn("Parity item 267", header)
+        self.assertIn(
+            "cpu_pinning_persisted(", header)
+        lsmd = read("src/lsm-runtime/src/lsmd.cpp")
+        self.assertIn(
+            "lsm::runtime::cpu_pinning_persisted(",
+            lsmd)
+        # The old pre-close return is gone.
+        self.assertNotIn(
+            "out << lsm::runtime::"
+            "cpu_pinning_serialize(enabled);\n"
+            "        return static_cast<bool>(out);",
+            lsmd)
+        # The failure answer is unchanged.
+        self.assertIn(
+            '"could not save CPU pinning"', lsmd)
+        tests = read(
+            "tests/lsm_cpu_pinning_tests.cpp")
+        self.assertIn("item 267", tests)
+        self.assertIn(
+            "267. \u2705 The CPU pinning save",
+            self.parity)
+        self.assertIn(
+            "parity item 267", self.docs)
+
     def test_whpx_probe_tolerates_crlf_output(self):
         # Parity item 251: QEMU prints CRLF on Windows and .NET
         # regex $ anchors before \n only, so (?m)^whpx$ never

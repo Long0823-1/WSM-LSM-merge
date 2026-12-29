@@ -1767,10 +1767,24 @@ int main(int argc, char** argv) {
         if (ec) return false;
         // Binary: keep the persisted bytes exactly "on\n"/"off\n"
         // (text mode would write CRLF on Windows).
-        std::ofstream out(lsm_root + "\\runtime\\config\\cpu-pinning",
+        const std::string path =
+            lsm_root + "\\runtime\\config\\cpu-pinning";
+        std::ofstream out(path,
                           std::ios::binary | std::ios::trunc);
         out << lsm::runtime::cpu_pinning_serialize(enabled);
-        return static_cast<bool>(out);
+        out.close();
+        // Parity item 267: persisted means read back after
+        // close (items 248/252/253); the stream state before
+        // close cannot see a failed flush, and cpu_pinning_parse
+        // defaults to on, so a lost "off" would silently revert
+        // at the next start behind a saved answer.
+        std::ifstream in(path, std::ios::binary);
+        const std::string back(
+            (std::istreambuf_iterator<char>(in)),
+            std::istreambuf_iterator<char>());
+        return lsm::runtime::cpu_pinning_persisted(
+            enabled, static_cast<bool>(out), back,
+            in.good() || in.eof());
     };
     std::mutex cpu_pin_mu;
     DWORD cpu_pin_pid = 0;

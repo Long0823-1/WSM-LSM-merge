@@ -48,6 +48,20 @@ inline std::string cpu_pinning_serialize(bool enabled) {
     return enabled ? "on\n" : "off\n";
 }
 
+// Parity item 267: a save counts only when the stream was good
+// after close and the file reads back as exactly the serialized
+// value just written. The parse above defaults to on for a
+// missing or unreadable file, so judging by the parsed value
+// alone would call a failed "off" save persisted; the exact
+// bytes are the verdict, like the Linux settings save's
+// read-back (save_settings) and items 248/252/253.
+inline bool cpu_pinning_persisted(bool enabled, bool stream_good,
+                                  const std::string& read_back,
+                                  bool read_ok) {
+    return stream_good && read_ok &&
+           read_back == cpu_pinning_serialize(enabled);
+}
+
 // vCPU index from a QEMU thread name ("CPU 3/KVM", "CPU 3/WHPX"),
 // or -1 for any other thread. Mirrors the Linux parse: the "CPU "
 // prefix and the '/' separator are both required and the index must
