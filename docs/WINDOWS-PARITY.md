@@ -10731,6 +10731,53 @@ Linux packaging scripts only.
     Both-OS `lsm_app_install_status_tests`
     extended (all combinations). Real-hardware
     readback 🔬.
+290. ✅ A failed host-clipboard send, bridge
+    key/button send and swapchain wiring are
+    named instead of vanishing silently. The
+    Linux host-to-guest clipboard push discarded
+    its bridge send_frame result, so a copy made
+    while the guest agent was connected but the
+    send failed never reached macOS and pasting
+    there kept the previous clipboard (shared
+    `lsm/app_install_status.hpp`
+    host_clipboard_send_warning, named per copy
+    in the daemon log, text never logged;
+    copying while disconnected stays the
+    documented silent no-op, and no retry is
+    attempted because a partly-sent frame must
+    not be resent -- copying again is the
+    retry). A key press or mouse button
+    forwarded over the guest bridge likewise
+    discarded its send result on both OSes;
+    unlike move/scroll it is not superseded by
+    the next event, so a connected failure is
+    now named once per failure episode
+    (bridge_input_send_warning; Windows
+    `window-stream.log`, Linux daemon log; a
+    later successful send resets the naming,
+    disconnected stays silent, no input content
+    echoed). On Windows a created host window
+    whose swapchain / DirectComposition wiring
+    failed (ensure_swapchain) stayed blank with
+    nothing logged -- the create-time result was
+    discarded and every later present failed the
+    same way -- so the failure is now named once
+    per window in `window-stream.log` (shared
+    `lsm/compositor.hpp`
+    compositor_swapchain_warning; no title; the
+    next present retries, a DirectComposition
+    wiring failure drops the half-wired
+    swapchain so the retry rewires fully, and
+    success or destroy resets the naming).
+    Audited and left best-effort on purpose:
+    move/scroll/window-action/input-text sends
+    (superseded or streamer-owned paths) and
+    bridge present failures after a ready
+    swapchain (next frame retries). Success
+    behaviour and bytes are unchanged. Both-OS
+    `lsm_app_install_status_tests` extended
+    (all combinations). Real-hardware readback
+    🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

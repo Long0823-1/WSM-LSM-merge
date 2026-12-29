@@ -39,6 +39,28 @@ inline std::string compositor_window_create_warning(
            "creating it is retried.";
 }
 
+// Parity item 290: on Windows a created host
+// window whose swapchain / DirectComposition
+// wiring failed (ensure_swapchain) stayed blank
+// forever with nothing logged: the create-time
+// result was discarded and every later present
+// failed the same way, also discarded by the
+// bridge. The failure is now named once per
+// window in the same log (no title, which may
+// hold a document name); a later success (the
+// next present retries) or destroy resets the
+// naming. Linux presents through its own
+// compositor surface and needs no such log.
+// Success behaviour is unchanged.
+inline std::string compositor_swapchain_warning(
+    bool ready, bool already_warned) {
+    if (ready || already_warned) return {};
+    return "Couldn't prepare a macOS runtime "
+           "window for display on this PC; it may "
+           "stay blank while preparing it is "
+           "retried.";
+}
+
 struct WindowSummary {
     uint64_t window_id = 0;
     uint32_t pid = 0;

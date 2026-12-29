@@ -90,6 +90,10 @@ struct WindowEntry {
     ComPtr<IDCompositionSurface> background_surface;
     uint32_t surface_w = 0;
     uint32_t surface_h = 0;
+    // Parity item 290: this window's swapchain
+    // failure was already named (mutex-guarded;
+    // cleared on success, entry dies on destroy).
+    bool swapchain_warned = false;
 };
 
 struct CreateUpdatePayload {
@@ -344,11 +348,28 @@ struct RootlessCompositor::Impl {
         }
     }
 
+    // Parity item 290: name a swapchain /
+    // DirectComposition wiring failure once per
+    // window instead of leaving a blank window
+    // whose every present fails silently.
+    bool swapchain_failed(WindowEntry& entry) {
+        const std::string warning =
+            compositor_swapchain_warning(
+                false, entry.swapchain_warned);
+        if (!warning.empty() &&
+            !create_failure_log_path.empty())
+            std::ofstream(create_failure_log_path,
+                          std::ios::app)
+                << warning << "\n";
+        entry.swapchain_warned = true;
+        return false;
+    }
+
     bool ensure_swapchain(WindowEntry& entry, uint32_t w, uint32_t h) {
         if (w == 0) w = 1;
         if (h == 0) h = 1;
         if (entry.swap_chain && entry.surface_w == w && entry.surface_h == h) {
-            return true;
+            { entry.swapchain_warned = false; return true; }
         }
         if (entry.swap_chain) {
             HRESULT hr = entry.swap_chain->ResizeBuffers(2, w, h, DXGI_FORMAT_B8G8R8A8_UNORM, 0);
@@ -356,7 +377,7 @@ struct RootlessCompositor::Impl {
                 entry.surface_w = w;
                 entry.surface_h = h;
                 layout(entry);
-                return true;
+                { entry.swapchain_warned = false; return true; }
             }
             entry.swap_chain.Reset();
         }
@@ -374,21 +395,30 @@ struct RootlessCompositor::Impl {
         HRESULT hr = dxgi_factory->CreateSwapChainForComposition(
             d3d_device.Get(), &scd, nullptr, &entry.swap_chain
         );
-        if (FAILED(hr)) return false;
+        if (FAILED(hr)) return swapchain_failed(entry);
 
         if (!entry.dcomp_target) {
             hr = dcomp_device->CreateTargetForHwnd(entry.hwnd, TRUE, &entry.dcomp_target);
-            if (FAILED(hr)) return false;
+            if (FAILED(hr)) {
+                entry.swap_chain.Reset();
+                return swapchain_failed(entry);
+            }
         }
         if (!entry.dcomp_visual) {
             hr = dcomp_device->CreateVisual(&entry.dcomp_visual);
-            if (FAILED(hr)) return false;
+            if (FAILED(hr)) {
+                entry.swap_chain.Reset();
+                return swapchain_failed(entry);
+            }
         }
         entry.dcomp_visual->SetContent(entry.swap_chain.Get());
         // Scaled windows (Settings > Mac app size, fullscreen): bilinear, not blocky pixels.
         entry.dcomp_visual->SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR);
         if (!entry.root_visual) {
-            if (FAILED(dcomp_device->CreateVisual(&entry.root_visual))) return false;
+            if (FAILED(dcomp_device->CreateVisual(&entry.root_visual))) {
+                entry.swap_chain.Reset();
+                return swapchain_failed(entry);
+            }
             entry.root_visual->AddVisual(entry.dcomp_visual.Get(), TRUE, nullptr);
         }
         entry.dcomp_target->SetRoot(entry.root_visual.Get());
@@ -397,7 +427,7 @@ struct RootlessCompositor::Impl {
         entry.surface_w = w;
         entry.surface_h = h;
         layout(entry);
-        return true;
+        { entry.swapchain_warned = false; return true; }
     }
 
     static LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
