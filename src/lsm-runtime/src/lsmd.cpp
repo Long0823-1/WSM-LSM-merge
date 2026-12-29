@@ -1291,9 +1291,29 @@ int main(int argc, char** argv) {
         if (streamer.on_scroll(ev)) return;
         guest_bridge.send_frame(lsm::proto::Channel::Window, lsm::proto::MsgType::InputScroll, &ev, sizeof(ev));
     };
+    // Parity item 291: name a connected discrete
+    // window-action (close/minimize/maximize/
+    // restore) send failure once per episode;
+    // move/resize/focus stay best-effort and
+    // disconnected stays a silent no-op.
+    std::atomic<bool> window_action_send_warned{false};
     input_cbs.on_window_action = [&](const lsm::proto::WindowActionEvent& ev) {
         if (streamer.on_window_action(ev)) return;
-        guest_bridge.send_frame(lsm::proto::Channel::Window, lsm::proto::MsgType::WindowAction, &ev, sizeof(ev));
+        const bool was_connected = guest_bridge.is_connected();
+        const bool sent = guest_bridge.send_frame(
+            lsm::proto::Channel::Window,
+            lsm::proto::MsgType::WindowAction, &ev, sizeof(ev));
+        if (sent) { window_action_send_warned.store(false); return; }
+        const std::string warning =
+            lsm::runtime::bridge_window_action_send_warning(
+                sent, was_connected,
+                window_action_send_warned.load(), ev.action);
+        if (!warning.empty()) {
+            window_action_send_warned.store(true);
+            std::ofstream(lsm_root + "\\logs\\window-stream.log",
+                          std::ios::app)
+                << warning << "\n";
+        }
     };
 
     input_cbs.hit_caption = [&](uint64_t id, int x, int y) { return streamer.hit_caption(id, x, y); };

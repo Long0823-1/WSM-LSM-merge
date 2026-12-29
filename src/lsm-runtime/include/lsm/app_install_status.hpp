@@ -778,6 +778,44 @@ inline std::string bridge_input_send_warning(
            "input may have been lost.";
 }
 
+// Parity item 291: two more bridge sends
+// discarded their result on both OSes. A
+// discrete window action (minimize / maximize
+// / restore / close, kinds 4-7) is not
+// superseded by the next event, unlike move /
+// resize / focus (kinds 1-3, still best-effort
+// on purpose), so a connected failure left the
+// window un-closed / un-minimized silently.
+// Committed IME text (Linux on_input_text;
+// Windows has no such callback and sends text
+// as key events) likewise vanished silently,
+// losing typed text. Both are named once per
+// failure episode; disconnected stays the
+// documented silent no-op and no action detail
+// or text content is echoed. Success behaviour
+// is unchanged.
+inline std::string bridge_window_action_send_warning(
+    bool sent, bool was_connected,
+    bool already_warned, uint32_t action) {
+    if (sent || !was_connected || already_warned ||
+        action < 4 || action > 7)
+        return {};
+    return "Couldn't send a window action to "
+           "the macOS runtime; the window may "
+           "not have closed, minimized, "
+           "maximized or restored.";
+}
+
+inline std::string bridge_input_text_send_warning(
+    bool sent, bool was_connected,
+    bool already_warned) {
+    if (sent || !was_connected || already_warned)
+        return {};
+    return "Couldn't send typed text to the "
+           "macOS runtime; some text may have "
+           "been lost.";
+}
+
 // Parity item 288: the compositor's own control
 // posts to its pump thread were discarded.
 // set_windows_visible and set_ui_scale exchanged

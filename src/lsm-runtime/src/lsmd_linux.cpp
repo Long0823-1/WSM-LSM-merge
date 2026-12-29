@@ -264,6 +264,8 @@ struct Daemon{
  Settings settings;InstallJob install;ImportJob import_job;std::thread import_thread;ExportJob export_job;std::thread export_thread;
  std::atomic<int> next_job{1};
  std::atomic<bool> input_send_warned{false}; // item 290: name bridge input loss once per episode
+ std::atomic<bool> window_action_send_warned{false}; // item 291
+ std::atomic<bool> input_text_send_warned{false}; // item 291
  std::recursive_mutex mu;
  // HTTP handlers run on detached threads but share cfg/settings/
  // provisioner state. Serializing handle() (and the idle tick)
@@ -896,11 +898,29 @@ struct Daemon{
    cb.on_mouse_move=[this](const lsm::proto::InputMouseMoveEvent& e){bridge.send_frame(lsm::proto::Channel::Window,lsm::proto::MsgType::InputMouseMove,&e,sizeof(e));};
    cb.on_mouse_button=[this](const lsm::proto::InputMouseButtonEvent& e){send_bridge_input(lsm::proto::MsgType::InputMouseButton,e);};
    cb.on_scroll=[this](const lsm::proto::InputScrollEvent& e){bridge.send_frame(lsm::proto::Channel::Window,lsm::proto::MsgType::InputScroll,&e,sizeof(e));};
-   cb.on_window_action=[this](const lsm::proto::WindowActionEvent& e){bridge.send_frame(lsm::proto::Channel::Window,lsm::proto::MsgType::WindowAction,&e,sizeof(e));};
+   // Parity item 291: name a connected discrete
+   // window-action send failure once per episode;
+   // move/resize/focus stay best-effort.
+   cb.on_window_action=[this](const lsm::proto::WindowActionEvent& e){
+     bool was_connected=bridge.is_connected();
+     bool sent=bridge.send_frame(lsm::proto::Channel::Window,lsm::proto::MsgType::WindowAction,&e,sizeof(e));
+     if(sent){window_action_send_warned.store(false);return;}
+     std::string warning=lsm::runtime::bridge_window_action_send_warning(
+       sent,was_connected,window_action_send_warned.load(),e.action);
+     if(!warning.empty()){window_action_send_warned.store(true);daemon_log(warning);}};
    cb.on_focus_lost=[this](uint64_t){};
+   // Parity item 291: committed IME text is not
+   // superseded by the next event; name a
+   // connected send failure once per episode
+   // (the text itself is never logged).
    cb.on_input_text=[this](uint64_t,const std::string& text){
-     bridge.send_frame(lsm::proto::Channel::Window,lsm::proto::MsgType::InputText,
-                       text.data(),static_cast<uint32_t>(text.size()));};
+     bool was_connected=bridge.is_connected();
+     bool sent=bridge.send_frame(lsm::proto::Channel::Window,lsm::proto::MsgType::InputText,
+                       text.data(),static_cast<uint32_t>(text.size()));
+     if(sent){input_text_send_warned.store(false);return;}
+     std::string warning=lsm::runtime::bridge_input_text_send_warning(
+       sent,was_connected,input_text_send_warned.load());
+     if(!warning.empty()){input_text_send_warned.store(true);daemon_log(warning);}};
    std::string err;
    if(!compositor.start(cb,err)){
      daemon_log("compositor start failed: "+err);
@@ -4437,8 +4457,12 @@ struct Daemon{
        // frame the text-input-v3 commit handler sends.
        std::string text=json_string(body,"text");
        if(text.empty()){code=400;return err_json("text action needs a text field");}
-       bridge.send_frame(lsm::proto::Channel::Window,lsm::proto::MsgType::InputText,
-                         text.data(),static_cast<uint32_t>(text.size()));
+       // Parity item 291: do not claim success for
+       // a text frame that never reached the guest
+       // (Windows answers 409 when not connected).
+       if(!bridge.send_frame(lsm::proto::Channel::Window,lsm::proto::MsgType::InputText,
+                         text.data(),static_cast<uint32_t>(text.size()))){
+         code=409;return err_json("input-test failed: could not send text to guest");}
        return ok_json(true,",\"action\":\"text\"");
      }
      bool ok=compositor.inject_input_for_test(wid,action,

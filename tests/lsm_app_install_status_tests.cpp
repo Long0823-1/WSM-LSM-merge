@@ -531,6 +531,62 @@ int main() {
            "stay blank while preparing it is "
            "retried.");
 
+    // Parity item 291: a connected discrete
+    // window-action send failure is named once
+    // per episode; move/resize/focus (1-3),
+    // unknown kinds, success, disconnected and
+    // already-warned are silent.
+    for (uint32_t action = 0; action <= 9; ++action) {
+        const bool discrete = action >= 4 && action <= 7;
+        assert(bridge_window_action_send_warning(
+                   true, true, false, action).empty());
+        assert(bridge_window_action_send_warning(
+                   false, false, false, action).empty());
+        assert(bridge_window_action_send_warning(
+                   false, true, true, action).empty());
+        assert(bridge_window_action_send_warning(
+                   false, true, false, action).empty()
+               == !discrete);
+    }
+    assert(bridge_window_action_send_warning(
+               false, true, false, 7) ==
+           "Couldn't send a window action to "
+           "the macOS runtime; the window may "
+           "not have closed, minimized, "
+           "maximized or restored.");
+
+    // Parity item 291: a connected committed-text
+    // send failure is named once per episode;
+    // success, disconnected and already-warned
+    // are silent, no text echoed.
+    assert(bridge_input_text_send_warning(true, true, false).empty());
+    assert(bridge_input_text_send_warning(true, false, false).empty());
+    assert(bridge_input_text_send_warning(false, false, false).empty());
+    assert(bridge_input_text_send_warning(false, true, true).empty());
+    assert(bridge_input_text_send_warning(false, true, false) ==
+           "Couldn't send typed text to the "
+           "macOS runtime; some text may have "
+           "been lost.");
+
+    // Parity item 291: a present-stage failure is
+    // named once per window; success and
+    // already-warned are silent, no title echoed.
+    assert(lsm::compositor::
+               compositor_present_warning(true, false)
+               .empty());
+    assert(lsm::compositor::
+               compositor_present_warning(true, true)
+               .empty());
+    assert(lsm::compositor::
+               compositor_present_warning(false, true)
+               .empty());
+    assert(lsm::compositor::
+               compositor_present_warning(false, false) ==
+           "Couldn't show a macOS runtime "
+           "window's contents on this PC; it may "
+           "stay blank or stale while showing "
+           "them is retried.");
+
     std::cout << "lsm_app_install_status_tests: ok\n";
     return 0;
 }
