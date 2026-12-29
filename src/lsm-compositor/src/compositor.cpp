@@ -77,6 +77,13 @@ struct WindowEntry {
     bool fullscreen = false;
     bool suppress_escape_release = false;
     bool menu = false;
+    // Parity item 303: measured Windows frame
+    // insets (caption + sizing borders); zero
+    // for popup windows. display_rect expands
+    // the client rectangle by these so the
+    // client area is bounds x scale and no
+    // strip of the frame is clipped.
+    WindowFrameInsets frame_insets{};
     RECT restored_rect{};
     LONG_PTR restored_style = 0;
     uint64_t frames_presented = 0;
@@ -309,12 +316,45 @@ struct RootlessCompositor::Impl {
         return inside;
     }
 
+    // Parity item 303: measure the actual frame
+    // insets from the live window (exact at any
+    // DPI/style); fullscreen, minimized and
+    // maximized host states have no meaningful
+    // frame to measure, so the last framed
+    // measurement stands.
+    void refresh_frame_insets(WindowEntry& entry) {
+        if (!entry.hwnd || entry.fullscreen || IsIconic(entry.hwnd) ||
+            IsZoomed(entry.hwnd))
+            return;
+        RECT window{}, client{};
+        if (!GetWindowRect(entry.hwnd, &window) ||
+            !GetClientRect(entry.hwnd, &client))
+            return;
+        POINT origin{client.left, client.top};
+        if (!ClientToScreen(entry.hwnd, &origin)) return;
+        if (client.right <= client.left ||
+            client.bottom <= client.top)
+            return;
+        entry.frame_insets = frame_insets_from_rects(
+            {window.left, window.top, window.right, window.bottom},
+            {origin.x, origin.y, origin.x + (client.right - client.left),
+             origin.y + (client.bottom - client.top)});
+    }
+
     RECT display_rect(const WindowEntry& entry) {
         const float k = drawn_scale.load();
         RECT result{std::lround(entry.bounds.x * k), std::lround(entry.bounds.y * k), 0, 0};
         result.right = result.left + std::lround(entry.bounds.width * k);
         result.bottom = result.top + std::lround(entry.bounds.height * k);
-        if (!entry.menu) return result;
+        if (!entry.menu) {
+            // Parity item 303: `result` is the
+            // client rectangle; the window
+            // rectangle expands by the frame.
+            const auto host = window_rect_for_client(
+                {result.left, result.top, result.right, result.bottom},
+                entry.frame_insets);
+            return {host.left, host.top, host.right, host.bottom};
+        }
         for (const auto& [id, parent] : windows) {
             if (!parent->fullscreen || parent->pid != entry.pid) continue;
             RECT client{}, screen{}; GetClientRect(parent->hwnd, &client); GetWindowRect(parent->hwnd, &screen);
@@ -326,7 +366,13 @@ struct RootlessCompositor::Impl {
             result.bottom = result.top + static_cast<LONG>(entry.bounds.height * scale);
             break;
         }
-        return result;
+        // Parity item 303: menu windows are
+        // popups (zero insets), expanded the
+        // same way for uniformity.
+        const auto host = window_rect_for_client(
+            {result.left, result.top, result.right, result.bottom},
+            entry.frame_insets);
+        return {host.left, host.top, host.right, host.bottom};
     }
 
     void toggle_fullscreen(uint64_t wid) {
@@ -482,6 +528,7 @@ struct RootlessCompositor::Impl {
                 for (auto& [id, entry] : self->windows) {
                     if (!entry->hwnd) continue;
                     if (!entry->in_move && !entry->fullscreen) {
+                        self->refresh_frame_insets(*entry);
                         const auto display = self->display_rect(*entry);
                         SetWindowPos(entry->hwnd, nullptr, display.left, display.top, display.right - display.left,
                                      display.bottom - display.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
@@ -684,11 +731,13 @@ struct RootlessCompositor::Impl {
                 // While the user drags, Windows owns the position: runtime updates must not
                 // move the window back under the mouse (that made drags stutter).
                 int ended_edge = 0; RECT last{};
+                WindowFrameInsets insets{};
                 {
                     std::lock_guard<std::recursive_mutex> lock(self->mutex);
                     if (auto it = self->windows.find(wid); it != self->windows.end()) {
                         auto& e = *it->second;
                         e.in_move = (msg == WM_ENTERSIZEMOVE);
+                        insets = e.frame_insets;
                         if (msg == WM_EXITSIZEMOVE && e.sizing_edge) {
                             ended_edge = e.sizing_edge;
                             e.sizing_edge = 0;
@@ -701,8 +750,14 @@ struct RootlessCompositor::Impl {
                 }
                 if (ended_edge && self->callbacks.on_resize) {
                     const float k = self->drawn_scale.load();
-                    self->callbacks.on_resize(wid, 2, ended_edge, std::lround(last.left / k), std::lround(last.top / k),
-                                              std::lround((last.right - last.left) / k), std::lround((last.bottom - last.top) / k));
+                    // Parity item 303: the drag
+                    // geometry is the client
+                    // rectangle (guest origin/size),
+                    // not the framed window rect.
+                    const auto client = client_rect_for_window(
+                        {last.left, last.top, last.right, last.bottom}, insets);
+                    self->callbacks.on_resize(wid, 2, ended_edge, std::lround(client.left / k), std::lround(client.top / k),
+                                              std::lround((client.right - client.left) / k), std::lround((client.bottom - client.top) / k));
                 }
                 break;
             }
@@ -711,6 +766,7 @@ struct RootlessCompositor::Impl {
                 const RECT* r = reinterpret_cast<const RECT*>(lParam);
                 const int edge = static_cast<int>(wParam);
                 int phase = 1;
+                WindowFrameInsets insets{};
                 {
                     std::lock_guard<std::recursive_mutex> lock(self->mutex);
                     auto it = self->windows.find(wid);
@@ -718,23 +774,32 @@ struct RootlessCompositor::Impl {
                     auto& e = *it->second;
                     if (!e.sizing_edge) { e.sizing_edge = edge; phase = 0; }
                     e.anchor_right = edge == WMSZ_LEFT || edge == WMSZ_BOTTOMLEFT;
+                    insets = e.frame_insets;
                 }
                 const float k = self->drawn_scale.load();
-                self->callbacks.on_resize(wid, phase, edge, std::lround(r->left / k), std::lround(r->top / k),
-                                          std::lround((r->right - r->left) / k), std::lround((r->bottom - r->top) / k));
+                // Parity item 303: as above, report
+                // the proposed client rectangle.
+                const auto client = client_rect_for_window(
+                    {r->left, r->top, r->right, r->bottom}, insets);
+                self->callbacks.on_resize(wid, phase, edge, std::lround(client.left / k), std::lround(client.top / k),
+                                          std::lround((client.right - client.left) / k), std::lround((client.bottom - client.top) / k));
                 break;
             }
             case WM_MOVE:
             case WM_SIZE: {
-                // Parity item 301: WM_MOVE/WM_SIZE
-                // report the client area; the args
-                // are the window rectangle in
-                // runtime points (what display_rect
-                // places), and a geometry matching
-                // the tracked bounds is a sync echo,
-                // not a user drag, so it is not
-                // sent. Fullscreen/minimized are
-                // host states, not guest geometry.
+                // Parity item 301: a geometry
+                // matching the tracked bounds is a
+                // sync echo, not a user drag, so
+                // it is not sent. Fullscreen/
+                // minimized are host states, not
+                // guest geometry. Parity item 303:
+                // the args are the client
+                // rectangle in runtime points
+                // (guest origin/size; display_rect
+                // places the client there and
+                // expands the window by the
+                // frame), which for a popup is
+                // the window rectangle as before.
                 proto::WindowRect tracked{};
                 bool have_tracked = false;
                 bool fullscreen = false;
@@ -751,8 +816,13 @@ struct RootlessCompositor::Impl {
                 if (fullscreen) return 0;
                 if (msg == WM_SIZE && wParam == SIZE_MINIMIZED) break;
                 if (!self->callbacks.on_window_action) break;
-                RECT rect{};
-                if (!GetWindowRect(hwnd, &rect)) break;
+                RECT client{};
+                if (!GetClientRect(hwnd, &client)) break;
+                POINT origin{client.left, client.top};
+                if (!ClientToScreen(hwnd, &origin)) break;
+                RECT rect{origin.x, origin.y,
+                          origin.x + (client.right - client.left),
+                          origin.y + (client.bottom - client.top)};
                 const float k = self->drawn_scale.load();
                 proto::WindowActionEvent ev{};
                 ev.window_id = wid;
@@ -944,9 +1014,26 @@ struct RootlessCompositor::Impl {
             if (menu) ex_style |= WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE;
             else if (popup) ex_style |= WS_EX_APPWINDOW;
 
+            // Parity item 303: seed the frame
+            // insets from the style so the first
+            // placement already sizes the client
+            // to the bounds; the live measurement
+            // after creation corrects any DPI
+            // difference before the window shows.
+            {
+                RECT probe{0, 0, 100, 100};
+                if (AdjustWindowRectEx(&probe, style, FALSE, ex_style))
+                    entry->frame_insets = frame_insets_from_rects(
+                        {probe.left, probe.top, probe.right, probe.bottom},
+                        {0, 0, 100, 100});
+            }
             const auto display = display_rect(*entry);
-            int w = display.right > display.left ? display.right - display.left : 800;
-            int h = display.bottom > display.top ? display.bottom - display.top : 600;
+            int w = display.right - display.left -
+                    entry->frame_insets.left - entry->frame_insets.right;
+            int h = display.bottom - display.top -
+                    entry->frame_insets.top - entry->frame_insets.bottom;
+            if (w <= 0) w = 800;
+            if (h <= 0) h = 600;
             std::wstring wtitle = utf8_to_wide(title.empty() ? "macOS Application (LSM)" : title);
 
             HWND hwnd = CreateWindowExW(
@@ -995,6 +1082,23 @@ struct RootlessCompositor::Impl {
             // reach macOS instead of opening a Windows composition.
             ImmAssociateContext(hwnd, nullptr);
             entry->hwnd = hwnd;
+            // Parity item 303: correct the seeded
+            // insets with the live frame and
+            // re-place once if they differed, so
+            // the client area is bounds x scale
+            // from the first show.
+            refresh_frame_insets(*entry);
+            {
+                const auto corrected = display_rect(*entry);
+                RECT cur{};
+                if (GetWindowRect(hwnd, &cur) &&
+                    (cur.left != corrected.left || cur.top != corrected.top ||
+                     cur.right != corrected.right || cur.bottom != corrected.bottom))
+                    SetWindowPos(hwnd, nullptr, corrected.left, corrected.top,
+                                 corrected.right - corrected.left,
+                                 corrected.bottom - corrected.top,
+                                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+            }
             ensure_swapchain(*entry, static_cast<uint32_t>(w), static_cast<uint32_t>(h));
 
             hwnd_to_id[hwnd] = desc.window_id;
@@ -1019,6 +1123,11 @@ struct RootlessCompositor::Impl {
             RECT cur{};
             GetWindowRect(entry.hwnd, &cur);
             entry.bounds = desc.bounds;
+            // Parity item 303: a DPI/style change
+            // since creation changes the frame;
+            // re-measure so the sync below keeps
+            // the client at bounds x scale.
+            refresh_frame_insets(entry);
             const auto display = display_rect(entry);
             bool same = cur.left == display.left && cur.top == display.top &&
                         cur.right == display.right && cur.bottom == display.bottom;

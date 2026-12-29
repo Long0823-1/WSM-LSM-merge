@@ -11265,6 +11265,38 @@ Linux packaging scripts only.
     (delta conversion combinations) and
     `lsm_app_sync_tests` (horizontal batch merging
     and cadence). Real-hardware readback 🔬.
+303. ✅ A framed bridge window's client area is
+    the tracked bounds x UI scale on Windows.
+    The host window was placed by its window
+    rectangle at bounds x scale, so the client
+    area where the frame is drawn (bounds x
+    scale, top-left aligned) was smaller by
+    the Windows frame (caption + sizing
+    borders) and the right and bottom strips
+    of the guest window were clipped away and
+    unreachable by the pointer; Linux X11
+    sizes the client to the bounds with the
+    window manager's frame outside it. The
+    window rectangle now expands by the
+    measured frame insets (seeded from the
+    style via AdjustWindowRectEx, corrected
+    from the live window before first show
+    and re-measured on sync/rescale, so a DPI
+    change keeps the client exact; shared
+    `lsm/compositor.hpp` frame_insets_from_rects
+    / window_rect_for_client /
+    client_rect_for_window), and Move/Resize
+    plus resize-drag geometry is read back
+    from the client rectangle, so item 301's
+    echo suppression still compares like with
+    like. Popup (streamer) windows have zero
+    insets and are unchanged. Success
+    behaviour and bytes are otherwise
+    unchanged. Both-OS
+    `lsm_app_install_status_tests` extended
+    (inset measurement, expansion and
+    read-back combinations). Real-hardware
+    readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
