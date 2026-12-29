@@ -12203,6 +12203,46 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 260", self.docs)
 
+    def test_app_library_save_verified(self):
+        # Parity item 261: AppRegistry::save
+        # threw on a blocked parent, truncated
+        # the library in place and returned
+        # true unchecked after write/close;
+        # the Windows install job discarded
+        # the result and claimed installed.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_library_save_answers.hpp")
+        self.assertIn("Parity item 261", header)
+        for fn in ("app_library_save_persisted(",
+                   "app_library_save_error("):
+            self.assertIn(fn, header)
+        self.assertIn('"could not save app registry"', header)
+        registry = read(
+            "src/lsm-runtime/src/app_registry.cpp")
+        self.assertIn("app_library_save_persisted(", registry)
+        self.assertIn("internal_save_readback_matches(json, back.str())",
+                      registry)
+        self.assertNotIn(
+            "std::filesystem::create_directories("
+            "std::filesystem::path(storage_file_).parent_path())",
+            registry)
+        installer = read(
+            "src/lsm-runtime/src/app_installer.cpp")
+        self.assertIn("if (!registry_.save())", installer)
+        self.assertIn("fail(app_library_save_error())", installer)
+        self.assertNotIn("            registry_.save();", installer)
+        tests = read(
+            "tests/"
+            "lsm_app_library_save_answers_"
+            "tests.cpp")
+        self.assertIn("item 261", tests)
+        self.assertIn(
+            "261. \u2705 The app library save",
+            self.parity)
+        self.assertIn(
+            "parity item 261", self.docs)
+
     def test_whpx_probe_tolerates_crlf_output(self):
         # Parity item 251: QEMU prints CRLF on Windows and .NET
         # regex $ anchors before \n only, so (?m)^whpx$ never
