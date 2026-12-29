@@ -638,6 +638,40 @@ int main() {
     assert(capture_density_recorded(false, 1.8, 1.0) == 1.0);
     assert(capture_density_recorded(false, 1.8, 0.0) == 0.0);
 
+    // Parity item 293: oversized clipboard copies
+    // are named in both directions (disconnected
+    // stays silent), the limit boundary is exact,
+    // and an unmatched resize-drag start is named
+    // while a started drag is silent.
+    assert(!clipboard_text_too_large(0));
+    assert(!clipboard_text_too_large(
+        kClipboardTextLimit - 1));
+    assert(!clipboard_text_too_large(
+        kClipboardTextLimit));
+    assert(clipboard_text_too_large(
+        kClipboardTextLimit + 1));
+    assert(clipboard_too_large_warning(true, false)
+               .empty());
+    assert(clipboard_too_large_warning(false, false)
+               .empty());
+    assert(clipboard_too_large_warning(true, true) ==
+           "Couldn't copy the Windows clipboard "
+           "into the macOS runtime; the copied "
+           "text is too large to share, so "
+           "pasting there will use the previous "
+           "clipboard.");
+    assert(clipboard_too_large_warning(false, true) ==
+           "Couldn't copy the macOS clipboard "
+           "to Windows; the copied text is too "
+           "large to share, so pasting on "
+           "Windows will use the previous "
+           "clipboard.");
+    assert(resize_drag_start_warning(true).empty());
+    assert(resize_drag_start_warning(false) ==
+           "Couldn't start resizing a macOS "
+           "runtime window; the drag won't "
+           "change its size in the runtime.");
+
     std::cout << "lsm_app_install_status_tests: ok\n";
     return 0;
 }
