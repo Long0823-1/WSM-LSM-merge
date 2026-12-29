@@ -8537,6 +8537,18 @@ int main(int argc, char** argv) {
                 } else if (!streamer.watching()) {
                     resp = http_response(409, err_json(
                         "input-test failed: guest not connected"));
+                } else if (lsm::runtime::
+                               clipboard_text_too_large(
+                                   text.size())) {
+                    // Parity item 293: oversized text
+                    // never reaches the guest clipboard
+                    // (set_guest_clipboard drops it), so
+                    // answer 409 instead of claiming
+                    // success for a text that was not
+                    // delivered. Success bytes unchanged.
+                    resp = http_response(409, err_json(
+                        "input-test failed: text too large "
+                        "for the guest clipboard"));
                 } else {
                     streamer.set_guest_clipboard(text);
                     resp = http_response(200,

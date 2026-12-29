@@ -10866,6 +10866,52 @@ Linux packaging scripts only.
     `lsm_app_install_status_tests` extended
     (all combinations). Real-hardware
     readback 🔬.
+293. ✅ The remaining silent edges of the
+    streamer drop, resize-drag and clipboard
+    paths are named instead of vanishing.
+    Items 278/279 named their main failures,
+    but a host copy over the shared-text
+    limit was dropped by set_guest_clipboard
+    before the item 279 push, a guest copy
+    at/over the watch script's limit was
+    never sent to Windows (the watch script
+    now reports it with an X line), and the
+    input-test text action answered 200 for
+    an oversized text that never reached the
+    guest, so pasting on the other side
+    silently used the previous clipboard
+    (shared `lsm/app_install_status.hpp`
+    clipboard_text_too_large /
+    clipboard_too_large_warning, named per
+    oversized copy in `window-stream.log`,
+    text never logged; input-test answers
+    409). A file drop onto a host window
+    whose guest window had already vanished
+    returned before the item 278 counts (now
+    named with the same counts-only
+    dropped_files_warning), and a resize drag
+    whose start could not be matched to a
+    resizable guest window never pressed the
+    guest edge, so the whole drag silently
+    changed nothing there
+    (resize_drag_start_warning, once per
+    drag at phase 0, no window title
+    echoed). Audited and left best-effort on
+    purpose: empty and disconnected
+    clipboard copies (documented no-op),
+    non-text guest copies (sharing is
+    text-only), the top resize edge (the
+    title bar; the compositor offers no
+    resize band there), resize phases after
+    a start that never matched, and the
+    queued resize pointer/button delivery
+    itself (the input thread retries the QMP
+    input-send-event and logs a still-unacked
+    delivery, item 291). Success behaviour
+    and bytes are unchanged. Both-OS
+    `lsm_app_install_status_tests` extended
+    (all combinations). Real-hardware
+    readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

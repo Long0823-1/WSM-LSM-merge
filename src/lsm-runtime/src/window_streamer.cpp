@@ -139,6 +139,7 @@ while (true) {
     var t = pb.stringForType("public.utf8-plain-text");
     if (t && !t.isNil() && t.length < 1000000)
       out("C " + ObjC.unwrap(t.dataUsingEncoding($.NSUTF8StringEncoding).base64EncodedStringWithOptions(0)));
+    else if (t && !t.isNil()) out("X");   // parity item 293: oversized text copy, named host-side
   }
   var l = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1 | 16, 0))) || [];
   var r = [], setup = false;
@@ -405,7 +406,20 @@ int WindowStreamer::quick(const std::string& command, std::string* out, uint32_t
 }
 
 void WindowStreamer::set_guest_clipboard(const std::string& text) {
-    if (text.empty() || text.size() > 1000000 || !watching_.load()) return;
+    if (text.empty() || !watching_.load()) return;
+    // Parity item 293: an oversized host copy was
+    // dropped here silently, before the item 279
+    // push could name anything; name it instead
+    // (the text itself is never logged). Copying
+    // while disconnected stays a silent no-op.
+    if (clipboard_text_too_large(text.size())) {
+        if (const std::string warning =
+                clipboard_too_large_warning(true, true);
+            !warning.empty())
+            std::ofstream(root_ + "\\logs\\window-stream.log", std::ios::app)
+                << warning << "\n";
+        return;
+    }
     {
         std::lock_guard<std::mutex> lk(clip_mu_);
         if (text == last_clip_) return;                            // came from the guest
@@ -571,8 +585,21 @@ bool WindowStreamer::reveal_windows_drives() {
 }
 
 void WindowStreamer::open_dropped_files(uint64_t host_window_id, const std::vector<std::wstring>& paths) {
+    if (paths.empty()) return;
     GuestWin g;
-    if (!lookup(host_window_id, g) || paths.empty()) return;
+    if (!lookup(host_window_id, g)) {
+        // Parity item 293: a drop onto a host window
+        // whose guest window already vanished
+        // returned before the item 278 counts, so
+        // the whole drop vanished silently; name it
+        // with the same counts-only warning.
+        if (const std::string warning = dropped_files_warning(
+                static_cast<int>(paths.size()), 0, true, false);
+            !warning.empty())
+            std::ofstream(root_ + "\\logs\\window-stream.log", std::ios::app)
+                << warning << "\n";
+        return;
+    }
     bool share_on;
     { std::lock_guard<std::mutex> lk(share_mu_); share_on = share_on_ && !share_url_.empty(); }
     const std::string bundle = g.bundle;
@@ -924,6 +951,17 @@ void WindowStreamer::watch_loop() {
                             }
                         }).detach();
                     }
+                } else if (line == "X") {
+                    // Parity item 293: the guest copied text
+                    // at/over the watch limit; it is not
+                    // sent, so name it instead of leaving
+                    // the previous Windows clipboard in
+                    // place silently (text never logged).
+                    if (const std::string warning =
+                            clipboard_too_large_warning(false, true);
+                        !warning.empty())
+                        std::ofstream(root_ + "\\logs\\window-stream.log", std::ios::app)
+                            << warning << "\n";
                 } else if (line.rfind("C ", 0) == 0) {
                     std::string text = b64_decode(line.substr(2));
                     {
@@ -2361,7 +2399,25 @@ void WindowStreamer::on_resize_drag(uint64_t window_id, int phase, int edge, int
     // resize band straddles it), so a window that can't be resized only gets a click on its
     // border.
     GuestWin g;
-    if (!lookup(window_id, g) || !app_layer(g.layer) || g.w <= 2 || g.h <= 2) return;
+    if (!lookup(window_id, g) || !app_layer(g.layer) || g.w <= 2 || g.h <= 2) {
+        // Parity item 293: a drag start that cannot be
+        // matched to a resizable guest window never
+        // presses the guest edge, and every later
+        // phase then returns silently too, so the
+        // drag changed nothing in the runtime with
+        // nothing logged; name the start once per
+        // drag (no window title echoed). Queued
+        // delivery itself is retried/logged by the
+        // input thread (item 291).
+        if (phase == 0) {
+            if (const std::string warning =
+                    resize_drag_start_warning(false);
+                !warning.empty())
+                std::ofstream(root_ + "\\logs\\window-stream.log", std::ios::app)
+                    << warning << "\n";
+        }
+        return;
+    }
     std::pair<int, int> off{0, 0};
     {
         std::lock_guard<std::mutex> lk(mu_);
@@ -2370,7 +2426,20 @@ void WindowStreamer::on_resize_drag(uint64_t window_id, int phase, int edge, int
     const bool left = edge == WMSZ_LEFT || edge == WMSZ_BOTTOMLEFT;
     const bool right = edge == WMSZ_RIGHT || edge == WMSZ_BOTTOMRIGHT;
     const bool bottom = edge == WMSZ_BOTTOM || edge == WMSZ_BOTTOMLEFT || edge == WMSZ_BOTTOMRIGHT;
-    if (!left && !right && !bottom) return;
+    if (!left && !right && !bottom) {
+        // Parity item 293: same naming for a drag
+        // start on an edge the guest drag cannot
+        // follow (the compositor offers no top
+        // resize band, so this is defensive).
+        if (phase == 0) {
+            if (const std::string warning =
+                    resize_drag_start_warning(false);
+                !warning.empty())
+                std::ofstream(root_ + "\\logs\\window-stream.log", std::ios::app)
+                    << warning << "\n";
+        }
+        return;
+    }
     auto grab = [&](int rx, int ry, int rw, int rh, int& px, int& py) {
         px = left ? rx : right ? rx + rw - 1 : rx + rw / 2;
         py = bottom ? ry + rh - 1 : ry + rh / 2;

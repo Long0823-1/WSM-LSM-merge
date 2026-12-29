@@ -11628,6 +11628,47 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 292", self.docs)
 
+    def test_streamer_silent_edges_named(self):
+        # Parity item 293: oversized clipboard
+        # copies (both directions), a drop onto
+        # a vanished guest window and an
+        # unmatched resize-drag start discarded
+        # their failure silently, and input-test
+        # text answered 200 for oversized text
+        # that never reached the guest.
+        hdr = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_install_status.hpp")
+        self.assertIn("Parity item 293", hdr)
+        for token in (
+                "clipboard_text_too_large(",
+                "clipboard_too_large_warning(",
+                "resize_drag_start_warning("):
+            self.assertIn(token, hdr)
+        streamer = read(
+            "src/lsm-runtime/src/"
+            "window_streamer.cpp")
+        self.assertIn("Parity item 293", streamer)
+        for token in (
+                "clipboard_text_too_large(",
+                "clipboard_too_large_warning(",
+                "resize_drag_start_warning(",
+                'out("X")',
+                'line == "X"'):
+            self.assertIn(token, streamer)
+        lsmd = read("src/lsm-runtime/src/lsmd.cpp")
+        self.assertIn("Parity item 293", lsmd)
+        self.assertIn(
+            "clipboard_text_too_large(", lsmd)
+        self.assertIn(
+            "Parity item 293",
+            read("tests/"
+                 "lsm_app_install_status_tests.cpp"))
+        self.assertIn(
+            "293. \u2705", self.parity)
+        self.assertIn(
+            "parity item 293", self.docs)
+
     def test_guest_scripts_resolve_from_dev_build(self):
         # Parity item 232: lsmd.exe
         # running from

@@ -938,4 +938,74 @@ inline std::string ui_scale_apply_warning(
            "is retried.";
 }
 
+// Parity item 293: the remaining silent edges of
+// the streamer drop / resize-drag / clipboard
+// paths (items 278/279 named their main
+// failures). A host copy over the shared-text
+// limit was dropped by set_guest_clipboard
+// before the item 279 push, and a guest copy
+// at/over the watch script's limit was never
+// sent to Windows, so pasting on the other
+// side silently used the previous clipboard;
+// the input-test text action likewise answered
+// 200 for an oversized text that never reached
+// the guest. A file drop onto a host window
+// whose guest window had already vanished
+// returned before the item 278 counts, and a
+// resize drag whose start could not be matched
+// to a resizable guest window never pressed
+// the guest edge, so the whole drag silently
+// changed nothing there. Oversized copies and
+// an unmatched drag start are now named in
+// window-stream.log (the clipboard text, file
+// names and window title are never echoed),
+// the drop reuses dropped_files_warning, and
+// input-test answers 409 for oversized text.
+// Audited and left best-effort on purpose:
+// empty and disconnected clipboard copies
+// (documented no-op), non-text guest copies
+// (sharing is text-only), the top resize edge
+// (the title bar; the compositor offers no
+// resize band there), resize phases after a
+// start that never matched, and the queued
+// resize pointer/button delivery itself (the
+// input thread retries the QMP
+// input-send-event and logs a still-unacked
+// delivery, item 291). Linux has no
+// WindowStreamer drop/resize/clipboard-push
+// site to align; the limit, verdicts and
+// wording live here so both OSes pin them.
+// Success behaviour and bytes are unchanged.
+inline constexpr std::string::size_type
+    kClipboardTextLimit = 1000000;
+
+inline bool clipboard_text_too_large(
+    std::string::size_type size) {
+    return size > kClipboardTextLimit;
+}
+
+inline std::string clipboard_too_large_warning(
+    bool to_guest, bool watching) {
+    if (!watching) return {};
+    return to_guest
+        ? "Couldn't copy the Windows clipboard "
+          "into the macOS runtime; the copied "
+          "text is too large to share, so "
+          "pasting there will use the previous "
+          "clipboard."
+        : "Couldn't copy the macOS clipboard "
+          "to Windows; the copied text is too "
+          "large to share, so pasting on "
+          "Windows will use the previous "
+          "clipboard.";
+}
+
+inline std::string resize_drag_start_warning(
+    bool started) {
+    if (started) return {};
+    return "Couldn't start resizing a macOS "
+           "runtime window; the drag won't "
+           "change its size in the runtime.";
+}
+
 }  // namespace lsm::runtime
