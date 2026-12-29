@@ -20,6 +20,7 @@
 #include "lsm/drive_kind.hpp"
 #include "lsm/runtime_ready.hpp"
 #include "lsm/internal_save_answers.hpp"
+#include "lsm/payload_write_answers.hpp"
 #include "lsm/secret_file.hpp"
 #include "lsm/runtime_password_paths.hpp"
 #include "lsm/setup_lock.hpp"
@@ -1846,6 +1847,23 @@ std::string kcpassword(const std::string& pw) {
 
 bool Provisioner::make_payload(std::string& dir, std::string& err) {
     if (!ssh_tools_available()) { err = ssh_tools_missing_message(); return false; }
+    // Parity item 264: a payload write counts only when the
+    // stream is good after close and the file reads back
+    // byte-for-byte; tightening (item 260) an empty file
+    // succeeds, so it cannot stand in for the write landing.
+    // Contents are never logged or put in the error.
+    auto write_payload_file = [](const std::string& path,
+                                 const std::string& data) {
+        bool good = false;
+        {
+            std::ofstream out(path, std::ios::binary | std::ios::trunc);
+            out.write(data.data(),
+                      static_cast<std::streamsize>(data.size()));
+            out.close();
+            good = static_cast<bool>(out);
+        }
+        return payload_write_landed(good, read_all(path) == data);
+    };
     const std::string guest = root_ + "\\runtime\\config\\guest";
     const std::string key = guest + "\\id_ed25519";
     // The saved password is per-VM (parity item 62): claim the
@@ -1868,7 +1886,10 @@ bool Provisioner::make_payload(std::string& dir, std::string& err) {
         if (run_quiet_capture(ssh_tool_command("ssh-keygen") + " -y -f \"" + key + "\"", 60000, pub) != 0 || pub.empty()) {
             err = "Windows' OpenSSH client (ssh-keygen) isn't available."; return false;
         }
-        std::ofstream(key + ".pub", std::ios::binary | std::ios::trunc) << pub << " lsm-runtime\n";
+        if (!write_payload_file(key + ".pub", pub + " lsm-runtime\n")) {
+            err = payload_write_error("id_ed25519.pub");
+            return false;
+        }
     }
     // OpenSSH refuses a private key other accounts can read.
     if (ssh_private_key_path(root_).empty()) { err = "LSM couldn't protect its private SSH key."; return false; }
@@ -1906,7 +1927,12 @@ bool Provisioner::make_payload(std::string& dir, std::string& err) {
         static const char cs[] = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
         std::random_device rd;   // MSVC: rand_s, a CSPRNG
         for (int i = 0; i < 20; ++i) pw.push_back(cs[rd() % (sizeof(cs) - 1)]);
-        std::ofstream(pwfile, std::ios::binary | std::ios::trunc) << pw;
+        if (!write_payload_file(pwfile, pw)) {
+            std::error_code rec;
+            fs::remove(pwfile, rec);
+            err = payload_write_error("saved password");
+            return false;
+        }
     }
     // Parity item 260: the saved
     // password and the legacy payload
@@ -1928,10 +1954,20 @@ bool Provisioner::make_payload(std::string& dir, std::string& err) {
         err = secret_permissions_error("offline payload folder");
         return false;
     }
-    std::ofstream(dir + "\\authorized_keys", std::ios::binary) << read_all(key + ".pub");
-    std::ofstream(dir + "\\password", std::ios::binary) << pw;
-    std::string kc = kcpassword(pw);
-    std::ofstream(dir + "\\kcpassword", std::ios::binary).write(kc.data(), static_cast<std::streamsize>(kc.size()));
+    const std::string pub = read_all(key + ".pub");
+    const std::string kc = kcpassword(pw);
+    const struct { const char* name; const std::string* data; }
+        payload_files[] = {{"authorized_keys", &pub},
+                           {"password", &pw},
+                           {"kcpassword", &kc}};
+    for (const auto& f : payload_files) {
+        if (f.data->empty() ||
+            !write_payload_file(dir + "\\" + f.name, *f.data)) {
+            fs::remove_all(dir, ec);
+            err = payload_write_error(f.name);
+            return false;
+        }
+    }
     if (!tighten_secret_path(dir + "\\password", 0600) ||
         !tighten_secret_path(dir + "\\kcpassword", 0600)) {
         fs::remove_all(dir, ec);
