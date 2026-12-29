@@ -2250,7 +2250,8 @@ struct RootlessCompositor::Impl{
          ++phys.x11_button;note_physical(PK_X11_BUTTON,id);
          if(ev.type==ButtonPress){auto wi=wins.find(id);
            if(wi!=wins.end())wi->second.consumed_press_button=0;}
-         if((b==4||b==5)&&ev.type==ButtonPress&&cb.on_scroll){proto::InputScrollEvent se{};se.window_id=id;{auto wi=wins.find(id);int ox=wi==wins.end()?0:wi->second.desc.bounds.x;int oy=wi==wins.end()?0:wi->second.desc.bounds.y;se.x=ox+static_cast<int>((ev.xbutton.x-(wi==wins.end()?0:host_offset_x(wi->second)))/(wi==wins.end()?1.0:entry_zoom_x(wi->second)));se.y=oy+static_cast<int>((ev.xbutton.y-(wi==wins.end()?0:host_offset_y(wi->second)))/(wi==wins.end()?1.0:entry_zoom_y(wi->second)));}se.delta_y=b==4?1.0f:-1.0f;se.modifiers=mods(ev.xbutton.state);cb.on_scroll(se);}
+         if(b>=4&&b<=7&&ev.type==ButtonPress&&cb.on_scroll){proto::InputScrollEvent se{};se.window_id=id;{auto wi=wins.find(id);int ox=wi==wins.end()?0:wi->second.desc.bounds.x;int oy=wi==wins.end()?0:wi->second.desc.bounds.y;se.x=ox+static_cast<int>((ev.xbutton.x-(wi==wins.end()?0:host_offset_x(wi->second)))/(wi==wins.end()?1.0:entry_zoom_x(wi->second)));se.y=oy+static_cast<int>((ev.xbutton.y-(wi==wins.end()?0:host_offset_y(wi->second)))/(wi==wins.end()?1.0:entry_zoom_y(wi->second)));}/* Parity item 302: X11 buttons 6/7 are horizontal scroll (6 left, 7 right; delta_x negative scrolls right, as on Wayland/Windows), not button presses. */ if(b==4||b==5)se.delta_y=b==4?1.0f:-1.0f;else se.delta_x=b==6?1.0f:-1.0f;se.modifiers=mods(ev.xbutton.state);cb.on_scroll(se);}
+         else if(b>=4&&b<=7){/* Parity item 302: a wheel-button release is not a button release; it used to fall through as button 4-7, which the guest read as a centre-button release. */}
          else if(ev.type==ButtonRelease&&[&]{auto wi=wins.find(id);
              if(wi!=wins.end()&&wi->second.consumed_press_button==b){
                wi->second.consumed_press_button=0;return true;}

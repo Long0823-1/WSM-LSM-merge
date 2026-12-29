@@ -84,6 +84,20 @@ int main() {
         std::deque<std::string> many;
         for (int i = 0; i < 20; ++i) many.push_back("W" + up);
         CHECK(synchronized_input_batches(many).size() == 2);   // at most 12 notches per report
+        // Parity item 302: horizontal notches merge
+        // only with their own direction; wheel-right
+        // is not wheel-down, and wheel-left/right
+        // keep the wheel cadence.
+        const std::string left = "{\"type\":\"btn\",\"data\":{\"down\":true,\"button\":\"wheel-left\"}},{\"type\":\"btn\",\"data\":{\"down\":false,\"button\":\"wheel-left\"}}";
+        const std::string right = "{\"type\":\"btn\",\"data\":{\"down\":true,\"button\":\"wheel-right\"}},{\"type\":\"btn\",\"data\":{\"down\":false,\"button\":\"wheel-right\"}}";
+        const auto horiz = synchronized_input_batches(
+            {"W" + right, "W" + right, "W" + down, "W" + left, "W" + left});
+        CHECK(horiz.size() == 3);
+        CHECK(horiz[0] == right + "," + right);
+        CHECK(horiz[1] == down);
+        CHECK(horiz[2] == left + "," + left);
+        CHECK(InputCadence::interval(left) == 4);
+        CHECK(InputCadence::interval(right) == 4);
         InputCadence wc;
         CHECK(InputCadence::interval(up) == 4);
         wc.delivered(up, 1000);
