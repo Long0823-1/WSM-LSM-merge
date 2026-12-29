@@ -72,6 +72,52 @@ int main() {
            "{\"ok\":true,"
            "\"enabled\":false}");
 
+    // Parity item 244: a toggle
+    // counts as persisted only
+    // when the share-off marker
+    // read back matches the
+    // request (on = marker
+    // absent, off = marker
+    // present); an unreadable
+    // marker proves neither.
+    assert(share_toggle_persisted(
+        true, false, true));
+    assert(!share_toggle_persisted(
+        true, true, true));
+    assert(share_toggle_persisted(
+        false, true, true));
+    assert(!share_toggle_persisted(
+        false, false, true));
+    assert(!share_toggle_persisted(
+        true, false, false));
+    assert(!share_toggle_persisted(
+        false, true, false));
+
+    // A verified toggle keeps
+    // the success bytes and the
+    // 200; an unpersisted one is
+    // a 500 carrying the error,
+    // either way round.
+    assert(share_toggle_http_code(true) ==
+           200);
+    assert(share_toggle_http_code(false) ==
+           500);
+    assert(share_toggle_answer_json(
+               true, true) ==
+           share_toggle_json(true));
+    assert(share_toggle_answer_json(
+               false, true) ==
+           share_toggle_json(false));
+    assert(share_toggle_answer_json(
+               true, false) ==
+           "{\"ok\":false,\"error\":"
+           "\"Could not change sharing "
+           "settings.\"}");
+    assert(share_toggle_answer_json(
+               false, false) ==
+           share_toggle_answer_json(
+               true, false));
+
     std::cout << "share answers ok\n";
     return 0;
 }

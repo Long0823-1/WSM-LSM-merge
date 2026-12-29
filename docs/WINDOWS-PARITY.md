@@ -9055,6 +9055,37 @@ Linux packaging scripts only.
     pinning off. Real-
     hardware comfort/FPS
     🔬.
+244. ✅ Windows daemon
+    `POST /api/share` verifies
+    the share-off marker it
+    persists instead of
+    discarding the remove/write
+    result (and never creating
+    the config folder the Linux
+    handler creates) and
+    answering
+    `{"ok":true,"enabled":...}`
+    regardless, so turning the
+    Windows drives off could
+    silently come back on at
+    the next daemon start, and
+    turning them on could
+    silently revert to off.
+    The marker state is read
+    back after the write (on =
+    verifiably absent, off =
+    verifiably present, shared
+    `lsm/share_answers.hpp`);
+    an unpersisted toggle is a
+    500 "Could not change
+    sharing settings." like the
+    Windows auto-start apply
+    failure (item 100), while
+    the current session still
+    follows the request, so
+    "off" stops sharing now.
+    Success bytes unchanged.
+    Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
