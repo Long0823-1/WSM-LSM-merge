@@ -9858,6 +9858,43 @@ Linux packaging scripts only.
     verified its writes. Both-OS
     `lsm_payload_write_answers_tests`
     added. Real-hardware readback 🔬.
+265. ✅ register_app names a nested
+    container it could not extract
+    instead of claiming no .app was
+    inside. The multi-stage unpacking
+    (a .pkg inside a .dmg, a Payload
+    inside a .pkg) discarded every
+    nested stage's extractor result, so
+    a corrupt or truncated nested
+    container left an empty stage, no
+    .app was found, and the import
+    answered the no-.app-inside error
+    -- the user was sent to check the
+    package contents when extraction
+    was the real problem. The nested
+    stages now use the outer
+    container's verdict (shared
+    `lsm/app_extract_answers.hpp`): no
+    extractor, or an extractor error
+    that produced nothing, is an
+    extraction failure; an error with
+    content extracted (the macOS
+    symlink code-2 case) still
+    proceeds, a failed nested
+    container does not veto the others,
+    an .app found anywhere still
+    registers exactly as before, and
+    only a search that found no .app
+    reports the first nested failure
+    naming the nested container. The
+    outer error texts and the success
+    answers are unchanged. Both-OS
+    `lsm_app_staging_answers_tests`
+    extended (verdict plus the real
+    register_app chain over a corrupt
+    nested container and a junk-plus-
+    good pair). Real-hardware readback
+    🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

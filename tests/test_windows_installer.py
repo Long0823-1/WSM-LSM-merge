@@ -12270,7 +12270,7 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "err = app_staging_copy_error(", registry)
         self.assertIn(
-            "err = app_staging_no_app_error();", registry)
+            "app_staging_no_app_error()", registry)
         self.assertNotIn(
             'fs::create_directories('
             'lsm::core::resolve_lsm_root() + '
@@ -12385,6 +12385,65 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn(
             "parity item 264", self.docs)
+
+    def test_nested_container_extract_failure_named(self):
+        # Parity item 265: register_app's
+        # nested-container stages discarded
+        # the run_7z result, so a corrupt
+        # nested container (a .pkg inside a
+        # .dmg, a Payload inside a .pkg)
+        # left an empty stage and the import
+        # answered the no-.app-inside error
+        # instead of naming the extraction
+        # failure.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_extract_answers.hpp")
+        self.assertIn("Parity item 265", header)
+        for fn in ("app_extract_failed(",
+                   "app_extract_error(",
+                   "app_extract_nested_error("):
+            self.assertIn(fn, header)
+        self.assertIn(
+            '"Failed to extract nested archive "',
+            header)
+        self.assertIn(
+            '"Archive extractor not found "',
+            header)
+        registry = read(
+            "src/lsm-runtime/src/app_registry.cpp")
+        self.assertIn(
+            '#include "lsm/'
+            'app_extract_answers.hpp"',
+            registry)
+        self.assertIn(
+            "app_extract_failed(rc, "
+            "extract_dir_empty(extract_dir))",
+            registry)
+        self.assertIn(
+            "const int stage_rc = run_7z(",
+            registry)
+        self.assertIn(
+            "nested_extract_error = "
+            "app_extract_nested_error(",
+            registry)
+        # The discarded nested result is
+        # gone.
+        self.assertNotIn(
+            "                    run_7z("
+            "next_containers[i].string(), "
+            "stage_dir);",
+            registry)
+        tests = read(
+            "tests/"
+            "lsm_app_staging_answers_"
+            "tests.cpp")
+        self.assertIn("item 265", tests)
+        self.assertIn(
+            "265. \u2705 register_app",
+            self.parity)
+        self.assertIn(
+            "parity item 265", self.docs)
 
     def test_whpx_probe_tolerates_crlf_output(self):
         # Parity item 251: QEMU prints CRLF on Windows and .NET
