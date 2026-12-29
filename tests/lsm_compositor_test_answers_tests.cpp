@@ -107,6 +107,24 @@ int main() {
                kCompositorVerifyWindowWaitIntervalMs ==
            5000);
 
+    // Parity item 287: close-test judges the
+    // destroy instead of always answering the
+    // success bytes. A landed destroy succeeds; a
+    // destroy that never landed while the
+    // compositor runs is the 409 failure; while
+    // it is not running the pump cleanup owns the
+    // windows, so it stays silent success.
+    assert(compositor_close_test_succeeded(true, true));
+    assert(compositor_close_test_succeeded(true, false));
+    assert(!compositor_close_test_succeeded(false, true));
+    assert(compositor_close_test_succeeded(false, false));
+    assert(compositor_close_test_error_text() ==
+           "could not close test window");
+    assert(compositor_test_error_json(
+               compositor_close_test_error_text()) ==
+           "{\"ok\":false,\"error\":"
+           "\"could not close test window\"}");
+
     std::cout << "compositor test answers ok\n";
     return 0;
 }

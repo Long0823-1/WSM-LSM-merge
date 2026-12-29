@@ -11316,6 +11316,62 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 286", self.docs)
 
+    def test_bridge_create_clipboard_close_named(self):
+        # Parity item 287: the guest bridge
+        # discarded create_or_update_window's
+        # and the clipboard bridge's results,
+        # and close-test discarded the
+        # destroy result behind the success
+        # bytes.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_install_status.hpp")
+        self.assertIn("Parity item 287", header)
+        for fn in ("bridge_window_create_warning(",
+                   "bridge_clipboard_warning("):
+            self.assertIn(fn, header)
+        for bridge in ("guest_bridge.cpp",
+                       "guest_bridge_linux.cpp"):
+            text = read(
+                "src/lsm-runtime/src/" + bridge)
+            self.assertIn("Parity item 287", text)
+            self.assertIn(
+                "bridge_window_create_warning(",
+                text)
+            self.assertIn(
+                "bridge_clipboard_warning(", text)
+            self.assertIn("create_warned", text)
+        answers = read(
+            "src/lsm-runtime/include/lsm/"
+            "compositor_test_answers.hpp")
+        self.assertIn("Parity item 287", answers)
+        self.assertIn(
+            "compositor_close_test_succeeded(",
+            answers)
+        lsmd = read("src/lsm-runtime/src/lsmd.cpp")
+        self.assertIn(
+            "compositor_close_test_succeeded(",
+            lsmd)
+        self.assertIn(
+            "bridge_clipboard_warning(", lsmd)
+        services = read(
+            "src/lsm-services/src/services.cpp")
+        self.assertIn("Parity item 287", services)
+        self.assertIn(
+            "if (!SetClipboardData(", services)
+        self.assertIn(
+            "Parity item 287",
+            read("tests/"
+                 "lsm_app_install_status_tests.cpp"))
+        self.assertIn(
+            "Parity item 287",
+            read("tests/lsm_compositor_test_"
+                 "answers_tests.cpp"))
+        self.assertIn(
+            "287. \u2705", self.parity)
+        self.assertIn(
+            "parity item 287", self.docs)
+
     def test_guest_scripts_resolve_from_dev_build(self):
         # Parity item 232: lsmd.exe
         # running from

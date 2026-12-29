@@ -97,6 +97,43 @@ compositor_test_error_json(
 // and the 409 are unchanged,
 // and only the never-appeared
 // stage is newly named.
+// Parity item 287: POST
+// /api/compositor/close-test
+// discarded destroy_window's
+// result and always answered
+// the success bytes. On Linux
+// the destroy is synchronous
+// and false means the test
+// window is already gone, so
+// success is right there. On
+// Windows false while the
+// compositor runs means the
+// destroy PostMessage never
+// landed (the window, or a
+// still-queued create of it,
+// may stay), which is the
+// same 409 failure shape as
+// test-window; false while it
+// is not running is silent
+// success, as the pump exit
+// cleanup destroys every
+// tracked window. The daemon
+// retries the destroy once
+// before judging. Success
+// bytes are unchanged.
+inline bool
+compositor_close_test_succeeded(
+    bool destroyed,
+    bool compositor_running) {
+    return destroyed ||
+           !compositor_running;
+}
+
+inline std::string
+compositor_close_test_error_text() {
+    return "could not close test window";
+}
+
 inline std::string
 compositor_test_error_text(
     CompositorVerifyOutcome outcome) {

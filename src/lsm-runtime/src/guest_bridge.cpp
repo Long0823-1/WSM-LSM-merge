@@ -99,6 +99,11 @@ void GuestBridge::io_loop() {
     // PostMessage failed, mapped to whether the failure
     // was already named. Only this thread touches it.
     std::map<uint64_t, bool> pending_destroy;
+    // Parity item 287: window ids whose create was
+    // already named as failed; cleared when a
+    // create lands or the window is destroyed.
+    // Only this thread touches it.
+    std::map<uint64_t, bool> create_warned;
     auto retry_pending_destroy = [&] {
         if (pending_destroy.empty()) return;
         if (!compositor_.is_running()) {
@@ -140,6 +145,7 @@ void GuestBridge::io_loop() {
             sock_ = static_cast<uintptr_t>(s);
         }
         session_frames_.store(0);
+        create_warned.clear();
         connected_.store(true);
 
         while (running_.load()) {
@@ -166,12 +172,38 @@ void GuestBridge::io_loop() {
                     // A recreated id supersedes a pending
                     // destroy of its previous incarnation.
                     pending_destroy.erase(desc.window_id);
-                    compositor_.create_or_update_window(desc, title);
+                    // Parity item 287: the result used
+                    // to be discarded, so a failed
+                    // PostMessage left the window
+                    // missing silently; the agent's
+                    // descriptor heartbeat retries it.
+                    // Name it once per window (no
+                    // title: it may hold a document
+                    // name). A failure while the
+                    // compositor is not running is
+                    // silent, as in item 286.
+                    if (compositor_.create_or_update_window(
+                            desc, title)) {
+                        create_warned.erase(desc.window_id);
+                    } else if (compositor_.is_running()) {
+                        bool& warned =
+                            create_warned[desc.window_id];
+                        const std::string warning =
+                            bridge_window_create_warning(
+                                false, warned);
+                        if (!warning.empty() &&
+                            !log_path_.empty())
+                            std::ofstream(log_path_,
+                                          std::ios::app)
+                                << warning << "\n";
+                        warned = true;
+                    }
                 }
             } else if (msg_type == proto::MsgType::WindowDestroyed) {
                 if (payload.size() >= sizeof(uint64_t)) {
                     uint64_t wid = 0;
                     std::memcpy(&wid, payload.data(), sizeof(wid));
+                    create_warned.erase(wid);
                     // Parity item 286: the result used to
                     // be discarded and the bridge keeps no
                     // tracking, so a failed PostMessage
@@ -200,6 +232,10 @@ void GuestBridge::io_loop() {
                     size_t avail = payload.size() - sizeof(fh);
                     size_t needed = static_cast<size_t>(fh.stride) * fh.height;
                     if (fh.pixel_format == 0 && needed > 0 && needed <= avail) {
+                        // Best-effort on purpose (item
+                        // 287): a present can fail while
+                        // the create is still queued and
+                        // the next frame retries.
                         compositor_.present_bgra_frame(fh.window_id, fh.width, fh.height, fh.stride, pixels,
                                                        fh.dirty_x, fh.dirty_y, fh.dirty_w, fh.dirty_h);
                     }
@@ -207,7 +243,21 @@ void GuestBridge::io_loop() {
             } else if (msg_type == proto::MsgType::ClipboardData) {
                 if (!payload.empty()) {
                     std::string text(reinterpret_cast<const char*>(payload.data()), payload.size());
-                    clipboard_.set_host_text(text);
+                    // Parity item 287: name a guest
+                    // copy that never reached the
+                    // host clipboard (the text itself
+                    // is never logged); copies arrive
+                    // only on change, so each failed
+                    // copy is named.
+                    if (const std::string warning =
+                            bridge_clipboard_warning(
+                                clipboard_.set_host_text(
+                                    text));
+                        !warning.empty() &&
+                        !log_path_.empty())
+                        std::ofstream(log_path_,
+                                      std::ios::app)
+                            << warning << "\n";
                 }
             } else if (msg_type == proto::MsgType::AudioPcmOut) {
                 if (payload.size() > sizeof(proto::AudioPcmHeader)) {
@@ -217,6 +267,10 @@ void GuestBridge::io_loop() {
                     size_t avail_bytes = payload.size() - sizeof(ah);
                     size_t needed_bytes = static_cast<size_t>(ah.frame_count) * ah.channels * sizeof(float);
                     if (needed_bytes > 0 && needed_bytes <= avail_bytes) {
+                        // Best-effort on purpose (item
+                        // 287): a full buffer is
+                        // backpressure, not a failure to
+                        // name; the next chunk follows.
                         audio_.write_float_pcm(samples, ah.frame_count);
                     }
                 }

@@ -417,6 +417,29 @@ int main() {
            "closed in the macOS runtime; it may stay "
            "on screen while closing is retried.");
 
+    // Parity item 287: a guest window whose host
+    // create never landed is named once while the
+    // descriptor heartbeat retries it, and a guest
+    // copy that never reached the host clipboard
+    // is named per failed copy; success and
+    // already-warned are silent, and no title or
+    // clipboard text is echoed.
+    assert(bridge_window_create_warning(true, false)
+               .empty());
+    assert(bridge_window_create_warning(true, true)
+               .empty());
+    assert(bridge_window_create_warning(false, true)
+               .empty());
+    assert(bridge_window_create_warning(false, false) ==
+           "Couldn't show a macOS runtime window "
+           "on this PC; it may stay missing while "
+           "showing it is retried.");
+    assert(bridge_clipboard_warning(true).empty());
+    assert(bridge_clipboard_warning(false) ==
+           "Couldn't copy text from the macOS "
+           "runtime to this PC's clipboard; "
+           "pasting here may give older text.");
+
     std::cout << "lsm_app_install_status_tests: ok\n";
     return 0;
 }

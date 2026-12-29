@@ -2978,6 +2978,7 @@ RootlessCompositor::PerfMetrics RootlessCompositor::benchmark_present(uint32_t w
  // claimed frame_count frames, printed latency figures for
  // presents that never happened, and exited 0 despite item 151.
  for(uint32_t i=0;i<frame_count;++i){auto t0=std::chrono::steady_clock::now();bool presented=present_bgra_frame(d.window_id,w,h,w*4,px.data());auto t1=std::chrono::steady_clock::now();bench_record_sample(times,presented,std::chrono::duration<double,std::micro>(t1-t0).count());}
+ // Item 287: synchronous destroy; false means already gone.
  destroy_window(d.window_id);
  BenchMetrics agg=bench_metrics(times);
  m.frames=agg.frames;m.avg_us=agg.avg_us;m.p50_us=agg.p50_us;m.p99_us=agg.p99_us;m.fps=m.avg_us>0?1e6/m.avg_us:0;return m;
