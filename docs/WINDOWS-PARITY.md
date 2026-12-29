@@ -9260,6 +9260,35 @@ Linux packaging scripts only.
     the session and logs a
     persistence failure.
     Real-hardware readback 🔬.
+249. ✅ Linux daemon
+    `POST /api/share` verifies
+    the persisted share-off
+    marker instead of discarding
+    the remove/write result and
+    answering `{"ok":true,...}`
+    regardless, so turning
+    sharing off cannot silently
+    come back on at the next
+    daemon start (and turning it
+    on cannot silently revert to
+    off). The marker state
+    (present = off, as the Linux
+    startup read has it) is read
+    back after the write through
+    the same shared
+    `lsm/share_answers.hpp`
+    verdict as the Windows
+    handler (item 244); an
+    unpersisted toggle is a 500
+    "Could not change sharing
+    settings." while the current
+    session still follows the
+    request, so off stops
+    sharing now even when it
+    cannot persist. Success
+    bytes unchanged. Both-OS
+    `lsm_share_answers_tests`.
+    Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

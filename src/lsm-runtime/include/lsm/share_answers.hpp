@@ -113,7 +113,16 @@ inline std::string share_toggle_json(
 // auto-start apply failure
 // (parity item 100). The
 // success bytes above are
-// unchanged.
+// unchanged. Parity item 249:
+// the Linux handler discarded
+// the same marker result and
+// answered success regardless;
+// it now reads the marker back
+// through this same verdict,
+// so both daemons withhold the
+// success claim the same way
+// while the current session
+// still follows the request.
 inline bool share_toggle_persisted(
     bool enabled, bool marker_present,
     bool marker_read_ok) {

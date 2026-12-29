@@ -3911,8 +3911,23 @@ struct Daemon{
      code=409;return err_json(err);}
    if(path=="/api/share"&&lsm::runtime::daemon_route_read_fallback(path)){
      if(method=="POST"){bool on=body.find("on")!=std::string::npos;std::error_code ec;
-       if(on)fs::remove(config_dir()/"share-off",ec);else{fs::create_directories(config_dir(),ec);std::ofstream(config_dir()/"share-off")<<"off\n";}
-       if(webdav)webdav->set_enabled(on);return lsm::runtime::share_toggle_json(on);}
+       // Parity item 249: the share-off marker is the persisted
+       // setting (present = off at the next daemon start, as the
+       // startup read has it), so its state is read back after
+       // the remove/write and only a verified marker earns the
+       // {"ok":true,...} answer, like the Windows handler
+       // (parity item 244); a toggle that did not persist is a
+       // 500 carrying the error instead of a success the next
+       // start silently reverses. The current session still
+       // follows the request either way, so "off" stops sharing
+       // now even when it cannot persist.
+       auto marker=config_dir()/"share-off";
+       if(on)fs::remove(marker,ec);else{fs::create_directories(config_dir(),ec);std::ofstream f(marker);f<<"off\n";f.close();}
+       std::error_code vec;bool marker_present=fs::exists(marker,vec);
+       bool persisted=lsm::runtime::share_toggle_persisted(on,marker_present,!vec);
+       if(webdav)webdav->set_enabled(on);
+       code=lsm::runtime::share_toggle_http_code(persisted);
+       return lsm::runtime::share_toggle_answer_json(on,persisted);}
      // Shared with Windows (parity item 129);
      // the JSON bytes are unchanged.
      return lsm::runtime::share_status_json(webdav&&webdav->enabled(),"~/Linux",webdav?webdav->guest_url():"");

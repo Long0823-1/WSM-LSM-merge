@@ -118,6 +118,28 @@ int main() {
            share_toggle_answer_json(
                true, false));
 
+    // Parity item 249: the Linux
+    // handler now answers through
+    // the same verdict, so its
+    // verified success bytes are
+    // the exact pre-249 bytes and
+    // its unpersisted answer is
+    // the same named 500 body as
+    // on Windows, either way.
+    assert(share_toggle_answer_json(
+               true, true) ==
+           "{\"ok\":true,"
+           "\"enabled\":true}");
+    assert(share_toggle_answer_json(
+               false, true) ==
+           "{\"ok\":true,"
+           "\"enabled\":false}");
+    assert(share_toggle_answer_json(
+               false, false) ==
+           "{\"ok\":false,\"error\":"
+           "\"Could not change sharing "
+           "settings.\"}");
+
     std::cout << "share answers ok\n";
     return 0;
 }
