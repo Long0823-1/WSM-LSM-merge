@@ -304,6 +304,21 @@ int main() {
     assert(!app_icon_cache_refresh_needed(png_cache.string(), ""));
     assert(!app_icon_cache_refresh_needed(
         png_cache.string(), (dir / "gone.icns").string()));
+    // Parity item 272: an empty cached PNG is not a
+    // usable icon, so it is neither registered as
+    // icon_path nor counted (has_icon / icon_count
+    // ask this same judgement); a non-empty regular
+    // file is, and missing/empty-path/directory are
+    // not.
+    const fs::path empty_png = dir / "empty.png";
+    { std::ofstream f(empty_png, std::ios::binary | std::ios::trunc); }
+    assert(fs::exists(empty_png, ec));
+    assert(!app_icon_cache_usable(empty_png.string()));
+    assert(app_icon_cache_usable(png_cache.string()));
+    assert(!app_icon_cache_usable(""));
+    assert(!app_icon_cache_usable((dir / "gone.png").string()));
+    assert(!app_icon_cache_usable(dir.string()));
+
     fs::remove_all(dir, ec);
 
     std::cout << "lsm_app_icon_convert_tests ok\n";

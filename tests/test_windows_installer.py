@@ -10540,6 +10540,94 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 271", self.docs)
 
+    def test_open_after_failure_named_empty_icon_not_counted(self):
+        # Parity item 272: the
+        # Windows install job
+        # discarded launch_app()'s
+        # result, finishing ok:true
+        # "is installed" (Manager:
+        # "is installed and
+        # opening") over a window
+        # that never appeared; and
+        # exists()-only icon checks
+        # registered/counted an
+        # empty cached PNG as the
+        # app's icon.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_install_status.hpp")
+        self.assertIn("Parity item 272", header)
+        self.assertIn(
+            "app_install_open_warning", header)
+        self.assertIn(
+            "app_install_final_stage", header)
+        self.assertIn(
+            "Couldn't open ", header)
+        installer = read(
+            "src/lsm-runtime/src/"
+            "app_installer.cpp")
+        self.assertIn(
+            "Parity item 272", installer)
+        self.assertIn(
+            "const bool launched = "
+            "streamer_.launch_app(ids.front(), lerr);",
+            installer)
+        self.assertIn(
+            "app_install_open_warning(", installer)
+        self.assertIn(
+            "app_install_final_stage(", installer)
+        self.assertIn(
+            "st_.error = open_warning;", installer)
+        self.assertIn(
+            "app_icon_cache_usable(png) ? png",
+            installer)
+        self.assertNotIn(
+            "fs::exists(png, ec) ? png", installer)
+        # The guest error text is not
+        # echoed into the warning.
+        self.assertNotIn("lerr)", installer.split(
+            "open_warning = app_install_open_warning(")[1]
+            .split(";")[0].replace("lerr);", ""))
+        linux = read(
+            "src/lsm-runtime/src/lsmd_linux.cpp")
+        self.assertIn("Parity item 272", linux)
+        self.assertIn(
+            "app_icon_cache_usable(cached.string())",
+            linux)
+        sync = read(
+            "src/lsm-runtime/src/"
+            "guest_app_sync_linux.cpp")
+        self.assertIn("Parity item 272", sync)
+        self.assertIn(
+            "app_icon_cache_usable(previous.icon_path)",
+            sync)
+        self.assertIn(
+            "app_icon_cache_usable(app.icon_path)",
+            sync)
+        registry = read(
+            "src/lsm-runtime/src/app_registry.cpp")
+        self.assertIn("Parity item 272", registry)
+        self.assertIn(
+            "app_icon_cache_usable(a.icon_path)",
+            registry)
+        manager = read("src/lsm-manager/app.js")
+        self.assertIn("parity item 272", manager)
+        self.assertIn("toast(s.error", manager)
+        self.assertIn(
+            "Parity item 272",
+            read("tests/"
+                 "lsm_app_install_status_"
+                 "tests.cpp"))
+        self.assertIn(
+            "Parity item 272",
+            read("tests/"
+                 "lsm_app_icon_convert_"
+                 "tests.cpp"))
+        self.assertIn(
+            "272. \u2705", self.parity)
+        self.assertIn(
+            "parity item 272", self.docs)
+
     def test_guest_scripts_resolve_from_dev_build(self):
         # Parity item 232: lsmd.exe
         # running from

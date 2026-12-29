@@ -1,5 +1,6 @@
 #include "lsm/paths.hpp"
 #include "lsm/app_registry.hpp"
+#include "lsm/app_icon_convert.hpp"
 #include "lsm/internal_save_answers.hpp"
 #include "lsm/app_library_save_answers.hpp"
 #include "lsm/app_staging_answers.hpp"
@@ -599,7 +600,9 @@ std::string AppRegistry::to_json() const {
             << "    \"executable_path\": \"" << json_escape(a.executable_path) << "\",\n"
             << "    \"icon_path\": \"" << json_escape(a.icon_path) << "\",\n"
             << "    \"icon_source\": \"" << json_escape(a.icon_source) << "\",\n"
-            << "    \"has_icon\": " << (!a.icon_path.empty() && std::filesystem::exists(a.icon_path) ? "true" : "false") << ",\n"
+            // Parity item 272: has_icon means a usable
+            // icon file, not an empty cache file.
+            << "    \"has_icon\": " << (app_icon_cache_usable(a.icon_path) ? "true" : "false") << ",\n"
             << "    \"icon_url\": \"/api/apps/icon?id=" << json_escape(a.id) << "\",\n"
             << "    \"source\": \"" << json_escape(a.source) << "\",\n"
             << "    \"last_synced_at\": \"" << json_escape(a.last_synced_at) << "\",\n"

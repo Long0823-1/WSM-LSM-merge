@@ -10099,6 +10099,63 @@ Linux packaging scripts only.
     Both-OS `lsm_app_icon_convert_tests`
     extended. Real-hardware readback
     🔬.
+272. ✅ A failed open after install
+    is named, and an empty icon
+    cache is not an icon. The
+    Windows install job discarded
+    launch_app()'s result, so an
+    app that could not be opened
+    finished ok:true under
+    "<name> is installed" and the
+    Manager toasted "is installed
+    and opening" over a window
+    that never appeared; the
+    failure now rides the job's
+    error field, its final stage
+    ("... is installed, but it
+    couldn't be opened") and the
+    daemon log through the shared
+    `lsm/app_install_status.hpp`
+    app_install_open_warning /
+    app_install_final_stage (app
+    name only, guest error text not
+    echoed), the Manager toasts
+    the error, and the install
+    still succeeds. The Linux
+    install job never opens the
+    app itself, so there is no
+    Linux launch site to align.
+    The same item closes the
+    exists()-only icon checks: an
+    empty cached PNG was
+    registered as icon_path by the
+    Windows installer and the
+    Linux add-builtin job, kept as
+    the previous icon by
+    apps-sync, and counted by
+    has_icon / icon_count; all
+    now ask the shared
+    app_icon_cache_usable
+    judgement (the Linux icon
+    route likewise falls through
+    an empty source to the cached
+    PNG), so an empty cache
+    registers nothing and upsert
+    keeps any previous icon.
+    apps-sync's archive handling
+    was audited in the same pass:
+    listing validation, staging
+    extraction and per-app
+    copy/rename are already
+    checked and a failed batch
+    keeps the previous icon, so
+    no change there. Success
+    bytes, stage and exit codes
+    are unchanged. Both-OS
+    `lsm_app_install_status_tests`
+    and `lsm_app_icon_convert_tests`
+    extended. Real-hardware
+    readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

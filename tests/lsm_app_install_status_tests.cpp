@@ -130,6 +130,50 @@ int main() {
     AppBuiltinStartResult refused;
     assert(refused.job == 0);
 
+    // Parity item 272: a failed open-after-install is named;
+    // no open requested or a launched app stays silent,
+    // and the success stage bytes are unchanged.
+    assert(app_install_open_warning("CotEditor", true, true).empty());
+    assert(app_install_open_warning("CotEditor", false, false).empty());
+    assert(app_install_open_warning("CotEditor", false, true).empty());
+    assert(app_install_open_warning("CotEditor", true, false) ==
+           "Couldn't open CotEditor after installing it; "
+           "it is in your apps.");
+    assert(app_install_open_warning("", true, false) ==
+           "Couldn't open app after installing it; "
+           "it is in your apps.");
+    assert(app_install_final_stage("CotEditor", 1, false, false) ==
+           "CotEditor is installed");
+    assert(app_install_final_stage("Safari", 1, true, false) ==
+           "Safari is ready");
+    assert(app_install_final_stage("CotEditor", 3, false, false) ==
+           "3 apps installed");
+    assert(app_install_final_stage("CotEditor", 1, false, true) ==
+           "CotEditor is installed, but it couldn't be opened");
+    assert(app_install_final_stage("Safari", 1, true, true) ==
+           "Safari is ready, but it couldn't be opened");
+    assert(app_install_final_stage("CotEditor", 3, false, true) ==
+           "3 apps installed, but CotEditor couldn't be opened");
+    // The named failure rides the status JSON error
+    // field while ok stays true (the install itself
+    // succeeded).
+    AppInstallStatusFields opened;
+    opened.job = 7; opened.done = true; opened.ok = true;
+    opened.percent = 100;
+    opened.stage = app_install_final_stage("CotEditor", 1, false, true);
+    opened.error = app_install_open_warning("CotEditor", true, false);
+    opened.vm_name = "Tahoe";
+    opened.apps.emplace_back("com.example.CotEditor", "CotEditor");
+    assert(app_install_status_json(opened) ==
+           "{\"job\":7,\"running\":false,\"done\":true,"
+           "\"ok\":true,\"opens\":true,\"percent\":100,"
+           "\"stage\":\"CotEditor is installed, but it "
+           "couldn't be opened\",\"file\":\"\","
+           "\"error\":\"Couldn't open CotEditor after "
+           "installing it; it is in your apps.\","
+           "\"vm_name\":\"Tahoe\",\"apps\":[{\"id\":"
+           "\"com.example.CotEditor\",\"name\":\"CotEditor\"}]}");
+
     std::cout << "lsm_app_install_status_tests: ok\n";
     return 0;
 }

@@ -1,4 +1,5 @@
 #include "lsm/guest_app_sync.hpp"
+#include "lsm/app_icon_convert.hpp"
 #include "lsm/fresh_install.hpp"
 #include "lsm/guest_session_policy.hpp"
 #include "lsm/shell_integration.hpp"
@@ -518,7 +519,10 @@ bool sync_guest_apps(AppRegistry& registry, int ssh_port,
     AppBundleInfo previous;
     if (registry.find(app.id, previous) &&
         (app.icon_path.empty() || app.icon_path.find("/Contents/") != std::string::npos) &&
-        !previous.icon_path.empty() && fs::exists(previous.icon_path)) {
+        // Parity item 272: only a usable previous
+        // icon is kept; an empty cache file must not
+        // replace the guest source path either.
+        app_icon_cache_usable(previous.icon_path)) {
       app.icon_path = previous.icon_path;
       app.icon_source = previous.icon_source;
     }
@@ -660,7 +664,9 @@ std::string apps_library_status_json(const AppRegistry& registry,
   int icons = 0;
   for (const auto& app : registry.list()) {
     if (app.last_synced_at > last) last = app.last_synced_at;
-    if (!app.icon_path.empty() && fs::exists(app.icon_path)) ++icons;
+    // Parity item 272: icon_count counts usable
+    // icons, not empty cache files.
+    if (app_icon_cache_usable(app.icon_path)) ++icons;
   }
   std::ostringstream o;
   o << "{\"ok\":true,\"vm_name\":\"" << apps_json_escape(vm_name) << "\""
