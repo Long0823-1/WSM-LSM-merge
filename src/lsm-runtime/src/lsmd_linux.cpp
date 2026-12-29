@@ -800,7 +800,18 @@ struct Daemon{
    while(!t.empty()&&(t.back()=='\n'||t.back()=='\r'||t.back()==' '))t.pop_back();
    if(t.size()>=16)return t;
    std::random_device rd;std::ostringstream o;for(int i=0;i<4;++i)o<<std::hex<<rd();t=o.str();
-   std::error_code ec;fs::create_directories(config_dir(),ec);std::ofstream f(p,std::ios::trunc);f<<t<<"\n";::chmod(p.c_str(),0600);return t;
+   std::error_code ec;fs::create_directories(config_dir(),ec);
+   {std::ofstream f(p,std::ios::trunc);f<<t<<"\n";f.close();}
+   ::chmod(p.c_str(),0600);
+   // Parity item 255: a token that never landed is
+   // regenerated at the next start, silently killing the
+   // guest mount; log the shared line (never the token).
+   std::string saved=read_file(p);
+   while(!saved.empty()&&(saved.back()=='\n'||saved.back()=='\r'||saved.back()==' '))saved.pop_back();
+   std::string log=lsm::runtime::share_token_persist_log(
+     "WebDAV",lsm::runtime::internal_save_readback_matches(t,saved));
+   if(!log.empty())daemon_log(log);
+   return t;
  }
  void daemon_log(const std::string& line){
    std::error_code ec;fs::create_directories(fs::path(root)/"logs",ec);
@@ -1612,7 +1623,16 @@ struct Daemon{
    std::random_device rd;std::ostringstream o;
    for(int i=0;i<4;++i)o<<std::hex<<rd();
    t=o.str();std::error_code ec;fs::create_directories(config_dir(),ec);
-   std::ofstream f(p,std::ios::trunc);f<<t<<"\n";::chmod(p.c_str(),0600);
+   {std::ofstream f(p,std::ios::trunc);f<<t<<"\n";f.close();}
+   ::chmod(p.c_str(),0600);
+   // Parity item 255: as webdav_token() above; the label
+   // names the VM, never the token.
+   std::string saved=read_file(p);
+   while(!saved.empty()&&(saved.back()=='\n'||saved.back()=='\r'||saved.back()==' '))saved.pop_back();
+   std::string log=lsm::runtime::share_token_persist_log(
+     "shared folders of "+name,
+     lsm::runtime::internal_save_readback_matches(t,saved));
+   if(!log.empty())daemon_log(log);
    return t;
  }
  void refresh_webdav_shares(const std::string& name){

@@ -1,5 +1,6 @@
 // LSM Linux CLI / app launcher / manager launcher (argv0-selected).
 #include "lsm/app_registry.hpp"
+#include "lsm/internal_save_answers.hpp"
 #include "lsm/btm_profile.hpp"
 #include "lsm/compositor.hpp"
 #include "lsm/host_probe.hpp"
@@ -889,7 +890,19 @@ int main(int argc,char** argv){
        }
        if(!done)rewritten+="current_vm="+next+"\n";
        fs::create_directories(settings_file.parent_path(),ec);
-       {std::ofstream f(settings_file,std::ios::trunc);f<<rewritten;}
+       {std::ofstream f(settings_file,std::ios::trunc);f<<rewritten;f.close();}
+       // Parity item 255: the offline fixup discarded its
+       // result behind the deleted success line, so the
+       // saved current VM could keep naming the deleted VM.
+       // The VM is already deleted and the success line is
+       // unchanged; a save that did not persist warns on
+       // stderr naming the deleted VM.
+       {std::string saved;{std::ifstream f(settings_file);
+         std::ostringstream ss;ss<<f.rdbuf();saved=ss.str();}
+        std::string log=lsm::runtime::vm_delete_current_fixup_log(
+          name,lsm::runtime::internal_save_readback_matches(
+            rewritten,saved));
+        if(!log.empty())std::cerr<<"Warning: "<<log<<"\n";}
        if(const char* env_file=std::getenv("LSM_ENV_FILE");env_file&&*env_file){
          std::string text,eline,out;bool edone=false;
          {std::ifstream f(env_file);std::ostringstream ss;ss<<f.rdbuf();text=ss.str();}
@@ -899,7 +912,16 @@ int main(int argc,char** argv){
            else out+=eline+"\n";
          }
          if(!edone)out+="export LSM_VM_NAME="+next+"\n";
-         std::ofstream f(env_file,std::ios::trunc);f<<out;
+         {std::ofstream f(env_file,std::ios::trunc);f<<out;f.close();}
+         // Parity item 255: the env rewrite likewise warns
+         // (shared item 254 line) instead of silently
+         // sourcing the deleted VM at the next launch.
+         std::string saved;{std::ifstream f(env_file);
+           std::ostringstream ss;ss<<f.rdbuf();saved=ss.str();}
+         std::string log=lsm::runtime::env_file_persist_log(
+           "LSM_VM_NAME",
+           lsm::runtime::internal_save_readback_matches(out,saved));
+         if(!log.empty())std::cerr<<"Warning: "<<log<<"\n";
        }
        fs::remove(fs::path(root)/"runtime"/"config"/"fresh-install.state",ec);
        if(remaining.empty()){
