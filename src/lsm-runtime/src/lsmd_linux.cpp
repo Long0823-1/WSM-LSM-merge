@@ -1346,7 +1346,11 @@ struct Daemon{
    std::ofstream f(vm_dir_for(name)/"lsm-settings.conf",std::ios::trunc);
    if(!f)return false;
    f<<kept<<key<<"="<<value<<"\n";
-   return static_cast<bool>(f);
+   f.close();
+   // Parity item 252: persisted means read back;
+   // the stream state before close cannot see a
+   // failed flush.
+   return static_cast<bool>(f)&&vm_setting(name,key)==value;
  }
  bool save_vm_display_mode(const std::string& name,const std::string& mode){
    return save_vm_setting(name,"display_mode",mode);
@@ -3580,7 +3584,13 @@ struct Daemon{
                 fs::exists(cfg.opencore_disk)))){
        code=409;return err_json(lsm::runtime::kDesktopOpenNotInstalledError);
      }
-     set_display_mode("desktop",true);
+     // Parity item 252: the press stays
+     // session-first, but a display_mode save
+     // that did not persist is logged naming
+     // the VM instead of silently reverting
+     // at the next daemon start.
+     {const std::string log=lsm::runtime::desktop_open_mode_persist_log(cfg.name,set_display_mode("desktop",true));
+      if(!log.empty())daemon_log(log);}
      std::string show;int show_rc=provisioner.reims("show "+cfg.name,&show);
      if(show_rc!=0){code=409;return err_json("Could not open the macOS desktop for "+cfg.name+": "+failure_detail(show,show_rc,"LSM runtime show"));}
      bool running=show.find("state         running")!=std::string::npos||show.find("state running")!=std::string::npos;

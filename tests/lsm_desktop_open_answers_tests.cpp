@@ -21,6 +21,11 @@
 // claimed raised=true after discarding
 // every Win32 unpark result; the verified
 // raise outcome is pinned here.
+//
+// Parity item 252: the desktop press is
+// session-first but a display_mode save that
+// did not persist is logged naming the VM;
+// the shared log line is pinned here.
 #include "lsm/desktop_open_answers.hpp"
 
 #include <cassert>
@@ -161,6 +166,20 @@ int main() {
     // desktop even if another failed.
     assert(runtime_windows_raised(raise));
     assert(raise.raised == 1 && raise.failed == 1);
+
+    // Item 252: no log line when the desktop
+    // mode persisted; a failed save names the
+    // VM and says the desktop is session-only.
+    assert(desktop_open_mode_persist_log(
+               "lsm-default", true)
+               .empty());
+    assert(desktop_open_mode_persist_log(
+               "lsm-default", false) ==
+           "could not persist display mode "
+           "desktop for lsm-default; the "
+           "desktop is shown for this session "
+           "only and the saved mode returns "
+           "at the next daemon start");
 
     std::cout << "desktop open answers ok\n";
     return 0;

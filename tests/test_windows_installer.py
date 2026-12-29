@@ -9697,8 +9697,9 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertLess(
             route.index(
                 "desktop_open_refuses_not_installed("),
-            route.index('save_vm_setting(current_vm, '
-                        '"display_mode", "desktop")'))
+            route.index(
+                "save_desktop_mode_for_"
+                "current_vm()"))
         # Linux keeps its judgement and order,
         # through the same shared helpers.
         linux_daemon = read(
@@ -11382,6 +11383,71 @@ class WindowsNativeParityContract(unittest.TestCase):
             "settings", self.parity)
         self.assertIn(
             "parity item 250", self.docs)
+
+    def test_desktop_open_mode_persist_failure_logged(self):
+        # Parity item 252: the desktop
+        # press is session-first on
+        # both daemons, but Windows
+        # discarded the per-VM
+        # display_mode save result at
+        # all four desktop sites and
+        # Linux discarded
+        # set_display_mode's verdict,
+        # so an unpersisted desktop
+        # silently reverted at the
+        # next daemon start. The save
+        # now reads back and a failure
+        # is logged naming the VM;
+        # success answers unchanged.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "desktop_open_answers.hpp")
+        self.assertIn(
+            "Parity item 252", header)
+        self.assertIn(
+            "desktop_open_mode_persist_log",
+            header)
+        # Windows: one helper for the
+        # four sites, logging through
+        # the shared line; the bare
+        # discarded saves are gone.
+        self.assertEqual(
+            self.daemon.count(
+                "save_desktop_mode_for_"
+                "current_vm();"), 4)
+        self.assertIn(
+            "desktop_open_mode_persist_log(",
+            self.daemon)
+        self.assertNotIn(
+            'save_vm_setting(current_vm, '
+            '"display_mode", "desktop");',
+            self.daemon)
+        # The per-VM save itself reads
+        # back after close on both
+        # daemons.
+        self.assertIn(
+            "vm_setting(name, key) == value",
+            self.daemon)
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertIn(
+            "desktop_open_mode_persist_log("
+            "cfg.name,set_display_mode("
+            '"desktop",true))', linux)
+        self.assertIn(
+            "vm_setting(name,key)==value",
+            linux)
+        tests = read(
+            "tests/"
+            "lsm_desktop_open_answers_"
+            "tests.cpp")
+        self.assertIn("item 252", tests)
+        self.assertIn(
+            "252. \u2705 Desktop-open",
+            self.parity)
+        self.assertIn(
+            "parity item 252", self.docs)
 
 
     def test_whpx_probe_tolerates_crlf_output(self):
