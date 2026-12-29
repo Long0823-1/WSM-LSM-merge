@@ -11228,6 +11228,43 @@ Linux packaging scripts only.
     Success behaviour and bytes are otherwise unchanged. Both-
     OS `lsm_app_install_status_tests` extended (conversion and
     echo/drag combinations). Real-hardware readback 🔬.
+302. ✅ Horizontal scrolling reaches the guest on
+    Windows and X11. The Windows compositor handled
+    only WM_MOUSEWHEEL, so a tilt wheel, horizontal
+    wheel or sideways precision-touchpad scroll was
+    discarded, and the streamer dropped delta_x even
+    when an event carried it -- although Linux
+    Wayland already reports it, the protocol and the
+    guest agent already carry it, and the bridge
+    already forwards it. WM_MOUSEHWHEEL is now
+    handled beside WM_MOUSEWHEEL, its positive-to-
+    the-right delta negated into the shared delta_x
+    sign (rightward is negative, as on Linux and in
+    the guest agent's CGEvent axis 2; shared
+    `lsm/compositor.hpp` horizontal_wheel_delta_x),
+    fractional deltas included. The streamer queues
+    QMP wheel-left/wheel-right with its own
+    fractional remainder per axis, and the input
+    batcher merges horizontal notches only with
+    their own direction (wheel-right used to read as
+    "not up", i.e. wheel-down). On X11, buttons 6/7
+    now report delta_x (6 left, 7 right) instead of
+    falling through as button 6/7 presses, which
+    the guest read as a centre-button click, and a
+    wheel-button release (4-7) is swallowed instead
+    of likewise becoming a spurious button release.
+    Audited and left best-effort on purpose:
+    Shift+vertical-wheel as horizontal (neither OS
+    compositor translates it; macOS apps that want
+    it see the Shift modifier on the vertical
+    scroll), extra side buttons (button > 2, already
+    swallowed by the streamer), and the input-test
+    scroll action (still vertical only). Success
+    behaviour and bytes are otherwise unchanged.
+    Both-OS `lsm_app_install_status_tests` extended
+    (delta conversion combinations) and
+    `lsm_app_sync_tests` (horizontal batch merging
+    and cadence). Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

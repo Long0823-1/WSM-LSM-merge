@@ -140,6 +140,35 @@ inline bool window_geometry_action_due(
            differs(tracked_b, proposed_b);
 }
 
+// Parity item 302: horizontal scrolling never
+// reached the guest on Windows -- the compositor
+// handled only WM_MOUSEWHEEL, so a tilt wheel /
+// horizontal wheel / precision-touchpad sideways
+// scroll was discarded, and the streamer dropped
+// delta_x even when an event carried it (Linux
+// Wayland already reports it, the protocol and
+// the guest agent already carry it, and the
+// bridge already forwards it). WM_MOUSEHWHEEL is
+// positive to the right; the shared delta_x sign
+// is the Linux one (a rightward scroll is
+// negative, matching the guest agent's CGEvent
+// axis 2, where negative scrolls right), so the
+// Windows delta is negated. The streamer now
+// queues QMP wheel-left/wheel-right with its own
+// fractional remainder, X11 buttons 6/7 report
+// the same delta_x instead of falling through as
+// button 6/7 presses (which the guest read as a
+// centre-button click), and an X11 wheel-button
+// release (4-7) is swallowed instead of likewise
+// becoming a spurious button release. Success
+// behaviour is otherwise unchanged.
+inline float horizontal_wheel_delta_x(
+    int32_t wheel_delta, int32_t wheel_unit) {
+    if (wheel_unit <= 0) return 0.0f;
+    return -static_cast<float>(wheel_delta) /
+           static_cast<float>(wheel_unit);
+}
+
 struct WindowSummary {
     uint64_t window_id = 0;
     uint32_t pid = 0;

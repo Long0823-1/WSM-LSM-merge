@@ -267,6 +267,7 @@ private:
     std::atomic<int64_t> last_vanished_pointer_warn_ms_{0};
     std::atomic<uint32_t> suppressed_buttons_{0};
     float wheel_remainder_ = 0; // host UI thread; retain precise touchpad deltas
+    float wheel_remainder_x_ = 0; // parity item 302: horizontal axis, same retention
     int screen_w_ = 1920, screen_h_ = 1080;               // runtime screen, points
 
     struct Frame { int w = 0, h = 0; std::vector<uint8_t> px; };

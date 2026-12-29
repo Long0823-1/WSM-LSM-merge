@@ -973,6 +973,26 @@ int main() {
             -500, 10, -500, 10));
     }
 
+    // Parity item 302: horizontal scrolling
+    // reaches the guest. WM_MOUSEHWHEEL is
+    // positive to the right; the shared
+    // delta_x sign is negative for a
+    // rightward scroll (the Linux Wayland
+    // convention, matching the guest agent's
+    // CGEvent axis 2), so the Windows delta
+    // is negated, fractional deltas survive,
+    // and a degenerate unit yields no scroll.
+    {
+        using lsm::compositor::horizontal_wheel_delta_x;
+        assert(horizontal_wheel_delta_x(120, 120) == -1.0f);
+        assert(horizontal_wheel_delta_x(-120, 120) == 1.0f);
+        assert(horizontal_wheel_delta_x(60, 120) == -0.5f);
+        assert(horizontal_wheel_delta_x(-30, 120) == 0.25f);
+        assert(horizontal_wheel_delta_x(0, 120) == 0.0f);
+        assert(horizontal_wheel_delta_x(120, 0) == 0.0f);
+        assert(horizontal_wheel_delta_x(120, -120) == 0.0f);
+    }
+
     std::cout << "lsm_app_install_status_tests: ok\n";
     return 0;
 }

@@ -12016,6 +12016,56 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 301", self.docs)
 
+    def test_horizontal_scroll_reaches_guest(self):
+        # Parity item 302: Windows handled only
+        # WM_MOUSEWHEEL and the streamer dropped
+        # delta_x, so horizontal scrolling never
+        # reached the guest; X11 buttons 6/7 fell
+        # through as button presses and a wheel
+        # release as a button release.
+        hdr = read(
+            "src/lsm-compositor/include/lsm/"
+            "compositor.hpp")
+        self.assertIn("Parity item 302", hdr)
+        self.assertIn(
+            "horizontal_wheel_delta_x", hdr)
+        comp = read(
+            "src/lsm-compositor/src/"
+            "compositor.cpp")
+        self.assertIn("Parity item 302", comp)
+        self.assertIn("WM_MOUSEHWHEEL", comp)
+        linux = read(
+            "src/lsm-compositor/src/"
+            "compositor_linux.cpp")
+        self.assertIn("Parity item 302", linux)
+        self.assertIn("se.delta_x=b==6?1.0f:-1.0f", linux)
+        streamer = read(
+            "src/lsm-runtime/src/"
+            "window_streamer.cpp")
+        self.assertIn("Parity item 302", streamer)
+        self.assertIn('"wheel-left"', streamer)
+        self.assertIn('"wheel-right"', streamer)
+        self.assertIn(
+            "wheel_remainder_x_",
+            read("src/lsm-runtime/include/lsm/"
+                 "window_streamer.hpp"))
+        batches = read(
+            "src/lsm-runtime/include/lsm/"
+            "input_batches.hpp")
+        self.assertIn("Parity item 302", batches)
+        self.assertIn("wheel_direction", batches)
+        self.assertIn(
+            "Parity item 302",
+            read("tests/"
+                 "lsm_app_install_status_tests.cpp"))
+        self.assertIn(
+            "Parity item 302",
+            read("tests/lsm_app_sync_tests.cpp"))
+        self.assertIn(
+            "302. \u2705", self.parity)
+        self.assertIn(
+            "parity item 302", self.docs)
+
     def test_guest_scripts_resolve_from_dev_build(self):
         # Parity item 232: lsmd.exe
         # running from

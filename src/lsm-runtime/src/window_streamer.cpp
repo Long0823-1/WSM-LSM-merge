@@ -2158,19 +2158,34 @@ bool WindowStreamer::on_scroll(const proto::InputScrollEvent& ev) {
     if (!focus_guest_window(g, true, g.x + ev.x, g.y + ev.y,
                             CoveredWindowInput::Scroll)) return true;
     queue_abs(g.x + ev.x, g.y + ev.y);
-    wheel_remainder_ += ev.delta_y;
-    int steps = static_cast<int>(wheel_remainder_);
-    wheel_remainder_ -= steps;
-    if (steps == 0) return true;
-    const char* b = steps > 0 ? "wheel-up" : "wheel-down";
-    // One queued item per wheel message; the input thread merges notches into few HID reports.
-    std::string events = "W";
-    for (int i = 0; i < std::abs(steps); ++i) {
-        if (i) events += ',';
-        events += std::string("{\"type\":\"btn\",\"data\":{\"down\":true,\"button\":\"") + b +
-                  "\"}},{\"type\":\"btn\",\"data\":{\"down\":false,\"button\":\"" + b + "\"}}";
-    }
-    queue_events(events);
+    // Parity item 302: delta_x was dropped here,
+    // so horizontal scrolling never reached the
+    // guest through the streamer either. Each axis
+    // keeps its own fractional remainder (precise
+    // touchpad deltas) and queues its own item;
+    // delta_x positive scrolls left, negative
+    // right (the shared sign, see compositor.hpp).
+    auto queue_wheel = [&](float& remainder, float delta,
+                           const char* positive,
+                           const char* negative) {
+        remainder += delta;
+        const int steps = static_cast<int>(remainder);
+        remainder -= steps;
+        if (steps == 0) return;
+        const char* b = steps > 0 ? positive : negative;
+        // One queued item per wheel message; the input thread merges notches into few HID reports.
+        std::string events = "W";
+        for (int i = 0; i < std::abs(steps); ++i) {
+            if (i) events += ',';
+            events += std::string("{\"type\":\"btn\",\"data\":{\"down\":true,\"button\":\"") + b +
+                      "\"}},{\"type\":\"btn\",\"data\":{\"down\":false,\"button\":\"" + b + "\"}}";
+        }
+        queue_events(events);
+    };
+    queue_wheel(wheel_remainder_, ev.delta_y,
+                "wheel-up", "wheel-down");
+    queue_wheel(wheel_remainder_x_, ev.delta_x,
+                "wheel-left", "wheel-right");
     return true;
 }
 

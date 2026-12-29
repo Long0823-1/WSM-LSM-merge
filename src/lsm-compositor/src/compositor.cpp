@@ -823,6 +823,14 @@ struct RootlessCompositor::Impl {
                 return 0;
             }
             case WM_MOUSEWHEEL:
+            case WM_MOUSEHWHEEL:
+                // Parity item 302: the horizontal
+                // wheel (tilt / sideways touchpad
+                // scroll) was not handled at all, so
+                // it never reached the guest. Its
+                // delta is positive to the right;
+                // horizontal_wheel_delta_x converts
+                // it to the shared delta_x sign.
                 if (self->callbacks.on_scroll) {
                     proto::InputScrollEvent ev{};
                     ev.window_id = wid;
@@ -830,7 +838,12 @@ struct RootlessCompositor::Impl {
                     ScreenToClient(hwnd, &point);
                     ev.x = point.x; ev.y = point.y;
                     if (!self->map_point(wid, ev.x, ev.y)) return 0;
-                    ev.delta_y = static_cast<float>(GET_WHEEL_DELTA_WPARAM(wParam)) / static_cast<float>(WHEEL_DELTA);
+                    if (msg == WM_MOUSEHWHEEL)
+                        ev.delta_x = horizontal_wheel_delta_x(
+                            GET_WHEEL_DELTA_WPARAM(wParam),
+                            WHEEL_DELTA);
+                    else
+                        ev.delta_y = static_cast<float>(GET_WHEEL_DELTA_WPARAM(wParam)) / static_cast<float>(WHEEL_DELTA);
                     ev.modifiers = current_modifiers();
                     self->callbacks.on_scroll(ev);
                 }

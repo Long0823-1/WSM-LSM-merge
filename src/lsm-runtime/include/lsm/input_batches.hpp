@@ -68,16 +68,28 @@ inline std::vector<std::string> synchronized_input_batches(const std::deque<std:
     std::vector<std::string> batches;
     std::string movement;
     int wheel_batch = -1, wheel_notches = 0;
-    bool wheel_up = false;
+    std::string wheel_direction;
     constexpr int kMaxNotchesPerReport = 12;
     for (const auto& event : events) {
         if (event.empty()) continue;
         if (event[0] == 'M') { movement = event.substr(1); continue; }
         if (event[0] == 'W') {
-            const bool up = event.find("wheel-up") != std::string::npos;
+            // Parity item 302: horizontal notches
+            // (wheel-left/wheel-right) merge only
+            // with their own direction, never into
+            // a vertical batch (wheel-right used to
+            // read as "not up", i.e. wheel-down).
+            std::string direction;
+            for (const char* name : {"wheel-up", "wheel-down",
+                                     "wheel-left", "wheel-right"})
+                if (event.find(name) != std::string::npos) {
+                    direction = name;
+                    break;
+                }
             int notches = 0;
             for (size_t at = event.find("\"down\":true"); at != std::string::npos; at = event.find("\"down\":true", at + 1)) ++notches;
-            if (wheel_batch >= 0 && wheel_batch + 1 == static_cast<int>(batches.size()) && up == wheel_up &&
+            if (wheel_batch >= 0 && wheel_batch + 1 == static_cast<int>(batches.size()) &&
+                !direction.empty() && direction == wheel_direction &&
                 wheel_notches + notches <= kMaxNotchesPerReport) {
                 std::string& merged = batches[static_cast<size_t>(wheel_batch)];
                 if (!movement.empty()) { merged += ','; merged += movement; movement.clear(); }
@@ -92,7 +104,7 @@ inline std::vector<std::string> synchronized_input_batches(const std::deque<std:
             batches.push_back(std::move(batch));
             wheel_batch = static_cast<int>(batches.size()) - 1;
             wheel_notches = notches;
-            wheel_up = up;
+            wheel_direction = direction;
             continue;
         }
         wheel_batch = -1;
