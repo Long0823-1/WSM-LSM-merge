@@ -1,6 +1,7 @@
 #include "lsm/paths.hpp"
 #include "lsm/app_registry.hpp"
 #include "lsm/internal_save_answers.hpp"
+#include "lsm/app_library_save_answers.hpp"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -277,11 +278,56 @@ bool AppRegistry::load() {
 }
 
 bool AppRegistry::save() const {
-    std::filesystem::create_directories(std::filesystem::path(storage_file_).parent_path());
-    std::ofstream f(storage_file_, std::ios::trunc);
-    if (!f) return false;
-    f << to_json();
-    return true;
+    // Parity item 261: persisted means the
+    // whole chain landed -- parent folder
+    // ready (non-throwing), temp stream
+    // good after close, rename over the
+    // library, read-back identical. The
+    // previous library survives a failed
+    // save instead of being truncated
+    // behind a true return.
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path file(storage_file_);
+    const fs::path parent = file.parent_path();
+    if (!parent.empty()) fs::create_directories(parent, ec);
+    const bool parent_ready =
+        parent.empty() || fs::is_directory(parent, ec);
+    const std::string json = to_json();
+    const fs::path tmp = file.string() + ".tmp";
+    bool stream_good = false;
+    if (parent_ready) {
+        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+        if (f) {
+            f << json;
+            f.flush();
+            f.close();
+            stream_good = static_cast<bool>(f);
+        }
+    }
+    bool renamed = false;
+    if (stream_good) {
+        ec.clear();
+        fs::rename(tmp, file, ec);
+        if (ec) {  // rename-over-existing is not portable; retry once
+            ec.clear();
+            fs::remove(file, ec);
+            ec.clear();
+            fs::rename(tmp, file, ec);
+        }
+        renamed = !ec;
+    }
+    bool readback_matches = false;
+    if (renamed) {
+        std::ifstream f(file, std::ios::binary);
+        std::ostringstream back;
+        back << f.rdbuf();
+        readback_matches = static_cast<bool>(f) &&
+            internal_save_readback_matches(json, back.str());
+    }
+    if (!renamed) fs::remove(tmp, ec);
+    return app_library_save_persisted(
+        parent_ready, stream_good, renamed, readback_matches);
 }
 
 bool AppRegistry::register_app(const std::string& raw_path, AppBundleInfo& out, std::string& err) {

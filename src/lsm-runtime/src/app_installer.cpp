@@ -3,6 +3,7 @@
 #include "lsm/guest_app_path.hpp"
 #include "lsm/guest_script_windows.hpp"
 #include "lsm/app_icon_cache.hpp"
+#include "lsm/app_library_save_answers.hpp"
 
 #include <windows.h>
 
@@ -353,7 +354,14 @@ void AppInstaller::run(uint64_t, std::string path, bool open_after, bool builtin
             // 2026-12-27: 67 apps -> 6 right after ready).
             registry_.load();
             registry_.upsert(info);
-            registry_.save();
+            // Parity item 261: a library record
+            // that never landed is a failed job
+            // (the Linux error text), not an
+            // "is installed" success.
+            if (!registry_.save()) {
+                fail(app_library_save_error());
+                return;
+            }
         }
         ids.push_back(a.id);
         names.push_back(a.name);

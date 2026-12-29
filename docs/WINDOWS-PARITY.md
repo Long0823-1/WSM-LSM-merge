@@ -9739,6 +9739,32 @@ Linux packaging scripts only.
     `lsm_secret_file_answers_tests`
     added. Real-hardware
     readback 🔬.
+261. ✅ The app library save no longer
+    claims success it did not earn.
+    AppRegistry::save() (both OSes)
+    created the parent folder with the
+    throwing create_directories, then
+    truncated the library in place and
+    returned true without checking the
+    stream after write/close, so a
+    failed flush destroyed the previous
+    library behind a saved answer; the
+    Windows install job discarded the
+    result outright and finished
+    "is installed" over a record that
+    never landed, where Linux fails
+    with "could not save app registry".
+    The save now writes a sibling temp
+    file, verifies the stream after
+    close, renames over the library and
+    reads it back (shared
+    `lsm/app_library_save_answers.hpp`),
+    a failure leaves the previous
+    library untouched, and the Windows
+    job fails with the Linux error
+    text. Both-OS
+    `lsm_app_library_save_answers_tests`
+    added. Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
