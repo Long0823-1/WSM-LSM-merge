@@ -459,12 +459,26 @@ struct Daemon{
  void load_usb_selection(){
    usb_selected=lsm::runtime::usb_selection_parse(read_file(usb_selection_file()));
  }
- void save_usb_selection_locked(){
+ // Parity item 254: the save verifies
+ // itself -- the selection file read back
+ // raw after the rename must be the
+ // serialized selection (shared
+ // usb_selection_persisted), instead of
+ // discarding open/write/rename failure
+ // and answering attach/detach success
+ // for a change the next daemon start
+ // silently reversed.
+ bool save_usb_selection_locked(){
    std::error_code ec;fs::create_directories(config_dir(),ec);
    fs::path file=usb_selection_file();fs::path tmp=file;tmp+=".tmp-lsm";
-   {std::ofstream f(tmp,std::ios::trunc);if(!f)return;
-    f<<lsm::runtime::usb_selection_serialize(usb_selected);f.close();if(!f){fs::remove(tmp,ec);return;}}
+   std::string expected=lsm::runtime::usb_selection_serialize(usb_selected);
+   {std::ofstream f(tmp,std::ios::trunc);
+    if(!f)return lsm::runtime::usb_selection_persisted(expected,read_file(file));
+    f<<expected;f.close();
+    if(!f){fs::remove(tmp,ec);
+     return lsm::runtime::usb_selection_persisted(expected,read_file(file));}}
    fs::rename(tmp,file,ec);if(ec)fs::remove(tmp,ec);
+   return lsm::runtime::usb_selection_persisted(expected,read_file(file));
  }
  bool usb_qmp(const std::string& cmd,std::string& resp){
    build_cfg();
@@ -687,7 +701,22 @@ struct Daemon{
    if(d.bus==0){code=lsm::runtime::kUsbNotPluggedInHttpCode;return lsm::runtime::usb_error_json(lsm::runtime::kUsbNotPluggedInError);}
    std::string name=d.manufacturer.empty()?d.name:(d.name.empty()?d.manufacturer:d.manufacturer+" "+d.name);
    std::string sel_key=usb_selection_key_for(d);
-   usb_selected[sel_key]=name;save_usb_selection_locked();
+   auto prior=usb_selected.find(sel_key);
+   bool had_prior=prior!=usb_selected.end();
+   std::string prior_name=had_prior?prior->second:"";
+   usb_selected[sel_key]=name;
+   if(!save_usb_selection_locked()){
+     // Parity item 254: not persisted, not
+     // selected -- roll back and name the
+     // failure instead of the pending/
+     // attached success the next start
+     // would undo.
+     if(had_prior)usb_selected[sel_key]=prior_name;
+     else usb_selected.erase(sel_key);
+     code=lsm::runtime::kUsbSelectionPersistFailureHttpCode;
+     return lsm::runtime::usb_error_json(
+       lsm::runtime::kUsbSelectionPersistError);
+   }
    usb_retry_after.erase(sel_key);
    if(!usb_vm_running())
      return lsm::runtime::usb_attach_pending_json();
@@ -703,7 +732,23 @@ struct Daemon{
    lsm::runtime::UsbHostDevice d;std::string err;
    if(!usb_resolve(body,d,err)){code=lsm::runtime::kUsbResolveFailureHttpCode;return lsm::runtime::usb_error_json(err);}
    std::string sel_key=usb_selection_key_for(d);
-   usb_selected.erase(sel_key);save_usb_selection_locked();
+   auto prior=usb_selected.find(sel_key);
+   bool had_prior=prior!=usb_selected.end();
+   std::string prior_name=had_prior?prior->second:"";
+   usb_selected.erase(sel_key);
+   if(!save_usb_selection_locked()){
+     // Parity item 254: the forget did not
+     // persist; keep the selection (and the
+     // device) as persisted and name the
+     // failure, instead of a detached
+     // success the next start resurrects.
+     // Rolling back also keeps an absent
+     // device resolvable for a retry.
+     if(had_prior)usb_selected[sel_key]=prior_name;
+     code=lsm::runtime::kUsbSelectionPersistFailureHttpCode;
+     return lsm::runtime::usb_error_json(
+       lsm::runtime::kUsbSelectionPersistError);
+   }
    usb_retry_after.erase(sel_key);usb_errors.erase(sel_key);
    if(usb_vm_running())usb_reconcile_locked();
    if(!usb_detach_key_locked(sel_key,err)){code=409;return lsm::runtime::usb_error_json(lsm::runtime::usb_detach_failure_error(err));}
@@ -1990,7 +2035,20 @@ struct Daemon{
      else out+=line+"\n";
    }
    if(!done)out+="export "+key+"="+value+"\n";
-   std::ofstream f(env_file,std::ios::trunc);f<<out;
+   // Parity item 254: verify the rewrite
+   // landed (close, then read back raw)
+   // and log a failure naming the key,
+   // instead of discarding the stream
+   // result and leaving the wrapper to
+   // source the previous value. The env
+   // file is a secondary record, so the
+   // callers' answers are unchanged.
+   bool persisted=false;
+   {std::ofstream f(env_file,std::ios::trunc);
+    if(f){f<<out;f.close();persisted=static_cast<bool>(f);}}
+   if(persisted)persisted=read_file(env_file)==out;
+   std::string log=lsm::runtime::env_file_persist_log(key,persisted);
+   if(!log.empty())daemon_log(log);
  }
  bool switch_storage(const std::string& selected,std::string& new_root,
                      lsm::runtime::StorageInfo& info,std::string& error){
@@ -2012,6 +2070,17 @@ struct Daemon{
    std::string old_root=root;
    if(!lsm::runtime::prepare_storage_root(selected,old_root,new_root,info,error))return false;
    if(new_root!=old_root){
+     // Parity item 254: save the root
+     // record before switching the session,
+     // and refuse the change when it does
+     // not persist, instead of answering
+     // the changed storage for a switch the
+     // next daemon start silently reversed
+     // to the previous root.
+     if(!lsm::core::save_lsm_root(new_root)){
+       error=lsm::runtime::kSetupStorageRootPersistError;
+       return false;
+     }
      Settings keep=settings;
      root=new_root;
      provisioner.set_root(root);
@@ -2022,11 +2091,20 @@ struct Daemon{
      save_settings();
      build_cfg();
      lsm::runtime::migrate_legacy_app_registry(root,cfg.name);
-     lsm::core::save_lsm_root(root);
      update_env_file("LSM_ROOT",root);
      std::error_code ec;fs::create_directories(fs::path(old_root)/"runtime"/"config",ec);
-     std::ofstream marker(fs::path(old_root)/"runtime"/"config"/"storage-location.txt",std::ios::trunc);
-     marker<<root<<"\n";
+     // Parity item 254: the marker in the
+     // previous root is a secondary record;
+     // verify it and log a failure instead
+     // of discarding the stream result.
+     bool marker_persisted=false;
+     {std::ofstream marker(fs::path(old_root)/"runtime"/"config"/"storage-location.txt",std::ios::trunc);
+      if(marker){marker<<root<<"\n";marker.close();
+       marker_persisted=static_cast<bool>(marker);}}
+     if(marker_persisted)
+       marker_persisted=read_file(fs::path(old_root)/"runtime"/"config"/"storage-location.txt")==root+"\n";
+     std::string log=lsm::runtime::storage_marker_persist_log(marker_persisted);
+     if(!log.empty())daemon_log(log);
    }
    return true;
  }

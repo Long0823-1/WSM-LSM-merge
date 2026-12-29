@@ -11531,6 +11531,122 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 253", self.docs)
 
 
+    def test_usb_selection_and_storage_saves_verified(self):
+        # Parity item 254: the remaining
+        # discarded saves. Both USB
+        # selection saves returned void on
+        # open/write/rename failure, so
+        # attach answered pending/attached
+        # and detach answered detached for
+        # a change the next daemon start
+        # silently reversed (an attach
+        # forgotten, a detach resurrected
+        # and re-attached by the tick).
+        # The Linux env-file rewrite and
+        # storage-location marker discarded
+        # their stream results, and the
+        # storage switch discarded
+        # save_lsm_root after already
+        # switching the session root.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "usb_daemon_answers.hpp")
+        self.assertIn(
+            "Parity item 254", header)
+        for fn in ("usb_selection_persisted",
+                   "kUsbSelectionPersist"
+                   "FailureHttpCode",
+                   "kUsbSelectionPersistError"):
+            self.assertIn(fn, header)
+        # Windows: the save returns the
+        # shared verdict on the read-back
+        # and all three call sites (the
+        # enumeration-unavailable detach,
+        # attach, detach) check it.
+        self.assertIn(
+            "usb_selection_persisted(",
+            self.daemon)
+        self.assertEqual(
+            self.daemon.count(
+                "if (!usb_save_selection())"),
+            3)
+        self.assertEqual(
+            self.daemon.count(
+                "kUsbSelectionPersistError"),
+            3)
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertIn(
+            "bool save_usb_selection_locked()",
+            linux)
+        self.assertEqual(
+            linux.count(
+                "if(!save_usb_selection_locked())"),
+            2)
+        self.assertEqual(
+            linux.count(
+                "kUsbSelectionPersistError"),
+            2)
+        # No bare discarded USB save
+        # remains on either daemon.
+        self.assertNotIn(
+            "\n                    "
+            "usb_save_selection();",
+            self.daemon)
+        self.assertNotIn(
+            "save_usb_selection_locked();",
+            linux)
+        # Linux secondary records log the
+        # shared lines; the root record
+        # is saved before the session
+        # switch and refuses the change.
+        internal = read(
+            "src/lsm-runtime/include/lsm/"
+            "internal_save_answers.hpp")
+        for fn in ("env_file_persist_log",
+                   "storage_marker_"
+                   "persist_log"):
+            self.assertIn(fn, internal)
+            self.assertIn(fn + "(", linux)
+        storage = read(
+            "src/lsm-runtime/include/lsm/"
+            "setup_storage_answers.hpp")
+        self.assertIn(
+            "kSetupStorageRootPersistError",
+            storage)
+        self.assertIn(
+            "save_lsm_root(new_root)",
+            linux)
+        self.assertLess(
+            linux.index(
+                "save_lsm_root(new_root)"),
+            linux.index(
+                "root=new_root;"))
+        self.assertNotIn(
+            "save_lsm_root(root);", linux)
+        paths = read(
+            "src/lsm-core/include/lsm/"
+            "paths.hpp")
+        self.assertIn(
+            "landed == new_root", paths)
+        tests = read(
+            "tests/"
+            "lsm_usb_daemon_answers_"
+            "tests.cpp")
+        self.assertIn("item 254", tests)
+        tests = read(
+            "tests/"
+            "lsm_internal_save_answers_"
+            "tests.cpp")
+        self.assertIn("item 254", tests)
+        self.assertIn(
+            "254. \u2705 USB selection",
+            self.parity)
+        self.assertIn(
+            "parity item 254", self.docs)
+
+
     def test_whpx_probe_tolerates_crlf_output(self):
         # Parity item 251: QEMU prints CRLF on Windows and .NET
         # regex $ anchors before \n only, so (?m)^whpx$ never

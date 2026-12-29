@@ -9458,6 +9458,60 @@ Linux packaging scripts only.
     back. Both-OS
     `lsm_internal_save_answers_tests`.
     Real-hardware readback 🔬.
+254. ✅ USB selection and storage saves
+    verify persistence instead of silently
+    reverting. Both USB selection saves
+    (Windows `usb_save_selection`, Linux
+    `save_usb_selection_locked`) discarded
+    open/write/rename failure, so attach
+    answered pending/attached and detach
+    answered detached for a change the next
+    daemon start silently reversed: an
+    attach was forgotten (never
+    auto-attached on VM start or replug) and
+    a detach resurrected, with the tick
+    re-attaching a device the user had
+    removed. The save now reads
+    `usb-passthrough.txt` back raw after the
+    rename and checks the shared
+    `usb_selection_persisted` verdict
+    (`lsm/usb_daemon_answers.hpp`); a change
+    that did not persist rolls the session
+    selection back to the persisted one --
+    unlike the settings toggles, the session
+    is only a cache of this file, and an
+    absent device erased from it could no
+    longer be resolved to retry -- and
+    answers a 500 `Could not save the USB
+    selection.` on both daemons, success
+    bytes unchanged. The Linux storage
+    switch likewise discarded
+    `save_lsm_root` after already switching
+    the session root and answered the
+    changed storage, so a root record that
+    never landed returned the daemon to the
+    previous root at the next start; the
+    record is now saved and read back
+    (`save_lsm_root` verifies the landed
+    bytes) before the session switches, and
+    a failure refuses the change with the
+    existing 409 `Could not save the new
+    storage location.`, leaving session and
+    saved root on the previous location as
+    the Windows switch already refuses when
+    its storage-path record cannot be
+    written. The secondary Linux records --
+    the env-file rewrite
+    (`LSM_ROOT`/`LSM_VM_NAME` for the
+    isolated-instance wrapper) and the
+    previous root's `storage-location.txt`
+    marker -- are verified by read-back and
+    log the shared
+    `lsm/internal_save_answers.hpp` line on
+    failure, answers unchanged. Both-OS
+    `lsm_usb_daemon_answers_tests` and
+    `lsm_internal_save_answers_tests`
+    extended. Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

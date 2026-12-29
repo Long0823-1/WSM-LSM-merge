@@ -116,4 +116,37 @@ inline std::string import_job_persist_log(
            "resume point";
 }
 
+// Parity item 254: the rest of the internal
+// saves. The Linux env file (LSM_ENV_FILE,
+// the isolated-instance wrapper's record of
+// LSM_ROOT/LSM_VM_NAME) was rewritten by
+// update_env_file with the stream result
+// discarded, so a VM select/delete/import
+// or storage switch could leave the wrapper
+// sourcing the previous VM/root at the next
+// launch with no trace; and the storage
+// switch's storage-location.txt marker in
+// the previous root was written unchecked.
+// Both are secondary records (the primary
+// selection/root saves are answered or
+// logged since items 250/253 and this item),
+// so a failure is logged naming the record
+// and the answers are unchanged.
+inline std::string env_file_persist_log(
+    const std::string& key, bool persisted) {
+    if (persisted) return "";
+    return "could not persist " + key +
+           " in the env file; the previous "
+           "value returns at the next launch "
+           "through the wrapper";
+}
+
+inline std::string storage_marker_persist_log(
+    bool persisted) {
+    if (persisted) return "";
+    return "could not record the new "
+           "storage location in the previous "
+           "root's storage-location.txt";
+}
+
 }  // namespace lsm::runtime

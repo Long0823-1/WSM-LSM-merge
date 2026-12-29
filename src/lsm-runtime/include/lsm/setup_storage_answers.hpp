@@ -256,4 +256,25 @@ setup_storage_gate(bool setup_busy,
     return {};
 }
 
+// Parity item 254: the Linux storage
+// switch discarded save_lsm_root's result
+// after already switching the session root
+// and answered the changed storage
+// regardless, so a root.txt that never
+// landed silently returned the daemon to
+// the previous root at the next start.
+// The root record is now saved (and read
+// back) before the session switches; a
+// failure refuses the change with this
+// error through the existing 409
+// setup_storage_error_json, leaving the
+// session and the saved root on the
+// previous location, as the Windows
+// switch already refuses when its
+// storage-path record cannot be written.
+inline constexpr const char*
+    kSetupStorageRootPersistError =
+        "Could not save the new storage "
+        "location.";
+
 }  // namespace lsm::runtime

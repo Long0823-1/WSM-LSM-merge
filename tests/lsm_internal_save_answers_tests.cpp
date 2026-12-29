@@ -76,6 +76,26 @@ int main() {
            "restore its progress or resume "
            "point");
 
+    // Parity item 254: the env-file and
+    // storage-marker secondary records.
+    assert(env_file_persist_log("LSM_VM_NAME", true)
+               .empty());
+    assert(env_file_persist_log("LSM_VM_NAME", false) ==
+           "could not persist LSM_VM_NAME in "
+           "the env file; the previous value "
+           "returns at the next launch through "
+           "the wrapper");
+    assert(env_file_persist_log("LSM_ROOT", false) ==
+           "could not persist LSM_ROOT in the "
+           "env file; the previous value "
+           "returns at the next launch through "
+           "the wrapper");
+    assert(storage_marker_persist_log(true).empty());
+    assert(storage_marker_persist_log(false) ==
+           "could not record the new storage "
+           "location in the previous root's "
+           "storage-location.txt");
+
     std::cout << "internal save answers ok\n";
     return 0;
 }

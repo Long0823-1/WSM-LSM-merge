@@ -192,4 +192,46 @@ inline std::string usb_detach_failure_error(
     return "USB disconnect failed: " + detail;
 }
 
+// Parity item 254: whether an attach/detach
+// selection change actually persisted. The
+// selection file (usb-passthrough.txt) is the
+// only record both daemons reload at start
+// and the tick re-attaches from, but both
+// saves discarded their result: Windows
+// usb_save_selection and Linux
+// save_usb_selection_locked returned void on
+// open/write/rename failure, so attach
+// answered pending/attached and detach
+// answered detached regardless -- an attach
+// was silently forgotten at the next daemon
+// start (never auto-attached) and a detach
+// silently resurrected (the tick re-attached
+// a device the user had removed). The
+// verdict is the file read back raw after
+// the rename, byte-identical to the
+// serialized selection (the header line
+// alone after the last detach); a
+// read-back that differs proves
+// nothing landed. Unlike the settings
+// toggles (items 244/249/250) the session
+// does not follow the request on failure:
+// the in-memory selection is only a cache
+// of this file, and an absent device whose
+// detach was erased from the session could
+// no longer be resolved to retry the save.
+// Both daemons roll the session selection
+// back to the persisted one and answer the
+// named 500 below; the success bytes above
+// are unchanged.
+inline bool usb_selection_persisted(
+    const std::string& expected,
+    const std::string& read_back) {
+    return read_back == expected;
+}
+inline constexpr int
+    kUsbSelectionPersistFailureHttpCode = 500;
+inline constexpr const char*
+    kUsbSelectionPersistError =
+        "Could not save the USB selection.";
+
 }  // namespace lsm::runtime
