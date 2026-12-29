@@ -6178,14 +6178,44 @@ int main(int argc, char** argv) {
                     share.guest_url()));
         } else if (method == "POST" && path == "/api/share") {
             // Body "on" / "off": the Windows drives in Mac apps.
+            // Parity item 244: the share-off marker is the
+            // persisted setting (present = off at the next
+            // daemon start), so its state is read back after
+            // the remove/write and only a verified marker
+            // earns the {"ok":true,...} answer; a toggle that
+            // did not persist is a 500 carrying the error
+            // instead of a success the next start silently
+            // reverses. The config folder is created first,
+            // like the Linux handler. The current session
+            // still follows the request either way, so "off"
+            // stops sharing now even when it cannot persist.
             bool on = extract_http_body(req).find("on") != std::string::npos;
             std::error_code rec;
-            if (on) std::filesystem::remove(share_off_file, rec);
-            else std::ofstream(share_off_file) << "off\n";
+            if (on) {
+                std::filesystem::remove(share_off_file, rec);
+            } else {
+                std::filesystem::create_directories(
+                    std::filesystem::path(share_off_file)
+                        .parent_path(),
+                    rec);
+                std::ofstream f(share_off_file,
+                                std::ios::trunc);
+                f << "off\n";
+                f.close();
+            }
+            std::error_code vec;
+            const bool marker_present =
+                std::filesystem::exists(share_off_file, vec);
+            const bool persisted =
+                lsm::runtime::share_toggle_persisted(
+                    on, marker_present, !vec);
             share.set_enabled(on);
             streamer.set_share(share.guest_url(), on);
-            resp = http_response(200,
-                lsm::runtime::share_toggle_json(on));
+            resp = http_response(
+                lsm::runtime::share_toggle_http_code(
+                    persisted),
+                lsm::runtime::share_toggle_answer_json(
+                    on, persisted));
         } else if (path == "/api/vm/shared-folders" ||
                    path == "/api/vm/shared-folders/add" ||
                    path == "/api/vm/shared-folders/remove" ||

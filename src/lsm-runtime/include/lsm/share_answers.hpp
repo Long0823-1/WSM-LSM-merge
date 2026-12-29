@@ -74,4 +74,71 @@ inline std::string share_toggle_json(
            "}";
 }
 
+// Parity item 244: whether a
+// POST /api/share toggle
+// actually persisted. The
+// setting is the share-off
+// marker file: present means
+// off at the next daemon
+// start, absent means on
+// (both daemons read it that
+// way). The Windows handler
+// discarded the marker
+// remove/write result -- and
+// never created the config
+// folder the Linux handler
+// creates -- and answered
+// {"ok":true,"enabled":...}
+// regardless, so turning the
+// Windows drives off could
+// silently come back on at
+// the next daemon start (and
+// turning them on could
+// silently revert to off).
+// The verdict is the marker
+// state read back after the
+// write, not the write call's
+// own result: on needs the
+// marker verifiably absent,
+// off needs it verifiably
+// present, and a marker that
+// cannot even be stat'ed
+// proves neither. The
+// current session still
+// follows the request (off
+// stops sharing now); only
+// the success claim is
+// withheld, as a 500 carrying
+// the error like the Windows
+// auto-start apply failure
+// (parity item 100). The
+// success bytes above are
+// unchanged.
+inline bool share_toggle_persisted(
+    bool enabled, bool marker_present,
+    bool marker_read_ok) {
+    return marker_read_ok &&
+           enabled != marker_present;
+}
+
+inline int share_toggle_http_code(
+    bool persisted) {
+    return persisted ? 200 : 500;
+}
+
+// The POST answer for a
+// toggle whose persistence
+// was verified (or not).
+inline std::string share_toggle_answer_json(
+    bool enabled, bool persisted) {
+    if (persisted)
+        return share_toggle_json(enabled);
+    return std::string(
+               "{\"ok\":false,\"error\":\"") +
+           share_json_escape(
+               "Could not change sharing "
+               "settings.") +
+           "\"}";
+}
+
 }  // namespace lsm::runtime

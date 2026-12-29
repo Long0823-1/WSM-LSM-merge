@@ -5474,10 +5474,21 @@ class WindowsNativeParityContract(unittest.TestCase):
                 "share_toggle_json"):
             self.assertIn(
                 "lsm::runtime::" + fn + "(",
-                win)
-            self.assertIn(
-                "lsm::runtime::" + fn + "(",
                 linux)
+        self.assertIn(
+            "lsm::runtime::"
+            "share_status_json(",
+            win)
+        # Parity item 244: the
+        # Windows POST answers
+        # through the verified-
+        # persistence wrapper,
+        # which keeps the toggle
+        # success bytes verbatim.
+        self.assertIn(
+            "lsm::runtime::"
+            "share_toggle_answer_json(",
+            win)
         self.assertIn(
             "share.guest_url()", win)
         self.assertNotIn(
@@ -10882,6 +10893,67 @@ class WindowsNativeParityContract(unittest.TestCase):
                       read("src/lsm-manager/app.js"))
         self.assertIn("243. \u2705", self.parity)
         self.assertIn("parity item 243", self.docs)
+    def test_share_toggle_verifies_persisted_marker(self):
+        # Parity item 244: the Windows
+        # POST /api/share handler
+        # discarded the share-off
+        # marker remove/write result
+        # (and never created the
+        # config folder the Linux
+        # handler creates) and
+        # answered {"ok":true,...}
+        # regardless, so turning the
+        # Windows drives off could
+        # silently come back on at
+        # the next daemon start. The
+        # marker state is now read
+        # back after the write and
+        # only a verified toggle
+        # earns the success answer.
+        win = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        block = win.split(
+            'method == "POST" && '
+            'path == "/api/share"')[1].split(
+            'path == "/api/vm/'
+            'shared-folders"')[0]
+        self.assertIn(
+            "create_directories(", block)
+        self.assertIn(
+            "share_toggle_persisted(",
+            block)
+        self.assertIn(
+            "share_toggle_http_code(",
+            block)
+        self.assertIn(
+            "share_toggle_answer_json(",
+            block)
+        # The unconditional success
+        # answer is gone from the
+        # handler.
+        self.assertNotIn(
+            "share_toggle_json(on)",
+            block)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "share_answers.hpp")
+        self.assertIn(
+            "Parity item 244", header)
+        self.assertIn(
+            "share_toggle_persisted",
+            header)
+        self.assertIn(
+            "Could not change sharing ",
+            header)
+        tests = read(
+            "tests/"
+            "lsm_share_answers_tests.cpp")
+        self.assertIn("item 244", tests)
+        self.assertIn(
+            "244. \u2705 Windows",
+            self.parity)
+        self.assertIn(
+            "parity item 244", self.docs)
 
 
 if __name__ == "__main__":
