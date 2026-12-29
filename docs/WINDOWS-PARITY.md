@@ -9895,6 +9895,40 @@ Linux packaging scripts only.
     nested container and a junk-plus-
     good pair). Real-hardware readback
     🔬.
+266. ✅ The guest SSH config save no
+    longer finishes setup over a route
+    it did not land. The per-VM
+    guest-ssh-<vm>.conf save returned
+    the stream state before close and
+    never read the file back, and the
+    provisioners discarded even that
+    result at every finishing site
+    (Windows record_setup_result, repair
+    finish and GoldenGate finish; the
+    Linux finishing sites likewise), so
+    a full disk or a locked destination
+    still finished ready and the next
+    Refresh apps fell back to the
+    environment route or a stale legacy
+    guest-ssh.conf another VM had left
+    -- or found no route at all -- with
+    no trace. The save now counts only
+    when the stream is good after close
+    and the file parses back to the
+    vm/target/key/user just written
+    (shared
+    `lsm/guest_ssh_save_answers.hpp`); a
+    save that did not land returns false
+    before the legacy file is retired
+    over it, and each finishing site
+    logs the shared line naming the VM.
+    Answers and success lines are
+    unchanged. Both-OS
+    `lsm_guest_app_sync_tests` extended
+    (verdict, log line, and a real save
+    refused by a directory in the
+    file's place keeping the legacy
+    file). Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

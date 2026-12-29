@@ -16,6 +16,7 @@
 #include "lsm/setup_assistant.hpp"
 #include "lsm/shell_integration.hpp"
 #include "lsm/internal_save_answers.hpp"
+#include "lsm/guest_ssh_save_answers.hpp"
 #include "lsm/secret_file.hpp"
 #include "lsm/setup_options.hpp"
 #include "lsm/smbios.hpp"
@@ -1361,9 +1362,11 @@ void Provisioner::run(){
    // Persist this VM's guest SSH target so Refresh apps works after
    // fresh install without environment variables. Scoped to vm_:
    // never an unscoped legacy file another VM could inherit.
-   save_guest_ssh_config(root_,vm_,fresh_settings_.username+"@127.0.0.1",
+   {const std::string ssh_log=guest_ssh_config_persist_log(vm_,
+     save_guest_ssh_config(root_,vm_,fresh_settings_.username+"@127.0.0.1",
                          fresh_install_ssh_key_path(root_),
-                         fresh_settings_.username);
+                         fresh_settings_.username));
+    if(!ssh_log.empty())log(ssh_log);}
  }
  {
    AppRegistry registry(app_registry_path(root_,vm_));int synced=0;std::string sync_err;
@@ -1528,9 +1531,11 @@ bool Provisioner::finish_goldengate_first_boot(
    // Persist GoldenGate's own guest SSH settings. Without this the
    // next Refresh apps fell back to whatever legacy guest-ssh.conf
    // another (possibly deleted) VM had left behind.
-   save_guest_ssh_config(root_,vm_,fresh_settings_.username+"@127.0.0.1",
+   {const std::string ssh_log=guest_ssh_config_persist_log(vm_,
+     save_guest_ssh_config(root_,vm_,fresh_settings_.username+"@127.0.0.1",
                          fresh_install_ssh_key_path(root_),
-                         fresh_settings_.username);
+                         fresh_settings_.username));
+    if(!ssh_log.empty())log(ssh_log);}
    AppRegistry registry(app_registry_path(root_,vm_));int synced=0;std::string sync_err;
    if(sync_guest_apps(registry,ssh_port_,fresh_settings_.username+"@127.0.0.1",
                       fresh_install_ssh_key_path(root_),synced,sync_err))
@@ -1853,7 +1858,9 @@ bool Provisioner::offline_agent_repair(const std::string& vm,int ssh_port,
       (agent_updated?" (agent updated in Recovery)":" (agent update continues over SSH)"));
   // Persist this VM's SSH target/key so Refresh apps works without
   // env vars (and quarantines any unscoped legacy remnant).
-  save_guest_ssh_config(root_,vm_,user+"@127.0.0.1",key.string(),user);
+  {const std::string ssh_log=guest_ssh_config_persist_log(vm_,
+     save_guest_ssh_config(root_,vm_,user+"@127.0.0.1",key.string(),user));
+   if(!ssh_log.empty())log(ssh_log);}
   set(ProvState::FirstBoot,-1,"Starting macOS","Waiting for Remote Login and the guest agent");
   restore_picker();
   {
