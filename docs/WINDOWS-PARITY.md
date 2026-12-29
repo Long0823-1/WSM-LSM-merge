@@ -9706,6 +9706,39 @@ Linux packaging scripts only.
     `lsm_webdav_mutation_answers_tests`
     added. Real-hardware
     readback 🔬.
+260. ✅ Secret files no longer stay
+    readable by other local
+    accounts behind silence. Linux
+    discarded the chmod 0600/0700
+    results for the fresh payload
+    password/kcpassword, the
+    private guest SSH key and its
+    folder, the repair key and both
+    WebDAV tokens, and never
+    re-tightened an existing token;
+    Windows relied on inherited
+    ACLs for the tokens, the
+    payload and the saved/pending
+    password (only the SSH key was
+    restricted and read back). Both
+    OSes now tighten through the
+    shared `lsm/secret_file.hpp`
+    (protected single-account DACL
+    read back on Windows, chmod +
+    stat exact-mode on Linux) and
+    decide through
+    `lsm/secret_file_answers.hpp`:
+    payload/key tightening failure
+    erases the plaintext payload
+    and stops setup with the named
+    error, token/password-record
+    failure logs the shared line,
+    existing tokens/passwords are
+    re-tightened, and the secret
+    value is never logged. Both-OS
+    `lsm_secret_file_answers_tests`
+    added. Real-hardware
+    readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

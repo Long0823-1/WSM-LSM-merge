@@ -74,6 +74,19 @@ bool read_runtime_password(const std::string& root,
     // decides which of the two macOS accepts). The legacy shared
     // file is claimed for this VM first (parity item 62).
     migrate_legacy_runtime_password(root, vm);
+    // Parity item 260: re-tighten the
+    // existing saved password too; a
+    // failure logs (never the value)
+    // but the owner still reads it.
+    if (std::filesystem::is_regular_file(
+            runtime_password_path(root, vm))) {
+        const std::string perm_log = secret_permissions_log(
+            "saved password of " + vm,
+            tighten_secret_path(runtime_password_path(root, vm),
+                                0600));
+        if (!perm_log.empty())
+            std::cerr << "[lsm] " << perm_log << "\n";
+    }
     std::ifstream in(runtime_password_path(root, vm), std::ios::binary);
     if (!in) { error = "The runtime password is not available on this PC."; return false; }
     password.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
@@ -155,6 +168,12 @@ bool reconcile_runtime_password_with_runner(
                         MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
             error = "LSM couldn't save the runtime password. Check that the LSM folder is writable."; return false;
         }
+        if (!tighten_secret_path(runtime_password_path(root, vm),
+                                 0600)) {
+            error = secret_permissions_error(
+                "saved password of " + vm);
+            return false;
+        }
         return true;
     }
     if (rc == 1) {
@@ -196,6 +215,18 @@ bool change_runtime_password_with_runner(
                        written == password.size() && FlushFileBuffers(file);
     CloseHandle(file);
     if (!saved) { DeleteFileA(pending.c_str()); error = "Could not save the pending password."; return false; }
+    // Parity item 260: the pending
+    // record holds the new password in
+    // plaintext; if it cannot be
+    // restricted to this account,
+    // delete it and stop before macOS
+    // is touched.
+    if (!tighten_secret_path(pending, 0600)) {
+        DeleteFileA(pending.c_str());
+        error = secret_permissions_error(
+            "pending saved password of " + vm);
+        return false;
+    }
     const std::string user = runtime_guest_user(root, vm);
     const std::string script =
         "set -u\nold=$(printf %s '" + guest_command_base64(old) + "' | /usr/bin/base64 -D)\n"
@@ -236,6 +267,12 @@ bool change_runtime_password_with_runner(
                     runtime_password_path(root, vm).c_str(),
                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
         error = "macOS accepted the new password, but LSM could not save it. It will be saved the next time you open Settings.";
+        return false;
+    }
+    if (!tighten_secret_path(runtime_password_path(root, vm),
+                             0600)) {
+        error = secret_permissions_error(
+            "saved password of " + vm);
         return false;
     }
     return true;

@@ -12119,6 +12119,90 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 259", self.docs)
 
+    def test_secret_files_tightened_and_verified(self):
+        # Parity item 260: Linux chmod
+        # 0600/0700 results for the
+        # fresh payload password/
+        # kcpassword, the private guest
+        # SSH key, the repair key and
+        # both WebDAV tokens were
+        # discarded, existing tokens
+        # were never re-tightened, and
+        # Windows tokens/payload/saved
+        # password relied on inherited
+        # ACLs. Both OSes tighten and
+        # verify through the shared
+        # helper; payload failure erases
+        # the plaintext and stops setup.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "secret_file_answers.hpp")
+        self.assertIn("Parity item 260", header)
+        for fn in ("secret_mode_tightened(",
+                   "secret_permissions_log(",
+                   "secret_permissions_error("):
+            self.assertIn(fn, header)
+        helper = read(
+            "src/lsm-runtime/include/lsm/"
+            "secret_file.hpp")
+        self.assertIn("tighten_secret_path(", helper)
+        self.assertIn(
+            "restrict_to_current_account", helper)
+        self.assertIn("secret_mode_tightened(", helper)
+        fresh = read(
+            "src/lsm-runtime/src/"
+            "fresh_install_linux.cpp")
+        self.assertIn("tighten_secret_path(p, mode)", fresh)
+        self.assertIn("secure_erase_file(p)", fresh)
+        self.assertIn(
+            'secret_permissions_error("offline payload folder")',
+            fresh)
+        self.assertIn(
+            'secret_permissions_error("private guest SSH key")',
+            fresh)
+        self.assertNotIn("chmod_best_effort(payload_dir", fresh)
+        self.assertNotIn("chmod_best_effort(key", fresh)
+        repair = read(
+            "src/lsm-runtime/src/"
+            "provisioner_linux.cpp")
+        self.assertIn("tighten_secret_path(payload,0700,true)",
+                      repair)
+        self.assertIn("tighten_secret_path(key,0600)", repair)
+        self.assertNotIn("::chmod(key.c_str(),0600)", repair)
+        self.assertNotIn("::chmod(payload.c_str(),0700)", repair)
+        linux_daemon = read(
+            "src/lsm-runtime/src/lsmd_linux.cpp")
+        self.assertIn("tighten_token(p,", linux_daemon)
+        self.assertNotIn("::chmod(p.c_str(),0600)",
+                         linux_daemon)
+        windows_daemon = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        self.assertIn("secret_permissions_log(", windows_daemon)
+        self.assertIn("tighten_secret_path(", windows_daemon)
+        provisioner = read(
+            "src/lsm-runtime/src/provisioner.cpp")
+        self.assertIn(
+            'secret_permissions_error("saved password")',
+            provisioner)
+        self.assertIn(
+            'secret_permissions_error("offline payload password")',
+            provisioner)
+        password = read(
+            "src/lsm-runtime/src/runtime_password.cpp")
+        self.assertIn("tighten_secret_path(pending, 0600)",
+                      password)
+        self.assertIn("secret_permissions_error(", password)
+        tests = read(
+            "tests/"
+            "lsm_secret_file_answers_"
+            "tests.cpp")
+        self.assertIn("item 260", tests)
+        self.assertIn(
+            "260. \u2705 Secret files",
+            self.parity)
+        self.assertIn(
+            "parity item 260", self.docs)
+
     def test_whpx_probe_tolerates_crlf_output(self):
         # Parity item 251: QEMU prints CRLF on Windows and .NET
         # regex $ anchors before \n only, so (?m)^whpx$ never
