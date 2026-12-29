@@ -51,7 +51,15 @@ param(
 $ErrorActionPreference = "Stop"
 $env:GIT_TERMINAL_PROMPT = "0"
 
-function Say($m) { Write-Output "==> $m" }
+# Write-Host, not Write-Output (parity item 245): the capacity
+# report inside Get-CapacityProblem is a Say line, and Write-Output
+# there joined the function's return value, so $capacityProblem was
+# the log line itself and the build refused with "capacity: drive
+# C:\ free 103.5 GB, additional needed 29.6 GB ...; refusing to
+# build" even with space to spare (G83, 2026-12-29). Same rule as
+# build-wsm-installer.ps1; the host stream still reaches the
+# console, the setup transcript and a redirected child stdout.
+function Say($m) { Write-Host "==> $m" }
 
 function Invoke-WithTimeout($file, $arguments, $timeoutMs) {
     $outFile = [IO.Path]::GetTempFileName()

@@ -247,7 +247,11 @@ each piece first and skipping what is already present:
    without `.git` moved aside and re-cloned) and builds/places it with the
    existing `scripts\build-wsm-runtime.ps1` (MSYS2 CLANG64, MSYS2 via
    winget where missing, pacman keyring initialised where fresh;
-   30 GB free required). Placement is verified:
+   30 GB free required; the capacity verdict is a pure return
+   value -- `Say` log lines are `Write-Host`, never
+   `Write-Output`, so the per-drive capacity report cannot join
+   `Get-CapacityProblem`'s return and refuse a build that has
+   space to spare, parity item 245). Placement is verified:
    the QEMU must list both `whpx` and `reims-graphics-pci`. If a
    verified runtime is already placed, this step is skipped, which
    also makes the post-reboot resume cheap.

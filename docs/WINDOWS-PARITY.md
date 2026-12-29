@@ -9086,6 +9086,54 @@ Linux packaging scripts only.
     "off" stops sharing now.
     Success bytes unchanged.
     Real-hardware readback 🔬.
+245. ✅ Runtime-build capacity
+    verdict is no longer its own
+    log line. `Say` in
+    `build-wsm-runtime.ps1` was
+    `Write-Output`, and
+    `Get-CapacityProblem` reports
+    the per-drive capacity with
+    `Say` before returning
+    `$null`, so the report joined
+    the return value and
+    `$capacityProblem` was the log
+    line: every runtime build
+    refused with "capacity: drive
+    C:\ free 103.5 GB, additional
+    needed 29.6 GB ...; refusing
+    to build" even with space to
+    spare, and first-run setup's
+    qemu-runtime step could never
+    succeed (G83 silent install,
+    2026-12-29). `Say` is now
+    `Write-Host` there and in
+    `wsm-first-run-setup.ps1`
+    (its `Add-Result` line too),
+    matching
+    `build-wsm-installer.ps1`;
+    the host stream still reaches
+    the console, the setup
+    transcript and a redirected
+    child stdout. Audit of every
+    host script found one more of
+    the class: agent-iso's
+    `Restore-Installer` reported
+    with `Write-Output` while its
+    `$true`/`$false` verdict is
+    captured, so the line was
+    swallowed into the return
+    value; it is `Write-Host`
+    now. `goldengate-install.ps1`'s
+    machine-parsed
+    `LSM_PROGRESS2` line stays
+    `Write-Output` (its function
+    returns nothing). A contract
+    test pins the rule: no
+    value-returning function in
+    `scripts/*.ps1` may
+    `Write-Output`, and every
+    `Say` is `Write-Host`.
+    Real-hardware setup re-run 🔬.
 246. ✅ Windows daemon
     `POST /api/settings/idle-shutdown`
     verifies the idle-shutdown
