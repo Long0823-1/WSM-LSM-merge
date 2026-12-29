@@ -421,4 +421,66 @@ inline std::string share_mount_warning(bool on, bool ok) {
            "there.";
 }
 
+// Parity item 279: the Windows clipboard push into the
+// guest (WindowStreamer::set_guest_clipboard) discarded
+// its guest pbcopy result, and the dedup record was set
+// before the push, so a push that never landed was
+// silent and the same text could never be retried --
+// pasting in macOS kept using the previous clipboard
+// with nothing in any log. The push now logs this
+// shared warning (empty when it landed; the clipboard
+// text itself is never echoed) to window-stream.log,
+// and a failed push clears the dedup record when it is
+// still the recorded text, so copying the same text
+// again retries. Linux pushes no host clipboard into
+// the guest this way; the wording lives here so both
+// OSes pin it. Success behaviour and bytes are
+// unchanged.
+inline std::string guest_clipboard_push_warning(bool ok) {
+    if (ok) return "";
+    return "Couldn't copy the Windows clipboard into "
+           "the macOS runtime; pasting there will use "
+           "the previous clipboard.";
+}
+
+// A failed push may clear the dedup record only while
+// the failed text is still the recorded one: a newer
+// copy (either direction) recorded since must keep its
+// dedup, and a landed push keeps it too.
+inline bool guest_clipboard_push_clears_dedup(
+    bool ok, bool still_recorded) {
+    return !ok && still_recorded;
+}
+
+// Parity item 279: the recent-apps save
+// (WindowStreamer::remember_recent) rewrote the per-VM
+// list unchecked, truncating the old list first, so a
+// failed or truncated write silently lost the recent
+// list the next first-connect prewarms from. The save
+// now closes and reads back, judged here against the
+// exact bytes written, and a save that did not land is
+// named in window-stream.log (no app id or path
+// echoed). Linux keeps no such list; the verdict and
+// wording live here so both OSes pin them. Success
+// behaviour and bytes are unchanged.
+inline bool recent_apps_save_persisted(
+    bool stream_ok, const std::string& expected,
+    const std::string& read_back, bool read_ok) {
+    if (!stream_ok || !read_ok) return false;
+    // The save writes in text mode (unchanged bytes), so
+    // on Windows each "\n" lands as CRLF; judge the lines,
+    // not the line-ending spelling.
+    std::string lines;
+    for (char c : read_back)
+        if (c != '\r') lines += c;
+    return lines == expected;
+}
+
+inline std::string recent_apps_save_warning(bool persisted) {
+    if (persisted) return "";
+    return "Couldn't save the recent-apps list for the "
+           "macOS runtime; recently used apps may not "
+           "be prewarmed at the next start.";
+}
+
 }  // namespace lsm::runtime

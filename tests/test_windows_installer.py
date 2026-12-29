@@ -10968,6 +10968,49 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 278", self.docs)
 
+    def test_clipboard_push_and_recent_save_named(self):
+        # Parity item 279:
+        # set_guest_clipboard discarded
+        # its guest pbcopy result with
+        # the dedup record set before
+        # the push, so a failed push
+        # was silent and the same copy
+        # could never retry;
+        # remember_recent rewrote the
+        # recent-apps list unchecked.
+        status = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_install_status.hpp")
+        self.assertIn("Parity item 279", status)
+        self.assertIn(
+            "guest_clipboard_push_warning(", status)
+        self.assertIn(
+            "guest_clipboard_push_clears_dedup(",
+            status)
+        self.assertIn(
+            "recent_apps_save_persisted(", status)
+        self.assertIn(
+            "recent_apps_save_warning(", status)
+        streamer = read(
+            "src/lsm-runtime/src/"
+            "window_streamer.cpp")
+        self.assertIn(
+            "Parity item 279", streamer)
+        self.assertIn(
+            "guest_clipboard_push_warning(ok)",
+            streamer)
+        self.assertIn(
+            "recent_apps_save_warning(persisted)",
+            streamer)
+        self.assertIn(
+            "Parity item 279",
+            read("tests/"
+                 "lsm_app_install_status_tests.cpp"))
+        self.assertIn(
+            "279. \u2705", self.parity)
+        self.assertIn(
+            "parity item 279", self.docs)
+
     def test_guest_scripts_resolve_from_dev_build(self):
         # Parity item 232: lsmd.exe
         # running from

@@ -412,7 +412,28 @@ void WindowStreamer::set_guest_clipboard(const std::string& text) {
         last_clip_ = text;
     }
     std::thread([this, text] {
-        quick("printf %s '" + b64_encode(text) + "' | base64 -D | LANG=en_US.UTF-8 pbcopy", nullptr, 15000);
+        // Parity item 279: name a push that never landed
+        // instead of discarding the pbcopy result, and
+        // clear the dedup record (set above, before the
+        // push) when it still holds this text, so copying
+        // the same text again retries instead of being
+        // suppressed as already-pushed. The clipboard
+        // text itself is never logged.
+        const bool ok =
+            quick("printf %s '" + b64_encode(text) + "' | base64 -D | LANG=en_US.UTF-8 pbcopy", nullptr, 15000) == 0;
+        if (!ok) {
+            {
+                std::lock_guard<std::mutex> lk(clip_mu_);
+                if (guest_clipboard_push_clears_dedup(
+                        ok, last_clip_ == text))
+                    last_clip_.clear();
+            }
+            if (const std::string warning =
+                    guest_clipboard_push_warning(ok);
+                !warning.empty())
+                std::ofstream(root_ + "\\logs\\window-stream.log", std::ios::app)
+                    << warning << "\n";
+        }
     }).detach();
 }
 
@@ -458,8 +479,34 @@ void WindowStreamer::remember_recent(const std::string& id) {
     for (std::string l; std::getline(in, l) && ids.size() < 6;)
         if (!l.empty() && l != id) ids.push_back(l);
     in.close();
-    std::ofstream o(path, std::ios::trunc);
-    for (auto& x : ids) o << x << "\n";
+    std::string expected;
+    for (auto& x : ids) expected += x + "\n";
+    bool persisted = false;
+    {
+        std::ofstream o(path, std::ios::trunc);
+        o << expected;
+        o.close();
+        persisted = static_cast<bool>(o);
+    }
+    // Parity item 279: the rewrite truncates the old
+    // list first, so an unchecked failed write silently
+    // lost it; close and read back against the exact
+    // bytes written, and name a save that did not land
+    // in window-stream.log (no app id or path echoed).
+    if (persisted) {
+        std::ifstream back(path, std::ios::binary);
+        const std::string read_back(
+            (std::istreambuf_iterator<char>(back)),
+            std::istreambuf_iterator<char>());
+        persisted = recent_apps_save_persisted(
+            persisted, expected, read_back,
+            back.good() || back.eof());
+    }
+    if (const std::string warning =
+            recent_apps_save_warning(persisted);
+        !warning.empty())
+        std::ofstream(root_ + "\\logs\\window-stream.log", std::ios::app)
+            << warning << "\n";
 }
 
 void WindowStreamer::set_share(const std::string& url, bool on) {
