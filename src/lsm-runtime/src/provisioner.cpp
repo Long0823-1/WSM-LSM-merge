@@ -21,6 +21,7 @@
 #include "lsm/runtime_ready.hpp"
 #include "lsm/internal_save_answers.hpp"
 #include "lsm/payload_write_answers.hpp"
+#include "lsm/guest_ssh_save_answers.hpp"
 #include "lsm/secret_file.hpp"
 #include "lsm/runtime_password_paths.hpp"
 #include "lsm/setup_lock.hpp"
@@ -290,9 +291,19 @@ void Provisioner::record_setup_result(bool ready, const std::string& why) {
     const std::string user = fresh_settings_.username;
     if (ready && valid_guest_username(user)) {
         // Later SSH routes (apps sync, streamer, password change) find
-        // the account here; scoped to this VM like Linux.
-        save_guest_ssh_config(root_, vm_, user + "@127.0.0.1",
-                              fresh_install_ssh_key_path(root_), user);
+        // the account here; scoped to this VM like Linux. Parity
+        // item 266: a save that did not persist logs naming the VM
+        // instead of finishing ready over a missing/stale route.
+        {
+            const std::string ssh_log =
+                guest_ssh_config_persist_log(
+                    vm_,
+                    save_guest_ssh_config(
+                        root_, vm_, user + "@127.0.0.1",
+                        fresh_install_ssh_key_path(root_),
+                        user));
+            if (!ssh_log.empty()) log(ssh_log);
+        }
         {
             // The saved generated password belonged to the historical
             // fixed account. A custom account's password is the user's
@@ -2787,8 +2798,18 @@ bool Provisioner::repair_first_boot(const std::string& vm, int ssh_port, std::st
             // The account that just answered is this VM's SSH route
             // from now on (custom account or the fixed one alike).
             const std::string user = guest_user();
-            save_guest_ssh_config(root_, vm_, user + "@127.0.0.1",
-                                  fresh_install_ssh_key_path(root_), user);
+            {
+                const std::string ssh_log =
+                    guest_ssh_config_persist_log(
+                        vm_,
+                        save_guest_ssh_config(
+                            root_, vm_,
+                            user + "@127.0.0.1",
+                            fresh_install_ssh_key_path(
+                                root_),
+                            user));
+                if (!ssh_log.empty()) log(ssh_log);
+            }
             // The main runtime, not yet marked ready (a reset or a just-installed macOS): finish
             // exactly like setup does.
             if (!lsm::core::runtime_ready_for_vm(root_, vm_)) step_finish();
@@ -2952,9 +2973,18 @@ bool Provisioner::finish_goldengate_first_boot(
     {
         // Persist GoldenGate's own guest SSH settings so later app
         // sync never falls back to another VM's recorded account.
-        save_guest_ssh_config(root_, vm_, fresh_settings_.username + "@127.0.0.1",
-                              fresh_install_ssh_key_path(root_),
-                              fresh_settings_.username);
+        {
+            const std::string ssh_log =
+                guest_ssh_config_persist_log(
+                    vm_,
+                    save_guest_ssh_config(
+                        root_, vm_,
+                        fresh_settings_.username +
+                            "@127.0.0.1",
+                        fresh_install_ssh_key_path(root_),
+                        fresh_settings_.username));
+            if (!ssh_log.empty()) log(ssh_log);
+        }
         AppRegistry registry(app_registry_path(root_, vm_));
         int synced = 0; std::string sync_err;
         if (sync_guest_apps(registry, ssh_port_,

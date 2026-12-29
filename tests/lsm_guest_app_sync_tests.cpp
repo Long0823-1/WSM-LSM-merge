@@ -3,6 +3,7 @@
 // must come out of the Linux and Windows builds. No guest is
 // contacted: sync is only exercised on its error paths.
 #include "lsm/guest_app_sync.hpp"
+#include "lsm/guest_ssh_save_answers.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -307,6 +308,39 @@ int main() {
         CHECK(route.target == "cfg@127.0.0.1");
         CHECK(route.key == "cfg-key");
         CHECK(remove_guest_ssh_config(droot.string(), "lsm-default"));
+
+        // Parity item 266: the guest SSH config save counts only
+        // when the stream is good after close and the file parses
+        // back to what was written; a save that did not land
+        // returns false and leaves the legacy file alone instead
+        // of retiring it over a record that never landed.
+        CHECK(guest_ssh_config_save_landed(true, true));
+        CHECK(!guest_ssh_config_save_landed(false, true));
+        CHECK(!guest_ssh_config_save_landed(true, false));
+        CHECK(!guest_ssh_config_save_landed(false, false));
+        CHECK(guest_ssh_config_persist_log("lsm-default", true)
+                  .empty());
+        CHECK(guest_ssh_config_persist_log("lsm-default", false) ==
+              "could not persist the guest SSH config for VM "
+              "lsm-default; later apps sync may fall back to "
+              "another SSH route");
+        {
+            fs::path cfg_dir = droot / "runtime" / "config";
+            fs::create_directories(cfg_dir, ec);
+            { std::ofstream(cfg_dir / "guest-ssh.conf")
+                  << "vm=lsm-default\ntarget=old@127.0.0.1\n"; }
+            // A directory where the per-VM file belongs makes
+            // the write fail on both OSes.
+            fs::create_directories(
+                cfg_dir / "guest-ssh-lsm-default.conf", ec);
+            CHECK(!save_guest_ssh_config(
+                droot.string(), "lsm-default", "cfg@127.0.0.1",
+                "cfg-key", "alice"));
+            CHECK(fs::is_regular_file(cfg_dir / "guest-ssh.conf"));
+            fs::remove_all(cfg_dir / "guest-ssh-lsm-default.conf",
+                           ec);
+            fs::remove(cfg_dir / "guest-ssh.conf", ec);
+        }
 
         // Parity item 68: fresh-install SSH backfill, as on Linux.
         // A finish that never wrote guest-ssh-<vm>.conf still left

@@ -4,6 +4,7 @@
 #include "lsm/app_library_save_answers.hpp"
 #include "lsm/app_staging_answers.hpp"
 #include "lsm/app_extract_answers.hpp"
+#include "lsm/guest_ssh_save_answers.hpp"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -768,6 +769,7 @@ bool save_guest_ssh_config(const std::string& root, const std::string& vm_name,
     fs::create_directories(dir, ec);
     if (ec) return false;
     fs::path file = dir / ("guest-ssh-" + vm_name + ".conf");
+    bool stream_good = false;
     {
         std::ofstream f(file, std::ios::trunc);
         if (!f) return false;
@@ -775,8 +777,25 @@ bool save_guest_ssh_config(const std::string& root, const std::string& vm_name,
           << "target=" << target << "\n"
           << "key=" << key << "\n"
           << "user=" << user << "\n";
-        if (!f) return false;
+        f.close();
+        stream_good = static_cast<bool>(f);
     }
+    // Parity item 266: persisted means the
+    // file parses back to what was just
+    // written (shared
+    // guest_ssh_config_save_landed); the
+    // stream state before close cannot see
+    // a failed flush. A save that did not
+    // land returns false before the legacy
+    // file below is retired over it.
+    GuestSshConfig back;
+    const bool readback_matches =
+        parse_guest_ssh_file(file, back) &&
+        back.vm == vm_name && back.target == target &&
+        back.key == key && back.user == user;
+    if (!guest_ssh_config_save_landed(stream_good,
+                                      readback_matches))
+        return false;
     fs::permissions(file, fs::perms::owner_read | fs::perms::owner_write,
                     fs::perm_options::replace, ec);
     // Retire the legacy file: a scoped copy for this VM is redundant,

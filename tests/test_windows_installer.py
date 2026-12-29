@@ -12445,6 +12445,70 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 265", self.docs)
 
+    def test_guest_ssh_config_save_verified(self):
+        # Parity item 266: the per-VM guest
+        # SSH config save returned the
+        # pre-close stream state, never read
+        # the file back, and the
+        # provisioners discarded the result
+        # at every finishing site, so setup
+        # finished ready over a missing or
+        # stale SSH route.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "guest_ssh_save_answers.hpp")
+        self.assertIn("Parity item 266", header)
+        for fn in ("guest_ssh_config_save_landed(",
+                   "guest_ssh_config_persist_log("):
+            self.assertIn(fn, header)
+        self.assertIn(
+            '"could not persist the guest "',
+            header)
+        registry = read(
+            "src/lsm-runtime/src/app_registry.cpp")
+        self.assertIn(
+            '#include "lsm/'
+            'guest_ssh_save_answers.hpp"',
+            registry)
+        self.assertIn(
+            "guest_ssh_config_save_landed(stream_good,",
+            registry)
+        self.assertIn(
+            "parse_guest_ssh_file(file, back)",
+            registry)
+        # The old pre-close return is gone.
+        self.assertNotIn(
+            "        if (!f) return false;\n"
+            "    }\n"
+            "    fs::permissions(file,",
+            registry)
+        # Every finishing site logs instead
+        # of discarding: three on Windows,
+        # three on Linux.
+        self.assertEqual(
+            self.provisioner.count(
+                "guest_ssh_config_persist_log("),
+            3)
+        linux = read(
+            "src/lsm-runtime/src/"
+            "provisioner_linux.cpp")
+        self.assertEqual(
+            linux.count(
+                "guest_ssh_config_persist_log("),
+            3)
+        self.assertNotIn(
+            "        save_guest_ssh_config(root_, vm_,",
+            self.provisioner)
+        tests = read(
+            "tests/"
+            "lsm_guest_app_sync_tests.cpp")
+        self.assertIn("item 266", tests)
+        self.assertIn(
+            "266. \u2705 The guest SSH config save",
+            self.parity)
+        self.assertIn(
+            "parity item 266", self.docs)
+
     def test_whpx_probe_tolerates_crlf_output(self):
         # Parity item 251: QEMU prints CRLF on Windows and .NET
         # regex $ anchors before \n only, so (?m)^whpx$ never
