@@ -11574,6 +11574,14 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.daemon.count(
                 "kUsbSelectionPersistError"),
             3)
+        # The tmp file is written binary:
+        # text mode CRLF would never match
+        # the raw read-back verdict.
+        self.assertIn(
+            "std::ofstream f(tmp, "
+            "std::ios::binary | "
+            "std::ios::trunc);",
+            self.daemon)
         linux = read(
             "src/lsm-runtime/src/"
             "lsmd_linux.cpp")

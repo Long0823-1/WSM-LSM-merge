@@ -4161,7 +4161,11 @@ int main(int argc, char** argv) {
             lsm::runtime::usb_selection_serialize(usb_selected);
         const std::string tmp = usb_selection_file + ".tmp-wsm";
         {
-            std::ofstream f(tmp, std::ios::trunc);
+            // Binary: text mode would write the
+            // serialized LF lines as CRLF and
+            // the raw read-back would never
+            // match the expected bytes.
+            std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
             if (!f)
                 return lsm::runtime::usb_selection_persisted(
                     expected, read_file_text(usb_selection_file));
