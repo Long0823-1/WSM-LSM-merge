@@ -878,6 +878,15 @@ void WindowStreamer::watch_loop() {
                                 std::string out;
                                 int trc = guest_exec("zsh ~/Library/Caches/LSM/lsm-trim.sh", &out, 120000);
                                 trim_report_ = out;
+                                // Parity item 281: a failed trim run is named
+                                // instead of silently skipping post-setup
+                                // cleanup behind a healthy-looking connect.
+                                // Flow unchanged (prewarm/mount still run).
+                                if (const std::string warning =
+                                        guest_trim_warning(trc == 0);
+                                    !warning.empty())
+                                    std::ofstream(root_ + "\\logs\\window-stream.log", std::ios::app)
+                                        << warning << "\n";
                                 prewarm_apps();
                                 mount_share();
                                 if (trc == 0) {

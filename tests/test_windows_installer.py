@@ -11051,6 +11051,36 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 280", self.docs)
 
+    def test_guest_trim_failure_named(self):
+        # Parity item 281: the
+        # first-connect lsm-trim run
+        # discarded its exit code
+        # except for gating cleanup,
+        # and trim_report_ had no
+        # reader, so a trim that
+        # never applied was silent.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_install_status.hpp")
+        self.assertIn("Parity item 281", header)
+        self.assertIn(
+            "guest_trim_warning(", header)
+        streamer = read(
+            "src/lsm-runtime/src/"
+            "window_streamer.cpp")
+        self.assertIn(
+            "Parity item 281", streamer)
+        self.assertIn(
+            "guest_trim_warning(", streamer)
+        self.assertIn(
+            "Parity item 281",
+            read("tests/"
+                 "lsm_app_install_status_tests.cpp"))
+        self.assertIn(
+            "281. \u2705", self.parity)
+        self.assertIn(
+            "parity item 281", self.docs)
+
     def test_guest_scripts_resolve_from_dev_build(self):
         # Parity item 232: lsmd.exe
         # running from

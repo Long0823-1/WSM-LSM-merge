@@ -10461,6 +10461,24 @@ Linux packaging scripts only.
     download-lock deferral are unchanged. Both-OS
     `lsm_post_setup_cleanup_tests` extended (all
     combinations). Real-hardware readback 🔬.
+281. ✅ A failed first-connect runtime trim run is named.
+    The WindowStreamer first-connect lsm-trim.sh run
+    discarded its exit code except for gating
+    post-setup cleanup, and trim_report_ stored its
+    output with no reader anywhere, so a trim that
+    never applied (guest unreachable mid-run, timeout,
+    script not runnable; the script itself always
+    exits 0) looked exactly like a healthy first
+    connect while cleanup was silently skipped. The
+    shared `lsm/app_install_status.hpp`
+    guest_trim_warning now names the failure in
+    window-stream.log (no guest path or guest error
+    text); prewarm, share mount and the cleanup gate
+    are unchanged. Linux has no WindowStreamer trim
+    site to align. Success behaviour and bytes are
+    unchanged. Both-OS `lsm_app_install_status_tests`
+    extended (all combinations). Real-hardware
+    readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
