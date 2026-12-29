@@ -27,6 +27,7 @@
 #include "lsm/setup_progress_answers.hpp"
 #include "lsm/provision_status_answers.hpp"
 #include "lsm/desktop_open_answers.hpp"
+#include "lsm/internal_save_answers.hpp"
 #include "lsm/daemon_route_methods.hpp"
 #include "lsm/daemon_unknown_route_answers.hpp"
 #include "lsm/daemon_toggle_answers.hpp"
@@ -2042,8 +2043,9 @@ struct Daemon{
    auto one=[](std::string v){for(char&c:v)if(c=='\n'||c=='\r')c=' ';return v;};
    std::error_code ec;fs::create_directories(config_dir(),ec);
    fs::path tmp=import_job_state_path();tmp+=".tmp";
-   {std::ofstream f(tmp,std::ios::trunc);if(!f)return;
-    f<<"state="<<import_job.state<<"\nstage="<<import_job.stage
+   bool persisted=true;
+   {std::ofstream f(tmp,std::ios::trunc);if(!f)persisted=false;
+    else{f<<"state="<<import_job.state<<"\nstage="<<import_job.stage
      <<"\nstage_index="<<import_job.stage_index
      <<"\nvm_name="<<import_job.vm_name
      <<"\nos_kind="<<import_job.os_kind
@@ -2056,8 +2058,16 @@ struct Daemon{
      <<"\ndetail="<<one(import_job.detail)
      <<"\nerror="<<one(import_job.error)
      <<"\nresume_hint="<<one(import_job.resume_hint)
-     <<"\ndest_dir="<<import_job.dest_dir<<"\n";}
-   fs::rename(tmp,import_job_state_path(),ec);
+     <<"\ndest_dir="<<import_job.dest_dir<<"\n";
+    f.close();persisted=static_cast<bool>(f);}}
+   if(persisted){fs::rename(tmp,import_job_state_path(),ec);
+    persisted=!ec;}
+   // Parity item 253: a state file that never
+   // landed loses the resume point a daemon
+   // restart restores from; log it instead of
+   // returning silently.
+   {const std::string log=lsm::runtime::import_job_persist_log(persisted);
+    if(!log.empty())daemon_log(log);}
  }
  void load_persisted_import_job(){
    std::ifstream f(import_job_state_path());if(!f)return;
@@ -2296,7 +2306,12 @@ struct Daemon{
      }
      import_set(7,"first-boot","Preparing first boot","Registering the imported VM for its first start");
      import_set(8,"vm-check","Checking the VM","Imported LSM VM registered as '"+name+"'");
-     std::string mark_err;lsm::runtime::mark_imported_install(root,mark_err);
+     std::string mark_err;
+     // Parity item 253: log a failed imported-origin
+     // record instead of discarding it.
+     {const std::string log=lsm::runtime::imported_origin_mark_log(
+        name,lsm::runtime::mark_imported_install(root,mark_err),mark_err);
+      if(!log.empty())daemon_log(log);}
      import_set(9,"guest-sync","Guest integration","Imported VM registered; guest integration runs on first boot");
      {std::string shortcut,shortcut_err;
       lsm::runtime::create_manager_desktop_shortcut(shortcut,shortcut_err);}
@@ -2754,7 +2769,14 @@ struct Daemon{
      {std::lock_guard<std::recursive_mutex> state_lk(state_mu);
       settings.current_vm=name;settings.cpus=static_cast<uint32_t>(cpus);
       settings.ram_mb=static_cast<uint32_t>(memory);settings.display_mode=display;
-      save_settings();save_vm_display_mode(name,display);build_cfg();}
+      save_settings();
+      // Parity item 253: the imported VM's
+      // display_mode save was discarded; log a
+      // failure naming the VM.
+      {const std::string log=lsm::runtime::imported_display_mode_persist_log(
+         name,display,save_vm_display_mode(name,display));
+       if(!log.empty())daemon_log(log);}
+      build_cfg();}
      update_env_file("LSM_VM_NAME",name);
      if(display=="desktop")compositor.set_windows_visible(false);
      import_set(5,"opencore","Applying OpenCore options",
@@ -2786,7 +2808,11 @@ struct Daemon{
      import_set(7,"first-boot","Preparing first boot","Registering the imported VM for its first start");
      import_set(8,"vm-check","Checking the VM","Imported disk installed as the system disk");
      std::string mark_err;
-     lsm::runtime::mark_imported_install(root,mark_err);
+     // Parity item 253: log a failed imported-origin
+     // record instead of discarding it.
+     {const std::string log=lsm::runtime::imported_origin_mark_log(
+        name,lsm::runtime::mark_imported_install(root,mark_err),mark_err);
+      if(!log.empty())daemon_log(log);}
      import_set(9,"guest-sync","Guest integration","Imported VM registered; guest integration runs on first boot");
      {
        std::string shortcut,shortcut_err;

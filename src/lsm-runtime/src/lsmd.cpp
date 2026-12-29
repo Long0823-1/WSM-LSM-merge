@@ -93,6 +93,7 @@
 #include "lsm/setup_progress_answers.hpp"
 #include "lsm/provision_status_answers.hpp"
 #include "lsm/desktop_open_answers.hpp"
+#include "lsm/internal_save_answers.hpp"
 #include "lsm/daemon_route_methods.hpp"
 #include "lsm/daemon_unknown_route_answers.hpp"
 #include "lsm/daemon_toggle_answers.hpp"
@@ -2214,8 +2215,41 @@ int main(int argc, char** argv) {
         std::filesystem::create_directories(lsm_root + "\\runtime\\config", ec);
         if (ec) return false;
         std::ofstream out(lsm_root + "\\runtime\\config\\selected-vm", std::ios::trunc);
+        if (!out) return false;
         out << name << "\n";
-        return static_cast<bool>(out);
+        out.close();
+        // Parity item 253: persisted means
+        // read back after close (items
+        // 248/252); the stream state before
+        // close cannot see a failed flush,
+        // so even the checked vm/select
+        // save could claim a selection the
+        // next start never saw.
+        std::ifstream in(lsm_root + "\\runtime\\config\\selected-vm");
+        std::string saved;
+        std::getline(in, saved);
+        while (!saved.empty() &&
+               (saved.back() == '\r' || saved.back() == '\n'))
+            saved.pop_back();
+        return static_cast<bool>(out) && saved == name;
+    };
+    // Parity item 253: the internal
+    // selected-vm saves (import finish,
+    // install starts, vm/delete fixups)
+    // answer for something else and
+    // discarded this result, so a save
+    // that never landed silently served
+    // the previously selected (or deleted)
+    // VM at the next start. Log the
+    // failure naming the VM, as item 250's
+    // internal Linux saves log; answers
+    // are unchanged.
+    auto save_selected_vm_logged = [&](const std::string& name) {
+        const std::string log =
+            lsm::runtime::selected_vm_persist_log(
+                name, save_selected_vm(name));
+        if (!log.empty())
+            std::cerr << "[lsmd] " << log << "\n";
     };
     // JSON string fields are read through
     // lsm::runtime::daemon_json_string, the
@@ -2413,8 +2447,20 @@ int main(int argc, char** argv) {
                 // back so global, per-VM
                 // and session stay agreed.
                 if (!persist_display_mode(get("display_mode"))) {
-                    save_vm_setting(name, "display_mode",
-                                    previous_vm_mode);
+                    // Parity item 253: a failed
+                    // rollback leaves per-VM and
+                    // global disagreeing behind
+                    // the 500; log it naming
+                    // the VM.
+                    const std::string log =
+                        lsm::runtime::display_mode_rollback_log(
+                            name, previous_vm_mode,
+                            save_vm_setting(
+                                name, "display_mode",
+                                previous_vm_mode));
+                    if (!log.empty())
+                        std::cerr << "[lsmd] " << log
+                                  << "\n";
                     code = lsm::runtime::
                         display_mode_persist_http_code(false);
                     return lsm::runtime::
@@ -2579,18 +2625,35 @@ int main(int argc, char** argv) {
         std::filesystem::create_directories(
             std::filesystem::path(import_job_state_file).parent_path(), ec);
         const std::string tmp = import_job_state_file + ".tmp";
+        bool persisted = true;
         {
             std::ofstream f(tmp, std::ios::trunc);
-            if (!f) return;
-            f << lsm::runtime::serialize_import_job_state(snap);
+            if (!f) persisted = false;
+            else {
+                f << lsm::runtime::serialize_import_job_state(snap);
+                f.close();
+                persisted = static_cast<bool>(f);
+            }
         }
-        std::filesystem::rename(tmp, import_job_state_file, ec);
-        if (ec) {  // rename-over-existing is not portable; retry once
-            ec.clear();
-            std::filesystem::remove(import_job_state_file, ec);
-            ec.clear();
+        if (persisted) {
             std::filesystem::rename(tmp, import_job_state_file, ec);
+            if (ec) {  // rename-over-existing is not portable; retry once
+                ec.clear();
+                std::filesystem::remove(import_job_state_file, ec);
+                ec.clear();
+                std::filesystem::rename(tmp, import_job_state_file, ec);
+            }
+            persisted = !ec;
         }
+        // Parity item 253: a state file that
+        // never landed loses the resume
+        // point a daemon restart restores
+        // from; log it instead of returning
+        // silently.
+        const std::string log =
+            lsm::runtime::import_job_persist_log(persisted);
+        if (!log.empty())
+            std::cerr << "[lsmd] " << log << "\n";
     };
     {
         // Restore the persisted job (queue item 17), like the Linux
@@ -3292,8 +3355,22 @@ int main(int argc, char** argv) {
     auto finish_import = [&](const std::string& name, const std::string& display,
                              bool agent_iso, const std::string& detail_prefix,
                              bool csr_temporary = false) {
-        save_selected_vm(name);
-        save_vm_setting(name, "display_mode", display);
+        save_selected_vm_logged(name);
+        {
+            // Parity item 253: the imported
+            // VM's display_mode save was
+            // discarded; log a failure
+            // naming the VM.
+            const std::string log =
+                lsm::runtime::
+                    imported_display_mode_persist_log(
+                        name, display,
+                        save_vm_setting(
+                            name, "display_mode",
+                            display));
+            if (!log.empty())
+                std::cerr << "[lsmd] " << log << "\n";
+        }
         import_set(6, "agent-iso", "Preparing guest integration",
                    agent_iso ? "Building and mounting the guest-agent ISO for first boot"
                              : "Guest-agent ISO skipped by choice");
@@ -3305,7 +3382,17 @@ int main(int argc, char** argv) {
         // Parity item 79: record the imported origin for this VM,
         // as every Linux import route does.
         { std::string mark_err;
-          lsm::runtime::mark_imported_install(lsm_root, name, mark_err); }
+          // Parity item 253: log a failed
+          // imported-origin record instead
+          // of discarding it.
+          const std::string log =
+              lsm::runtime::imported_origin_mark_log(
+                  name,
+                  lsm::runtime::mark_imported_install(
+                      lsm_root, name, mark_err),
+                  mark_err);
+          if (!log.empty())
+              std::cerr << "[lsmd] " << log << "\n"; }
         import_set(9, "guest-sync", "Guest integration",
                    "Imported VM registered; guest integration runs on first boot");
         {
@@ -4881,7 +4968,7 @@ int main(int argc, char** argv) {
                     if (!start_goldengate_install(body, accepted, gg_error, gg_vm)) {
                         resp = http_response(400, err_json(gg_error));
                     } else {
-                        save_selected_vm(gg_vm);
+                        save_selected_vm_logged(gg_vm);
                         // Linux contract (parity item 126):
                         // ok/vm_name/progress with the
                         // Linux escaping.
@@ -4911,7 +4998,7 @@ int main(int argc, char** argv) {
                                                           csr, allocate_ssh_port(check.vm_name), err)) {
                             resp = http_response(400, err_json(err));
                         } else {
-                            save_selected_vm(check.vm_name);
+                            save_selected_vm_logged(check.vm_name);
                             // Linux contract (parity item 126):
                             // ok/vm_name/progress with the
                             // Linux escaping.
@@ -5420,7 +5507,7 @@ int main(int argc, char** argv) {
                         std::string current = current_vm;
                         if (was_current) {
                             current = remaining.empty() ? "" : remaining.front();
-                            if (!current.empty()) save_selected_vm(current);
+                            if (!current.empty()) save_selected_vm_logged(current);
                         }
                         // Parity item 78: a persisted selection
                         // naming the deleted VM (selected for the
@@ -5452,8 +5539,23 @@ int main(int argc, char** argv) {
                                         lsm_root +
                                             "\\runtime\\config\\selected-vm",
                                         sec);
+                                    // Parity item 253:
+                                    // a selection that
+                                    // could not be
+                                    // cleared can
+                                    // resurrect the
+                                    // deleted VM's
+                                    // selection.
+                                    const std::string log =
+                                        lsm::runtime::
+                                            selected_vm_clear_log(
+                                                name, !sec);
+                                    if (!log.empty())
+                                        std::cerr << "[lsmd] "
+                                                  << log
+                                                  << "\n";
                                 } else {
-                                    save_selected_vm(*fixup);
+                                    save_selected_vm_logged(*fixup);
                                 }
                             }
                         }
@@ -6681,10 +6783,21 @@ int main(int argc, char** argv) {
                 // the session was not
                 // applied either.
                 if (std::filesystem::is_directory(
-                        vm_dir_for(current_vm)))
-                    save_vm_setting(current_vm,
-                                    "display_mode",
-                                    previous_mode);
+                        vm_dir_for(current_vm))) {
+                    // Parity item 253: log a
+                    // failed rollback naming
+                    // the VM (see vm/settings).
+                    const std::string log =
+                        lsm::runtime::display_mode_rollback_log(
+                            current_vm, previous_mode,
+                            save_vm_setting(
+                                current_vm,
+                                "display_mode",
+                                previous_mode));
+                    if (!log.empty())
+                        std::cerr << "[lsmd] " << log
+                                  << "\n";
+                }
                 resp = http_response(
                     lsm::runtime::
                         display_mode_persist_http_code(false),

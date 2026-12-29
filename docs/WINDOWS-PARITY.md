@@ -9410,6 +9410,54 @@ Linux packaging scripts only.
     bytes unchanged. Both-OS
     `lsm_desktop_open_answers_tests`.
     Real-hardware readback 🔬.
+253. ✅ Internal saves that do not
+    persist are logged naming the
+    VM instead of silently
+    reverting. The saves no handler
+    answers for discarded their
+    results on both daemons, unlike
+    the settings handlers (items
+    244/246/248/249/250) and the
+    desktop press (item 252):
+    Windows `finish_import`, the
+    GoldenGate/Tahoe install starts
+    and the `vm/delete` selection
+    fixups discarded
+    `save_selected_vm` (which also
+    returned the stream state
+    before close, so a failed flush
+    read as success even where
+    `vm/select` checked it, and a
+    selection that could not be
+    cleared could resurrect a
+    deleted VM); Windows
+    `finish_import` and the Linux
+    disk import discarded the
+    per-VM `display_mode` save; the
+    Windows display-mode rollback
+    save (item 248) was discarded
+    at both sites, leaving per-VM
+    and global disagreeing behind
+    the 500; `mark_imported_install`
+    was discarded in Windows
+    `finish_import` and both Linux
+    import routes; and
+    `persist_import_job` returned
+    silently on open/rename failure
+    on both daemons, losing the
+    resume point a restart restores
+    from. Answers are unchanged --
+    the flows keep their success
+    bytes and the already-answered
+    500s -- but a failed internal
+    save now logs the shared
+    `lsm/internal_save_answers.hpp`
+    line naming the VM (or the job
+    state), and `save_selected_vm`
+    closes and reads the selection
+    back. Both-OS
+    `lsm_internal_save_answers_tests`.
+    Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
