@@ -36,8 +36,13 @@ int main() {
 
     assert(guest_agent_install_has_alt_locations("lsm-session-policy.sh"));
     assert(guest_agent_install_has_alt_locations("hao-embed-toolchain.tar.gz"));
-    assert(!guest_agent_install_has_alt_locations("lsm-guest-agent"));
-    assert(!guest_agent_install_has_alt_locations("install-in-guest-linux.sh"));
+    // Item 235: every payload file has an alternate home in
+    // some layout (the compiled agent in prebuilt/, the
+    // installer script in src/lsm-guest-agent), so these are
+    // true now; this test still pinned the item 30 subset
+    // because assert() was compiled out (item 268).
+    assert(guest_agent_install_has_alt_locations("lsm-guest-agent"));
+    assert(guest_agent_install_has_alt_locations("install-in-guest-linux.sh"));
 
     assert(guest_agent_env_first("wsm", "lsm") == "wsm");
     assert(guest_agent_env_first("", "lsm") == "lsm");

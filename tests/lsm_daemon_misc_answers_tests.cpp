@@ -79,7 +79,12 @@ int main() {
            "\"compositor_gpu\":\"" +
                escaped +
                "\",\"audio_device\":"
-               "\"Speakers\"}");
+               // No closing brace: the caller
+               // inserts the extras before its
+               // own "}" (item 268: this pinned
+               // a trailing "}" while assert()
+               // was compiled out in Release CI).
+               "\"Speakers\"");
     assert(setup_frame_error_json(
                tricky) ==
            "{\"error\":\"" + escaped +

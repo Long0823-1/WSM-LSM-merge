@@ -115,8 +115,11 @@ int main() {
     assert(contains(
         json,
         "\"macrecovery_command\":\""));
+    // Item 268: substr(size - 3) is three chars; this
+    // compared it to the two-char "]}" while assert()
+    // was compiled out in Release CI.
     expect(json.substr(json.size() - 3),
-           "]}", "tail");
+           "}]}", "tail");
 
     // No existing VMs: empty
     // array, default suggested

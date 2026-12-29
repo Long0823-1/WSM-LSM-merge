@@ -9956,6 +9956,38 @@ Linux packaging scripts only.
     Both-OS `lsm_cpu_pinning_tests`
     extended. Real-hardware readback
     🔬.
+268. ✅ The unit tests actually run
+    their checks in CI again. CI builds
+    Release on both OSes, where NDEBUG
+    compiled every assert() in the
+    test suite out -- 100 of the 138
+    test files, some 1,900 asserts --
+    including the side-effecting calls
+    inside assert(...), which then
+    never ran at all (found by item
+    265: the register_app chain item
+    262 added had never executed in
+    CI). tests/CMakeLists.txt now
+    undefines NDEBUG (-UNDEBUG /
+    /UNDEBUG) for every test target
+    only, on both OSes, so the checks
+    execute exactly as written;
+    product binaries keep their
+    Release flags and behaviour
+    untouched. A canary,
+    lsm_assert_active_tests, fails
+    loudly if NDEBUG ever reaches a
+    test target again, instead of the
+    suite silently passing unchecked.
+    Seven stale expectations the dead
+    asserts had hidden are corrected
+    to the shipped behaviour (item
+    235's alternate locations, a
+    sorted listing, bench p99, and
+    three JSON tail pins,
+    and a Windows path spelling); no product
+    code changes. Real-hardware
+    readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

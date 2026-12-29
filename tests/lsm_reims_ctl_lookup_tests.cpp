@@ -53,11 +53,25 @@ int main() {
                "/a:/b", "reims-ctl", ':')) ==
            std::vector<std::string>(
                {"/a/reims-ctl", "/b/reims-ctl"}));
+    // Item 268: generic_string() normalises the
+    // separator to "/" on Windows, so the Windows
+    // entries read back with "/" there; on Linux the
+    // backslash is a filename character and stays.
+    // This pinned the Linux spelling on both OSes
+    // while assert() was compiled out in Release CI.
+#ifdef _WIN32
+    assert(strings(reims_ctl_path_candidates(
+               "C:\\a;;\"C:\\b c\";", "reims-ctl.exe", ';')) ==
+           std::vector<std::string>(
+               {"C:/a/reims-ctl.exe", "./reims-ctl.exe",
+                "C:/b c/reims-ctl.exe", "./reims-ctl.exe"}));
+#else
     assert(strings(reims_ctl_path_candidates(
                "C:\\a;;\"C:\\b c\";", "reims-ctl.exe", ';')) ==
            std::vector<std::string>(
                {"C:\\a/reims-ctl.exe", "./reims-ctl.exe",
                 "C:\\b c/reims-ctl.exe", "./reims-ctl.exe"}));
+#endif
 
     // Selection: first existing candidate wins, so a
     // root copy beats the home copy and the home copy
@@ -66,18 +80,32 @@ int main() {
         reims_ctl_candidates("/root", "/home/u", "reims-ctl");
     const std::set<std::string> present = {
         "/root/bin/reims-ctl", "/home/u/.cargo/bin/reims-ctl"};
-    assert(find_reims_ctl_in(cand, [&](const fs::path& c) {
-               return present.count(c.generic_string()) != 0;
-           }) == "/root/bin/reims-ctl");
+    // find_reims_ctl_in returns the native spelling
+    // (path::string()): on Windows the separators
+    // appended after the input read back as
+    // backslashes, so compare the generic form
+    // (item 268, as above).
+    assert(fs::path(find_reims_ctl_in(
+               cand,
+               [&](const fs::path& c) {
+                   return present.count(
+                              c.generic_string()) != 0;
+               }))
+               .generic_string() ==
+           "/root/bin/reims-ctl");
     assert(find_reims_ctl_in(cand, [](const fs::path&) {
                return false;
            })
                .empty());
     const auto path_cand =
         reims_ctl_path_candidates("/x:/y", "reims-ctl", ':');
-    assert(find_reims_ctl_in(path_cand, [](const fs::path& c) {
-               return c.generic_string() == "/y/reims-ctl";
-           }) == "/y/reims-ctl");
+    assert(fs::path(find_reims_ctl_in(
+               path_cand,
+               [](const fs::path& c) {
+                   return c.generic_string() ==
+                          "/y/reims-ctl";
+               }))
+               .generic_string() == "/y/reims-ctl");
 
     // The not-found refusal names every searched place
     // and keeps the WSM Setup remedy.

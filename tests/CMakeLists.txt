@@ -1,3 +1,21 @@
+# Parity item 268: CI builds Release, where NDEBUG compiles every
+# assert() in the unit tests out -- including side-effecting calls
+# inside assert(...), which then never run. Undefine NDEBUG for
+# test targets only so the checks actually execute; product
+# binaries keep their Release flags untouched. The
+# lsm_assert_active_tests canary fails if this stops working.
+function(lsm_enable_test_asserts)
+    get_property(_lsm_test_targets DIRECTORY
+        PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(_lsm_target IN LISTS _lsm_test_targets)
+        if(MSVC)
+            target_compile_options(${_lsm_target} PRIVATE /UNDEBUG)
+        else()
+            target_compile_options(${_lsm_target} PRIVATE -UNDEBUG)
+        endif()
+    endforeach()
+endfunction()
+
 if(NOT WIN32)
     add_executable(lsm_fresh_install_tests lsm_fresh_install_tests.cpp)
     target_link_libraries(lsm_fresh_install_tests PRIVATE lsm-appman)
@@ -437,6 +455,9 @@ if(NOT WIN32)
         add_test(NAME lsm_locale_catalog_tests COMMAND "${LSM_TEST_NODE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/locale-catalog-tests.mjs")
     endif()
+    add_executable(lsm_assert_active_tests lsm_assert_active_tests.cpp)
+    add_test(NAME lsm_assert_active_tests COMMAND lsm_assert_active_tests)
+    lsm_enable_test_asserts()
     return()
 endif()
 
@@ -929,3 +950,7 @@ if(LSM_TEST_BASH)
         "${CMAKE_CURRENT_SOURCE_DIR}/lsm-stage-installer-tests.sh"
         "${PROJECT_SOURCE_DIR}/src/lsm-guest/provision/lsm-stage-installer.sh")
 endif()
+
+add_executable(lsm_assert_active_tests lsm_assert_active_tests.cpp)
+add_test(NAME lsm_assert_active_tests COMMAND lsm_assert_active_tests)
+lsm_enable_test_asserts()
