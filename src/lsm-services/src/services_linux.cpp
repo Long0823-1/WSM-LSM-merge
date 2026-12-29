@@ -7,6 +7,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
+#include <fcntl.h>
 #include <filesystem>
 #include <mutex>
 #include <string>
@@ -196,20 +197,38 @@ bool WasapiAudioBridge::initialize(uint32_t sample_rate,uint16_t channels){
  std::vector<std::string> argv;
  if(has_cmd("pw-cat")){argv={"pw-cat","--playback","--format=f32","--rate="+std::to_string(sample_rate),"--channels="+std::to_string(channels),"-"};impl_->device="PipeWire (pw-cat)";}
  else if(has_cmd("pacat")){argv={"pacat","--playback","--format=float32le","--rate="+std::to_string(sample_rate),"--channels="+std::to_string(channels),"--latency-msec=20"};impl_->device="PulseAudio/PipeWire-Pulse (pacat)";}
- else return false;
- int pipefd[2];if(::pipe(pipefd)!=0)return false;pid_t pid=::fork();if(pid<0){::close(pipefd[0]);::close(pipefd[1]);return false;}
- if(pid==0){::dup2(pipefd[0],STDIN_FILENO);::close(pipefd[0]);::close(pipefd[1]);std::vector<char*> a;for(auto&s:argv)a.push_back(s.data());a.push_back(nullptr);::execvp(a[0],a.data());::_exit(127);}
- ::close(pipefd[0]);impl_->fd=pipefd[1];impl_->pid=pid;impl_->init=true;return true;
+ else {impl_->device.clear();return false;}
+ int pipefd[2];if(::pipe(pipefd)!=0){impl_->device.clear();return false;}
+ // Parity item 295: the fork alone claimed success
+ // even when the player could not exec (removed or
+ // broken between the PATH check and the exec), so
+ // the bridge read as ready and every write went
+ // nowhere. An exec-error pipe reports the failure:
+ // EOF means the player image replaced the child.
+ int errfd[2];if(::pipe(errfd)!=0){::close(pipefd[0]);::close(pipefd[1]);impl_->device.clear();return false;}
+ ::fcntl(errfd[1],F_SETFD,FD_CLOEXEC);
+ pid_t pid=::fork();if(pid<0){::close(pipefd[0]);::close(pipefd[1]);::close(errfd[0]);::close(errfd[1]);impl_->device.clear();return false;}
+ if(pid==0){::close(errfd[0]);::dup2(pipefd[0],STDIN_FILENO);::close(pipefd[0]);::close(pipefd[1]);std::vector<char*> a;for(auto&s:argv)a.push_back(s.data());a.push_back(nullptr);::execvp(a[0],a.data());char e=1;ssize_t w=::write(errfd[1],&e,1);(void)w;::_exit(127);}
+ ::close(pipefd[0]);::close(errfd[1]);char e=0;ssize_t r=::read(errfd[0],&e,1);::close(errfd[0]);
+ if(r>0){::close(pipefd[1]);int st=0;::waitpid(pid,&st,0);impl_->device.clear();return false;}
+ impl_->fd=pipefd[1];impl_->pid=pid;impl_->init=true;return true;
 }
 void WasapiAudioBridge::shutdown(){
  if(impl_->fd>=0)::close(impl_->fd);impl_->fd=-1;
  if(impl_->pid>0){int st=0;for(int i=0;i<20;++i){if(::waitpid(impl_->pid,&st,WNOHANG)==impl_->pid){impl_->pid=-1;break;}std::this_thread::sleep_for(std::chrono::milliseconds(50));}if(impl_->pid>0){::kill(impl_->pid,SIGTERM);::waitpid(impl_->pid,&st,0);impl_->pid=-1;}}
- impl_->init=false;
+ impl_->init=false;impl_->device.clear();
 }
 bool WasapiAudioBridge::write_float_pcm(const float* samples,uint32_t frame_count){
- if(!impl_->init||impl_->fd<0||!samples)return false;
+ if(!impl_->init||impl_->fd<0||!samples||frame_count==0)return false;
  const char* p=reinterpret_cast<const char*>(samples);size_t bytes=static_cast<size_t>(frame_count)*impl_->channels*sizeof(float),off=0;
- while(off<bytes){ssize_t n=::write(impl_->fd,p+off,bytes-off);if(n<=0)return false;off+=static_cast<size_t>(n);}return true;
+ while(off<bytes){ssize_t n=::write(impl_->fd,p+off,bytes-off);
+  // Parity item 295: a dead player (no audio server,
+  // device gone) used to keep init/device claimed
+  // while every chunk vanished. Drop the claim; the
+  // pid stays for shutdown() to reap, and a later
+  // initialize() starts clean.
+  if(n<=0){::close(impl_->fd);impl_->fd=-1;impl_->init=false;impl_->device.clear();return false;}
+  off+=static_cast<size_t>(n);}return true;
 }
 std::string WasapiAudioBridge::device_name() const {return impl_->device;}
 bool WasapiAudioBridge::is_initialized() const noexcept {return impl_->init;}

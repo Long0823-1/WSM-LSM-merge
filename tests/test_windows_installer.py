@@ -11727,6 +11727,59 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 294", self.docs)
 
+    def test_covered_focus_and_audio_init_leftovers(self):
+        # Parity item 295: a covered-window raise
+        # named every failure as a held-back click
+        # (scroll/focus reach it too), a covered
+        # bundle-less window consumed input
+        # silently forever and never got the
+        # title-bar focus click, the window list
+        # kept the first owner/bundle it saw, and
+        # the audio bridge kept failed-start
+        # leftovers (Windows clients/COM/device
+        # name, a discarded GetBufferSize; Linux a
+        # player that could not exec or had died).
+        hdr = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_install_status.hpp")
+        self.assertIn("Parity item 295", hdr)
+        for token in (
+                "CoveredWindowInput",
+                "covered_window_unraisable_warning("):
+            self.assertIn(token, hdr)
+        streamer = read(
+            "src/lsm-runtime/src/window_streamer.cpp")
+        self.assertIn("Parity item 295", streamer)
+        for token in (
+                "covered_window_unraisable_warning(",
+                "CoveredWindowInput::Scroll",
+                "CoveredWindowInput::Focus",
+                "if (!s.bundle.empty()) g.bundle = s.bundle;"):
+            self.assertIn(token, streamer)
+        services = read(
+            "src/lsm-services/src/services.cpp")
+        self.assertIn("Parity item 295", services)
+        for token in (
+                "GetBufferSize(&impl_->buffer_frames)",
+                "impl_->device_name.clear();",
+                "ReleaseBuffer(to_write, 0)"):
+            self.assertIn(token, services)
+        services_linux = read(
+            "src/lsm-services/src/services_linux.cpp")
+        self.assertIn("Parity item 295", services_linux)
+        for token in (
+                "FD_CLOEXEC",
+                "impl_->device.clear();"):
+            self.assertIn(token, services_linux)
+        self.assertIn(
+            "Parity item 295",
+            read("tests/"
+                 "lsm_app_install_status_tests.cpp"))
+        self.assertIn(
+            "295. \u2705", self.parity)
+        self.assertIn(
+            "parity item 295", self.docs)
+
     def test_guest_scripts_resolve_from_dev_build(self):
         # Parity item 232: lsmd.exe
         # running from

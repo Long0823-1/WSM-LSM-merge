@@ -698,6 +698,53 @@ int main() {
            "cleanly when this PC shuts down "
            "or restarts.");
 
+    // Parity item 295: a covered-window raise
+    // names the input that asked (click wording
+    // is item 284's verbatim), an unraisable
+    // covered window (no bundle id) is named
+    // once per episode, and success/already-
+    // warned stay silent; empty name falls back
+    // to "app", no bundle id echoed.
+    assert(covered_window_raise_warning(
+               "Safari", false, CoveredWindowInput::Click) ==
+           covered_window_raise_warning("Safari", false));
+    assert(covered_window_raise_warning(
+               "Safari", true, CoveredWindowInput::Scroll)
+               .empty());
+    assert(covered_window_raise_warning(
+               "Safari", false, CoveredWindowInput::Scroll) ==
+           "Couldn't bring Safari to the front in "
+           "the macOS runtime; the scroll that asked "
+           "for it was held back, so scroll its "
+           "window again.");
+    assert(covered_window_raise_warning(
+               "", false, CoveredWindowInput::Focus) ==
+           "Couldn't bring app to the front in the "
+           "macOS runtime; the focus change that "
+           "asked for it was held back, so focus its "
+           "window again.");
+    assert(covered_window_unraisable_warning(
+               "Safari", CoveredWindowInput::Click, true)
+               .empty());
+    assert(covered_window_unraisable_warning(
+               "Safari", CoveredWindowInput::Click, false) ==
+           "Couldn't bring Safari to the front in "
+           "the macOS runtime; its window is covered "
+           "there and no raise could be sent for it, "
+           "so the click was held back.");
+    assert(covered_window_unraisable_warning(
+               "", CoveredWindowInput::Scroll, false) ==
+           "Couldn't bring app to the front in the "
+           "macOS runtime; its window is covered "
+           "there and no raise could be sent for it, "
+           "so the scroll was held back.");
+    assert(covered_window_unraisable_warning(
+               "Safari", CoveredWindowInput::Focus, false) ==
+           "Couldn't bring Safari to the front in "
+           "the macOS runtime; its window is covered "
+           "there and no raise could be sent for it, "
+           "so the focus change was held back.");
+
     std::cout << "lsm_app_install_status_tests: ok\n";
     return 0;
 }

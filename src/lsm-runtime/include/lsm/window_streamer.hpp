@@ -11,6 +11,7 @@
 //     as normal HID input. Windows Ctrl is sent as Command, so Ctrl+C/V/S work as expected.
 // Limits (honest): frame rate is bounded by screendump (~5-10 fps); windows that overlap
 // inside the runtime show whatever is on top there; the macOS menu bar is not mirrored yet.
+#include "lsm/app_install_status.hpp"
 #include "lsm/compositor.hpp"
 #include "lsm/protocol.hpp"
 #include "lsm/window_host_sync.hpp"
@@ -154,7 +155,11 @@ private:
     void apply_window_list(const std::string& line);
     void sync_host_window(GuestWin& g);
     bool lookup(uint64_t host_id, GuestWin& out) const;
-    bool focus_guest_window(const GuestWin& window, bool pointer_click = false, int x = 0, int y = 0);
+    // Parity item 295: input names what asked for the
+    // raise, so a held-back scroll/focus is not logged
+    // as a click.
+    bool focus_guest_window(const GuestWin& window, bool pointer_click = false, int x = 0, int y = 0,
+                            CoveredWindowInput input = CoveredWindowInput::Click);
     void queue_events(const std::string& events_json, bool urgent = true);
 public:
     // Files dropped from File Explorer onto a Mac app's window open in that app. Files on a
@@ -248,6 +253,11 @@ private:
     void* sh_out_ = nullptr;
     std::atomic<int64_t> last_raise_ms_{0};
     std::atomic<uint32_t> last_raise_pid_{0};
+    // Parity item 295: last covered-but-unraisable
+    // warning, so a scroll over such a window names
+    // it once per episode instead of per notch.
+    std::atomic<int64_t> last_unraisable_warn_ms_{0};
+    std::atomic<uint32_t> last_unraisable_warn_wid_{0};
     std::atomic<uint32_t> suppressed_buttons_{0};
     float wheel_remainder_ = 0; // host UI thread; retain precise touchpad deltas
     int screen_w_ = 1920, screen_h_ = 1080;               // runtime screen, points

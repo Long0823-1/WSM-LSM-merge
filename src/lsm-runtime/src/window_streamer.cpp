@@ -1379,6 +1379,14 @@ void WindowStreamer::apply_window_list(const std::string& list) {
             GuestWin& g = it->second;
             bool moved = g.x != s.x || g.y != s.y || g.w != s.w || g.h != s.h;
             g.x = s.x; g.y = s.y; g.w = s.w; g.h = s.h; g.layer = s.layer; g.z = s.z;
+            // Parity item 295: keep the newest owner/bundle
+            // the guest reports; the first list's values
+            // used to stick, so a bundle id reported later
+            // never replaced an empty one and the covered
+            // raise stayed impossible. An empty report
+            // keeps the known value.
+            if (!s.owner.empty()) g.owner = s.owner;
+            if (!s.bundle.empty()) g.bundle = s.bundle;
             // Parity item 228: also re-sync when the last sync never
             // went through, so a failed create is retried on this
             // list instead of waiting for a guest move that may
@@ -1482,7 +1490,8 @@ bool WindowStreamer::lookup(uint64_t host_id, GuestWin& out) const {
     return true;
 }
 
-bool WindowStreamer::focus_guest_window(const GuestWin& g, bool pointer_click, int x, int y) {
+bool WindowStreamer::focus_guest_window(const GuestWin& g, bool pointer_click, int x, int y,
+                                        CoveredWindowInput input) {
     if (!app_layer(g.layer)) return true;
     std::vector<FocusBounds> windows; int sw = 0, sh = 0;
     {
@@ -1503,25 +1512,47 @@ bool WindowStreamer::focus_guest_window(const GuestWin& g, bool pointer_click, i
         queue_events("E{\"type\":\"btn\",\"data\":{\"down\":false,\"button\":\"left\"}}");
         return true;
     }
-    // Completely covered: activate first and consume this click, so it cannot
+    // Completely covered: activate first and consume this input, so it cannot
     // operate a different application underneath the independent host window.
     if (!g.bundle.empty() && now - last_raise_ms_.load() >= 300) {
         last_raise_pid_ = 0; last_raise_ms_ = now;
-        // Parity item 284: this click is consumed above,
+        // Parity item 284: this input is consumed above,
         // so name a raise that never landed instead of
-        // discarding the guest open result; clicking
-        // again retries (the 300 ms throttle is
-        // unchanged). No bundle id or guest error text
-        // is echoed.
-        std::thread([this, bundle = g.bundle, owner = g.owner] {
+        // discarding the guest open result; retrying
+        // the input retries the raise (the 300 ms
+        // throttle is unchanged). Parity item 295:
+        // name the input that asked -- a scroll or a
+        // host focus change is not a click. No bundle
+        // id or guest error text is echoed.
+        std::thread([this, bundle = g.bundle, owner = g.owner, input] {
             const bool raised =
                 quick(gui_open_command(bundle), nullptr, 15000) == 0;
             if (const std::string warning =
-                    covered_window_raise_warning(owner, raised);
+                    covered_window_raise_warning(owner, raised, input);
                 !warning.empty())
                 std::ofstream(root_ + "\\logs\\window-stream.log", std::ios::app)
                     << warning << "\n";
         }).detach();
+    } else if (g.bundle.empty()) {
+        // Parity item 295: no bundle id means no raise
+        // can be sent, so this input is consumed on
+        // every attempt; name it once per window per
+        // episode instead of dropping it silently (a
+        // scroll would otherwise log per notch). The
+        // throttled case above stays silent on purpose:
+        // a raise was just attempted.
+        const bool already_warned =
+            last_unraisable_warn_wid_.load() == g.wid &&
+            now - last_unraisable_warn_ms_.load() < 10000;
+        if (const std::string warning =
+                covered_window_unraisable_warning(g.owner, input,
+                                                  already_warned);
+            !warning.empty()) {
+            last_unraisable_warn_wid_ = g.wid;
+            last_unraisable_warn_ms_ = now;
+            std::ofstream(root_ + "\\logs\\window-stream.log", std::ios::app)
+                << warning << "\n";
+        }
     }
     return false;
 }
@@ -2059,7 +2090,8 @@ bool WindowStreamer::on_scroll(const proto::InputScrollEvent& ev) {
     GuestWin g;
     if (!lookup(ev.window_id, g)) return false;
     release_held_input(false);
-    if (!focus_guest_window(g, true, g.x + ev.x, g.y + ev.y)) return true;
+    if (!focus_guest_window(g, true, g.x + ev.x, g.y + ev.y,
+                            CoveredWindowInput::Scroll)) return true;
     queue_abs(g.x + ev.x, g.y + ev.y);
     wheel_remainder_ += ev.delta_y;
     int steps = static_cast<int>(wheel_remainder_);
@@ -2477,10 +2509,17 @@ bool WindowStreamer::on_window_action(const proto::WindowActionEvent& ev) {
         release_held_input(false);
         if (app_layer(g.layer)) focused_host_id_.store(ev.window_id);
     }
-    if (ev.action == static_cast<uint32_t>(proto::WindowActionKind::Focus) && app_layer(g.layer) && !g.bundle.empty()) {
+    if (ev.action == static_cast<uint32_t>(proto::WindowActionKind::Focus) && app_layer(g.layer)) {
         // A real pointer press can focus naturally; injecting another click first
         // would turn an ordinary title-bar click into a double-click.
-        if (!(GetAsyncKeyState(VK_LBUTTON) & 0x8000) && !(GetAsyncKeyState(VK_RBUTTON) & 0x8000)) focus_guest_window(g);
+        // Parity item 295: no bundle-id gate -- the
+        // visible title-bar click needs none, so a
+        // bundle-less app still gets focused in the
+        // guest instead of the host window reading as
+        // focused while keystrokes go to the guest's
+        // frontmost app.
+        if (!(GetAsyncKeyState(VK_LBUTTON) & 0x8000) && !(GetAsyncKeyState(VK_RBUTTON) & 0x8000))
+            focus_guest_window(g, false, 0, 0, CoveredWindowInput::Focus);
         return true;
     }
     if (ev.action == static_cast<uint32_t>(proto::WindowActionKind::Move)) {

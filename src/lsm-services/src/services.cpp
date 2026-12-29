@@ -249,15 +249,39 @@ bool WasapiAudioBridge::initialize(uint32_t sample_rate, uint16_t channels) {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     if (impl_->initialized) return true;
 
+    // Parity item 295: a failed initialize used to
+    // keep the enumerator/device/clients, the COM
+    // reference and the device name, so status kept
+    // naming a device that never started and a
+    // retry stacked a second COM reference on the
+    // first. Clear every leftover on failure; the
+    // caller already names the failed start
+    // (item 294). Success is unchanged.
+    auto fail = [this] {
+        if (impl_->audio_client) impl_->audio_client->Stop();
+        impl_->render_client.Reset();
+        impl_->audio_client.Reset();
+        impl_->device.Reset();
+        impl_->enumerator.Reset();
+        impl_->device_name.clear();
+        impl_->buffer_frames = 0;
+        if (impl_->com_inited) {
+            CoUninitialize();
+            impl_->com_inited = false;
+        }
+        impl_->initialized = false;
+        return false;
+    };
+
     HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     if (SUCCEEDED(hr)) impl_->com_inited = true;
 
     hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
                           IID_PPV_ARGS(&impl_->enumerator));
-    if (FAILED(hr)) return false;
+    if (FAILED(hr)) return fail();
 
     hr = impl_->enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &impl_->device);
-    if (FAILED(hr)) return false;
+    if (FAILED(hr)) return fail();
 
     ComPtr<IPropertyStore> props;
     if (SUCCEEDED(impl_->device->OpenPropertyStore(STGM_READ, &props))) {
@@ -271,11 +295,11 @@ bool WasapiAudioBridge::initialize(uint32_t sample_rate, uint16_t channels) {
 
     hr = impl_->device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr,
                                  reinterpret_cast<void**>(impl_->audio_client.GetAddressOf()));
-    if (FAILED(hr)) return false;
+    if (FAILED(hr)) return fail();
 
     WAVEFORMATEX* mix_fmt = nullptr;
     hr = impl_->audio_client->GetMixFormat(&mix_fmt);
-    if (FAILED(hr) || !mix_fmt) return false;
+    if (FAILED(hr) || !mix_fmt) return fail();
 
     impl_->sample_rate = mix_fmt->nSamplesPerSec;
     impl_->channels = mix_fmt->nChannels;
@@ -286,14 +310,19 @@ bool WasapiAudioBridge::initialize(uint32_t sample_rate, uint16_t channels) {
     REFERENCE_TIME duration = 200000;
     hr = impl_->audio_client->Initialize(AUDCLNT_SHAREMODE_SHARED, 0, duration, 0, mix_fmt, nullptr);
     CoTaskMemFree(mix_fmt);
-    if (FAILED(hr)) return false;
+    if (FAILED(hr)) return fail();
 
-    impl_->audio_client->GetBufferSize(&impl_->buffer_frames);
+    // Parity item 295: a discarded GetBufferSize
+    // failure claimed success with buffer_frames
+    // still 0, so every write found no room and
+    // the bridge stayed silent behind a ready log.
+    hr = impl_->audio_client->GetBufferSize(&impl_->buffer_frames);
+    if (FAILED(hr) || impl_->buffer_frames == 0) return fail();
     hr = impl_->audio_client->GetService(IID_PPV_ARGS(&impl_->render_client));
-    if (FAILED(hr)) return false;
+    if (FAILED(hr)) return fail();
 
     hr = impl_->audio_client->Start();
-    if (FAILED(hr)) return false;
+    if (FAILED(hr)) return fail();
 
     impl_->initialized = true;
     return true;
@@ -319,6 +348,9 @@ bool WasapiAudioBridge::write_float_pcm(const float* interleaved_samples, uint32
 
     UINT32 padding = 0;
     if (FAILED(impl_->audio_client->GetCurrentPadding(&padding))) return false;
+    // Parity item 295: padding past the buffer size
+    // underflowed avail to a huge room claim.
+    if (padding >= impl_->buffer_frames) return false;
     UINT32 avail = impl_->buffer_frames - padding;
     if (avail == 0) return false;
 
@@ -326,8 +358,9 @@ bool WasapiAudioBridge::write_float_pcm(const float* interleaved_samples, uint32
     BYTE* dst = nullptr;
     if (FAILED(impl_->render_client->GetBuffer(to_write, &dst))) return false;
     std::memcpy(dst, interleaved_samples, static_cast<size_t>(to_write) * impl_->channels * sizeof(float));
-    impl_->render_client->ReleaseBuffer(to_write, 0);
-    return true;
+    // Parity item 295: report a failed release
+    // instead of claiming the chunk landed.
+    return SUCCEEDED(impl_->render_client->ReleaseBuffer(to_write, 0));
 }
 
 std::string WasapiAudioBridge::device_name() const { return impl_->device_name; }
