@@ -9289,6 +9289,52 @@ Linux packaging scripts only.
     bytes unchanged. Both-OS
     `lsm_share_answers_tests`.
     Real-hardware readback 🔬.
+250. ✅ Linux daemon settings
+    saves verify persistence
+    instead of discarding the
+    failure. Every Linux setting
+    (idle-shutdown, auto-start,
+    display mode/backend/scale,
+    ui-scale, resources,
+    rootless backend/scale, cpu
+    pinning, current VM) lives
+    in the one
+    `runtime/config/linux-settings.txt`
+    the next daemon start reads,
+    and `save_settings()` was
+    void: it discarded the
+    tmp-file open, write and
+    rename results, so the
+    settings handlers (and the
+    per-VM settings form) answered
+    200 success even when
+    nothing was written and the
+    change silently reverted at
+    the next daemon start. The
+    saver now reads the file
+    back raw after the rename
+    through the shared
+    `lsm/linux_settings_answers.hpp`
+    verdict (byte-identical,
+    preserved unknown lines
+    included, like the Windows
+    marker/file read-backs of
+    items 244/246/248 and the
+    Linux share toggle of item
+    249); an unpersisted change
+    is a 500 "Could not change
+    ... settings." naming the
+    setting while the current
+    session still follows the
+    request, and internal saves
+    (VM select/delete, storage
+    move, import) log the
+    failure. Success bytes
+    unchanged; Windows behaviour
+    and strings unchanged.
+    Both-OS
+    `lsm_linux_settings_answers_tests`.
+    Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

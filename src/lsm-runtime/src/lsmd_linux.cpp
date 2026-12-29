@@ -34,6 +34,7 @@
 #include "lsm/daemon_error_answers.hpp"
 #include "lsm/daemon_misc_answers.hpp"
 #include "lsm/share_answers.hpp"
+#include "lsm/linux_settings_answers.hpp"
 #include "lsm/compositor_test_answers.hpp"
 #include "lsm/smbios_apply_answers.hpp"
 #include "lsm/daemon_json_string.hpp"
@@ -320,7 +321,22 @@ struct Daemon{
      if(!known)settings.preserved_lines.push_back(line);
    }
  }
- void save_settings(){
+ // Parity item 250: the settings
+ // file is read back raw after
+ // the rename and only a
+ // byte-identical read-back
+ // (shared
+ // lsm/linux_settings_answers.hpp)
+ // proves the change persisted;
+ // handlers withhold the success
+ // claim (500) otherwise instead
+ // of answering 200 for a change
+ // the next daemon start would
+ // silently reverse. Internal
+ // callers keep following the
+ // request for the session; the
+ // failure is logged either way.
+ bool save_settings(){
    std::error_code ec;fs::create_directories(config_dir(),ec);
    fs::path file=config_dir()/"linux-settings.txt";
    // One-time backup when migrating a pre-versioned settings file.
@@ -330,9 +346,8 @@ struct Daemon{
      if(all.find("settings_version=")==std::string::npos&&!fs::exists(backup,ec))
        fs::copy_file(file,backup,ec);
    }
-   fs::path tmp=file;tmp+=".tmp-lsm";
-   {std::ofstream f(tmp,std::ios::trunc);if(!f)return;
-    f<<"settings_version=1\ncpus="<<settings.cpus<<"\nram_mb="<<settings.ram_mb<<"\nui_scale="<<settings.ui_scale
+   std::ostringstream body;
+   body<<"settings_version=1\ncpus="<<settings.cpus<<"\nram_mb="<<settings.ram_mb<<"\nui_scale="<<settings.ui_scale
      <<"\nidle_shutdown="<<(settings.idle_shutdown?"on":"off")<<"\nauto_start="<<(settings.auto_start?"on":"off")
      <<"\ndisplay_mode="<<settings.display_mode
      <<"\nrootless_backend="<<settings.rootless_backend
@@ -340,10 +355,20 @@ struct Daemon{
      <<"\ncurrent_vm="<<settings.current_vm
      <<"\nguest_performance="<<settings.guest_performance
      <<"\ncpu_pinning="<<(settings.cpu_pinning?"on":"off")<<"\n";
-    for(auto&line:settings.preserved_lines)f<<line<<"\n";
-    f.close();if(!f){fs::remove(tmp,ec);return;}}
+   for(auto&line:settings.preserved_lines)body<<line<<"\n";
+   std::string expected=body.str();
+   fs::path tmp=file;tmp+=".tmp-lsm";
+   {std::ofstream f(tmp,std::ios::trunc);
+    if(!f){daemon_log("could not persist linux settings: cannot open "+tmp.string());return false;}
+    f<<expected;
+    f.close();if(!f){fs::remove(tmp,ec);daemon_log("could not persist linux settings: write failed");return false;}}
    fs::rename(tmp,file,ec);
-   if(ec){fs::remove(tmp,ec);}
+   if(ec){fs::remove(tmp,ec);daemon_log("could not persist linux settings: "+ec.message());return false;}
+   std::ifstream in(file,std::ios::binary);
+   std::string read_back((std::istreambuf_iterator<char>(in)),std::istreambuf_iterator<char>());
+   bool persisted=lsm::runtime::linux_settings_persisted(expected,read_back,in.good()||in.eof());
+   if(!persisted)daemon_log("could not persist linux settings: read-back mismatch");
+   return persisted;
  }
  void build_cfg(){
    std::lock_guard<std::recursive_mutex> cfg_lk(cfg_mu);
@@ -1491,11 +1516,12 @@ struct Daemon{
      desktop_window_set_visible(true,true,name);
    }).detach();
  }
- void set_display_mode(const std::string& mode,bool activate=false){
+ bool set_display_mode(const std::string& mode,bool activate=false){
    // Global settings and the per-VM file must never disagree.
    build_cfg();
-   settings.display_mode=mode;save_settings();
-   save_vm_display_mode(cfg.name,mode);
+   settings.display_mode=mode;
+   bool persisted=save_settings();
+   persisted=save_vm_display_mode(cfg.name,mode)&&persisted;
    // Applies to rootless visibility immediately, even while the VM
    // keeps running: Desktop mode hides every rootless window and
    // blocks new ones; Window mode re-shows the tracked windows.
@@ -1512,6 +1538,7 @@ struct Daemon{
    }
    send_rootless_visible();
    apply_dock_visibility_async(cfg.name,true);
+   return persisted;
  }
  bool wait_vm_stopped(const std::string& name,int seconds=100){
    for(int i=0;i<seconds;++i){
@@ -3081,7 +3108,7 @@ struct Daemon{
      std::string show=vm_show(name);bool running=show_running(show);
      if(kv.count("display_mode")){
        if(kv["display_mode"]!="window"&&kv["display_mode"]!="desktop"){code=400;return err_json("display mode must be window or desktop");}
-       if(name==cfg.name)set_display_mode(kv["display_mode"]);
+       if(name==cfg.name){if(!set_display_mode(kv["display_mode"])){code=lsm::runtime::linux_settings_http_code(false);return lsm::runtime::linux_settings_error_json("display mode");}}
        else if(!save_vm_display_mode(name,kv["display_mode"])){code=500;return err_json("could not save VM display mode");}
      }
      if(kv.count("rootless_backend")){
@@ -3089,16 +3116,18 @@ struct Daemon{
        if(!lsm::runtime::display_backend_valid(backend)){
          code=400;return err_json("rootless backend must be auto, x11 or wayland");
        }
-       settings.rootless_backend=backend;save_settings();
+       settings.rootless_backend=backend;bool persisted=save_settings();
        if(settings.display_mode=="window")ensure_compositor();
+       if(!persisted){code=lsm::runtime::linux_settings_http_code(persisted);return lsm::runtime::linux_settings_error_json("VM");}
      }
      if(kv.count("rootless_scale")){
        std::string scale=kv["rootless_scale"];
        // Shared with Windows (parity item 166); the atof()
        // reading and this wording are unchanged.
        if(!lsm::runtime::vm_settings_rootless_scale_valid(scale)){code=400;return err_json("rootless scale must be auto or 0.5-3");}
-       settings.rootless_scale=scale;save_settings();
+       settings.rootless_scale=scale;bool persisted=save_settings();
        compositor.set_scale_pref(scale);compositor.refresh_windows();
+       if(!persisted){code=lsm::runtime::linux_settings_http_code(persisted);return lsm::runtime::linux_settings_error_json("VM");}
      }
      if(kv.count("guest_performance")){
       std::string mode=kv["guest_performance"];
@@ -3115,8 +3144,9 @@ struct Daemon{
     if(kv.count("cpu_pinning")){
       std::string v=kv["cpu_pinning"];
       if(v!="on"&&v!="off"){code=400;return err_json("cpu pinning must be on or off");}
-      settings.cpu_pinning=(v=="on");save_settings();
+      settings.cpu_pinning=(v=="on");bool persisted=save_settings();
       apply_cpu_pinning(true);
+      if(!persisted){code=lsm::runtime::linux_settings_http_code(persisted);return lsm::runtime::linux_settings_error_json("VM");}
     }
     if(kv.count("guest_resolution")){
       // Guest resolution mode + framebuffer size in vm.toml
@@ -3197,7 +3227,8 @@ struct Daemon{
        if(cpus<1||cpus>64||memory<1024||memory>262144){code=400;return err_json("CPU or memory value is out of range");}
        std::string out;int rc=provisioner.reims("set "+name+" --cpus "+std::to_string(cpus)+" --memory "+std::to_string(memory)+"M",&out);
        if(rc!=0){code=409;return err_json("Could not save CPU/memory: "+failure_detail(out,rc,"LSM runtime set"));}
-       if(name==cfg.name){settings.cpus=static_cast<uint32_t>(cpus);settings.ram_mb=static_cast<uint32_t>(memory);save_settings();build_cfg();}
+       if(name==cfg.name){settings.cpus=static_cast<uint32_t>(cpus);settings.ram_mb=static_cast<uint32_t>(memory);bool persisted=save_settings();build_cfg();
+         if(!persisted){code=lsm::runtime::linux_settings_http_code(persisted);return lsm::runtime::linux_settings_error_json("VM");}}
      }
      if(kv.count("hdd_gib")){
        if(running){code=409;return err_json("Stop the VM before changing virtual HDD capacity.");}
@@ -3812,8 +3843,9 @@ struct Daemon{
      auto host=lsm::core::probe_host_system(root);
      if(method=="POST"){
        std::istringstream in(body);uint32_t cpus=0,ram=0;if(!(in>>cpus>>ram)||cpus<1||ram<1024){code=400;return err_json("expected '<cpus> <memory_mib>'");}
-       settings.cpus=cpus;settings.ram_mb=ram;save_settings();build_cfg();
+       settings.cpus=cpus;settings.ram_mb=ram;bool persisted=save_settings();build_cfg();
        {std::string o;provisioner.reims("set "+cfg.name+" --cpus "+std::to_string(cpus)+" --memory "+std::to_string(ram)+"M",&o);}
+       if(!persisted){code=lsm::runtime::linux_settings_http_code(persisted);return lsm::runtime::linux_settings_error_json("resource");}
        return ok_json(true,std::string(",\"restart_needed\":")+(vm.status().pid?"true":"false"));
      }
      std::ostringstream o;o<<"{\"cpus\":"<<settings.cpus<<",\"memory_mib\":"<<settings.ram_mb
@@ -3824,7 +3856,8 @@ struct Daemon{
      if(method=="POST"){
        std::string mode=lsm::runtime::display_mode_from_body(body);
        if(!lsm::runtime::display_mode_valid(mode)){code=400;return err_json("display mode must be window or desktop");}
-       set_display_mode(mode);
+       bool persisted=set_display_mode(mode);
+       if(!persisted){code=lsm::runtime::linux_settings_http_code(persisted);return lsm::runtime::linux_settings_error_json("display mode");}
        bool running=vm.status().pid!=0;
        return ok_json(true,",\"display_mode\":\""+mode+"\",\"rootless_visible\":"+(mode=="window"?"true":"false")+",\"applies\":\""+(running?"immediately-seamless":"immediately")+"\"");
      }
@@ -3836,9 +3869,10 @@ struct Daemon{
        if(!lsm::runtime::display_backend_valid(backend)){
          code=400;return err_json("rootless backend must be auto, x11 or wayland");
        }
-       settings.rootless_backend=backend;save_settings();
+       settings.rootless_backend=backend;bool persisted=save_settings();
        bool ok=true;
        if(settings.display_mode=="window")ok=ensure_compositor();
+       if(!persisted){code=lsm::runtime::linux_settings_http_code(persisted);return lsm::runtime::linux_settings_error_json("display backend");}
        return ok_json(ok,",\"rootless_backend\":\""+backend+
          "\",\"active\":\""+compositor.active_backend()+
          "\",\"note\":\""+esc(compositor.backend_note())+
@@ -3853,8 +3887,9 @@ struct Daemon{
      if(method=="POST"){
        std::string scale=lsm::runtime::display_scale_from_body(body);
        if(!lsm::runtime::display_scale_valid(scale)){code=400;return err_json("rootless scale must be auto or 0.5-3");}
-       settings.rootless_scale=scale;save_settings();
+       settings.rootless_scale=scale;bool persisted=save_settings();
        compositor.set_scale_pref(scale);compositor.refresh_windows();
+       if(!persisted){code=lsm::runtime::linux_settings_http_code(persisted);return lsm::runtime::linux_settings_error_json("display scale");}
        return ok_json(true,",\"rootless_scale\":\""+scale+
          "\",\"host_scale\":"+std::to_string(compositor.host_scale())+
          ",\"effective_scale\":"+std::to_string(compositor.effective_scale())+
@@ -3870,28 +3905,33 @@ struct Daemon{
      // Shared with Windows (parity item 101);
      // the empty-body-is-auto rule and JSON
      // bytes are unchanged.
-     if(method=="POST"){settings.ui_scale=body.empty()?"auto":body;save_settings();
+     if(method=="POST"){settings.ui_scale=body.empty()?"auto":body;bool persisted=save_settings();
        float scale=1.0f;try{if(settings.ui_scale!="auto")scale=std::stof(settings.ui_scale)/100.0f;}catch(...){}
-       compositor.set_ui_scale(scale);return lsm::runtime::ui_scale_success_json();}
+       compositor.set_ui_scale(scale);
+       if(!persisted){code=lsm::runtime::linux_settings_http_code(persisted);return lsm::runtime::linux_settings_error_json("ui scale");}
+       return lsm::runtime::ui_scale_success_json();}
      return lsm::runtime::ui_scale_setting_json(settings.ui_scale,100);
    }
    if(path=="/api/settings/idle-shutdown"&&lsm::runtime::daemon_route_read_fallback(path)){
      // Shared with Windows (parity item 100);
      // the body rule and JSON bytes are
      // unchanged.
-     if(method=="POST"){settings.idle_shutdown=lsm::runtime::daemon_toggle_on(body);save_settings();return lsm::runtime::daemon_toggle_success_json();}
+     if(method=="POST"){settings.idle_shutdown=lsm::runtime::daemon_toggle_on(body);bool persisted=save_settings();
+       if(!persisted){code=lsm::runtime::linux_settings_http_code(persisted);return lsm::runtime::linux_settings_error_json("idle shutdown");}
+       return lsm::runtime::daemon_toggle_success_json();}
      auto host=lsm::core::probe_host_system(root);
      return lsm::runtime::daemon_toggle_enabled_json(settings.idle_shutdown,",\"host_mib\":"+std::to_string(host.total_ram_bytes/1048576));
    }
    if(path=="/api/settings/auto-start"&&lsm::runtime::daemon_route_read_fallback(path)){
      if(method=="POST"){
-       bool on=lsm::runtime::daemon_toggle_on(body);settings.auto_start=on;save_settings();
+       bool on=lsm::runtime::daemon_toggle_on(body);settings.auto_start=on;bool persisted=save_settings();
        fs::path unit=fs::path(lsm::core::linux_xdg_dir("XDG_CONFIG_HOME",".config"))/"systemd"/"user"/"lsmd.service";
        std::error_code ec;fs::create_directories(unit.parent_path(),ec);
        std::ofstream f(unit,std::ios::trunc);
        f<<"[Unit]\nDescription=LSM Linux daemon\nAfter=graphical-session.target\n\n[Service]\nExecStart="<<(exe_dir()/(fs::exists(exe_dir()/"lsmd")?"lsmd":"lsmd")).string()
         <<"\nRestart=on-failure\nEnvironment=LSM_ROOT="<<root<<"\n\n[Install]\nWantedBy=default.target\n";f.close();
        if(has_cmd("systemctl"))run_argv({"systemctl","--user",on?"enable":"disable","lsmd.service"});
+       if(!persisted){code=lsm::runtime::linux_settings_http_code(persisted);return lsm::runtime::linux_settings_error_json("startup");}
        return lsm::runtime::daemon_toggle_success_json();
      }
      return lsm::runtime::daemon_toggle_enabled_json(settings.auto_start);
