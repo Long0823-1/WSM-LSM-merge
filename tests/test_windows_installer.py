@@ -3827,9 +3827,18 @@ class WindowsNativeParityContract(unittest.TestCase):
         # failed there and worked on Linux.
         self.assertEqual(
             self.daemon.count("daemon_toggle_on("), 3)
+        # Parity item 246: idle-shutdown
+        # answers through the verified-
+        # persistence wrapper, which keeps
+        # the toggle success bytes verbatim;
+        # auto-start and update/auto still
+        # answer directly.
         self.assertEqual(
             self.daemon.count(
-                "daemon_toggle_success_json()"), 3)
+                "daemon_toggle_success_json()"), 2)
+        self.assertIn(
+            "idle_shutdown_toggle_answer_json(",
+            self.daemon)
         self.assertEqual(
             self.daemon.count(
                 "daemon_toggle_enabled_json("), 2)
@@ -10954,6 +10963,66 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn(
             "parity item 244", self.docs)
+
+    def test_idle_shutdown_toggle_verifies_persisted_marker(self):
+        # Parity item 246: the Windows
+        # POST /api/settings/idle-shutdown
+        # handler discarded the marker
+        # write/remove result and answered
+        # {"ok":true} regardless, so
+        # turning idle shutdown on could
+        # silently stay off (and off could
+        # silently stay on). The marker
+        # state (present = on, as the GET
+        # and the idle loop read it) is now
+        # read back after the write and
+        # only a verified toggle earns the
+        # success answer.
+        win = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        block = win.split(
+            'method == "POST" && '
+            'path == "/api/settings/'
+            'idle-shutdown"')[1].split(
+            'path == "/api/settings/'
+            'resources"')[0]
+        self.assertIn(
+            "create_directories(", block)
+        self.assertIn(
+            "idle_shutdown_toggle_persisted(",
+            block)
+        self.assertIn(
+            "idle_shutdown_toggle_http_code(",
+            block)
+        self.assertIn(
+            "idle_shutdown_toggle_answer_json(",
+            block)
+        # The unconditional success
+        # answer is gone from the
+        # handler.
+        self.assertNotIn(
+            "daemon_toggle_success_json()",
+            block)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "daemon_toggle_answers.hpp")
+        self.assertIn(
+            "Parity item 246", header)
+        self.assertIn(
+            "idle_shutdown_toggle_persisted",
+            header)
+        self.assertIn(
+            "Could not change idle shutdown ",
+            header)
+        tests = read(
+            "tests/"
+            "lsm_daemon_toggle_answers_tests.cpp")
+        self.assertIn("item 246", tests)
+        self.assertIn(
+            "246. \u2705 Windows",
+            self.parity)
+        self.assertIn(
+            "parity item 246", self.docs)
 
 
 if __name__ == "__main__":

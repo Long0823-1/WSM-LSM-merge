@@ -9086,6 +9086,35 @@ Linux packaging scripts only.
     "off" stops sharing now.
     Success bytes unchanged.
     Real-hardware readback 🔬.
+246. ✅ Windows daemon
+    `POST /api/settings/idle-shutdown`
+    verifies the idle-shutdown
+    marker it persists (present =
+    on, as the GET and the idle
+    loop read it) instead of
+    discarding the write/remove
+    result and answering
+    `{"ok":true}` regardless, so
+    turning idle shutdown on could
+    silently stay off and turning
+    it off could silently stay on.
+    The marker state is read back
+    after the write (on =
+    verifiably present, off =
+    verifiably absent, shared
+    `lsm/daemon_toggle_answers.hpp`);
+    an unpersisted toggle is a
+    500 "Could not change idle
+    shutdown settings." like the
+    Windows auto-start apply
+    failure (item 100) and the
+    share toggle (item 244). The
+    idle loop reads the marker
+    itself, so there is no
+    in-memory state to diverge
+    from the persisted one.
+    Success bytes unchanged.
+    Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

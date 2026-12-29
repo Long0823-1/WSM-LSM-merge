@@ -6702,14 +6702,41 @@ int main(int argc, char** argv) {
             // Linux contract (parity item 100):
             // body containing "on" is on,
             // anything else off, {"ok":true}.
+            // Parity item 246: the idle-shutdown
+            // marker is the persisted setting
+            // (present = on; the GET above and
+            // the idle loop read it that way),
+            // so its state is read back after
+            // the write/remove and only a
+            // verified marker earns the
+            // {"ok":true} answer; a toggle that
+            // did not persist is a 500 carrying
+            // the error instead of a success the
+            // setting silently never took. The
+            // idle loop reads the marker itself,
+            // so there is no in-memory state to
+            // diverge from the persisted one.
             const bool enabled = lsm::runtime::daemon_toggle_on(
                 extract_http_body(req));
             std::error_code iec;
             const std::string marker = lsm_root + "\\runtime\\config\\idle-shutdown";
-            if (enabled) { std::filesystem::create_directories(lsm_root + "\\runtime\\config", iec); std::ofstream(marker) << "on\n"; }
-            else std::filesystem::remove(marker, iec);
-            resp = http_response(200,
-                                 lsm::runtime::daemon_toggle_success_json());
+            if (enabled) {
+                std::filesystem::create_directories(lsm_root + "\\runtime\\config", iec);
+                std::ofstream f(marker, std::ios::trunc);
+                f << "on\n";
+                f.close();
+            } else std::filesystem::remove(marker, iec);
+            std::error_code vec;
+            const bool marker_present =
+                std::filesystem::exists(marker, vec);
+            const bool persisted =
+                lsm::runtime::idle_shutdown_toggle_persisted(
+                    enabled, marker_present, !vec);
+            resp = http_response(
+                lsm::runtime::idle_shutdown_toggle_http_code(
+                    persisted),
+                lsm::runtime::idle_shutdown_toggle_answer_json(
+                    persisted));
         } else if (path == "/api/settings/resources" &&
                    lsm::runtime::daemon_route_reads_with_method(path, method)) {
             int cpus = 4; uint64_t mib = 5120;

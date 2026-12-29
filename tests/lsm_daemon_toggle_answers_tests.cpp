@@ -54,6 +54,41 @@ int main() {
                "a\"b\\c\nd\re\tf") ==
            "a\\\"b\\\\c\\nd\\re\tf");
 
+    // Parity item 246: the Windows
+    // idle-shutdown toggle persists as
+    // the marker file (present = on),
+    // read back after the write; only
+    // a verified marker earns the
+    // {"ok":true} answer.
+    assert(idle_shutdown_toggle_persisted(
+        true, true, true));
+    assert(idle_shutdown_toggle_persisted(
+        false, false, true));
+    assert(!idle_shutdown_toggle_persisted(
+        true, false, true));
+    assert(!idle_shutdown_toggle_persisted(
+        false, true, true));
+    // A marker that cannot be stat'ed
+    // proves neither state.
+    assert(!idle_shutdown_toggle_persisted(
+        true, true, false));
+    assert(!idle_shutdown_toggle_persisted(
+        false, false, false));
+    assert(idle_shutdown_toggle_http_code(
+               true) == 200);
+    assert(idle_shutdown_toggle_http_code(
+               false) == 500);
+    // Success bytes unchanged; failure
+    // names the setting like the
+    // auto-start apply failure.
+    assert(idle_shutdown_toggle_answer_json(
+               true) == "{\"ok\":true}");
+    assert(idle_shutdown_toggle_answer_json(
+               false) ==
+           "{\"ok\":false,\"error\":\"Could "
+           "not change idle shutdown "
+           "settings.\"}");
+
     std::cout << "daemon toggle answers ok\n";
     return 0;
 }
