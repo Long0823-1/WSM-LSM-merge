@@ -5478,9 +5478,17 @@ class WindowsNativeParityContract(unittest.TestCase):
         linux = read(
             "src/lsm-runtime/src/"
             "lsmd_linux.cpp")
+        # Parity item 249: the
+        # Linux POST likewise
+        # answers through the
+        # verified-persistence
+        # wrapper (item 244 on
+        # Windows), which keeps the
+        # toggle success bytes
+        # verbatim.
         for fn in (
                 "share_status_json",
-                "share_toggle_json"):
+                "share_toggle_answer_json"):
             self.assertIn(
                 "lsm::runtime::" + fn + "(",
                 linux)
@@ -11056,6 +11064,61 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn(
             "parity item 244", self.docs)
+
+    def test_linux_share_toggle_verifies_persisted_marker(self):
+        # Parity item 249: the Linux
+        # POST /api/share handler
+        # discarded the share-off
+        # marker remove/write result
+        # and answered
+        # {"ok":true,...} regardless,
+        # so turning sharing off
+        # could silently come back on
+        # at the next daemon start
+        # (and on could revert to
+        # off). The marker state is
+        # now read back after the
+        # write through the same
+        # shared verdict as Windows
+        # (item 244) and only a
+        # verified toggle earns the
+        # success answer.
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        block = linux.split(
+            'path=="/api/share"')[1].split(
+            'path=="/api/vm/'
+            'shared-folders"')[0]
+        self.assertIn(
+            "share_toggle_persisted(",
+            block)
+        self.assertIn(
+            "share_toggle_http_code(",
+            block)
+        self.assertIn(
+            "share_toggle_answer_json(",
+            block)
+        # The unconditional success
+        # answer is gone from the
+        # handler.
+        self.assertNotIn(
+            "share_toggle_json(on)",
+            block)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "share_answers.hpp")
+        self.assertIn(
+            "Parity item 249", header)
+        tests = read(
+            "tests/"
+            "lsm_share_answers_tests.cpp")
+        self.assertIn("item 249", tests)
+        self.assertIn(
+            "249. \u2705 Linux",
+            self.parity)
+        self.assertIn(
+            "parity item 249", self.docs)
 
     def test_idle_shutdown_toggle_verifies_persisted_marker(self):
         # Parity item 246: the Windows
