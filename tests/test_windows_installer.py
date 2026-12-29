@@ -10923,6 +10923,51 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 277", self.docs)
 
+    def test_dropped_files_and_share_mount_named(self):
+        # Parity item 278:
+        # open_dropped_files discarded
+        # the guest mkdir, per-file
+        # copy and final open results
+        # (failed files were silent
+        # continues), and mount_share
+        # discarded its mount/unmount
+        # result so reveal could open
+        # the empty mount folder and
+        # report success.
+        status = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_install_status.hpp")
+        self.assertIn("Parity item 278", status)
+        self.assertIn(
+            "dropped_files_warning(", status)
+        self.assertIn(
+            "share_mount_warning(", status)
+        streamer = read(
+            "src/lsm-runtime/src/"
+            "window_streamer.cpp")
+        self.assertIn(
+            "Parity item 278", streamer)
+        self.assertIn(
+            "dropped_files_warning(", streamer)
+        self.assertIn(
+            "share_mount_warning(on, ok)",
+            streamer)
+        self.assertIn(
+            "if (!mount_share()) return false;",
+            streamer)
+        self.assertIn(
+            "bool mount_share();",
+            read("src/lsm-runtime/include/lsm/"
+                 "window_streamer.hpp"))
+        self.assertIn(
+            "Parity item 278",
+            read("tests/"
+                 "lsm_app_install_status_tests.cpp"))
+        self.assertIn(
+            "278. \u2705", self.parity)
+        self.assertIn(
+            "parity item 278", self.docs)
+
     def test_guest_scripts_resolve_from_dev_build(self):
         # Parity item 232: lsmd.exe
         # running from
