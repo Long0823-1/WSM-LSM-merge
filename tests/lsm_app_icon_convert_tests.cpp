@@ -193,6 +193,35 @@ int main() {
            "could not convert app icon for app; "
            "no cached icon is available");
 
+    // Parity item 271: the Windows installer's icon
+    // fetch from the guest names its failure through
+    // the same warm decision. A fetched icon and a
+    // fetch never attempted (no guest icon path) stay
+    // silent; a failed fetch names the app and whether
+    // the previous cached PNG is kept or none exists.
+    assert(app_icon_fetch_warning("Example", Warm::Ready)
+               .empty());
+    assert(app_icon_fetch_warning(
+               "Example",
+               app_icon_cache_warm(true, true, false))
+               .empty());
+    assert(app_icon_fetch_warning(
+               "Example",
+               app_icon_cache_warm(false, false, true))
+               .empty());
+    assert(app_icon_fetch_warning(
+               "Example", Warm::FailedNoCache) ==
+           "could not fetch app icon for Example; "
+           "no cached icon is available");
+    assert(app_icon_fetch_warning(
+               "Example", Warm::FailedStaleCache) ==
+           "could not fetch app icon for Example; "
+           "the previous cached icon is kept");
+    assert(app_icon_fetch_warning(
+               "", Warm::FailedStaleCache) ==
+           "could not fetch app icon for app; "
+           "the previous cached icon is kept");
+
     // File form + mtime staleness, in a scratch directory.
     const fs::path dir = fs::temp_directory_path() /
                          "lsm-app-icon-convert-tests";

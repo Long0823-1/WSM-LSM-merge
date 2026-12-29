@@ -10061,6 +10061,44 @@ Linux packaging scripts only.
     Both-OS `lsm_app_icon_convert_tests`
     extended. Real-hardware readback
     🔬.
+271. ✅ The Windows installer icon
+    fetch is named when it fails.
+    Item 270 named a failed
+    png_to_ico after the icon PNG
+    was copied from the guest, but
+    copy_from_guest itself was
+    silent: a guest that produced
+    no icon PNG, a dropped SSH copy
+    or an unwritable cache folder
+    registered whatever stale PNG
+    already sat in the cache with
+    nothing naming it. The fetch
+    now lands on a .tmp sibling and
+    renames over the cached PNG
+    only once it arrived whole, so
+    a failed or partial copy cannot
+    truncate the previous icon
+    either, and a failed fetch logs
+    the shared
+    `lsm/app_icon_convert.hpp`
+    app_icon_fetch_warning line
+    through the item 269 warm
+    decision (app name only,
+    previous cache kept vs none
+    available) while the install
+    still succeeds -- registration
+    is its product and apps-sync /
+    the icon routes retry. No guest
+    icon path stays silent. Linux
+    has no equivalent fetch (its
+    install job registers a local
+    bundle and converts the local
+    icon, item 269), so there is no
+    Linux site to align. Success
+    bytes and stage are unchanged.
+    Both-OS `lsm_app_icon_convert_tests`
+    extended. Real-hardware readback
+    🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

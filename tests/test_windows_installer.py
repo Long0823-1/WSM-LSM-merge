@@ -10481,6 +10481,65 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 270", self.docs)
 
+    def test_installer_icon_fetch_failure_named(self):
+        # Parity item 271: the
+        # Windows app installer's
+        # copy_from_guest icon fetch
+        # was silent (item 270 named
+        # only the png_to_ico after a
+        # successful copy), so a
+        # failed fetch registered
+        # whatever stale PNG already
+        # sat in the cache unnamed.
+        # The fetch lands on a .tmp
+        # sibling, renames over the
+        # cached PNG only once whole,
+        # and a failure logs the
+        # shared app_icon_fetch_warning
+        # line while the install
+        # still succeeds. Linux has
+        # no equivalent fetch.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_icon_convert.hpp")
+        self.assertIn("Parity item 271", header)
+        self.assertIn(
+            "app_icon_fetch_warning", header)
+        self.assertIn(
+            "could not fetch app icon for ",
+            header)
+        installer = read(
+            "src/lsm-runtime/src/"
+            "app_installer.cpp")
+        self.assertIn(
+            "Parity item 271", installer)
+        self.assertIn(
+            'const std::string png_tmp = png + ".tmp";',
+            installer)
+        self.assertIn(
+            "streamer_.copy_from_guest(a.png, png_tmp)",
+            installer)
+        self.assertIn(
+            "fs::rename(png_tmp, png, rename_ec);",
+            installer)
+        self.assertIn(
+            "app_icon_fetch_warning(", installer)
+        self.assertIn(
+            "app_icon_cache_usable(png)", installer)
+        # The fetch no longer writes
+        # straight over the cached PNG.
+        self.assertNotIn(
+            "copy_from_guest(a.png, png)", installer)
+        self.assertIn(
+            "Parity item 271",
+            read("tests/"
+                 "lsm_app_icon_convert_"
+                 "tests.cpp"))
+        self.assertIn(
+            "271. \u2705", self.parity)
+        self.assertIn(
+            "parity item 271", self.docs)
+
     def test_guest_scripts_resolve_from_dev_build(self):
         # Parity item 232: lsmd.exe
         # running from
