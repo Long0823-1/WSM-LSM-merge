@@ -28,6 +28,7 @@
 #include "lsm/provision_status_answers.hpp"
 #include "lsm/desktop_open_answers.hpp"
 #include "lsm/internal_save_answers.hpp"
+#include "lsm/secret_file.hpp"
 #include "lsm/daemon_route_methods.hpp"
 #include "lsm/daemon_unknown_route_answers.hpp"
 #include "lsm/daemon_toggle_answers.hpp"
@@ -284,6 +285,7 @@ struct Daemon{
  std::map<std::string,std::chrono::steady_clock::time_point> shared_retry_after;
  std::map<std::string,int> shared_failures; // consecutive mount failures (backoff)
  std::set<std::string> shared_applying;
+ std::set<std::string> secret_perm_warned; // item 260: log once per label
  std::map<std::string,std::string> dock_applied; // vm -> mode applied in guest
  std::map<std::string,std::chrono::steady_clock::time_point> dock_retry_after;
  std::map<std::string,int> dock_failures;
@@ -795,14 +797,27 @@ struct Daemon{
      "If a device still cannot connect, unplug and replug it.\"");
  }
  bool vm_exists()const{return fs::exists(cfg.system_disk);}
+ // Parity item 260: re-tighten an
+ // existing token too (it was never
+ // re-checked), verify a new one,
+ // and log the shared line once per
+ // label instead of discarding the
+ // chmod result. Never the token.
+ void tighten_token(const fs::path& p,const std::string& label){
+   std::string log=lsm::runtime::secret_permissions_log(
+     label+" share token",
+     lsm::runtime::tighten_secret_path(p,0600));
+   if(!log.empty()&&secret_perm_warned.insert(label).second)
+     daemon_log(log);
+ }
  std::string webdav_token(){
    fs::path p=config_dir()/"webdav-token.txt";std::string t=read_file(p);
    while(!t.empty()&&(t.back()=='\n'||t.back()=='\r'||t.back()==' '))t.pop_back();
-   if(t.size()>=16)return t;
+   if(t.size()>=16){tighten_token(p,"WebDAV");return t;}
    std::random_device rd;std::ostringstream o;for(int i=0;i<4;++i)o<<std::hex<<rd();t=o.str();
    std::error_code ec;fs::create_directories(config_dir(),ec);
    {std::ofstream f(p,std::ios::trunc);f<<t<<"\n";f.close();}
-   ::chmod(p.c_str(),0600);
+   tighten_token(p,"WebDAV");
    // Parity item 255: a token that never landed is
    // regenerated at the next start, silently killing the
    // guest mount; log the shared line (never the token).
@@ -1619,12 +1634,12 @@ struct Daemon{
    fs::path p=config_dir()/("webdav-token-"+name+".txt");
    std::string t=read_file(p);
    while(!t.empty()&&(t.back()=='\n'||t.back()=='\r'||t.back()==' '))t.pop_back();
-   if(t.size()>=16)return t;
+   if(t.size()>=16){tighten_token(p,"shared folders of "+name);return t;}
    std::random_device rd;std::ostringstream o;
    for(int i=0;i<4;++i)o<<std::hex<<rd();
    t=o.str();std::error_code ec;fs::create_directories(config_dir(),ec);
    {std::ofstream f(p,std::ios::trunc);f<<t<<"\n";f.close();}
-   ::chmod(p.c_str(),0600);
+   tighten_token(p,"shared folders of "+name);
    // Parity item 255: as webdav_token() above; the label
    // names the VM, never the token.
    std::string saved=read_file(p);

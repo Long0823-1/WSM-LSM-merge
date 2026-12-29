@@ -94,6 +94,7 @@
 #include "lsm/provision_status_answers.hpp"
 #include "lsm/desktop_open_answers.hpp"
 #include "lsm/internal_save_answers.hpp"
+#include "lsm/secret_file.hpp"
 #include "lsm/daemon_route_methods.hpp"
 #include "lsm/daemon_unknown_route_answers.hpp"
 #include "lsm/daemon_toggle_answers.hpp"
@@ -3822,6 +3823,19 @@ int main(int argc, char** argv) {
         std::getline(in, share_token);
         bool good = share_token.size() == 32;
         for (char c : share_token) good = good && std::isxdigit(static_cast<unsigned char>(c));
+        if (good) {
+            // Parity item 260: re-tighten
+            // an existing token too; it
+            // used to rely on inherited
+            // ACLs and was never re-checked.
+            const std::string log =
+                lsm::runtime::secret_permissions_log(
+                    "Windows drives share token",
+                    lsm::runtime::tighten_secret_path(
+                        share_token_file, 0600));
+            if (!log.empty())
+                std::cerr << "[lsmd] " << log << "\n";
+        }
         if (!good) {
             std::random_device rd;
             static const char* hex = "0123456789abcdef";
@@ -3853,6 +3867,13 @@ int main(int argc, char** argv) {
                         share_token, saved));
             if (!log.empty())
                 std::cerr << "[lsmd] " << log << "\n";
+            const std::string perm_log =
+                lsm::runtime::secret_permissions_log(
+                    "Windows drives share token",
+                    lsm::runtime::tighten_secret_path(
+                        share_token_file, 0600));
+            if (!perm_log.empty())
+                std::cerr << "[lsmd] " << perm_log << "\n";
         }
     }
     // Same port resolution as Linux (WSM_WEBDAV_PORT,
@@ -4478,6 +4499,18 @@ int main(int argc, char** argv) {
         for (char c : shared_token)
             good = good && (std::isalnum(static_cast<unsigned char>(c)) ||
                             c == '-' || c == '_');
+        if (good) {
+            // Parity item 260: as the
+            // Windows-drives token above.
+            const std::string log =
+                lsm::runtime::secret_permissions_log(
+                    "shared folders of " + shared_vm +
+                        " share token",
+                    lsm::runtime::tighten_secret_path(
+                        shared_token_file, 0600));
+            if (!log.empty())
+                std::cerr << "[lsmd] " << log << "\n";
+        }
         if (!good) {
             std::random_device rd;
             static const char* hex = "0123456789abcdef";
@@ -4511,6 +4544,14 @@ int main(int argc, char** argv) {
                         shared_token, saved));
             if (!log.empty())
                 std::cerr << "[lsmd] " << log << "\n";
+            const std::string perm_log =
+                lsm::runtime::secret_permissions_log(
+                    "shared folders of " + shared_vm +
+                        " share token",
+                    lsm::runtime::tighten_secret_path(
+                        shared_token_file, 0600));
+            if (!perm_log.empty())
+                std::cerr << "[lsmd] " << perm_log << "\n";
         }
     }
     std::mutex shared_mu;

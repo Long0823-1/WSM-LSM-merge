@@ -20,6 +20,7 @@
 #include "lsm/drive_kind.hpp"
 #include "lsm/runtime_ready.hpp"
 #include "lsm/internal_save_answers.hpp"
+#include "lsm/secret_file.hpp"
 #include "lsm/runtime_password_paths.hpp"
 #include "lsm/setup_lock.hpp"
 #include "lsm/app_registry.hpp"
@@ -1900,19 +1901,43 @@ bool Provisioner::make_payload(std::string& dir, std::string& err) {
     // The runtime account's password (only for auto-login; LSM itself logs in with the key).
     std::string pw = read_all(pwfile);
     while (!pw.empty() && (pw.back() == '\n' || pw.back() == '\r' || pw.back() == ' ')) pw.pop_back();
-    if (pw.empty()) {
+    const bool pw_generated = pw.empty();
+    if (pw_generated) {
         static const char cs[] = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
         std::random_device rd;   // MSVC: rand_s, a CSPRNG
         for (int i = 0; i < 20; ++i) pw.push_back(cs[rd() % (sizeof(cs) - 1)]);
         std::ofstream(pwfile, std::ios::binary | std::ios::trunc) << pw;
     }
+    // Parity item 260: the saved
+    // password and the legacy payload
+    // relied on inherited ACLs; verify
+    // each is restricted to this
+    // account, and erase the plaintext
+    // payload instead of claiming
+    // success when it cannot be.
+    if (!tighten_secret_path(pwfile, 0600)) {
+        if (pw_generated) fs::remove(pwfile, ec);
+        err = secret_permissions_error("saved password");
+        return false;
+    }
     dir = root_ + "\\cache\\tmp\\lsm-payload";
     fs::remove_all(dir, ec);
     fs::create_directories(dir, ec);
+    if (!tighten_secret_path(dir, 0700, true)) {
+        fs::remove_all(dir, ec);
+        err = secret_permissions_error("offline payload folder");
+        return false;
+    }
     std::ofstream(dir + "\\authorized_keys", std::ios::binary) << read_all(key + ".pub");
     std::ofstream(dir + "\\password", std::ios::binary) << pw;
     std::string kc = kcpassword(pw);
     std::ofstream(dir + "\\kcpassword", std::ios::binary).write(kc.data(), static_cast<std::streamsize>(kc.size()));
+    if (!tighten_secret_path(dir + "\\password", 0600) ||
+        !tighten_secret_path(dir + "\\kcpassword", 0600)) {
+        fs::remove_all(dir, ec);
+        err = secret_permissions_error("offline payload password");
+        return false;
+    }
     // Legacy payload carries the same asset set as a fresh
     // install (parity item 235, audit B-D10): it used to ship only
     // lsm-offline-setup.sh, so the fixed-account install never got

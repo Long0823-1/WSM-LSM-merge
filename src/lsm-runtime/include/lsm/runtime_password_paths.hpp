@@ -1,5 +1,6 @@
 #pragma once
 #include "lsm/internal_save_answers.hpp"
+#include "lsm/secret_file.hpp"
 #include "lsm/served_vm.hpp"
 
 #include <filesystem>
@@ -154,6 +155,17 @@ inline void migrate_legacy_runtime_password(const std::string& root,
             "saved password", vm_name, !ec);
         if (!log.empty())
             std::cerr << "[lsm] " << log << "\n";
+        // Parity item 260: the copy is a
+        // secret; tighten and verify it
+        // instead of inheriting ACLs.
+        if (!ec) {
+            const std::string perm_log =
+                secret_permissions_log(
+                    "saved password of " + vm_name,
+                    tighten_secret_path(per_vm, 0600));
+            if (!perm_log.empty())
+                std::cerr << "[lsm] " << perm_log << "\n";
+        }
     }
     ec.clear();
     if (runtime_password_should_migrate(
@@ -165,6 +177,14 @@ inline void migrate_legacy_runtime_password(const std::string& root,
             "pending saved password", vm_name, !ec);
         if (!log.empty())
             std::cerr << "[lsm] " << log << "\n";
+        if (!ec) {
+            const std::string perm_log =
+                secret_permissions_log(
+                    "pending saved password of " + vm_name,
+                    tighten_secret_path(per_vm_pending, 0600));
+            if (!perm_log.empty())
+                std::cerr << "[lsm] " << perm_log << "\n";
+        }
     }
     if (recorded.empty()) {
         {

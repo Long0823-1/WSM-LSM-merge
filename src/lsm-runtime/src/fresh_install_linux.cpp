@@ -1,6 +1,7 @@
 #include "lsm/fresh_install.hpp"
 #include "lsm/fresh_install_assets.hpp"
 #include "lsm/guest_script_lookup.hpp"
+#include "lsm/secret_file.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
@@ -20,6 +21,7 @@
 namespace fs = std::filesystem;
 namespace lsm::runtime {
 namespace {
+void secure_erase_file(const fs::path& p);
 
 bool all_of(const std::string& s, const char* extra) {
     if (s.empty()) return false;
@@ -77,8 +79,28 @@ bool write_file(const fs::path& p, const std::string& data, int mode) {
     if (!f) return false;
     f << data;
     f.close();
+    if (!f) {
+        // Parity item 260: never leave a
+        // partial secret behind.
+        if (mode == 0600) secure_erase_file(p);
+        return false;
+    }
+    if (mode == 0600) {
+        // Parity item 260: a secret file
+        // (payload password/kcpassword,
+        // settings, fresh-install state)
+        // must be restricted to this
+        // account and verified; the old
+        // chmod result was discarded on
+        // Linux and a no-op on Windows.
+        if (!tighten_secret_path(p, mode)) {
+            secure_erase_file(p);
+            return false;
+        }
+        return true;
+    }
     chmod_best_effort(p, mode);
-    return static_cast<bool>(f);
+    return true;
 }
 std::string read_file(const fs::path& p) {
     std::ifstream f(p, std::ios::binary);
@@ -534,12 +556,25 @@ bool prepare_fresh_install_payload(const std::string& root,
     std::error_code ec;
     fs::remove_all(payload_dir, ec);
     fs::create_directories(payload_dir, ec);
-    chmod_best_effort(payload_dir, 0700);
+    // Parity item 260: the payload
+    // folder holds the plaintext
+    // password until first boot; if it
+    // cannot be restricted to this
+    // account, stop before writing it.
+    if (!tighten_secret_path(payload_dir, 0700, true)) {
+        error = secret_permissions_error("offline payload folder");
+        erase_fresh_install_payload(root);
+        return false;
+    }
 
     // Host SSH key: made once, private half never leaves this machine.
     fs::path key = fresh_install_ssh_key_path(root);
     fs::create_directories(key.parent_path(), ec);
-    chmod_best_effort(key.parent_path(), 0700);
+    if (!tighten_secret_path(key.parent_path(), 0700, true)) {
+        error = secret_permissions_error("guest SSH key folder");
+        erase_fresh_install_payload(root);
+        return false;
+    }
     if (!fs::exists(key) || !fs::exists(key.string() + ".pub")) {
         if (run_quiet({"ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C",
                        "lsm-runtime", "-f", key.string()}) != 0) {
@@ -547,7 +582,11 @@ bool prepare_fresh_install_payload(const std::string& root,
             return false;
         }
     }
-    chmod_best_effort(key, 0600);
+    if (!tighten_secret_path(key, 0600)) {
+        error = secret_permissions_error("private guest SSH key");
+        erase_fresh_install_payload(root);
+        return false;
+    }
 
     std::string asset_error;
     if (!copy_fresh_install_assets(root, payload_dir, asset_error)) {

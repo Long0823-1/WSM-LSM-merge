@@ -16,6 +16,7 @@
 #include "lsm/setup_assistant.hpp"
 #include "lsm/shell_integration.hpp"
 #include "lsm/internal_save_answers.hpp"
+#include "lsm/secret_file.hpp"
 #include "lsm/setup_options.hpp"
 #include "lsm/smbios.hpp"
 #include "lsm/tcc_grant.hpp"
@@ -1691,7 +1692,15 @@ bool Provisioner::offline_agent_repair(const std::string& vm,int ssh_port,
   // Payload: repair script + current agent files + LSM SSH public key.
   fs::path payload=fs::path(root_)/"cache"/"tmp"/"lsm-repair-payload";
   std::error_code ec;fs::remove_all(payload,ec);fs::create_directories(payload,ec);
-  ::chmod(payload.c_str(),0700);
+  // Parity item 260: chmod results
+  // were discarded; a payload/key
+  // that cannot be restricted to
+  // this account stops the repair
+  // with the named error instead.
+  if(!tighten_secret_path(payload,0700,true)){
+    finish_fail(secret_permissions_error("repair payload folder"));
+    running_=false;return;}
+
   auto find_asset=[this](const std::vector<std::string>& rels)->fs::path{
     std::vector<fs::path> bases;
     bases.push_back(exe_dir()/".."/"share"/"lsm");
@@ -1737,7 +1746,10 @@ bool Provisioner::offline_agent_repair(const std::string& vm,int ssh_port,
     ::chmod((payload/a.name).c_str(),0755);
   }
   fs::path key=fresh_install_ssh_key_path(root_);
-  fs::create_directories(key.parent_path(),ec);::chmod(key.parent_path().c_str(),0700);
+  fs::create_directories(key.parent_path(),ec);
+  if(!tighten_secret_path(key.parent_path(),0700,true)){
+    finish_fail(secret_permissions_error("guest SSH key folder"));
+    running_=false;return;}
   if(!fs::exists(key)||!fs::exists(key.string()+".pub")){
     std::string out;
     if(run_capture({"ssh-keygen","-q","-t","ed25519","-N","","-C","lsm-runtime",
@@ -1746,7 +1758,9 @@ bool Provisioner::offline_agent_repair(const std::string& vm,int ssh_port,
       running_=false;return;
     }
   }
-  ::chmod(key.c_str(),0600);
+  if(!tighten_secret_path(key,0600)){
+    finish_fail(secret_permissions_error("private guest SSH key"));
+    running_=false;return;}
   {std::ofstream f(payload/"authorized_keys",std::ios::trunc);
    f<<read_all(key.string()+".pub");}
   {std::ofstream f(payload/"VERSION.txt",std::ios::trunc);
