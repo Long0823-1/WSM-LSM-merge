@@ -587,6 +587,57 @@ int main() {
            "stay blank or stale while showing "
            "them is retried.");
 
+    // Parity item 292: guest state-sync send
+    // failures are named once per episode;
+    // success, disconnected and already-warned
+    // are silent, both visibility directions
+    // named, and the capture-density record
+    // advances only when the send landed.
+    for (bool visible : {false, true}) {
+        assert(rootless_visible_send_warning(
+                   true, true, false, visible).empty());
+        assert(rootless_visible_send_warning(
+                   true, false, false, visible).empty());
+        assert(rootless_visible_send_warning(
+                   false, false, false, visible).empty());
+        assert(rootless_visible_send_warning(
+                   false, true, true, visible).empty());
+        assert(!rootless_visible_send_warning(
+                    false, true, false, visible).empty());
+    }
+    assert(rootless_visible_send_warning(
+               false, true, false, true) ==
+           "Couldn't tell the macOS runtime to "
+           "show its app windows; they may stay "
+           "stale while this is retried.");
+    assert(rootless_visible_send_warning(
+               false, true, false, false) ==
+           "Couldn't tell the macOS runtime to "
+           "stop showing its app windows; it "
+           "may keep streaming them behind the "
+           "desktop while this is retried.");
+    assert(guest_performance_send_warning(true, true, false).empty());
+    assert(guest_performance_send_warning(true, false, false).empty());
+    assert(guest_performance_send_warning(false, false, false).empty());
+    assert(guest_performance_send_warning(false, true, true).empty());
+    assert(guest_performance_send_warning(false, true, false) ==
+           "Couldn't send the visual-effects "
+           "setting to the macOS runtime; it "
+           "may keep the previous setting while "
+           "this is retried.");
+    assert(capture_density_send_warning(true, true, false).empty());
+    assert(capture_density_send_warning(true, false, false).empty());
+    assert(capture_density_send_warning(false, false, false).empty());
+    assert(capture_density_send_warning(false, true, true).empty());
+    assert(capture_density_send_warning(false, true, false) ==
+           "Couldn't send the capture scale "
+           "to the macOS runtime; its windows "
+           "may stay blurry or oversized while "
+           "this is retried.");
+    assert(capture_density_recorded(true, 1.8, 1.0) == 1.8);
+    assert(capture_density_recorded(false, 1.8, 1.0) == 1.0);
+    assert(capture_density_recorded(false, 1.8, 0.0) == 0.0);
+
     std::cout << "lsm_app_install_status_tests: ok\n";
     return 0;
 }

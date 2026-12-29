@@ -10829,6 +10829,43 @@ Linux packaging scripts only.
     Both-OS `lsm_app_install_status_tests`
     extended (all combinations). Real-hardware
     readback 🔬.
+292. ✅ A failed guest state-sync send is named
+    instead of vanishing silently. The
+    rootless-visibility send that tells the
+    agent to start/stop rootless capture on a
+    display-mode change discarded its result
+    on both OSes; on Windows nothing re-sends
+    it until the next mode apply, so a
+    connected failure left the guest capturing
+    behind the desktop (menus streamed only to
+    be hidden) or not capturing in Window mode
+    (stale windows) behind a success answer
+    (shared `lsm/app_install_status.hpp`
+    rootless_visible_send_warning, named once
+    per failure episode per direction;
+    Windows `window-stream.log`, Linux daemon
+    log). Linux re-sends visibility, the
+    guest-performance mode and the capture
+    density every idle tick, so those heal on
+    a later tick, but a bridge reporting
+    connected while every send fails stayed
+    silent there too; the performance and
+    density sends are named the same way
+    (guest_performance_send_warning /
+    capture_density_send_warning), and the
+    density dedup record -- stored before the
+    send, so a failure read as already applied
+    -- now advances only when the send landed
+    (capture_density_recorded). Audited and
+    left best-effort on purpose: move/scroll
+    sends (superseded by the next event) and
+    disconnected sends (documented no-op; the
+    Linux state-sync senders already return
+    early while disconnected). Success
+    behaviour and bytes are unchanged. Both-OS
+    `lsm_app_install_status_tests` extended
+    (all combinations). Real-hardware
+    readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

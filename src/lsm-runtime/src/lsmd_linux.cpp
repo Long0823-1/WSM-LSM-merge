@@ -266,6 +266,9 @@ struct Daemon{
  std::atomic<bool> input_send_warned{false}; // item 290: name bridge input loss once per episode
  std::atomic<bool> window_action_send_warned{false}; // item 291
  std::atomic<bool> input_text_send_warned{false}; // item 291
+ std::atomic<bool> rootless_visible_send_warned{false}; // item 292
+ std::atomic<bool> guest_performance_send_warned{false}; // item 292
+ std::atomic<bool> capture_density_send_warned{false}; // item 292
  std::recursive_mutex mu;
  // HTTP handlers run on detached threads but share cfg/settings/
  // provisioner state. Serializing handle() (and the idle tick)
@@ -4581,8 +4584,16 @@ struct Daemon{
    lsm::proto::RootlessVisibleEvent ev{};
    build_cfg();
    ev.visible=(settings.display_mode=="window"&&bridge_vm_name==cfg.name)?1u:0u;
-   bridge.send_frame(lsm::proto::Channel::Window,
+   // Parity item 292: name a connected failure
+   // once per episode instead of discarding it;
+   // the idle tick re-sends, disconnected stays
+   // the silent no-op above.
+   bool sent=bridge.send_frame(lsm::proto::Channel::Window,
      lsm::proto::MsgType::SetRootlessVisible,&ev,sizeof(ev));
+   if(sent){rootless_visible_send_warned.store(false);return;}
+   std::string warning=lsm::runtime::rootless_visible_send_warning(
+     sent,true,rootless_visible_send_warned.load(),ev.visible!=0);
+   if(!warning.empty()){rootless_visible_send_warned.store(true);daemon_log(warning);}
  }
  // bridge_vm_name can go stale across VM switches: it is only set
  // at daemon start / VM start / app launch, so after Tahoe stops
@@ -4611,8 +4622,13 @@ struct Daemon{
    lsm::proto::GuestPerformanceEvent ev{};
    std::string mode=vm_guest_performance(bridge_vm_name);
    ev.mode=mode=="performance"?2u:mode=="off"?0u:1u;
-   bridge.send_frame(lsm::proto::Channel::Window,
+   // Parity item 292: as send_rootless_visible.
+   bool sent=bridge.send_frame(lsm::proto::Channel::Window,
      lsm::proto::MsgType::SetGuestPerformance,&ev,sizeof(ev));
+   if(sent){guest_performance_send_warned.store(false);return;}
+   std::string warning=lsm::runtime::guest_performance_send_warning(
+     sent,true,guest_performance_send_warned.load());
+   if(!warning.empty()){guest_performance_send_warned.store(true);daemon_log(warning);}
  }
  double last_density_sent=0;
  void send_capture_density(bool force=false,bool force_full_frame=false){
@@ -4627,11 +4643,21 @@ struct Daemon{
    // full 2x capture dropped the same test to 16.7 fps.
    if(d>=1.3)d=std::min(2.0,d*1.09); // ~1.8 at 1.65 host scale
    if(!force&&std::abs(d-last_density_sent)<0.01)return;
-   last_density_sent=d;
    lsm::proto::CaptureDensityEvent ev{};ev.density=static_cast<float>(d);
    ev.reserved=force_full_frame?1u:0u;
-   bridge.send_frame(lsm::proto::Channel::Window,
+   // Parity item 292: record the density only
+   // when the send landed (it was stored before
+   // the send, so a failure read as applied),
+   // and name a connected failure once per
+   // episode; the idle tick re-sends.
+   bool sent=bridge.send_frame(lsm::proto::Channel::Window,
      lsm::proto::MsgType::SetCaptureDensity,&ev,sizeof(ev));
+   last_density_sent=lsm::runtime::capture_density_recorded(
+     sent,d,last_density_sent);
+   if(sent){capture_density_send_warned.store(false);return;}
+   std::string warning=lsm::runtime::capture_density_send_warning(
+     sent,true,capture_density_send_warned.load());
+   if(!warning.empty()){capture_density_send_warned.store(true);daemon_log(warning);}
  }
  std::vector<lsm::runtime::StreamMonitor> stream_monitors(){
    std::vector<lsm::runtime::StreamMonitor> out;

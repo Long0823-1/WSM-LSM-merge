@@ -1297,6 +1297,10 @@ int main(int argc, char** argv) {
     // move/resize/focus stay best-effort and
     // disconnected stays a silent no-op.
     std::atomic<bool> window_action_send_warned{false};
+    // Parity item 292: name a connected
+    // rootless-visibility send failure once per
+    // episode (apply_display_mode below).
+    std::atomic<bool> rootless_visible_send_warned{false};
     input_cbs.on_window_action = [&](const lsm::proto::WindowActionEvent& ev) {
         if (streamer.on_window_action(ev)) return;
         const bool was_connected = guest_bridge.is_connected();
@@ -1548,11 +1552,30 @@ int main(int argc, char** argv) {
         // Tell the guest agent too (Linux parity): in Desktop mode
         // it stops rootless capture instead of streaming menus the
         // host then has to hide. No-op while the bridge is down.
+        // Parity item 292: name a connected failure once per
+        // episode instead of discarding it -- nothing re-sends
+        // this until the next mode apply, so the guest would
+        // keep the old capture state behind a success answer.
         lsm::proto::RootlessVisibleEvent ev{};
         ev.visible = desktop ? 0u : 1u;
-        guest_bridge.send_frame(lsm::proto::Channel::Window,
-                                lsm::proto::MsgType::SetRootlessVisible,
-                                &ev, sizeof(ev));
+        const bool was_connected = guest_bridge.is_connected();
+        const bool sent = guest_bridge.send_frame(
+            lsm::proto::Channel::Window,
+            lsm::proto::MsgType::SetRootlessVisible,
+            &ev, sizeof(ev));
+        if (sent) {
+            rootless_visible_send_warned.store(false);
+        } else if (const std::string warning =
+                       lsm::runtime::rootless_visible_send_warning(
+                           sent, was_connected,
+                           rootless_visible_send_warned.load(),
+                           ev.visible != 0);
+                   !warning.empty()) {
+            rootless_visible_send_warned.store(true);
+            std::ofstream(lsm_root + "\\logs\\window-stream.log",
+                          std::ios::app)
+                << warning << "\n";
+        }
         // Dock follows the mode (visible on the desktop, hidden in
         // WindowMode). Forced: the guest script itself dedups, and
         // a guest re-hidden by the trim must self-heal even when

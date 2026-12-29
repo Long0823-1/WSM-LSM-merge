@@ -11581,6 +11581,53 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 291", self.docs)
 
+    def test_guest_state_sync_send_named(self):
+        # Parity item 292: the guest state-sync
+        # sends (rootless visibility on both
+        # OSes, guest performance and capture
+        # density on Linux) discarded their
+        # send_frame results, so a connected
+        # failure left the guest in the old
+        # capture/effects/scale state silently;
+        # the density dedup was also recorded
+        # before its send.
+        hdr = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_install_status.hpp")
+        self.assertIn("Parity item 292", hdr)
+        for token in (
+                "rootless_visible_send_warning(",
+                "guest_performance_send_warning(",
+                "capture_density_send_warning(",
+                "capture_density_recorded("):
+            self.assertIn(token, hdr)
+        linux = read(
+            "src/lsm-runtime/src/lsmd_linux.cpp")
+        self.assertIn("Parity item 292", linux)
+        for token in (
+                "rootless_visible_send_warning(",
+                "guest_performance_send_warning(",
+                "capture_density_send_warning(",
+                "capture_density_recorded(",
+                "rootless_visible_send_warned",
+                "guest_performance_send_warned",
+                "capture_density_send_warned"):
+            self.assertIn(token, linux)
+        lsmd = read("src/lsm-runtime/src/lsmd.cpp")
+        self.assertIn("Parity item 292", lsmd)
+        self.assertIn(
+            "rootless_visible_send_warning(", lsmd)
+        self.assertIn(
+            "rootless_visible_send_warned", lsmd)
+        self.assertIn(
+            "Parity item 292",
+            read("tests/"
+                 "lsm_app_install_status_tests.cpp"))
+        self.assertIn(
+            "292. \u2705", self.parity)
+        self.assertIn(
+            "parity item 292", self.docs)
+
     def test_guest_scripts_resolve_from_dev_build(self):
         # Parity item 232: lsmd.exe
         # running from
