@@ -149,7 +149,11 @@ inline bool write_runtime_ready_marker(const std::string& root,
     }
     std::ofstream out(marker, std::ios::trunc);
     out << "{\"runtime\":\"full\",\"vm\":\"" << esc << "\"}\n";
-    return static_cast<bool>(out);
+    out.close();
+    // Parity item 256: read the marker back after close; the
+    // pre-close stream state called a failed flush success.
+    return static_cast<bool>(out) &&
+           runtime_ready_marker_vm(root) == vm;
 }
 
 namespace runtime_ready_detail {
@@ -171,20 +175,23 @@ inline bool contains(const std::vector<std::string>& names,
 
 // Point selected-vm at `vm` only when nothing valid is selected and
 // the compatibility default VM does not exist, so an existing choice
-// (or a real lsm-default) is never overridden.
+// (or a real lsm-default) is never overridden. True when the
+// selection is intentionally left alone or the write reads back
+// (parity item 256); false only when a needed write did not land.
 inline bool ensure_selected_vm(const std::string& root, const std::string& vm,
                                const std::vector<std::string>& existing) {
-    if (!valid_runtime_vm_name(vm) || vm == "lsm-default") return false;
-    if (contains(existing, "lsm-default")) return false;
+    if (!valid_runtime_vm_name(vm) || vm == "lsm-default") return true;
+    if (contains(existing, "lsm-default")) return true;
     const std::string selected = read_selected_vm(root);
     if (valid_runtime_vm_name(selected) && contains(existing, selected))
-        return false;
+        return true;
     std::error_code ec;
     std::filesystem::create_directories(runtime_config_dir(root), ec);
     if (ec) return false;
     std::ofstream out(runtime_config_dir(root) / "selected-vm", std::ios::trunc);
     out << vm << "\n";
-    return static_cast<bool>(out);
+    out.close();
+    return static_cast<bool>(out) && read_selected_vm(root) == vm;
 }
 
 }  // namespace runtime_ready_detail
@@ -193,8 +200,10 @@ inline bool ensure_selected_vm(const std::string& root, const std::string& vm,
 // (not just lsm-default) and select it when it is the only usable VM.
 inline bool mark_runtime_ready(const std::string& root, const std::string& vm) {
     const auto existing = existing_runtime_vms(root);
-    runtime_ready_detail::ensure_selected_vm(root, vm, existing);
-    return write_runtime_ready_marker(root, vm);
+    const bool selected =
+        runtime_ready_detail::ensure_selected_vm(root, vm, existing);
+    const bool marked = write_runtime_ready_marker(root, vm);
+    return selected && marked;
 }
 
 // Backfill readiness for a root that already holds a complete VM but
@@ -227,10 +236,19 @@ inline std::string adopt_existing_runtime(const std::string& root) {
         runtime_config_dir(root) / ("setup-cleaned-" + chosen);
     if (!fs::exists(cleaned, ec)) {
         fs::create_directories(cleaned.parent_path(), ec);
+        const std::string note = "adopted existing VM " + chosen +
+                                 "; post-setup cleanup skipped\n";
         std::ofstream out(cleaned, std::ios::trunc);
-        out << "adopted existing VM " << chosen
-            << "; post-setup cleanup skipped\n";
-        if (!out) return {};
+        out << note;
+        out.close();
+        // Parity item 256: the cleaned marker must verifiably
+        // land before the ready marker below, or the cleanup it
+        // arms against could still run.
+        std::ifstream back(cleaned);
+        const std::string landed(
+            (std::istreambuf_iterator<char>(back)),
+            std::istreambuf_iterator<char>());
+        if (!out || landed != note) return {};
     }
     if (!write_runtime_ready_marker(root, chosen)) return {};
     return chosen;

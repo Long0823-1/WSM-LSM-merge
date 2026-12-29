@@ -55,7 +55,13 @@ bool write_desktop_preserving(const fs::path& file,const std::string& generated)
  std::string existing;
  {std::ifstream in(file);existing.assign(std::istreambuf_iterator<char>(in),std::istreambuf_iterator<char>());}
  if(existing.empty()){
-   std::ofstream f(file,std::ios::trunc);if(!f)return false;f<<generated;return static_cast<bool>(f);
+   // Parity item 256: close and read back; the pre-close
+   // stream state called a failed flush a placed shortcut.
+   std::ofstream f(file,std::ios::trunc);if(!f)return false;f<<generated;f.close();
+   if(!f)return false;
+   std::ifstream back(file);
+   std::string landed((std::istreambuf_iterator<char>(back)),std::istreambuf_iterator<char>());
+   return landed==generated;
  }
  // Reinstall/apps-sync updates generated fields but preserves user-added
  // keys, comments and localisations already in the shortcut.
@@ -118,7 +124,12 @@ bool create_app_start_menu_shortcut(const std::string& app_name,const std::strin
  fs::path app_file=applications_dir()/file;
  bool ok=write_desktop(app_file,app_name,bundle_id,icon_path,vm_name);
  // Also place on Desktop when that directory exists (do not create a Desktop folder unasked).
- std::error_code ec;if(fs::is_directory(desktop_dir(),ec))write_desktop(desktop_dir()/file,app_name,bundle_id,icon_path,vm_name);
+ std::error_code ec;
+ // Parity item 256: the Desktop copy counts like the
+ // Windows start-menu+Desktop pair; discarding it reported
+ // linked over a missing Desktop shortcut.
+ if(fs::is_directory(desktop_dir(),ec))
+   ok=write_desktop(desktop_dir()/file,app_name,bundle_id,icon_path,vm_name)&&ok;
  out_path=app_file.string();return ok;
 }
 bool create_app_desktop_shortcut(const std::string& app_name,const std::string& bundle_id,const std::string& icon_path,std::string& out_path,const std::string& vm_name){
@@ -161,11 +172,16 @@ bool register_windows_shell_associations(const std::string& lsm_exe_path,std::st
  // Linux equivalent: XDG desktop entry + MIME defaults for dmg/pkg/app bundles.
  fs::path file=applications_dir()/"lsm-open.desktop";
  std::error_code ec;fs::create_directories(file.parent_path(),ec);
- std::ofstream f(file,std::ios::trunc);if(!f){err="cannot write "+file.string();return false;}
  std::string exe=lsm_exe_path.empty()?(exe_dir()/"lsm").string():lsm_exe_path;
- f<<"[Desktop Entry]\nType=Application\nVersion=1.0\nName=LSM Mac App Installer\nExec="<<exec_quote(exe)
-  <<" open %f\nTerminal=false\nCategories=Utility;\nMimeType=application/x-apple-diskimage;application/vnd.apple.installer+xml;application/x-macos-app;\nNoDisplay=true\n";
- f.close();
+ const std::string entry="[Desktop Entry]\nType=Application\nVersion=1.0\nName=LSM Mac App Installer\nExec="+exec_quote(exe)
+  +" open %f\nTerminal=false\nCategories=Utility;\nMimeType=application/x-apple-diskimage;application/vnd.apple.installer+xml;application/x-macos-app;\nNoDisplay=true\n";
+ {std::ofstream f(file,std::ios::trunc);if(!f){err="cannot write "+file.string();return false;}
+  f<<entry;f.close();
+  // Parity item 256: verify the entry landed before the
+  // MIME defaults below point at it.
+  std::ifstream back(file);
+  std::string landed((std::istreambuf_iterator<char>(back)),std::istreambuf_iterator<char>());
+  if(!f||landed!=entry){err="cannot write "+file.string();return false;}}
  fs::path mimeapps=fs::path(core::linux_xdg_dir("XDG_CONFIG_HOME",".config"))/"mimeapps.list";
  fs::create_directories(mimeapps.parent_path(),ec);
  std::string existing;{std::ifstream in(mimeapps);existing.assign(std::istreambuf_iterator<char>(in),std::istreambuf_iterator<char>());}
@@ -177,7 +193,12 @@ bool register_windows_shell_associations(const std::string& lsm_exe_path,std::st
    }
  };
  ensure("application/x-apple-diskimage");ensure("application/vnd.apple.installer+xml");ensure("application/x-macos-app");
- std::ofstream out(mimeapps,std::ios::trunc);if(!out){err="cannot write "+mimeapps.string();return false;}out<<existing;return static_cast<bool>(out);
+ std::ofstream out(mimeapps,std::ios::trunc);if(!out){err="cannot write "+mimeapps.string();return false;}out<<existing;out.close();
+ if(!out){err="cannot write "+mimeapps.string();return false;}
+ std::ifstream back(mimeapps);
+ std::string landed((std::istreambuf_iterator<char>(back)),std::istreambuf_iterator<char>());
+ if(landed!=existing){err="cannot write "+mimeapps.string();return false;}
+ return true;
 }
 
 namespace {

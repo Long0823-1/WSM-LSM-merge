@@ -9552,6 +9552,38 @@ Linux packaging scripts only.
     253/254. Both-OS
     `lsm_internal_save_answers_tests`
     extended. Real-hardware readback 🔬.
+256. ✅ Shortcut/registry saves and the
+    runtime-ready marker no longer fail
+    silently. The provisioner discarded
+    mark_runtime_ready, whose marker and
+    selected-vm writes returned the pre-
+    close stream state, and the adopted-VM
+    setup-cleaned marker was trusted pre-
+    close before the ready marker landed.
+    The Windows daemon startup discarded the
+    shell-association registry writes and
+    the auto-start Run value, and the auto-
+    start handler trusted the pre-close
+    state of its marker file. The Linux
+    shortcut writes returned the pre-close
+    stream state for a new .desktop file,
+    the shell registration never checked its
+    lsm-open.desktop close and trusted the
+    pre-close mimeapps.list state, the
+    start-menu shortcut discarded its
+    Desktop copy's result (Windows requires
+    both copies), and the Linux
+    import/repair flows discarded the
+    Manager desktop shortcut. Every write
+    now closes and reads back (the registry
+    values included), the Linux Desktop copy
+    counts, and a failure logs the shared
+    lsm/internal_save_answers.hpp line
+    naming the record, with answers, success
+    lines and exit codes unchanged, like
+    items 253-255. Both-OS
+    lsm_internal_save_answers_tests
+    extended. Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

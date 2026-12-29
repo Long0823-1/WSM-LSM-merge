@@ -2412,7 +2412,11 @@ struct Daemon{
       if(!log.empty())daemon_log(log);}
      import_set(9,"guest-sync","Guest integration","Imported VM registered; guest integration runs on first boot");
      {std::string shortcut,shortcut_err;
-      lsm::runtime::create_manager_desktop_shortcut(shortcut,shortcut_err);}
+      // Parity item 256: log a Manager shortcut that did
+      // not land instead of discarding it.
+      if(!lsm::runtime::create_manager_desktop_shortcut(shortcut,shortcut_err))
+        daemon_log(lsm::runtime::manager_shortcut_persist_log(
+            "importing "+name,shortcut_err));}
      {std::lock_guard<std::mutex> lk(import_job.mu);
       import_job.running=false;import_job.ready=true;import_job.state="ready";
       import_job.stage_index=10;import_job.stage="done";import_job.percent=100;
@@ -2914,7 +2918,9 @@ struct Daemon{
      import_set(9,"guest-sync","Guest integration","Imported VM registered; guest integration runs on first boot");
      {
        std::string shortcut,shortcut_err;
-       lsm::runtime::create_manager_desktop_shortcut(shortcut,shortcut_err);
+       if(!lsm::runtime::create_manager_desktop_shortcut(shortcut,shortcut_err))
+         daemon_log(lsm::runtime::manager_shortcut_persist_log(
+             "importing "+name,shortcut_err));
      }
      {
        std::lock_guard<std::mutex> lk(import_job.mu);

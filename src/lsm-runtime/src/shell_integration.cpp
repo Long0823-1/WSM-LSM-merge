@@ -52,8 +52,17 @@ bool set_hkcu_string(const std::string& subkey, const std::string& val_name, con
     LONG rc = RegSetValueExA(hKey, val_name.empty() ? nullptr : val_name.c_str(), 0, REG_SZ,
                              reinterpret_cast<const BYTE*>(data.c_str()),
                              static_cast<DWORD>(data.size() + 1));
+    if (rc != ERROR_SUCCESS) { RegCloseKey(hKey); return false; }
+    // Parity item 256: read the value back before claiming
+    // the association is registered.
+    std::vector<char> back(data.size() + 2, '\0');
+    DWORD type = 0, size = static_cast<DWORD>(back.size());
+    rc = RegQueryValueExA(hKey, val_name.empty() ? nullptr : val_name.c_str(),
+                          nullptr, &type,
+                          reinterpret_cast<BYTE*>(back.data()), &size);
     RegCloseKey(hKey);
-    return rc == ERROR_SUCCESS;
+    return rc == ERROR_SUCCESS && type == REG_SZ &&
+           std::string(back.data()) == data;
 }
 
 } // namespace

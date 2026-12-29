@@ -15,6 +15,7 @@
 #include "lsm/recovery_script.hpp"
 #include "lsm/setup_assistant.hpp"
 #include "lsm/shell_integration.hpp"
+#include "lsm/internal_save_answers.hpp"
 #include "lsm/setup_options.hpp"
 #include "lsm/smbios.hpp"
 #include "lsm/tcc_grant.hpp"
@@ -1586,7 +1587,11 @@ bool Provisioner::repair_first_boot(const std::string& vm,int ssh_port,std::stri
        for(int i=0;i<60;++i){
          if(ssh_desktop_ready(root_,s.settings.username,ssh_port)){
            std::string shortcut,shortcut_err;
-           create_manager_desktop_shortcut(shortcut,shortcut_err);
+           // Parity item 256: log a Manager shortcut that
+           // did not land instead of discarding it.
+           if(!create_manager_desktop_shortcut(shortcut,shortcut_err))
+             log(manager_shortcut_persist_log(
+                 "repairing "+vm,shortcut_err));
            set(ProvState::Ready,100,"macOS desktop is ready");running_=false;return;
          }
          sleep_s(5);
