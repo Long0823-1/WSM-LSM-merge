@@ -11313,6 +11313,76 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 247", self.docs)
 
+    def test_linux_settings_save_verifies_persisted_file(self):
+        # Parity item 250: Linux
+        # save_settings() was void
+        # and discarded the tmp-file
+        # open, write and rename
+        # results, so every settings
+        # handler answered 200 even
+        # when linux-settings.txt
+        # was never written and the
+        # change silently reverted
+        # at the next daemon start.
+        # The saver now reads the
+        # file back raw through the
+        # shared verdict and the
+        # handlers withhold success
+        # (named 500) when it did
+        # not persist.
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertIn(
+            "bool save_settings(){", linux)
+        self.assertIn(
+            "linux_settings_persisted(",
+            linux)
+        self.assertIn(
+            "linux_settings_http_code(",
+            linux)
+        # Every settings handler
+        # names its failure; the
+        # unconditional success
+        # answers are gone.
+        for label in (
+                "idle shutdown", "startup",
+                "display mode",
+                "display backend",
+                "display scale", "ui scale",
+                "resource", "VM"):
+            self.assertIn(
+                'linux_settings_error_json('
+                '"' + label + '")', linux)
+        self.assertNotIn(
+            "save_settings();return "
+            "lsm::runtime::"
+            "daemon_toggle_success_json()",
+            linux)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "linux_settings_answers.hpp")
+        self.assertIn(
+            "Parity item 250", header)
+        self.assertIn(
+            "linux_settings_persisted",
+            header)
+        tests = read(
+            "tests/"
+            "lsm_linux_settings_answers_"
+            "tests.cpp")
+        self.assertIn("item 250", tests)
+        cmake = read("tests/CMakeLists.txt")
+        self.assertEqual(
+            cmake.count(
+                "lsm_linux_settings_"
+                "answers_tests"), 10)
+        self.assertIn(
+            "250. \u2705 Linux daemon "
+            "settings", self.parity)
+        self.assertIn(
+            "parity item 250", self.docs)
+
 
 if __name__ == "__main__":
     unittest.main()
