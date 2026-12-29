@@ -1047,6 +1047,19 @@ inline std::string clipboard_monitor_start_warning(
            "reach the macOS runtime.";
 }
 
+// Parity item 298: a clipboard monitor that dies
+// mid-run (Windows GetMessage error exit) is
+// restarted throttled and named once per episode
+// in the daemon log; before this it died silently
+// and host copies never reached the runtime again
+// until the daemon restarted.
+inline std::string clipboard_monitor_died_warning() {
+    return "The clipboard watcher on this PC "
+           "stopped unexpectedly; restarting it, "
+           "so copies made here may briefly not "
+           "reach the macOS runtime.";
+}
+
 inline std::string audio_bridge_start_warning(
     bool started) {
     if (started) return {};

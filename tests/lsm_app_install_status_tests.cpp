@@ -794,6 +794,26 @@ int main() {
            "so the scroll was held back instead of "
            "landing in another app.");
 
+    // Parity item 298: only a GetMessage error
+    // exit restarts the clipboard monitor (never
+    // WM_QUIT, never while stopping), and the
+    // death is named once per episode.
+    assert(lsm::services::
+               clipboard_monitor_should_restart(-1, false));
+    assert(!lsm::services::
+                clipboard_monitor_should_restart(-1, true));
+    assert(!lsm::services::
+                clipboard_monitor_should_restart(0, false));
+    assert(!lsm::services::
+                clipboard_monitor_should_restart(0, true));
+    assert(!lsm::services::
+                clipboard_monitor_should_restart(1, false));
+    assert(clipboard_monitor_died_warning() ==
+           "The clipboard watcher on this PC "
+           "stopped unexpectedly; restarting it, "
+           "so copies made here may briefly not "
+           "reach the macOS runtime.");
+
     std::cout << "lsm_app_install_status_tests: ok\n";
     return 0;
 }

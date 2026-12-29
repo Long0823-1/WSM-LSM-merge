@@ -45,7 +45,9 @@ std::wstring utf8_to_wide(const std::string& s) {
 // ============================================================================
 struct ClipboardBridge::Impl {
     TextCallback on_change;
+    FailureCallback on_failure;
     std::atomic<bool> running{false};
+    std::atomic<bool> stopping{false};
     std::atomic<bool> suppress_next{false};
     HWND hwnd = nullptr;
     DWORD thread_id = 0;
@@ -80,8 +82,19 @@ struct ClipboardBridge::Impl {
 ClipboardBridge::ClipboardBridge() : impl_(std::make_unique<Impl>()) {}
 ClipboardBridge::~ClipboardBridge() { stop(); }
 
+void ClipboardBridge::set_on_monitor_failure(
+    FailureCallback cb) {
+    impl_->on_failure = std::move(cb);
+}
+
 bool ClipboardBridge::start(TextCallback on_host_clipboard_change) {
     if (impl_->running.load()) return true;
+    // Parity item 298: a monitor that died mid-run
+    // left its thread joinable; join it before
+    // reassigning instead of terminating on the
+    // overwrite.
+    if (impl_->thread.joinable()) impl_->thread.join();
+    impl_->stopping.store(false);
     impl_->on_change = std::move(on_host_clipboard_change);
     // Parity item 294: report whether the monitor
     // actually started. This used to return true
@@ -92,48 +105,85 @@ bool ClipboardBridge::start(TextCallback on_host_clipboard_change) {
     std::atomic<int> ready{0};
 
     impl_->thread = std::thread([this, &ready]() {
-        WNDCLASSEXW wc{};
-        wc.cbSize = sizeof(wc);
-        wc.lpfnWndProc = Impl::WndProc;
-        wc.hInstance = GetModuleHandleW(nullptr);
-        wc.lpszClassName = L"LsmClipboardMonitorClass";
-        // An already-registered class (a restart of
-        // the monitor in this process) still creates
-        // its window fine below.
-        if (!RegisterClassExW(&wc) &&
-            GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
-            ready.store(-1);
-            return;
-        }
-
-        impl_->hwnd = CreateWindowExW(
-            0, L"LsmClipboardMonitorClass", L"LsmClip", 0,
-            0, 0, 0, 0, HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr
-        );
-        if (!impl_->hwnd) {
-            ready.store(-1);
-            return;
-        }
-        SetWindowLongPtrW(impl_->hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(impl_.get()));
-        impl_->thread_id = GetCurrentThreadId();
-        if (!AddClipboardFormatListener(impl_->hwnd)) {
-            DestroyWindow(impl_->hwnd);
-            impl_->hwnd = nullptr;
-            ready.store(-1);
-            return;
-        }
-        impl_->running.store(true);
-        ready.store(1);
-
-        MSG msg{};
-        while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-        if (impl_->hwnd) {
-            RemoveClipboardFormatListener(impl_->hwnd);
-            DestroyWindow(impl_->hwnd);
-            impl_->hwnd = nullptr;
+        bool first = true;
+        // Parity item 298: an error exit from
+        // GetMessage (-1) used to end this thread
+        // silently, so host copies never reached
+        // the runtime again until the daemon
+        // restarted. Restart the monitor instead
+        // (throttled, named once per episode via
+        // on_failure); WM_QUIT / an explicit stop
+        // still ends it. A recreate failure after
+        // the first start retries on the same
+        // throttle without re-naming the episode.
+        while (!impl_->stopping.load()) {
+            WNDCLASSEXW wc{};
+            wc.cbSize = sizeof(wc);
+            wc.lpfnWndProc = Impl::WndProc;
+            wc.hInstance = GetModuleHandleW(nullptr);
+            wc.lpszClassName = L"LsmClipboardMonitorClass";
+            // An already-registered class (a restart of
+            // the monitor in this process) still creates
+            // its window fine below.
+            bool created = false;
+            if (RegisterClassExW(&wc) ||
+                GetLastError() == ERROR_CLASS_ALREADY_EXISTS) {
+                impl_->hwnd = CreateWindowExW(
+                    0, L"LsmClipboardMonitorClass", L"LsmClip", 0,
+                    0, 0, 0, 0, HWND_MESSAGE, nullptr,
+                    GetModuleHandleW(nullptr), nullptr);
+                if (impl_->hwnd) {
+                    SetWindowLongPtrW(
+                        impl_->hwnd, GWLP_USERDATA,
+                        reinterpret_cast<LONG_PTR>(impl_.get()));
+                    impl_->thread_id = GetCurrentThreadId();
+                    if (AddClipboardFormatListener(impl_->hwnd)) {
+                        created = true;
+                    } else {
+                        DestroyWindow(impl_->hwnd);
+                        impl_->hwnd = nullptr;
+                    }
+                }
+            }
+            if (!created) {
+                if (first) {
+                    ready.store(-1);
+                    return;
+                }
+            } else {
+                // A guest copy that landed while the
+                // monitor was down must not suppress
+                // the first real host copy after the
+                // restart.
+                impl_->suppress_next.store(false);
+                impl_->running.store(true);
+                if (first) {
+                    ready.store(1);
+                    first = false;
+                }
+                MSG msg{};
+                int result = 0;
+                while ((result = GetMessageW(
+                            &msg, nullptr, 0, 0)) > 0) {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                if (impl_->hwnd) {
+                    RemoveClipboardFormatListener(impl_->hwnd);
+                    DestroyWindow(impl_->hwnd);
+                    impl_->hwnd = nullptr;
+                }
+                impl_->running.store(false);
+                if (!clipboard_monitor_should_restart(
+                        result, impl_->stopping.load()))
+                    break;
+                if (impl_->on_failure) impl_->on_failure();
+            }
+            // Throttle restarts / recreate retries;
+            // stop() interrupts the wait via stopping.
+            for (int i = 0;
+                 i < 500 && !impl_->stopping.load(); ++i)
+                Sleep(10);
         }
         impl_->running.store(false);
     });
@@ -150,7 +200,14 @@ bool ClipboardBridge::start(TextCallback on_host_clipboard_change) {
 }
 
 void ClipboardBridge::stop() {
-    if (!impl_->running.load()) return;
+    // Parity item 298: always join a joinable
+    // thread, even one that already died mid-run
+    // (running false); returning early left it
+    // for the destructor to terminate on.
+    // stopping also interrupts a restart wait and
+    // keeps a racing error exit from restarting.
+    impl_->stopping.store(true);
+    if (!impl_->thread.joinable()) return;
     // Parity item 288: the quit post was discarded
     // in front of an unconditional join(), so a
     // failed post hung the caller instead of
@@ -199,7 +256,11 @@ bool ClipboardBridge::set_host_text(const std::string& utf8_text) {
     }
     std::memcpy(dst, w.c_str(), bytes);
     GlobalUnlock(hMem);
-    impl_->suppress_next.store(true);
+    // Parity item 298: only suppress when the
+    // monitor is actually watching; a copy landed
+    // while it is down would otherwise suppress
+    // the first real host copy after a restart.
+    impl_->suppress_next.store(impl_->running.load());
     if (!SetClipboardData(CF_UNICODETEXT, hMem)) {
         impl_->suppress_next.store(false);
         GlobalFree(hMem);

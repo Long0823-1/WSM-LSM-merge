@@ -178,7 +178,16 @@ struct ClipboardBridge::Impl{
 };
 ClipboardBridge::ClipboardBridge():impl_(std::make_unique<Impl>()){}
 ClipboardBridge::~ClipboardBridge(){stop();}
+// Parity item 298: the Linux poll loop has no
+// mid-run death path to name, so this is a no-op
+// kept for API parity with Windows.
+void ClipboardBridge::set_on_monitor_failure(FailureCallback){}
 bool ClipboardBridge::start(TextCallback cb){
+ // Parity item 298: a second start (or one after
+ // stop) used to overwrite a joinable thread and
+ // terminate, like the Windows monitor did.
+ if(impl_->running)return true;
+ if(impl_->th.joinable())impl_->th.join();
  impl_->cb=std::move(cb);impl_->last=impl_->read_host();impl_->running=true;
  impl_->th=std::thread([this]{while(impl_->running){std::this_thread::sleep_for(std::chrono::milliseconds(500));std::string cur=impl_->read_host();bool changed=false;{std::lock_guard<std::mutex> lk(impl_->mu);if(cur!=impl_->last){impl_->last=cur;changed=true;}}if(changed&&impl_->cb)impl_->cb(cur);}});
  return true;
