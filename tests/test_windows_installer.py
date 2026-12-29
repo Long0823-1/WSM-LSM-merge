@@ -11011,6 +11011,46 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 279", self.docs)
 
+    def test_post_setup_cleanup_failures_named(self):
+        # Parity item 280:
+        # post_setup_cleanup discarded
+        # its guest shrink copy/run
+        # result silently, and wrote
+        # the setup-cleaned marker even
+        # when installer images failed
+        # to remove, so they were never
+        # retried. Prewarm was audited
+        # as intentional best-effort.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "post_setup_cleanup.hpp")
+        self.assertIn("Parity item 280", header)
+        self.assertIn(
+            "post_setup_guest_cleanup_log(", header)
+        self.assertIn(
+            "post_setup_installer_cleanup_complete(",
+            header)
+        self.assertIn(
+            "post_setup_installer_cleanup_log(", header)
+        streamer = read(
+            "src/lsm-runtime/src/"
+            "window_streamer.cpp")
+        self.assertIn(
+            "Parity item 280", streamer)
+        self.assertIn(
+            "post_setup_guest_cleanup_log(", streamer)
+        self.assertIn(
+            "post_setup_installer_cleanup_log(",
+            streamer)
+        self.assertIn(
+            "Parity item 280",
+            read("tests/"
+                 "lsm_post_setup_cleanup_tests.cpp"))
+        self.assertIn(
+            "280. \u2705", self.parity)
+        self.assertIn(
+            "parity item 280", self.docs)
+
     def test_guest_scripts_resolve_from_dev_build(self):
         # Parity item 232: lsmd.exe
         # running from

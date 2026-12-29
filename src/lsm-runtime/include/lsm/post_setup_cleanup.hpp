@@ -104,4 +104,62 @@ inline bool post_setup_legacy_removable(
     return legacy_library_owner == deleted_vm;
 }
 
+// Parity item 280: the cleanup's own work was discarded.
+// A failed lsm-shrink.sh copy or guest run returned
+// silently ("try again next start" with nothing in any
+// log), so the installer's ~17 GB guest leftovers could
+// stay forever indistinguishable from a cleaned VM; and
+// installer images that failed to remove were skipped
+// while the setup-cleaned marker was still written, so
+// they were never retried and the marker claimed they
+// were gone. Failures now log naming the VM (never a
+// host/guest path or guest error text), and an
+// incomplete installer-image removal writes no marker,
+// so the next start retries. App prewarm was audited in
+// the same pass and left alone: it only warms page cache
+// in a detached guest job, keeps no state, and a miss
+// just means a cold first launch -- intentional
+// best-effort, unlike this one-shot cleanup.
+inline std::string post_setup_guest_cleanup_log(
+    const std::string& vm_name, bool script_copied,
+    bool shrink_succeeded) {
+    if (script_copied && shrink_succeeded) return "";
+    if (!script_copied)
+        return "could not copy the post-setup cleanup "
+               "script into " +
+               vm_name +
+               "; its guest leftovers remain and cleanup "
+               "retries at the next start";
+    return "could not remove the guest leftovers in " +
+           vm_name +
+           "; cleanup retries at the next start";
+}
+
+// The setup-cleaned marker may only be written when the
+// installer-image folder was scanned and every finished
+// image in it was removed; anything else retries.
+inline bool post_setup_installer_cleanup_complete(
+    bool scan_ok, int failed_removals) {
+    return scan_ok && failed_removals == 0;
+}
+
+inline std::string post_setup_installer_cleanup_log(
+    const std::string& vm_name, bool scan_ok,
+    int failed_removals) {
+    if (post_setup_installer_cleanup_complete(
+            scan_ok, failed_removals))
+        return "";
+    if (!scan_ok)
+        return "could not scan the downloaded installer "
+               "images after setting up " +
+               vm_name +
+               "; cleanup retries at the next start";
+    return "could not remove " +
+           std::to_string(failed_removals) +
+           " downloaded installer image(s) after setting "
+           "up " +
+           vm_name +
+           "; cleanup retries at the next start";
+}
+
 }  // namespace lsm::runtime

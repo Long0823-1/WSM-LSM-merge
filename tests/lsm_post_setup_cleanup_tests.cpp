@@ -78,6 +78,38 @@ int main() {
     assert(!post_setup_legacy_removable("", "", "Tahoe"));
     assert(!post_setup_legacy_removable("Tahoe", "Tahoe", "../Tahoe"));
 
+    // Parity item 280: guest cleanup failures are named
+    // (all combinations; success is silent).
+    assert(post_setup_guest_cleanup_log("Tahoe", true, true)
+               .empty());
+    assert(post_setup_guest_cleanup_log("Tahoe", false, false) ==
+           "could not copy the post-setup cleanup script "
+           "into Tahoe; its guest leftovers remain and "
+           "cleanup retries at the next start");
+    assert(post_setup_guest_cleanup_log("Tahoe", false, true) ==
+           post_setup_guest_cleanup_log("Tahoe", false, false));
+    assert(post_setup_guest_cleanup_log("Tahoe", true, false) ==
+           "could not remove the guest leftovers in Tahoe; "
+           "cleanup retries at the next start");
+    // Installer-image cleanup: the marker needs a complete
+    // scan with no failed removal (all combinations).
+    assert(post_setup_installer_cleanup_complete(true, 0));
+    assert(!post_setup_installer_cleanup_complete(true, 1));
+    assert(!post_setup_installer_cleanup_complete(false, 0));
+    assert(!post_setup_installer_cleanup_complete(false, 2));
+    assert(post_setup_installer_cleanup_log("Tahoe", true, 0)
+               .empty());
+    assert(post_setup_installer_cleanup_log("Tahoe", false, 0) ==
+           "could not scan the downloaded installer images "
+           "after setting up Tahoe; cleanup retries at the "
+           "next start");
+    assert(post_setup_installer_cleanup_log("Tahoe", false, 3) ==
+           post_setup_installer_cleanup_log("Tahoe", false, 0));
+    assert(post_setup_installer_cleanup_log("Tahoe", true, 2) ==
+           "could not remove 2 downloaded installer "
+           "image(s) after setting up Tahoe; cleanup "
+           "retries at the next start");
+
     std::cout << "lsm_post_setup_cleanup_tests OK\n";
     return 0;
 }
