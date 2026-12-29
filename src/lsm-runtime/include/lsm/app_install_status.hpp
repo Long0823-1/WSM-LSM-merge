@@ -313,4 +313,42 @@ inline const char* app_install_guest_workspace_error() {
            "in the macOS runtime.";
 }
 
+// Parity item 276: the WindowStreamer first-connect
+// guest workspace mkdir (icons + inbox, ahead of the
+// lsm-trim copy that gates trim, prewarm, share mount
+// and post-setup cleanup) discarded its result, and a
+// failed trim-script copy skipped all of that work
+// silently -- a guest whose cache folders could not be
+// created, or whose trim script never arrived, looked
+// exactly like a healthy first connect in every log.
+// The streamer now logs this shared warning (empty
+// when both steps landed) to window-stream.log; the
+// flow itself is unchanged, so a failed mkdir still
+// tries the copy and a failed copy still skips the
+// gated work, only named. No guest path or guest
+// error text is echoed. Linux has no WindowStreamer
+// first-connect site to align; the wording lives here
+// so both OSes pin it. Success behaviour and bytes
+// are unchanged.
+inline std::string guest_first_connect_warning(
+    bool workspace_ok, bool trim_script_copied) {
+    if (!workspace_ok && !trim_script_copied)
+        return "Couldn't prepare the guest workspace "
+               "folders or copy the runtime trim "
+               "script into the macOS runtime; trim, "
+               "app prewarm and share mount were "
+               "skipped for this connection.";
+    if (!workspace_ok)
+        return "Couldn't prepare the guest workspace "
+               "folders in the macOS runtime; app "
+               "installs may fail until they can be "
+               "created.";
+    if (!trim_script_copied)
+        return "Couldn't copy the runtime trim script "
+               "into the macOS runtime; trim, app "
+               "prewarm and share mount were skipped "
+               "for this connection.";
+    return "";
+}
+
 }  // namespace lsm::runtime

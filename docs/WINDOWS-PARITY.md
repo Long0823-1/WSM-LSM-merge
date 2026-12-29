@@ -10289,6 +10289,42 @@ Linux packaging scripts only.
     Icon= pinned in
     `lsm_linux_tests`.
     Real-hardware readback 🔬.
+276. ✅ A failed first-connect
+    guest workspace mkdir is
+    named, and a failed trim
+    script copy no longer skips
+    trim, prewarm and share mount
+    silently. The WindowStreamer
+    first-connect thread discarded
+    its guest mkdir (icons +
+    inbox) result, and when the
+    following lsm-trim.sh copy
+    failed, trim, app prewarm,
+    share mount and post-setup
+    cleanup were all skipped with
+    nothing in any log -- a guest
+    whose cache folders could not
+    be created looked exactly like
+    a healthy first connect. The
+    shared
+    `lsm/app_install_status.hpp`
+    guest_first_connect_warning
+    now names the failed step(s)
+    in window-stream.log (empty
+    when both landed; no guest
+    path or guest error text
+    echoed). The flow itself is
+    unchanged: a failed mkdir
+    still tries the copy, a failed
+    copy still skips the gated
+    work, only named. Linux has
+    no WindowStreamer
+    first-connect site to align.
+    Success behaviour and bytes
+    are unchanged. Both-OS
+    `lsm_app_install_status_tests`
+    extended (all combinations).
+    Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

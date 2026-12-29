@@ -10833,6 +10833,45 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 275", self.docs)
 
+    def test_first_connect_guest_mkdir_named(self):
+        # Parity item 276: the
+        # WindowStreamer first-connect
+        # guest mkdir (icons/inbox)
+        # result was discarded and a
+        # failed lsm-trim copy skipped
+        # trim/prewarm/share mount
+        # silently.
+        status = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_install_status.hpp")
+        self.assertIn("Parity item 276", status)
+        self.assertIn(
+            "guest_first_connect_warning(",
+            status)
+        streamer = read(
+            "src/lsm-runtime/src/"
+            "window_streamer.cpp")
+        self.assertIn(
+            "Parity item 276", streamer)
+        self.assertIn(
+            "guest_first_connect_warning("
+            "workspace_ok, trim_copied)",
+            streamer)
+        self.assertIn(
+            "const bool workspace_ok",
+            streamer)
+        self.assertIn(
+            "const bool trim_copied",
+            streamer)
+        self.assertIn(
+            "Parity item 276",
+            read("tests/"
+                 "lsm_app_install_status_tests.cpp"))
+        self.assertIn(
+            "276. \u2705", self.parity)
+        self.assertIn(
+            "parity item 276", self.docs)
+
     def test_guest_scripts_resolve_from_dev_build(self):
         # Parity item 232: lsmd.exe
         # running from

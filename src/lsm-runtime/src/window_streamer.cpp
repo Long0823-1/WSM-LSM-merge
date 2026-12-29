@@ -15,6 +15,7 @@
 #include "lsm/served_vm.hpp"
 #include "lsm/guest_script_windows.hpp"
 #include "lsm/app_icon_cache.hpp"
+#include "lsm/app_install_status.hpp"
 #include "lsm/recent_apps.hpp"
 #include "lsm/post_setup_cleanup.hpp"
 #include "lsm/internal_save_answers.hpp"
@@ -780,9 +781,20 @@ void WindowStreamer::watch_loop() {
                             while (running_.load() && (!setup_detection_known_.load() || setup_active_.load())) Sleep(500);
                             if (!running_.load()) return;
                             // scp doesn't create folders, and cache cleanup inside macOS can remove it.
-                            quick("mkdir -p ~/Library/Caches/LSM/icons ~/Library/Caches/LSM/inbox", nullptr, 15000);
-                            if (copy_to_guest(find_guest_agent_script_windows(root_, "lsm-trim.sh"),
-                                              "Library/Caches/LSM/lsm-trim.sh")) {
+                            // Parity item 276: neither the mkdir nor a failed trim-script
+                            // copy is silent any more; the shared warning names what was
+                            // skipped in window-stream.log. The flow is unchanged.
+                            const bool workspace_ok =
+                                quick("mkdir -p ~/Library/Caches/LSM/icons ~/Library/Caches/LSM/inbox", nullptr, 15000) == 0;
+                            const bool trim_copied = copy_to_guest(
+                                find_guest_agent_script_windows(root_, "lsm-trim.sh"),
+                                "Library/Caches/LSM/lsm-trim.sh");
+                            if (const std::string warning =
+                                    guest_first_connect_warning(workspace_ok, trim_copied);
+                                !warning.empty())
+                                std::ofstream(root_ + "\\logs\\window-stream.log", std::ios::app)
+                                    << warning << "\n";
+                            if (trim_copied) {
                                 std::string out;
                                 int trc = guest_exec("zsh ~/Library/Caches/LSM/lsm-trim.sh", &out, 120000);
                                 trim_report_ = out;

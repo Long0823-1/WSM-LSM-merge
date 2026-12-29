@@ -160,6 +160,26 @@ int main() {
     assert(std::string(app_install_guest_workspace_error()) ==
            "The installer workspace couldn't be prepared "
            "in the macOS runtime.");
+    // Parity item 276: first-connect guest workspace /
+    // trim-script copy failures are named, success is
+    // silent; no guest path is echoed.
+    assert(guest_first_connect_warning(true, true).empty());
+    assert(guest_first_connect_warning(false, true) ==
+           "Couldn't prepare the guest workspace "
+           "folders in the macOS runtime; app "
+           "installs may fail until they can be "
+           "created.");
+    assert(guest_first_connect_warning(true, false) ==
+           "Couldn't copy the runtime trim script "
+           "into the macOS runtime; trim, app "
+           "prewarm and share mount were skipped "
+           "for this connection.");
+    assert(guest_first_connect_warning(false, false) ==
+           "Couldn't prepare the guest workspace "
+           "folders or copy the runtime trim "
+           "script into the macOS runtime; trim, "
+           "app prewarm and share mount were "
+           "skipped for this connection.");
     // The named failure rides the status JSON error
     // field while ok stays true (the install itself
     // succeeded).
