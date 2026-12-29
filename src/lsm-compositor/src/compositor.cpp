@@ -725,33 +725,60 @@ struct RootlessCompositor::Impl {
                 break;
             }
             case WM_MOVE:
-                { std::lock_guard<std::recursive_mutex> lock(self->mutex);
-                  auto it = self->windows.find(wid);
-                  if (it != self->windows.end() && it->second->fullscreen) return 0; }
-                if (self->callbacks.on_window_action) {
-                    proto::WindowActionEvent ev{};
-                    ev.window_id = wid;
+            case WM_SIZE: {
+                // Parity item 301: WM_MOVE/WM_SIZE
+                // report the client area; the args
+                // are the window rectangle in
+                // runtime points (what display_rect
+                // places), and a geometry matching
+                // the tracked bounds is a sync echo,
+                // not a user drag, so it is not
+                // sent. Fullscreen/minimized are
+                // host states, not guest geometry.
+                proto::WindowRect tracked{};
+                bool have_tracked = false;
+                bool fullscreen = false;
+                {
+                    std::lock_guard<std::recursive_mutex> lock(self->mutex);
+                    auto it = self->windows.find(wid);
+                    if (it != self->windows.end()) {
+                        tracked = it->second->bounds;
+                        have_tracked = true;
+                        fullscreen = it->second->fullscreen;
+                        if (msg == WM_SIZE) self->layout(*it->second);
+                    }
+                }
+                if (fullscreen) return 0;
+                if (msg == WM_SIZE && wParam == SIZE_MINIMIZED) break;
+                if (!self->callbacks.on_window_action) break;
+                RECT rect{};
+                if (!GetWindowRect(hwnd, &rect)) break;
+                const float k = self->drawn_scale.load();
+                proto::WindowActionEvent ev{};
+                ev.window_id = wid;
+                if (msg == WM_MOVE) {
                     ev.action = static_cast<uint32_t>(proto::WindowActionKind::Move);
-                    const float k = self->drawn_scale.load();
-                    ev.arg1 = std::lround(static_cast<short>(LOWORD(lParam)) / k);
-                    ev.arg2 = std::lround(static_cast<short>(HIWORD(lParam)) / k);
-                    self->callbacks.on_window_action(ev);
-                }
-                break;
-            case WM_SIZE:
-                { std::lock_guard<std::recursive_mutex> lock(self->mutex);
-                  auto it = self->windows.find(wid);
-                  if (it != self->windows.end()) self->layout(*it->second); }
-                if (self->callbacks.on_window_action) {
-                    proto::WindowActionEvent ev{};
-                    ev.window_id = wid;
+                    ev.arg1 = window_geometry_points(rect.left, k);
+                    ev.arg2 = window_geometry_points(rect.top, k);
+                    if (have_tracked &&
+                        !window_geometry_action_due(
+                            tracked.x, tracked.y, ev.arg1, ev.arg2))
+                        break;
+                } else {
                     ev.action = static_cast<uint32_t>(proto::WindowActionKind::Resize);
-                    const float k = self->drawn_scale.load();
-                    ev.arg1 = std::lround(LOWORD(lParam) / k);
-                    ev.arg2 = std::lround(HIWORD(lParam) / k);
-                    self->callbacks.on_window_action(ev);
+                    ev.arg1 = window_geometry_points(
+                        rect.right - rect.left, k);
+                    ev.arg2 = window_geometry_points(
+                        rect.bottom - rect.top, k);
+                    if (have_tracked &&
+                        !window_geometry_action_due(
+                            tracked.width, tracked.height,
+                            ev.arg1, ev.arg2))
+                        break;
                 }
+                self->callbacks.on_window_action(ev);
                 break;
+            }
             case WM_MOUSEMOVE:
                 if (self->callbacks.on_mouse_move) {
                     proto::InputMouseMoveEvent ev{};

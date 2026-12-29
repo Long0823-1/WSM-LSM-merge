@@ -1,6 +1,7 @@
 #pragma once
 #include "lsm/protocol.hpp"
 
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -88,6 +89,55 @@ inline std::string compositor_present_warning(
            "window's contents on this PC; it may "
            "stay blank or stale while showing "
            "them is retried.";
+}
+
+// Parity item 301: a Windows host window's
+// Move/Resize window-action args were taken
+// from WM_MOVE/WM_SIZE, which report the
+// *client* area, while the host window is
+// placed by its window rectangle
+// (display_rect: tracked bounds x UI scale).
+// For a popup (streamer) window the two
+// coincide, but a bridge app window carries a
+// Windows frame (guest style 0x7 has no popup
+// bit), so every programmatic sync echoed a
+// Move offset by the frame and a Resize short
+// by the frame to the guest; the guest moved
+// and shrank, the descriptor heartbeat synced
+// the host window to the new bounds, and the
+// echo repeated -- the window crept
+// down-right and shrank by the frame each
+// round. Args are now the window rectangle in
+// runtime points, and a geometry that still
+// matches the tracked bounds (within the same
+// 2-point tolerance the Linux X11 sync uses)
+// is not sent at all, so a sync echo --
+// including one the guest would clamp, e.g. a
+// window partly off the guest display --
+// cannot move the guest window. A user drag
+// past the tolerance still sends, as on
+// Linux; fullscreen/minimized sizes are host
+// states, not guest geometry, and are not
+// sent. Success behaviour is otherwise
+// unchanged.
+inline int32_t window_geometry_points(
+    int32_t host_px, double scale) {
+    if (!(scale > 0)) return host_px;
+    return static_cast<int32_t>(
+        std::lround(host_px / scale));
+}
+
+inline bool window_geometry_action_due(
+    int32_t tracked_a, int32_t tracked_b,
+    int32_t proposed_a, int32_t proposed_b) {
+    auto differs = [](int32_t tracked,
+                      int32_t proposed) {
+        int64_t d = static_cast<int64_t>(proposed) -
+                    static_cast<int64_t>(tracked);
+        return d > 2 || d < -2;
+    };
+    return differs(tracked_a, proposed_a) ||
+           differs(tracked_b, proposed_b);
 }
 
 struct WindowSummary {
