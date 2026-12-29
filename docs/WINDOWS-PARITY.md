@@ -11008,6 +11008,45 @@ Linux packaging scripts only.
     `lsm_app_install_status_tests` extended
     (all combinations). Real-hardware
     readback 🔬.
+296. ✅ The audio bridge retries a later device
+    and a key press for a vanished window is held
+    back. The bridge was initialized once at daemon
+    start, so a device plugged in later (Windows) or
+    a PCM player that died / could not start (Linux)
+    left macOS sound silent until the daemon
+    restarted, even though item 295 drops the failed
+    claim honestly; Windows also kept its claim
+    after a device error (unplug/invalidation), so
+    every write failed behind a ready claim. A write
+    that finds the bridge down now retries the
+    initialize, throttled to once per 5 s (shared
+    `lsm/services.hpp` audio_bridge_retry_due, first
+    retry immediate, never after an explicit
+    shutdown), a Windows device error drops the
+    claim like Linux's dead player, and the chunk
+    that triggers a successful retry is written
+    normally. The streamer on_key checked only the
+    host id base, never that the guest window still
+    exists, so a press on a host window whose guest
+    window had vanished was queued to the guest's
+    frontmost app -- typing into a different app
+    than the one focused on the host; the press is
+    now held back (consumed, so the bridge fallback
+    cannot deliver it either) and named once per
+    episode in `window-stream.log`
+    (vanished_window_key_warning), while releases
+    always pass so a key held while its window
+    vanished cannot stick. Audited and left
+    best-effort on purpose: mouse move over a
+    vanished window (high-frequency, item 291), the
+    host focus check itself (Windows delivers keys
+    only to the focused host window; the covered
+    case is items 284/295), and per-chunk audio
+    writes (item 287). Success behaviour and bytes
+    are unchanged. Both-OS
+    `lsm_app_install_status_tests` extended (retry
+    throttle and warning combinations).
+    Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

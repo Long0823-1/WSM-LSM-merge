@@ -189,11 +189,18 @@ std::string ClipboardBridge::get_host_text() const {return impl_->read_host();}
 
 struct WasapiAudioBridge::Impl{
  int fd=-1;pid_t pid=-1;std::string device;bool init=false;uint32_t rate=48000;uint16_t channels=2;
+ // Parity item 296: last write-triggered retry and
+ // whether initialize() was ever asked (shutdown()
+ // clears it, so a write after shutdown stays down).
+ int64_t last_retry_ms=-1;bool wanted=false;
 };
 WasapiAudioBridge::WasapiAudioBridge():impl_(std::make_unique<Impl>()){}
 WasapiAudioBridge::~WasapiAudioBridge(){shutdown();}
 bool WasapiAudioBridge::initialize(uint32_t sample_rate,uint16_t channels){
- shutdown();impl_->rate=sample_rate;impl_->channels=channels;
+ return initialize_locked(sample_rate,channels);
+}
+bool WasapiAudioBridge::initialize_locked(uint32_t sample_rate,uint16_t channels){
+ shutdown();impl_->wanted=true;impl_->rate=sample_rate;impl_->channels=channels;
  std::vector<std::string> argv;
  if(has_cmd("pw-cat")){argv={"pw-cat","--playback","--format=f32","--rate="+std::to_string(sample_rate),"--channels="+std::to_string(channels),"-"};impl_->device="PipeWire (pw-cat)";}
  else if(has_cmd("pacat")){argv={"pacat","--playback","--format=float32le","--rate="+std::to_string(sample_rate),"--channels="+std::to_string(channels),"--latency-msec=20"};impl_->device="PulseAudio/PipeWire-Pulse (pacat)";}
@@ -214,12 +221,27 @@ bool WasapiAudioBridge::initialize(uint32_t sample_rate,uint16_t channels){
  impl_->fd=pipefd[1];impl_->pid=pid;impl_->init=true;return true;
 }
 void WasapiAudioBridge::shutdown(){
+ impl_->wanted=false;
  if(impl_->fd>=0)::close(impl_->fd);impl_->fd=-1;
  if(impl_->pid>0){int st=0;for(int i=0;i<20;++i){if(::waitpid(impl_->pid,&st,WNOHANG)==impl_->pid){impl_->pid=-1;break;}std::this_thread::sleep_for(std::chrono::milliseconds(50));}if(impl_->pid>0){::kill(impl_->pid,SIGTERM);::waitpid(impl_->pid,&st,0);impl_->pid=-1;}}
  impl_->init=false;impl_->device.clear();
 }
 bool WasapiAudioBridge::write_float_pcm(const float* samples,uint32_t frame_count){
- if(!impl_->init||impl_->fd<0||!samples||frame_count==0)return false;
+ if(!samples||frame_count==0)return false;
+ // Parity item 296: a player that died (or never
+ // started because no audio server/device was there
+ // at daemon start) is retried here, throttled,
+ // instead of staying silent until the daemon
+ // restarts. initialize_locked() reaps the old pid
+ // through shutdown() and starts clean; the chunk
+ // that triggers a successful retry is written below.
+ if(!impl_->init||impl_->fd<0){
+  const int64_t now=std::chrono::duration_cast<std::chrono::milliseconds>(
+   std::chrono::steady_clock::now().time_since_epoch()).count();
+  if(!impl_->wanted||!audio_bridge_retry_due(false,impl_->last_retry_ms,now))return false;
+  impl_->last_retry_ms=now;
+  if(!initialize_locked(impl_->rate,impl_->channels))return false;
+ }
  const char* p=reinterpret_cast<const char*>(samples);size_t bytes=static_cast<size_t>(frame_count)*impl_->channels*sizeof(float),off=0;
  while(off<bytes){ssize_t n=::write(impl_->fd,p+off,bytes-off);
   // Parity item 295: a dead player (no audio server,

@@ -258,6 +258,9 @@ private:
     // it once per episode instead of per notch.
     std::atomic<int64_t> last_unraisable_warn_ms_{0};
     std::atomic<uint32_t> last_unraisable_warn_wid_{0};
+    // Parity item 296: last vanished-window key
+    // warning, once per episode (10 s throttle).
+    std::atomic<int64_t> last_vanished_key_warn_ms_{0};
     std::atomic<uint32_t> suppressed_buttons_{0};
     float wheel_remainder_ = 0; // host UI thread; retain precise touchpad deltas
     int screen_w_ = 1920, screen_h_ = 1080;               // runtime screen, points

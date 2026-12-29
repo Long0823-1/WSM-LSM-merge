@@ -1155,4 +1155,24 @@ inline std::string covered_window_unraisable_warning(
            asked + " was held back.";
 }
 
+// Parity item 296: on_key checked only the host id
+// base, never that the guest window still exists, so
+// a key press on a host window whose guest window had
+// vanished was queued to the guest's frontmost app --
+// typing into a different app than the one focused on
+// the host. The press is now held back and named once
+// per episode; a release always goes through so a key
+// held while its window vanished cannot stick in the
+// guest. Mouse move over a vanished window stays
+// best-effort (high-frequency, item 291) and the host
+// focus check stays the OS's own key delivery.
+inline std::string vanished_window_key_warning(
+    bool pressed, bool already_warned) {
+    if (!pressed || already_warned) return {};
+    return "Couldn't send that keystroke to the "
+           "macOS runtime; its window is no longer "
+           "there, so the key was held back instead "
+           "of going to another app.";
+}
+
 }  // namespace lsm::runtime

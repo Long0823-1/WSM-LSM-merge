@@ -2151,6 +2151,29 @@ void WindowStreamer::on_focus_lost() {
 
 bool WindowStreamer::on_key(const proto::InputKeyEvent& ev) {
     if ((ev.window_id & kIdBase) == 0) return false;
+    // Parity item 296: a press for a guest window that
+    // has vanished used to be queued anyway and landed
+    // in the guest's frontmost app. Hold the press
+    // back (consumed, so the bridge fallback does not
+    // deliver it either) and name it once per episode;
+    // releases always pass so held keys cannot stick.
+    if (ev.pressed) {
+        GuestWin g;
+        if (!lookup(ev.window_id, g)) {
+            const int64_t now = now_ms();
+            const bool already_warned =
+                now - last_vanished_key_warn_ms_.load() < 10000;
+            if (const std::string warning =
+                    vanished_window_key_warning(true, already_warned);
+                !warning.empty()) {
+                last_vanished_key_warn_ms_ = now;
+                std::ofstream(root_ + "\\logs\\window-stream.log",
+                              std::ios::app)
+                    << warning << "\n";
+            }
+            return true;
+        }
+    }
     std::string q = vk_to_qcode(ev.vk_code);
     if (q.empty()) return true;
     // Windows' auto-repeat (another key-down ~30 times a second while held): macOS repeats keys

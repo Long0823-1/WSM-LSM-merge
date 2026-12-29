@@ -7,6 +7,7 @@
 #include <wrl/client.h>
 
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <mutex>
@@ -233,6 +234,12 @@ struct WasapiAudioBridge::Impl {
     uint32_t sample_rate = 48000;
     uint16_t channels = 2;
     uint32_t buffer_frames = 0;
+    // Parity item 296: requested format + last retry,
+    // so a write can re-initialize a down bridge.
+    uint32_t req_sample_rate = 48000;
+    uint16_t req_channels = 2;
+    int64_t last_retry_ms = -1;
+    bool wanted = false;  // initialize() asked; shutdown() clears
     std::string device_name;
 
     ComPtr<IMMDeviceEnumerator> enumerator;
@@ -247,6 +254,13 @@ WasapiAudioBridge::~WasapiAudioBridge() { shutdown(); }
 
 bool WasapiAudioBridge::initialize(uint32_t sample_rate, uint16_t channels) {
     std::lock_guard<std::mutex> lock(impl_->mutex);
+    return initialize_locked(sample_rate, channels);
+}
+
+bool WasapiAudioBridge::initialize_locked(uint32_t sample_rate, uint16_t channels) {
+    impl_->req_sample_rate = sample_rate;
+    impl_->req_channels = channels;
+    impl_->wanted = true;
     if (impl_->initialized) return true;
 
     // Parity item 295: a failed initialize used to
@@ -330,6 +344,7 @@ bool WasapiAudioBridge::initialize(uint32_t sample_rate, uint16_t channels) {
 
 void WasapiAudioBridge::shutdown() {
     std::lock_guard<std::mutex> lock(impl_->mutex);
+    impl_->wanted = false;
     if (impl_->audio_client) impl_->audio_client->Stop();
     impl_->render_client.Reset();
     impl_->audio_client.Reset();
@@ -344,10 +359,47 @@ void WasapiAudioBridge::shutdown() {
 
 bool WasapiAudioBridge::write_float_pcm(const float* interleaved_samples, uint32_t frame_count) {
     std::lock_guard<std::mutex> lock(impl_->mutex);
-    if (!impl_->initialized || !interleaved_samples || frame_count == 0) return false;
+    if (!interleaved_samples || frame_count == 0) return false;
+    // Parity item 296: a bridge that failed at daemon
+    // start (no device yet) or lost its device retries
+    // here, throttled, instead of staying silent until
+    // the daemon restarts. The chunk that triggers a
+    // successful retry is written normally below.
+    if (!impl_->initialized) {
+        const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (!impl_->wanted ||
+            !audio_bridge_retry_due(false, impl_->last_retry_ms, now))
+            return false;
+        impl_->last_retry_ms = now;
+        if (!initialize_locked(impl_->req_sample_rate, impl_->req_channels))
+            return false;
+    }
+    // Parity item 296: a device error (unplugged /
+    // invalidated / service stopped) drops the claim
+    // like Linux's dead player (item 295), so the
+    // retry above can bring the bridge back on the
+    // next chunk instead of failing every write
+    // behind a ready claim. A full buffer is not an
+    // error and keeps the claim.
+    auto drop_claim = [this] {
+        if (impl_->audio_client) impl_->audio_client->Stop();
+        impl_->render_client.Reset();
+        impl_->audio_client.Reset();
+        impl_->device.Reset();
+        impl_->enumerator.Reset();
+        impl_->device_name.clear();
+        impl_->buffer_frames = 0;
+        if (impl_->com_inited) {
+            CoUninitialize();
+            impl_->com_inited = false;
+        }
+        impl_->initialized = false;
+        return false;
+    };
 
     UINT32 padding = 0;
-    if (FAILED(impl_->audio_client->GetCurrentPadding(&padding))) return false;
+    if (FAILED(impl_->audio_client->GetCurrentPadding(&padding))) return drop_claim();
     // Parity item 295: padding past the buffer size
     // underflowed avail to a huge room claim.
     if (padding >= impl_->buffer_frames) return false;
@@ -356,11 +408,14 @@ bool WasapiAudioBridge::write_float_pcm(const float* interleaved_samples, uint32
 
     UINT32 to_write = (frame_count < avail) ? frame_count : avail;
     BYTE* dst = nullptr;
-    if (FAILED(impl_->render_client->GetBuffer(to_write, &dst))) return false;
+    if (FAILED(impl_->render_client->GetBuffer(to_write, &dst))) return drop_claim();
     std::memcpy(dst, interleaved_samples, static_cast<size_t>(to_write) * impl_->channels * sizeof(float));
     // Parity item 295: report a failed release
     // instead of claiming the chunk landed.
-    return SUCCEEDED(impl_->render_client->ReleaseBuffer(to_write, 0));
+    // Item 296: it also drops the claim (above).
+    if (FAILED(impl_->render_client->ReleaseBuffer(to_write, 0)))
+        return drop_claim();
+    return true;
 }
 
 std::string WasapiAudioBridge::device_name() const { return impl_->device_name; }
