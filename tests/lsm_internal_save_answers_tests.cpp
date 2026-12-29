@@ -247,6 +247,94 @@ int main() {
            "lsm-default; recreating that "
            "name could inherit it");
 
+    // Parity item 258: one-shot marker
+    // lifecycle (setup lock, post-setup
+    // markers, compact request, hidden
+    // apps, icon cache, install
+    // checkpoint, password records).
+    assert(setup_lock_persist_log("Tahoe", true)
+               .empty());
+    assert(setup_lock_persist_log("Tahoe", false) ==
+           "could not record the setup lock for "
+           "Tahoe; other actors are not kept off "
+           "the runtime while setup drives it");
+    assert(setup_lock_clear_log(true).empty());
+    assert(setup_lock_clear_log(false) ==
+           "could not clear the setup lock; "
+           "starts stay refused as still setting "
+           "up until the daemon restarts");
+    assert(post_setup_marker_persist_log(
+               "setup-cleaned", "Tahoe", true)
+               .empty());
+    assert(post_setup_marker_persist_log(
+               "setup-cleaned", "Tahoe", false) ==
+           "could not record the setup-cleaned "
+           "marker for Tahoe; post-setup cleanup "
+           "repeats at the next start");
+    assert(post_setup_marker_persist_log(
+               "compact-pending", "Tahoe", false) ==
+           "could not record the compact-pending "
+           "marker for Tahoe; the freed disk "
+           "space is not given back at the next "
+           "idle stretch");
+    assert(compact_pending_clear_log("Tahoe", true)
+               .empty());
+    assert(compact_pending_clear_log("Tahoe", false) ==
+           "could not clear the compact request "
+           "for Tahoe; macOS is shut down and "
+           "compacted again at the next idle "
+           "stretch");
+    assert(compact_last_persist_log(true).empty());
+    assert(compact_last_persist_log(false) ==
+           "could not record the last compact "
+           "result; Settings keeps showing the "
+           "previous one");
+    assert(hidden_apps_record_log("Tahoe", true)
+               .empty());
+    assert(hidden_apps_record_log("Tahoe", false) ==
+           "could not record the removed app in "
+           "the hidden-apps list of Tahoe; the "
+           "app scan can bring it back");
+    assert(app_icon_cache_clear_log(true).empty());
+    assert(app_icon_cache_clear_log(false) ==
+           "could not remove the cached icon of "
+           "the removed app; the stale icon can "
+           "outlive it in the library");
+    assert(install_checkpoint_persist_log(
+               "Tahoe", true)
+               .empty());
+    assert(install_checkpoint_persist_log(
+               "Tahoe", false) ==
+           "could not record the install "
+           "checkpoint for Tahoe; a daemon "
+           "restart may not resume the launched "
+           "installation");
+    assert(install_checkpoint_clear_log("Tahoe", true)
+               .empty());
+    assert(install_checkpoint_clear_log(
+               "Tahoe", false) ==
+           "could not clear the install "
+           "checkpoint for Tahoe; a later setup "
+           "can keep resuming a finished "
+           "installation");
+    assert(password_pending_clear_error(true).empty());
+    assert(password_pending_clear_error(false) ==
+           "LSM couldn't clear the pending "
+           "password record. Check that the LSM "
+           "folder is writable, then try again.");
+    assert(stale_saved_password_clear_log(
+               "Tahoe", {})
+               .empty());
+    assert(stale_saved_password_clear_log(
+               "Tahoe",
+               {"saved password",
+                "legacy saved-password owner"}) ==
+           "could not remove the stale saved "
+           "password, legacy saved-password "
+           "owner of Tahoe; the Manager can "
+           "keep showing a password macOS does "
+           "not accept");
+
     std::cout << "internal save answers ok\n";
     return 0;
 }

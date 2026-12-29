@@ -374,4 +374,156 @@ vm_delete_cleanup_leftover_log(
            "inherit it";
 }
 
+// Parity item 258: the one-shot marker
+// lifecycle the earlier audits left.
+// The setup lock write returned nothing
+// and its removal was discarded, so
+// setup could drive the runtime with no
+// marker telling every other actor to
+// keep off (or a marker naming this
+// daemon could outlive setup and block
+// every start until the daemon
+// restarted). The post-setup cleanup
+// wrote its setup-cleaned and
+// compact-pending markers unchecked, so
+// the cleanup could repeat at every
+// start or the freed disk space was
+// never given back. The idle compact
+// discarded clearing compact-pending
+// (after success, and after giving up)
+// and the compact-last note, so a
+// leftover request shut macOS down and
+// compacted again at the next idle
+// stretch -- the give-up path never
+// gave up. Apps/remove appended the
+// hidden-apps record and removed the
+// cached icons unchecked, so the app
+// scan could bring a removed app back
+// and a stale icon could outlive it.
+// The install checkpoint (lsm-installing)
+// write and removals were discarded, so
+// a restart could redo disk preparation
+// or keep resuming a finished install.
+// And the saved-password cleanup
+// discarded its removals: a pending
+// password record that stayed blocked
+// every later password change behind
+// "another change is in progress", and
+// a stale saved password a custom
+// account replaced could stay for the
+// Manager to show. Writes now close
+// and read back, removals verify the
+// record is gone, and a failure logs
+// (or, for the password reconcile,
+// answers) naming the record and VM --
+// never a password value. Success
+// answers are unchanged.
+inline std::string setup_lock_persist_log(
+    const std::string& vm_name, bool persisted) {
+    if (persisted) return "";
+    return "could not record the setup lock for " +
+           vm_name +
+           "; other actors are not kept off the "
+           "runtime while setup drives it";
+}
+
+inline std::string setup_lock_clear_log(bool cleared) {
+    if (cleared) return "";
+    return "could not clear the setup lock; "
+           "starts stay refused as still setting "
+           "up until the daemon restarts";
+}
+
+inline std::string post_setup_marker_persist_log(
+    const std::string& record,
+    const std::string& vm_name, bool persisted) {
+    if (persisted) return "";
+    return "could not record the " + record +
+           " marker for " + vm_name +
+           (record == "compact-pending"
+                ? "; the freed disk space is not "
+                  "given back at the next idle stretch"
+                : "; post-setup cleanup repeats at "
+                  "the next start");
+}
+
+inline std::string compact_pending_clear_log(
+    const std::string& vm_name, bool cleared) {
+    if (cleared) return "";
+    return "could not clear the compact request "
+           "for " +
+           vm_name +
+           "; macOS is shut down and compacted "
+           "again at the next idle stretch";
+}
+
+inline std::string compact_last_persist_log(
+    bool persisted) {
+    if (persisted) return "";
+    return "could not record the last compact "
+           "result; Settings keeps showing the "
+           "previous one";
+}
+
+inline std::string hidden_apps_record_log(
+    const std::string& vm_name, bool persisted) {
+    if (persisted) return "";
+    return "could not record the removed app in "
+           "the hidden-apps list of " +
+           vm_name +
+           "; the app scan can bring it back";
+}
+
+inline std::string app_icon_cache_clear_log(
+    bool cleared) {
+    if (cleared) return "";
+    return "could not remove the cached icon of "
+           "the removed app; the stale icon can "
+           "outlive it in the library";
+}
+
+inline std::string install_checkpoint_persist_log(
+    const std::string& vm_name, bool persisted) {
+    if (persisted) return "";
+    return "could not record the install "
+           "checkpoint for " +
+           vm_name +
+           "; a daemon restart may not resume "
+           "the launched installation";
+}
+
+inline std::string install_checkpoint_clear_log(
+    const std::string& vm_name, bool cleared) {
+    if (cleared) return "";
+    return "could not clear the install "
+           "checkpoint for " +
+           vm_name +
+           "; a later setup can keep resuming "
+           "a finished installation";
+}
+
+inline std::string password_pending_clear_error(
+    bool cleared) {
+    if (cleared) return "";
+    return "LSM couldn't clear the pending "
+           "password record. Check that the LSM "
+           "folder is writable, then try again.";
+}
+
+inline std::string stale_saved_password_clear_log(
+    const std::string& vm_name,
+    const std::vector<std::string>& leftovers) {
+    std::string records;
+    for (const std::string& record : leftovers) {
+        if (record.empty()) continue;
+        if (!records.empty()) records += ", ";
+        records += record;
+    }
+    if (records.empty()) return "";
+    return "could not remove the stale " +
+           records + " of " + vm_name +
+           "; the Manager can keep showing a "
+           "password macOS does not accept";
+}
+
 }  // namespace lsm::runtime

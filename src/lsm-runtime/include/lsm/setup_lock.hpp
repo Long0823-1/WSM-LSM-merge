@@ -206,13 +206,22 @@ inline bool clear_stale_setup_lock(const std::string& root,
         !setup_lock_legacy_clearable(rec, other_daemon_live))
         return false;
     std::error_code ec;
-    return std::filesystem::remove(setup_lock_path(root), ec) && !ec;
+    std::filesystem::remove(setup_lock_path(root), ec);
+    std::error_code xec;
+    return !std::filesystem::exists(setup_lock_path(root),
+                                     xec) &&
+           !xec;
 }
 
-inline void write_setup_lock(const std::string& root,
+// Parity item 258: the write was unchecked, so
+// setup could drive the runtime with no marker
+// keeping other actors off it. Close and read
+// the exact content back; the caller logs a
+// failure naming the VM.
+inline bool write_setup_lock(const std::string& root,
                              const std::string& vm) {
     const std::string path = setup_lock_path(root);
-    if (path.empty()) return;
+    if (path.empty()) return false;
     std::error_code ec;
     std::filesystem::create_directories(
         std::filesystem::path(path).parent_path(), ec);
@@ -222,20 +231,41 @@ inline void write_setup_lock(const std::string& root,
     pid = GetCurrentProcessId();
     created = process_created_ticks(GetCurrentProcess());
 #endif
-    std::ofstream(path, std::ios::binary | std::ios::trunc)
-        << setup_lock_content(pid, created, vm);
+    const std::string content =
+        setup_lock_content(pid, created, vm);
+    {
+        std::ofstream f(path,
+                        std::ios::binary | std::ios::trunc);
+        f << content;
+        f.close();
+        if (!f) return false;
+    }
+    std::ifstream back(path, std::ios::binary);
+    const std::string read_back(
+        (std::istreambuf_iterator<char>(back)),
+        std::istreambuf_iterator<char>());
+    return back && read_back == content;
 }
 
 // Remove the marker only if it is still ours: if another setup
 // overwrote it meanwhile, its lock must survive our exit.
-inline void remove_own_setup_lock(const std::string& root) {
+// True when no marker of ours remains (absent,
+// another setup's, or removed and verified
+// gone -- parity item 258: a discarded removal
+// left a marker naming this daemon, blocking
+// every start until it restarted).
+inline bool remove_own_setup_lock(const std::string& root) {
     SetupLockRecord rec;
-    if (!read_setup_lock(root, rec)) return;
+    if (!read_setup_lock(root, rec)) return true;
 #ifdef _WIN32
-    if (rec.pid && rec.pid != GetCurrentProcessId()) return;
+    if (rec.pid && rec.pid != GetCurrentProcessId())
+        return true;
 #endif
+    const std::string path = setup_lock_path(root);
     std::error_code ec;
-    std::filesystem::remove(setup_lock_path(root), ec);
+    std::filesystem::remove(path, ec);
+    std::error_code xec;
+    return !std::filesystem::exists(path, xec) && !xec;
 }
 
 }  // namespace lsm::runtime

@@ -9617,6 +9617,57 @@ Linux packaging scripts only.
     253-256. Both-OS
     lsm_internal_save_answers_tests
     extended. Real-hardware readback 🔬.
+258. ✅ One-shot marker lifecycle failures
+    no longer fail silently. The setup
+    lock write returned nothing and its
+    removal was discarded, so setup
+    could drive the runtime with no
+    marker keeping other actors off it,
+    or a marker naming this daemon
+    could outlive setup and block every
+    start until the daemon restarted.
+    The post-setup cleanup wrote its
+    setup-cleaned and compact-pending
+    markers unchecked, so the cleanup
+    could repeat at every start or the
+    freed disk space was never given
+    back. The idle compact discarded
+    clearing compact-pending (after
+    success and after giving up) and
+    the compact-last note, so a
+    leftover request shut macOS down
+    and compacted again at the next
+    idle stretch -- the give-up path
+    never gave up. Apps/remove
+    appended the hidden-apps record
+    and removed the cached icons
+    unchecked, so the app scan could
+    bring a removed app back and a
+    stale icon could outlive it. The
+    lsm-installing checkpoint write
+    and removals were discarded, so a
+    restart could redo disk
+    preparation or keep resuming a
+    finished installation. And the
+    saved-password cleanup discarded
+    its removals: a pending password
+    record that stayed blocked every
+    later password change, and a stale
+    saved password a custom account
+    replaced could stay for the
+    Manager to show. Writes now close
+    and read back, removals verify the
+    record is gone, and a failure logs
+    (or, for the password reconcile,
+    answers) the shared
+    `lsm/internal_save_answers.hpp`
+    line naming the record and VM --
+    never a password value -- with
+    success answers unchanged. Both-OS
+    `lsm_internal_save_answers_tests`
+    and `lsm_setup_lock_tests`
+    extended. Real-hardware
+    readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
