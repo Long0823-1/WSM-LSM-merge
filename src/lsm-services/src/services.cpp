@@ -47,6 +47,7 @@ struct ClipboardBridge::Impl {
     std::atomic<bool> running{false};
     std::atomic<bool> suppress_next{false};
     HWND hwnd = nullptr;
+    DWORD thread_id = 0;
     std::thread thread;
 
     static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -96,6 +97,7 @@ bool ClipboardBridge::start(TextCallback on_host_clipboard_change) {
             0, 0, 0, 0, HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr
         );
         SetWindowLongPtrW(impl_->hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(impl_.get()));
+        impl_->thread_id = GetCurrentThreadId();
         AddClipboardFormatListener(impl_->hwnd);
         impl_->running.store(true);
         ready.store(true);
@@ -119,7 +121,25 @@ bool ClipboardBridge::start(TextCallback on_host_clipboard_change) {
 
 void ClipboardBridge::stop() {
     if (!impl_->running.load()) return;
-    if (impl_->hwnd) PostMessageW(impl_->hwnd, WM_QUIT, 0, 0);
+    // Parity item 288: the quit post was discarded
+    // in front of an unconditional join(), so a
+    // failed post hung the caller instead of
+    // stopping the monitor thread. Retry the post
+    // (with a thread-message fallback for a dead
+    // window) until it lands or the thread exited.
+    while (impl_->thread.joinable() &&
+           impl_->running.load()) {
+        bool posted = false;
+        if (impl_->hwnd)
+            posted = PostMessageW(impl_->hwnd,
+                                  WM_QUIT, 0, 0) != 0;
+        if (!posted && impl_->thread_id)
+            posted = PostThreadMessageW(
+                         impl_->thread_id,
+                         WM_QUIT, 0, 0) != 0;
+        if (posted) break;
+        Sleep(10);
+    }
     if (impl_->thread.joinable()) impl_->thread.join();
 }
 

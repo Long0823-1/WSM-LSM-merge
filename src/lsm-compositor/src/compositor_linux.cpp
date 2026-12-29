@@ -2507,8 +2507,10 @@ void RootlessCompositor::refresh_windows(){
 bool RootlessCompositor::windows_visible() const {
  return impl_->windows_visible.load();
 }
-void RootlessCompositor::set_windows_visible(bool visible){
- if(impl_->windows_visible.exchange(visible)==visible)return;
+// Parity item 288: Linux shows/hides
+// synchronously, so it always reports applied.
+bool RootlessCompositor::set_windows_visible(bool visible){
+ if(impl_->windows_visible.exchange(visible)==visible)return true;
  if(!visible){
    // Hide host surfaces only. Tracked guest windows, descriptors and
    // retained frames survive so returning to Window mode re-shows
@@ -2523,7 +2525,7 @@ void RootlessCompositor::set_windows_visible(bool visible){
        if(kv.second.win)impl_->x.unmap_window(impl_->dpy,kv.second.win);
      impl_->x.flush(impl_->dpy);
    }
-   return;
+   return true;
  }
  // Show again: full repaint from retained frames.
  {
@@ -2552,6 +2554,7 @@ void RootlessCompositor::set_windows_visible(bool visible){
      }
    }
  }
+ return true;
 }
 bool RootlessCompositor::is_running() const noexcept {return impl_->running.load();}
 std::string RootlessCompositor::gpu_adapter_name() const {
@@ -3094,7 +3097,9 @@ bool RootlessCompositor::inject_input_for_test(uint64_t id,const std::string& ac
 bool RootlessCompositor::set_window_identity(uint64_t id,const std::string&,const std::string&){
  std::lock_guard<std::recursive_mutex> lk(impl_->mu);return impl_->wins.count(id)!=0;
 }
-void RootlessCompositor::set_ui_scale(float s){impl_->scale=std::clamp(s,0.5f,3.0f);}
+// Parity item 288: Linux applies the scale
+// synchronously, so it always reports applied.
+bool RootlessCompositor::set_ui_scale(float s){impl_->scale=std::clamp(s,0.5f,3.0f);return true;}
 float RootlessCompositor::ui_scale() const {return impl_->scale.load();}
 void RootlessCompositor::set_frame_density(float d){impl_->density=std::max(0.25f,d);}
 bool RootlessCompositor::window_screen_rect(uint64_t id,int& l,int& t,int& r,int& b) const {

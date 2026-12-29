@@ -11372,6 +11372,66 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 287", self.docs)
 
+    def test_compositor_control_posts_named(self):
+        # Parity item 288: the compositor's
+        # show/hide and rescale posts to its
+        # pump thread were discarded after
+        # exchanging the new value in, so a
+        # failed post read as already applied
+        # and was never retried; the stop()
+        # quit posts were discarded in front
+        # of an unconditional join().
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_install_status.hpp")
+        self.assertIn("Parity item 288", header)
+        for fn in ("windows_visibility_warning(",
+                   "ui_scale_apply_warning("):
+            self.assertIn(fn, header)
+        comp_h = read(
+            "src/lsm-compositor/include/lsm/"
+            "compositor.hpp")
+        self.assertIn(
+            "bool set_windows_visible(", comp_h)
+        self.assertIn(
+            "bool set_ui_scale(", comp_h)
+        comp = read(
+            "src/lsm-compositor/src/"
+            "compositor.cpp")
+        self.assertIn("Parity item 288", comp)
+        for token in ("visible_post_pending",
+                      "rescale_post_pending",
+                      "PostThreadMessageW"):
+            self.assertIn(token, comp)
+        linux = read(
+            "src/lsm-compositor/src/"
+            "compositor_linux.cpp")
+        self.assertIn("Parity item 288", linux)
+        self.assertIn(
+            "bool RootlessCompositor::"
+            "set_windows_visible(", linux)
+        self.assertIn(
+            "bool RootlessCompositor::"
+            "set_ui_scale(", linux)
+        services = read(
+            "src/lsm-services/src/services.cpp")
+        self.assertIn("Parity item 288", services)
+        self.assertIn(
+            "PostThreadMessageW", services)
+        lsmd = read("src/lsm-runtime/src/lsmd.cpp")
+        self.assertIn(
+            "windows_visibility_warning(", lsmd)
+        self.assertIn(
+            "ui_scale_apply_warning(", lsmd)
+        self.assertIn(
+            "Parity item 288",
+            read("tests/"
+                 "lsm_app_install_status_tests.cpp"))
+        self.assertIn(
+            "288. \u2705", self.parity)
+        self.assertIn(
+            "parity item 288", self.docs)
+
     def test_guest_scripts_resolve_from_dev_build(self):
         # Parity item 232: lsmd.exe
         # running from

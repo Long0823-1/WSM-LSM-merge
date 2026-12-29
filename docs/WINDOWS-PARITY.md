@@ -10655,6 +10655,41 @@ Linux packaging scripts only.
     lsm_app_install_status_tests and
     lsm_compositor_test_answers_tests extended
     (all combinations). Real-hardware readback 🔬.
+288. ✅ A failed compositor control post is named and
+    kept pending, and stop no longer hangs on a
+    discarded quit post. set_windows_visible and
+    set_ui_scale exchanged the new value in before
+    posting to the pump thread, so a failed
+    PostMessage (show/hide, rescale; the
+    WM_DPICHANGED rescale post likewise) read as
+    already applied on the next call with the same
+    value and was never retried: rootless windows
+    could stay visible in Desktop mode or hidden
+    in Window mode, or keep the old scale and
+    input mapping, with nothing logged behind the
+    display-mode/scale success answers. Both
+    setters now report whether the post landed
+    (retrying it once, then keeping it pending so
+    the next call with the same value re-posts),
+    and the daemon names a failure in its log
+    (shared `lsm/app_install_status.hpp`
+    windows_visibility_warning /
+    ui_scale_apply_warning). The compositor and
+    clipboard stop() quit posts were likewise
+    discarded in front of an unconditional join(),
+    so a failed post hung the daemon instead of
+    stopping it; stop now retries the post, with
+    a thread-message fallback for a dead control
+    window, until it lands or the pump exited.
+    Linux applies visibility and scale
+    synchronously, so its setters always report
+    applied. Audited and left best-effort on
+    purpose: the tray-quit Manager WM_CLOSE post
+    (a wait and a terminate fallback follow it).
+    Success behaviour and bytes are unchanged.
+    Both-OS `lsm_app_install_status_tests`
+    extended (all combinations). Real-hardware
+    readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

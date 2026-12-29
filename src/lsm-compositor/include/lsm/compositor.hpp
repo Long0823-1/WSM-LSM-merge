@@ -161,7 +161,12 @@ public:
     // retained frames survive, and no new host window is created
     // while hidden. Showing again recreates host windows from the
     // tracked descriptors (Window mode return).
-    void set_windows_visible(bool visible);
+    // Returns whether the show/hide landed (parity
+    // item 288): on Windows it is a PostMessage to
+    // the pump thread that can fail, kept pending
+    // so the next call with the same value retries
+    // it; Linux applies it synchronously.
+    bool set_windows_visible(bool visible);
     bool windows_visible() const;
 
     // Guest -> Host window lifecycle & frame submission
@@ -225,7 +230,9 @@ public:
     // Size of macOS windows on Windows: runtime points x scale = Windows pixels (1.0 to 3.0).
     // Without it a 150 % / 200 % Windows display showed Mac apps at their 100 % size, with text
     // far smaller than every Windows app. Windows follow on their next geometry update.
-    void set_ui_scale(float scale);
+    // Returns whether the rescale landed (parity
+    // item 288), like set_windows_visible above.
+    bool set_ui_scale(float scale);
     float ui_scale() const;
     // Frame pixels per runtime point (2 on a HiDPI runtime screen). Frames are drawn at their
     // own size, never stretched to the window: a window partly outside the runtime's screen

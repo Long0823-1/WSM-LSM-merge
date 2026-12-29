@@ -1348,8 +1348,18 @@ int main(int argc, char** argv) {
         const std::string v = display_scale_setting();
         float k = v == "auto" ? static_cast<float>(host_dpi_scale())
                               : static_cast<float>(std::atof(v.c_str()));
-        compositor.set_ui_scale(k);
+        // Parity item 288: the pref first (a manual
+        // pref re-applies its scale inside), so the
+        // judged set_ui_scale is the last word and
+        // a failed rescale post is named instead of
+        // discarded behind the success answer; the
+        // pending post retries on the next apply.
         compositor.set_scale_pref(v);
+        if (const std::string warning =
+                lsm::runtime::ui_scale_apply_warning(
+                    compositor.set_ui_scale(k));
+            !warning.empty())
+            std::cerr << "[lsmd] " << warning << "\n";
     };
     auto ui_scale_setting = [&]() {
         const std::string v = display_scale_setting();
@@ -1476,7 +1486,16 @@ int main(int argc, char** argv) {
                       << mode << "\n";
         const bool desktop = mode == "desktop";
         g_desktop_mode.store(desktop);
-        compositor.set_windows_visible(!desktop);
+        // Parity item 288: name a failed show/hide
+        // post instead of discarding it behind the
+        // success answer; the pending post retries
+        // on the next display-mode apply.
+        if (const std::string warning =
+                lsm::runtime::windows_visibility_warning(
+                    !desktop,
+                    compositor.set_windows_visible(!desktop));
+            !warning.empty())
+            std::cerr << "[lsmd] " << warning << "\n";
         // Tell the guest agent too (Linux parity): in Desktop mode
         // it stops rootless capture instead of streaming menus the
         // host then has to hide. No-op while the bridge is down.

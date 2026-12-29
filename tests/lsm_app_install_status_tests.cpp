@@ -440,6 +440,32 @@ int main() {
            "runtime to this PC's clipboard; "
            "pasting here may give older text.");
 
+    // Parity item 288: a failed show/hide or
+    // rescale control post to the compositor pump
+    // is named per direction; an applied post is
+    // silent in both directions.
+    assert(windows_visibility_warning(true, true)
+               .empty());
+    assert(windows_visibility_warning(false, true)
+               .empty());
+    assert(windows_visibility_warning(true, false) ==
+           "Couldn't show the macOS runtime "
+           "windows on this PC; they may stay "
+           "hidden while showing them is "
+           "retried.");
+    assert(windows_visibility_warning(false, false) ==
+           "Couldn't hide the macOS runtime "
+           "windows on this PC; they may stay "
+           "on screen while hiding them is "
+           "retried.");
+    assert(ui_scale_apply_warning(true).empty());
+    assert(ui_scale_apply_warning(false) ==
+           "Couldn't apply the display scale "
+           "to the macOS runtime windows on "
+           "this PC; they may keep the "
+           "previous size while applying it "
+           "is retried.");
+
     std::cout << "lsm_app_install_status_tests: ok\n";
     return 0;
 }
