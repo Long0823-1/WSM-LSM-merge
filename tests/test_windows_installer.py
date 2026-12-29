@@ -11780,6 +11780,51 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 295", self.docs)
 
+    def test_audio_retry_and_vanished_window_key(self):
+        # Parity item 296: the audio bridge was
+        # initialized once at daemon start, so a
+        # device plugged in later or a dead PCM
+        # player stayed silent until the daemon
+        # restarted (Windows also kept its claim
+        # after a device error); and on_key never
+        # checked the guest window still exists, so
+        # a press on a vanished window typed into
+        # the guest's frontmost app.
+        services_hpp = read(
+            "src/lsm-services/include/lsm/"
+            "services.hpp")
+        self.assertIn("Parity item 296", services_hpp)
+        self.assertIn(
+            "audio_bridge_retry_due(", services_hpp)
+        for path in (
+                "src/lsm-services/src/services.cpp",
+                "src/lsm-services/src/"
+                "services_linux.cpp"):
+            src = read(path)
+            self.assertIn("Parity item 296", src)
+            self.assertIn(
+                "audio_bridge_retry_due(", src)
+            self.assertIn("initialize_locked(", src)
+        hdr = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_install_status.hpp")
+        self.assertIn("Parity item 296", hdr)
+        self.assertIn(
+            "vanished_window_key_warning(", hdr)
+        streamer = read(
+            "src/lsm-runtime/src/window_streamer.cpp")
+        self.assertIn("Parity item 296", streamer)
+        self.assertIn(
+            "vanished_window_key_warning(", streamer)
+        self.assertIn(
+            "Parity item 296",
+            read("tests/"
+                 "lsm_app_install_status_tests.cpp"))
+        self.assertIn(
+            "296. \u2705", self.parity)
+        self.assertIn(
+            "parity item 296", self.docs)
+
     def test_guest_scripts_resolve_from_dev_build(self):
         # Parity item 232: lsmd.exe
         # running from

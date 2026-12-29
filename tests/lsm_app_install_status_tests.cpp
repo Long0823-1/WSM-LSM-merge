@@ -20,6 +20,7 @@
 // wording verbatim); Linux has no such refusal
 // (one handler, no vetting, no busy check).
 #include "lsm/app_install_status.hpp"
+#include "lsm/services.hpp"  // parity item 296
 #include "lsm/compositor.hpp"  // parity item 289
 
 #include <cassert>
@@ -744,6 +745,27 @@ int main() {
            "the macOS runtime; its window is covered "
            "there and no raise could be sent for it, "
            "so the focus change was held back.");
+
+    // Parity item 296: a down audio bridge retries
+    // on write (first retry immediate, then every
+    // 5 s, never while initialized), and a key press
+    // for a vanished guest window is named once per
+    // episode while releases stay silent (they always
+    // go through so held keys cannot stick).
+    assert(!lsm::services::audio_bridge_retry_due(true, -1, 0));
+    assert(!lsm::services::audio_bridge_retry_due(true, 0, 999999));
+    assert(lsm::services::audio_bridge_retry_due(false, -1, 0));
+    assert(!lsm::services::audio_bridge_retry_due(false, 1000, 5999));
+    assert(lsm::services::audio_bridge_retry_due(false, 1000, 6000));
+    assert(lsm::services::audio_bridge_retry_due(false, 1000, 999999));
+    assert(vanished_window_key_warning(false, false).empty());
+    assert(vanished_window_key_warning(false, true).empty());
+    assert(vanished_window_key_warning(true, true).empty());
+    assert(vanished_window_key_warning(true, false) ==
+           "Couldn't send that keystroke to the "
+           "macOS runtime; its window is no longer "
+           "there, so the key was held back instead "
+           "of going to another app.");
 
     std::cout << "lsm_app_install_status_tests: ok\n";
     return 0;
