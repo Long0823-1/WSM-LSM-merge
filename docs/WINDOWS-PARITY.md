@@ -9584,6 +9584,39 @@ Linux packaging scripts only.
     items 253-255. Both-OS
     lsm_internal_save_answers_tests
     extended. Real-hardware readback 🔬.
+257. ✅ VM-delete cleanup leftovers no
+    longer fail silently. Deleting a VM
+    discarded every state-cleanup
+    removal: the shared Windows cleanup
+    (app library and icon cache,
+    hidden/recent apps, shared-folder
+    config and token, identity state,
+    guest SSH config, temporary-CSR
+    state, runtime-ready marker,
+    post-setup markers, the saved
+    password and the legacy records it
+    owns) and the Linux daemon/CLI
+    delete paths (app library, guest
+    SSH config, shared-folder config,
+    WebDAV token, legacy app library,
+    fresh-install state) all removed
+    with the result discarded, so a
+    record that stayed was inherited by
+    a VM recreated under the same name
+    behind the deleted success answer
+    with no trace. Every removal now
+    verifies the record is gone (the
+    guest SSH and temporary-CSR state
+    through their loaders) and a
+    leftover logs (daemon) or warns on
+    stderr (CLI) the shared
+    lsm/internal_save_answers.hpp line
+    naming the records and VM, with
+    answers, success lines and exit
+    codes unchanged, like items
+    253-256. Both-OS
+    lsm_internal_save_answers_tests
+    extended. Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

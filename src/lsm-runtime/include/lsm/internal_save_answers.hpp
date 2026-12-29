@@ -51,6 +51,7 @@
 // lines below; empty when it persisted,
 // so callers log only failures.
 #include <string>
+#include <vector>
 
 namespace lsm::runtime {
 
@@ -307,6 +308,70 @@ inline std::string auto_start_registry_persist_log(
            "automatic startup does not "
            "match the saved setting until "
            "the next daemon start";
+}
+
+// Parity item 257: the remove side of
+// the same audit. Deleting a VM
+// discarded every state-cleanup
+// removal: the shared Windows cleanup
+// (app library/icons, hidden/recent
+// apps, shared-folder config and
+// token, identity state, guest SSH
+// config, temporary-CSR state,
+// runtime-ready marker, post-setup
+// markers, the saved password and
+// the legacy records it owns) and
+// the Linux daemon/CLI delete paths
+// (app library, guest SSH config,
+// shared-folder config, WebDAV
+// token, legacy app library,
+// fresh-install state) all removed
+// with the error_code discarded. A
+// removal that never landed -- a
+// read-only file, a non-empty
+// directory where a file was
+// expected, a locked record --
+// stayed behind the deleted success
+// answer with no trace, and a VM
+// recreated under the same name
+// inherited it: the old app library,
+// shared folders and token, or the
+// saved password of a VM the user
+// believed deleted. The removals now
+// verify the record is gone (an
+// unreadable existence check proves
+// nothing, like the read-backs
+// above) and a leftover logs (daemon)
+// or warns (CLI) through the shared
+// line below naming the records and
+// VM; answers, success lines and
+// exit codes are unchanged because
+// the VM itself is already deleted.
+inline std::string
+vm_delete_cleanup_leftover_log(
+    const std::string& vm_name,
+    const std::vector<std::string>&
+        leftovers) {
+    std::string records;
+    std::vector<std::string> seen;
+    for (const std::string& record :
+         leftovers) {
+        if (record.empty()) continue;
+        bool dup = false;
+        for (const std::string& s : seen)
+            dup = dup || s == record;
+        if (dup) continue;
+        seen.push_back(record);
+        if (!records.empty())
+            records += ", ";
+        records += record;
+    }
+    if (records.empty()) return "";
+    return "could not remove the " +
+           records + " of deleted VM " +
+           vm_name +
+           "; recreating that name could "
+           "inherit it";
 }
 
 }  // namespace lsm::runtime
