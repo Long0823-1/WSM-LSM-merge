@@ -8,6 +8,12 @@
 // all started the overwrite, and a
 // copy that could not start answered
 // 200 {"ok":false} with no error.
+// Parity item 263: the copy command
+// itself printed the saved line and
+// exited 0 over a non-terminating
+// Copy-Item failure, so the legacy
+// job completed successfully over a
+// stale or half-copied template.
 #include "lsm/template_save_answers.hpp"
 
 #include <cassert>
@@ -84,21 +90,63 @@ int main() {
             "C:\\o'brien\\vms\\vm1\\OVMF_VARS.fd",
             "C:\\o'brien\\runtime\\templates");
     assert(cmd ==
-           "powershell.exe -NoProfile "
-           "-Command \"Copy-Item "
-           "'C:\\o''brien\\vms\\vm1\\"
-           "disk.qcow2' "
-           "'C:\\o''brien\\runtime\\"
-           "templates\\macos-base.qcow2' "
-           "-Force; Copy-Item "
-           "'C:\\o''brien\\vms\\vm1\\"
-           "OVMF_VARS.fd' "
-           "'C:\\o''brien\\runtime\\"
-           "templates\\OVMF_VARS.fd' "
-           "-Force; Write-Host 'Reusable "
-           "runtime template saved to "
-           "C:\\o'brien\\runtime\\"
-           "templates'\"");
+           "powershell.exe -NoProfile -Command"
+           " \"$ErrorActionPreference='Stop'; try {"
+           " Copy-Item -LiteralPath"
+           " 'C:\\o''brien\\vms\\vm1\\disk.qcow2'"
+           " -Destination"
+           " 'C:\\o''brien\\runtime\\templates\\macos-base.qcow2.tmp'"
+           " -Force; Copy-Item -LiteralPath"
+           " 'C:\\o''brien\\vms\\vm1\\OVMF_VARS.fd'"
+           " -Destination"
+           " 'C:\\o''brien\\runtime\\templates\\OVMF_VARS.fd.tmp'"
+           " -Force; if ((Get-Item -LiteralPath"
+           " 'C:\\o''brien\\runtime\\templates\\macos-base.qcow2.tmp').Length"
+           " -ne (Get-Item -LiteralPath"
+           " 'C:\\o''brien\\vms\\vm1\\disk.qcow2').Length)"
+           " { throw 'template disk copy did not"
+           " land' }; if ((Get-Item -LiteralPath"
+           " 'C:\\o''brien\\runtime\\templates\\OVMF_VARS.fd.tmp').Length"
+           " -ne (Get-Item -LiteralPath"
+           " 'C:\\o''brien\\vms\\vm1\\OVMF_VARS.fd').Length)"
+           " { throw 'template NVRAM copy did not"
+           " land' }; Move-Item -LiteralPath"
+           " 'C:\\o''brien\\runtime\\templates\\macos-base.qcow2.tmp'"
+           " -Destination"
+           " 'C:\\o''brien\\runtime\\templates\\macos-base.qcow2'"
+           " -Force; Move-Item -LiteralPath"
+           " 'C:\\o''brien\\runtime\\templates\\OVMF_VARS.fd.tmp'"
+           " -Destination"
+           " 'C:\\o''brien\\runtime\\templates\\OVMF_VARS.fd'"
+           " -Force; Write-Host 'Reusable runtime"
+           " template saved to"
+           " C:\\o''brien\\runtime\\templates' }"
+           " catch { Remove-Item -LiteralPath"
+           " 'C:\\o''brien\\runtime\\templates\\macos-base.qcow2.tmp',"
+           " 'C:\\o''brien\\runtime\\templates\\OVMF_VARS.fd.tmp'"
+           " -Force -ErrorAction SilentlyContinue;"
+           " Write-Host ('Reusable runtime"
+           " template save failed: ' +"
+           " $_.Exception.Message); exit 1 }\"");
+
+    // Parity item 263: the saved line
+    // is reachable only after both
+    // verified copies are moved over
+    // the template, and every failure
+    // path names itself and exits 1 --
+    // a non-terminating Copy-Item
+    // error can no longer fall through
+    // to a saved claim at exit 0.
+    assert(cmd.find("$ErrorAction") <
+           cmd.find("Copy-Item"));
+    assert(cmd.rfind("Move-Item") <
+           cmd.find("template saved"));
+    assert(cmd.find("template saved") <
+           cmd.find("catch"));
+    assert(cmd.find("save failed") >
+           cmd.find("catch"));
+    assert(cmd.find("exit 1") >
+           cmd.find("save failed"));
 
     std::cout << "template save answers "
                  "tests passed\n";

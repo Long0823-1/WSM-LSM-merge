@@ -12287,6 +12287,50 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 262", self.docs)
 
+    def test_template_save_copy_verified(self):
+        # Parity item 263: the template
+        # save copy printed the saved line
+        # and exited 0 over a
+        # non-terminating Copy-Item
+        # failure, so the legacy job
+        # completed successfully over a
+        # stale or half-copied template.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "template_save_answers.hpp")
+        self.assertIn("Parity item 263", header)
+        for text in (
+                "$ErrorActionPreference='Stop'",
+                "Copy-Item -LiteralPath ",
+                "macos-base.qcow2",
+                "disk copy did not land",
+                "NVRAM copy did not land",
+                "Move-Item -LiteralPath ",
+                "Reusable runtime template ",
+                "save failed: ",
+                "exit 1"):
+            self.assertIn(text, header)
+        # The old unconditional saved line
+        # straight after the second
+        # Copy-Item is gone; the saved
+        # claim follows the verified move.
+        self.assertNotIn(
+            '" -Force; Write-Host \'Reusable "',
+            header)
+        self.assertLess(
+            header.index("Move-Item -LiteralPath "),
+            header.index('"saved to " +'))
+        tests = read(
+            "tests/"
+            "lsm_template_save_answers_"
+            "tests.cpp")
+        self.assertIn("item 263", tests)
+        self.assertIn(
+            "263. \u2705 The template save copy",
+            self.parity)
+        self.assertIn(
+            "parity item 263", self.docs)
+
     def test_whpx_probe_tolerates_crlf_output(self):
         # Parity item 251: QEMU prints CRLF on Windows and .NET
         # regex $ anchors before \n only, so (?m)^whpx$ never

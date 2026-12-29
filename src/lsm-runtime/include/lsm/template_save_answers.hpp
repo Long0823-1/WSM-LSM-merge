@@ -28,6 +28,33 @@
 // The gate and the command now live
 // here; the success answer 200
 // {"ok":true} is unchanged.
+//
+// Parity item 263: the copy itself
+// still claimed success it did not
+// earn. Copy-Item reports a locked
+// destination, a full disk or a
+// vanished source as a non-terminating
+// error, so the command ran on to
+// Write-Host '... template saved ...'
+// and powershell.exe exited 0; the
+// legacy job then answered
+// "Completed successfully" at 100%
+// over the previous (or half-copied:
+// new disk, old NVRAM) template, and
+// telemetry has_template kept reading
+// the stale disk as current. The
+// command now stops on the first
+// error, copies both files to .tmp
+// siblings, verifies each landed at
+// the source size, and only then
+// moves the pair over the template
+// and prints the saved line; any
+// failure removes the .tmp files,
+// names the failure and exits 1, so
+// the job reports the exit code
+// instead of a saved template. The
+// saved line and the success answer
+// are unchanged.
 #include <string>
 
 #include "lsm/vm_compact_answers.hpp"
@@ -122,25 +149,80 @@ powershell_single_quoted(
 // runtime\templates folder; the
 // template file names are the ones
 // telemetry's has_template reads.
+// Parity item 263: -LiteralPath (a
+// bracket in the root is not a
+// wildcard), $ErrorActionPreference
+// 'Stop' so a Copy-Item failure is
+// terminating, .tmp siblings verified
+// at the source size before the pair
+// is moved over the template, and a
+// failure that names itself and exits
+// 1 instead of the saved line at
+// exit 0. The saved line is quoted
+// like the paths, so a root
+// containing ' no longer breaks it
+// either.
 inline std::string template_save_command(
     const std::string& disk,
     const std::string& nvram,
     const std::string& template_dir) {
+    const std::string disk_dest =
+        template_dir + "\\macos-base.qcow2";
+    const std::string nvram_dest =
+        template_dir + "\\OVMF_VARS.fd";
+    const std::string disk_tmp =
+        disk_dest + ".tmp";
+    const std::string nvram_tmp =
+        nvram_dest + ".tmp";
     return "powershell.exe -NoProfile "
-           "-Command \"Copy-Item " +
+           "-Command \""
+           "$ErrorActionPreference='Stop'; "
+           "try { Copy-Item -LiteralPath " +
            powershell_single_quoted(disk) +
-           " " +
-           powershell_single_quoted(
-               template_dir +
-               "\\macos-base.qcow2") +
-           " -Force; Copy-Item " +
+           " -Destination " +
+           powershell_single_quoted(disk_tmp) +
+           " -Force; Copy-Item -LiteralPath " +
            powershell_single_quoted(nvram) +
-           " " +
+           " -Destination " +
+           powershell_single_quoted(nvram_tmp) +
+           " -Force; if ((Get-Item "
+           "-LiteralPath " +
+           powershell_single_quoted(disk_tmp) +
+           ").Length -ne (Get-Item "
+           "-LiteralPath " +
+           powershell_single_quoted(disk) +
+           ").Length) { throw 'template "
+           "disk copy did not land' }; "
+           "if ((Get-Item -LiteralPath " +
+           powershell_single_quoted(nvram_tmp) +
+           ").Length -ne (Get-Item "
+           "-LiteralPath " +
+           powershell_single_quoted(nvram) +
+           ").Length) { throw 'template "
+           "NVRAM copy did not land' }; "
+           "Move-Item -LiteralPath " +
+           powershell_single_quoted(disk_tmp) +
+           " -Destination " +
+           powershell_single_quoted(disk_dest) +
+           " -Force; Move-Item -LiteralPath " +
+           powershell_single_quoted(nvram_tmp) +
+           " -Destination " +
+           powershell_single_quoted(nvram_dest) +
+           " -Force; Write-Host " +
            powershell_single_quoted(
-               template_dir + "\\OVMF_VARS.fd") +
-           " -Force; Write-Host 'Reusable "
-           "runtime template saved to " +
-           template_dir + "'\"";
+               "Reusable runtime template "
+               "saved to " +
+               template_dir) +
+           " } catch { Remove-Item "
+           "-LiteralPath " +
+           powershell_single_quoted(disk_tmp) +
+           ", " +
+           powershell_single_quoted(nvram_tmp) +
+           " -Force -ErrorAction "
+           "SilentlyContinue; Write-Host "
+           "('Reusable runtime template "
+           "save failed: ' + "
+           "$_.Exception.Message); exit 1 }\"";
 }
 
 }  // namespace lsm::runtime
