@@ -243,6 +243,11 @@ private:
 public:
     const std::string& vm_dir() const { return vm_dir_; }
     void log(const std::string& line) const;
+    // Parity item 258: remove the lsm-installing
+    // checkpoint and verify it is gone; a
+    // leftover logs naming the VM instead of
+    // being discarded.
+    void clear_installing_marker();
 private:
 
     std::string root_, vm_dir_, reims_ctl_, qemu_img_, share_dir_;

@@ -51,6 +51,7 @@
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
+#include <iostream>
 #include <iterator>
 #include <random>
 #include <sstream>
@@ -300,21 +301,50 @@ void Provisioner::record_setup_result(bool ready, const std::string& why) {
             // install no longer deletes another VM's saved password.
             // The legacy shared files go too, but only when this VM
             // is their recorded owner.
-            std::error_code ec;
+            // Parity item 258: verify each
+            // removal landed; a stale saved
+            // password that stayed is shown
+            // by the Manager for an account
+            // whose password is the user's
+            // own. Log naming the records,
+            // never a password value.
+            std::vector<std::string> leftovers;
+            const auto remove_checked =
+                [&](const char* label,
+                    const std::string& path) {
+                    if (path.empty()) return;
+                    std::error_code ec;
+                    fs::remove(path, ec);
+                    std::error_code xec;
+                    if (fs::exists(path, xec) || xec)
+                        leftovers.push_back(label);
+                };
             const std::string saved =
                 runtime_password_path(root_, vm_);
             if (!saved.empty()) {
-                fs::remove(saved, ec);
-                fs::remove(runtime_password_pending_path(root_, vm_),
-                           ec);
+                remove_checked("saved password", saved);
+                remove_checked(
+                    "pending password record",
+                    runtime_password_pending_path(root_,
+                                                  vm_));
             }
             if (legacy_runtime_password_owner(root_) == vm_) {
-                fs::remove(legacy_runtime_password_path(root_), ec);
-                fs::remove(legacy_runtime_password_pending_path(root_),
-                           ec);
-                fs::remove(legacy_runtime_password_owner_path(root_),
-                           ec);
+                remove_checked(
+                    "legacy saved password",
+                    legacy_runtime_password_path(root_));
+                remove_checked(
+                    "legacy pending password record",
+                    legacy_runtime_password_pending_path(
+                        root_));
+                remove_checked(
+                    "legacy saved-password owner",
+                    legacy_runtime_password_owner_path(
+                        root_));
             }
+            { const std::string stale_log =
+                  stale_saved_password_clear_log(
+                      vm_, leftovers);
+              if (!stale_log.empty()) log(stale_log); }
         }
     }
     FreshInstallState state;
@@ -1435,8 +1465,7 @@ bool Provisioner::step_boot_recovery(bool* setup_detected) {
     auto detect_installed_macos = [&](const char* phase) {
         if (ssh_ok(8000, false)) {
             log(std::string("booting recovery (") + phase + "): installed macOS account is already reachable; preserving disk and continuing sign-in");
-            std::error_code ec;
-            fs::remove(vm_dir_ + "\\lsm-installing", ec);
+            clear_installing_marker();
             if (setup_detected) *setup_detected = true;
             return true;
         }
@@ -1449,8 +1478,7 @@ bool Provisioner::step_boot_recovery(bool* setup_detected) {
                 if (screen_dump(confirm, cw, ch) &&
                     recognize_setup_assistant(confirm.data(), cw, ch).step == first.step) {
                     log(std::string("booting recovery (") + phase + "): installed macOS Setup Assistant detected; preserving disk and continuing account setup");
-                    std::error_code ec;
-                    fs::remove(vm_dir_ + "\\lsm-installing", ec);
+                    clear_installing_marker();
                     if (setup_detected) *setup_detected = true;
                     return true;
                 }
@@ -1539,7 +1567,37 @@ bool Provisioner::step_install() {
                 "/tmp/lsm-install.log")) {
         fail("LSM couldn't start the macOS installation command. Save a diagnostic report."); return false;
     }
-    std::ofstream(vm_dir_ + "\\lsm-installing", std::ios::binary) << "startosinstall launched\n";
+    {
+        // Parity item 258: the resume
+        // checkpoint closes and reads back;
+        // a write that never landed logs
+        // naming the VM instead of a restart
+        // redoing disk preparation blind.
+        const std::string checkpoint =
+            vm_dir_ + "\\lsm-installing";
+        const std::string content =
+            "startosinstall launched\n";
+        bool persisted = false;
+        {
+            std::ofstream f(checkpoint, std::ios::binary);
+            f << content;
+            f.close();
+            persisted = static_cast<bool>(f);
+        }
+        if (persisted) {
+            std::ifstream back(checkpoint,
+                               std::ios::binary);
+            const std::string read_back(
+                (std::istreambuf_iterator<char>(back)),
+                std::istreambuf_iterator<char>());
+            persisted = back && read_back == content;
+        }
+        const std::string checkpoint_log =
+            install_checkpoint_persist_log(vm_,
+                                           persisted);
+        if (!checkpoint_log.empty())
+            log(checkpoint_log);
+    }
     // Confirm the launch (parity item 235, audit A6): the old code
     // returned at once, so a startosinstall that refused (red
     // verdict) was only noticed by step_wait_first_boot's screen
@@ -1566,7 +1624,7 @@ bool Provisioner::step_install() {
                 if (v == Verdict::Red) {
                     if (++red_frames >= 2) {
                         std::error_code ec;
-                        fs::remove(vm_dir_ + "\\lsm-installing", ec);
+                        clear_installing_marker();
                         fs::create_directories(root_ + "\\logs", ec);
                         fs::copy_file(root_ + "\\cache\\tmp\\prov_screen.ppm",
                                       root_ + "\\logs\\installer-error-screen.ppm",
@@ -1656,8 +1714,7 @@ bool Provisioner::step_wait_first_boot() {
             else if (card_since < 0) card_since = t;
             if (card && saw_dark && t >= 8 * 60 && t - card_since >= 90 && quiet_since >= 0 && t - quiet_since >= 120) {
                 log("macOS initial setup detected (unrecognised Setup Assistant screen, disk quiet); starting LSM account setup");
-                std::error_code ec;
-                fs::remove(vm_dir_ + "\\lsm-installing", ec);
+                clear_installing_marker();
                 return true;
             }
         }
@@ -1667,8 +1724,7 @@ bool Provisioner::step_wait_first_boot() {
             if (screen_dump(confirmation, cw, ch) &&
                 recognize_setup_assistant(confirmation.data(), cw, ch).step == setup_screen.step) {
                 log("macOS initial setup detected; starting LSM account setup");
-                std::error_code ec;
-                fs::remove(vm_dir_ + "\\lsm-installing", ec);
+                clear_installing_marker();
                 return true;
             }
         }
@@ -1685,7 +1741,7 @@ bool Provisioner::step_wait_first_boot() {
         if (captured && screen_verdict == Verdict::Red &&
             ++red_frames >= 2) {
             std::error_code ec;
-            fs::remove(vm_dir_ + "\\lsm-installing", ec);
+            clear_installing_marker();
             fs::create_directories(root_ + "\\logs", ec);
             fs::copy_file(root_ + "\\cache\\tmp\\prov_screen.ppm", root_ + "\\logs\\installer-error-screen.ppm",
                           fs::copy_options::overwrite_existing, ec);
@@ -1874,9 +1930,31 @@ bool Provisioner::make_payload(std::string& dir, std::string& err) {
 Provisioner::SetupLock::SetupLock(const std::string& root,
                                   const std::string& vm)
     : root_(root) {
-    write_setup_lock(root_, vm);
+    // Parity item 258: a lock that did not
+    // persist logs naming the VM instead of
+    // setup driving the runtime unmarked.
+    const std::string lock_log = setup_lock_persist_log(
+        vm, write_setup_lock(root_, vm));
+    if (!lock_log.empty())
+        std::cerr << "[lsmd] " << lock_log << "\n";
 }
-Provisioner::SetupLock::~SetupLock() { remove_own_setup_lock(root_); }
+Provisioner::SetupLock::~SetupLock() {
+    const std::string lock_log =
+        setup_lock_clear_log(remove_own_setup_lock(root_));
+    if (!lock_log.empty())
+        std::cerr << "[lsmd] " << lock_log << "\n";
+}
+
+void Provisioner::clear_installing_marker() {
+    const std::string marker = vm_dir_ + "\\lsm-installing";
+    std::error_code ec;
+    fs::remove(marker, ec);
+    std::error_code xec;
+    const bool cleared = !fs::exists(marker, xec) && !xec;
+    const std::string marker_log =
+        install_checkpoint_clear_log(vm_, cleared);
+    if (!marker_log.empty()) log(marker_log);
+}
 
 // Power off, wait until that QEMU is really gone (it holds the SSH port and the disk for a
 // moment after the stop), then start; a start that fails is retried.
@@ -3005,8 +3083,7 @@ bool Provisioner::step_finish() {
           lsm::runtime::runtime_ready_persist_log(
               vm_, lsm::core::mark_runtime_ready(root_, vm_));
       if (!ready_log.empty()) log(ready_log); }
-    std::error_code ec;
-    fs::remove(vm_dir_ + "\\lsm-installing", ec);
+    clear_installing_marker();
     // Record the chosen account (guest-ssh-<vm>.conf + ready state)
     // before reporting ready, so the first streamer connection
     // already resolves the right user.

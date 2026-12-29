@@ -1,6 +1,7 @@
 #include "lsm/child_processes.hpp"
 #include "lsm/runtime_password.hpp"
 #include "lsm/runtime_password_paths.hpp"
+#include "lsm/internal_save_answers.hpp"
 #include "lsm/guest_app_path.hpp"
 #include "lsm/ssh_private_key.hpp"
 #include "lsm/ssh_tools.hpp"
@@ -112,6 +113,21 @@ bool runtime_reachable(const std::string& root, const std::string& vm,
 }
 } // namespace
 
+// Parity item 258: clearing the pending
+// record was discarded, so a record that
+// stayed blocked every later password
+// change behind CREATE_NEW ("another
+// change is in progress") and reconcile
+// kept re-asking macOS. Verify it is gone.
+static bool clear_pending_password_record(
+    const std::string& pending) {
+    std::error_code ec;
+    std::filesystem::remove(pending, ec);
+    std::error_code xec;
+    return !std::filesystem::exists(pending, xec) &&
+           !xec;
+}
+
 bool reconcile_runtime_password_with_runner(
     const std::string& root, const std::string& vm, std::string& error,
     int (*runner)(const std::string&, const std::string&,
@@ -121,7 +137,11 @@ bool reconcile_runtime_password_with_runner(
     if (!runtime_password_pending(root, vm)) return true;
     std::string proposed;
     if (!read_file_trimmed(pending, proposed)) {
-        std::error_code ec; std::filesystem::remove(pending, ec);   // empty/corrupt: nothing to keep
+        // empty/corrupt: nothing to keep
+        if (!clear_pending_password_record(pending)) {
+            error = password_pending_clear_error(false);
+            return false;
+        }
         return true;
     }
     // Exit 0: macOS accepts the pending password (the change went through); 1: it doesn't.
@@ -129,7 +149,6 @@ bool reconcile_runtime_password_with_runner(
         "# lsm-reconcile\nset -u\npw=$(printf %s '" + guest_command_base64(proposed) + "' | /usr/bin/base64 -D)\n"
         "/usr/bin/dscl . -authonly " + runtime_guest_user(root, vm) + " \"$pw\" >/dev/null 2>&1 && exit 0\nexit 1\n";
     const int rc = runner(root, vm, script);
-    std::error_code ec;
     if (rc == 0) {
         if (!MoveFileExA(pending.c_str(),
                         runtime_password_path(root, vm).c_str(),
@@ -138,7 +157,13 @@ bool reconcile_runtime_password_with_runner(
         }
         return true;
     }
-    if (rc == 1) { std::filesystem::remove(pending, ec); return true; }
+    if (rc == 1) {
+        if (!clear_pending_password_record(pending)) {
+            error = password_pending_clear_error(false);
+            return false;
+        }
+        return true;
+    }
     error = "The macOS runtime is not responding. Start it, then try again.";
     return false;
 }
@@ -194,9 +219,14 @@ bool change_runtime_password_with_runner(
     const int rc = runner(root, vm, script);
     if (rc != 0) {
         if (rc >= 11 && rc <= 14) {
-            std::error_code ec; std::filesystem::remove(pending, ec);
+            const bool cleared =
+                clear_pending_password_record(pending);
             error = rc == 12 ? "The runtime account can't make changes right now. Restart the runtime and try again."
                              : "The password could not be changed. Start the runtime and try again.";
+            if (!cleared)
+                error += " " +
+                         password_pending_clear_error(
+                             false);
         } else {
             error = "The connection to the runtime was interrupted. LSM will check which password macOS accepted the next time you open or change it.";
         }

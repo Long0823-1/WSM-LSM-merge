@@ -11958,6 +11958,113 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 257", self.docs)
 
+    def test_marker_lifecycle_failures_logged(self):
+        # Parity item 258: the one-shot
+        # marker lifecycle discarded its
+        # results -- the setup lock
+        # write/removal, the post-setup
+        # setup-cleaned/compact-pending
+        # markers, clearing the compact
+        # request (success and give-up)
+        # and the compact-last note, the
+        # apps/remove hidden-apps append
+        # and icon-cache removals, the
+        # lsm-installing checkpoint
+        # write/removals, and the
+        # saved-password cleanup (pending
+        # record, stale saved password).
+        # Writes close and read back,
+        # removals verify the record is
+        # gone, failures log/answer the
+        # shared line naming the record
+        # and VM.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "internal_save_answers.hpp")
+        self.assertIn("Parity item 258", header)
+        for fn in ("setup_lock_persist_log(",
+                   "setup_lock_clear_log(",
+                   "post_setup_marker_persist_"
+                   "log(",
+                   "compact_pending_clear_log(",
+                   "compact_last_persist_log(",
+                   "hidden_apps_record_log(",
+                   "app_icon_cache_clear_log(",
+                   "install_checkpoint_persist_"
+                   "log(",
+                   "install_checkpoint_clear_"
+                   "log(",
+                   "password_pending_clear_"
+                   "error(",
+                   "stale_saved_password_clear_"
+                   "log("):
+            self.assertIn(fn, header)
+        lock = read(
+            "src/lsm-runtime/include/lsm/"
+            "setup_lock.hpp")
+        self.assertIn(
+            "inline bool write_setup_lock(",
+            lock)
+        self.assertIn(
+            "inline bool remove_own_setup_"
+            "lock(",
+            lock)
+        provisioner = read(
+            "src/lsm-runtime/src/"
+            "provisioner.cpp")
+        for needle in ("setup_lock_persist_log(",
+                       "setup_lock_clear_log(",
+                       "clear_installing_marker()",
+                       "install_checkpoint_persist_"
+                       "log(",
+                       "stale_saved_password_"
+                       "clear_log("):
+            self.assertIn(needle, provisioner)
+        # Only the checked helper removes
+        # the checkpoint.
+        self.assertEqual(
+            provisioner.count(
+                'fs::remove(vm_dir_ + '
+                '"\\\\lsm-installing"'),
+            0)
+        streamer = read(
+            "src/lsm-runtime/src/"
+            "window_streamer.cpp")
+        self.assertIn(
+            "post_setup_marker_persist_log(",
+            streamer)
+        self.assertNotIn(
+            "std::ofstream(cleaned)",
+            streamer)
+        self.assertNotIn(
+            "std::ofstream(compact_pending)",
+            streamer)
+        for needle in ("compact_pending_clear_"
+                       "log(",
+                       "compact_last_persist_log(",
+                       "hidden_apps_record_log(",
+                       "app_icon_cache_clear_log("):
+            self.assertIn(needle, self.daemon)
+        password = read(
+            "src/lsm-runtime/src/"
+            "runtime_password.cpp")
+        self.assertIn(
+            "clear_pending_password_record(",
+            password)
+        self.assertIn(
+            "password_pending_clear_error(",
+            password)
+        tests = read(
+            "tests/"
+            "lsm_internal_save_answers_"
+            "tests.cpp")
+        self.assertIn("item 258", tests)
+        self.assertIn(
+            "258. \u2705 One-shot marker",
+            self.parity)
+        self.assertIn(
+            "parity item 258", self.docs)
+
     def test_whpx_probe_tolerates_crlf_output(self):
         # Parity item 251: QEMU prints CRLF on Windows and .NET
         # regex $ anchors before \n only, so (?m)^whpx$ never

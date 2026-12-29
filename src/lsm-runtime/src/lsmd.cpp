@@ -138,6 +138,7 @@
 #include <random>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <iostream>
 #include <map>
 #include <mutex>
@@ -4002,8 +4003,26 @@ int main(int argc, char** argv) {
                 const bool requested = lsm::runtime::compact_requested(read_file_text(pending));
                 static int compact_tries = 0;
                 if (requested && ++compact_tries > 3) {
-                    std::error_code rec;   // didn't work 3 times: stop trying, keep the runtime as is
+                    // didn't work 3 times: stop trying, keep the runtime as is
+                    // Parity item 258: verify the
+                    // request is gone; a leftover
+                    // never gave up and shut macOS
+                    // down again at the next idle
+                    // stretch.
+                    std::error_code rec;
                     std::filesystem::remove(pending, rec);
+                    std::error_code xec;
+                    const bool cleared =
+                        !std::filesystem::exists(pending,
+                                                 xec) &&
+                        !xec;
+                    const std::string clear_log =
+                        lsm::runtime::
+                            compact_pending_clear_log(
+                                current_vm, cleared);
+                    if (!clear_log.empty())
+                        std::cerr << "[lsmd] "
+                                  << clear_log << "\n";
                 }
                 if (requested && std::filesystem::exists(pending)) {
                     const auto activity = foreground_requests.load();
@@ -4026,10 +4045,67 @@ int main(int argc, char** argv) {
                         runtime.shutdown(e);
                         uint64_t b0 = 0, b1 = 0;
                         if (zeroes && runtime.compact(e, &b0, &b1)) {
+                            // Parity item 258: verify
+                            // the request cleared and
+                            // the compact-last note
+                            // persisted; a leftover
+                            // request compacted again
+                            // at the next idle stretch.
                             std::error_code rec;
                             std::filesystem::remove(pending, rec);
-                            std::ofstream(lsm_root + "\\runtime\\config\\compact-last")
-                                << (b0 >> 20) << " MB -> " << (b1 >> 20) << " MB\n";
+                            std::error_code xec;
+                            const bool cleared =
+                                !std::filesystem::exists(
+                                    pending, xec) &&
+                                !xec;
+                            const std::string clear_log =
+                                lsm::runtime::
+                                    compact_pending_clear_log(
+                                        current_vm,
+                                        cleared);
+                            if (!clear_log.empty())
+                                std::cerr << "[lsmd] "
+                                          << clear_log
+                                          << "\n";
+                            const std::string last_path =
+                                lsm_root +
+                                "\\runtime\\config\\compact-last";
+                            const std::string last_content =
+                                std::to_string(b0 >> 20) +
+                                " MB -> " +
+                                std::to_string(b1 >> 20) +
+                                " MB\n";
+                            bool persisted = false;
+                            {
+                                std::ofstream f(last_path,
+                                                std::ios::binary);
+                                f << last_content;
+                                f.close();
+                                persisted =
+                                    static_cast<bool>(f);
+                            }
+                            if (persisted) {
+                                std::ifstream back(
+                                    last_path,
+                                    std::ios::binary);
+                                const std::string read_back(
+                                    (std::istreambuf_iterator<
+                                         char>(back)),
+                                    std::istreambuf_iterator<
+                                        char>());
+                                persisted =
+                                    back &&
+                                    read_back ==
+                                        last_content;
+                            }
+                            const std::string last_log =
+                                lsm::runtime::
+                                    compact_last_persist_log(
+                                        persisted);
+                            if (!last_log.empty())
+                                std::cerr << "[lsmd] "
+                                          << last_log
+                                          << "\n";
                         }
                         runtime.ensure_running(e);   // also applies LSM's QEMU options first
                     }
@@ -7925,22 +8001,82 @@ int main(int argc, char** argv) {
                     }).detach();
                 }
                 if (cleanup.icon_cache) {
-                    std::error_code rec;
-                    std::filesystem::remove(
-                        lsm::runtime::app_icon_cache_path(
-                            lsm_root, gone.id, ".ico"), rec);
-                    std::filesystem::remove(
-                        lsm::runtime::app_icon_cache_path(
-                            lsm_root, gone.id, ".png"), rec);
+                    // Parity item 258: verify the
+                    // cached icons are gone; a
+                    // leftover stale icon could
+                    // outlive the removed app.
+                    bool cleared = true;
+                    for (const char* ext :
+                         {".ico", ".png"}) {
+                        const std::string icon =
+                            lsm::runtime::
+                                app_icon_cache_path(
+                                    lsm_root, gone.id,
+                                    ext);
+                        std::error_code rec;
+                        std::filesystem::remove(icon,
+                                                rec);
+                        std::error_code xec;
+                        cleared =
+                            cleared &&
+                            !std::filesystem::exists(
+                                icon, xec) &&
+                            !xec;
+                    }
+                    const std::string icon_log =
+                        lsm::runtime::
+                            app_icon_cache_clear_log(
+                                cleared);
+                    if (!icon_log.empty())
+                        std::cerr << "[lsmd] "
+                                  << icon_log << "\n";
                 }
                 // Taken off on purpose: the app scan/sync mustn't bring
                 // it back in that VM (Apple's apps stay in macOS;
                 // others until their removal there has finished).
-                if (cleanup.record_hidden)
-                    std::ofstream(lsm::runtime::hidden_apps_path(
-                                      lsm_root, vm_name),
-                                  std::ios::app)
-                        << app_id << "\n";
+                if (cleanup.record_hidden) {
+                    // Parity item 258: the append
+                    // closes and reads back; a
+                    // record that never landed
+                    // let the app scan bring the
+                    // removed app back.
+                    const std::string hidden =
+                        lsm::runtime::hidden_apps_path(
+                            lsm_root, vm_name);
+                    bool persisted = false;
+                    {
+                        std::ofstream f(
+                            hidden,
+                            std::ios::binary |
+                                std::ios::app);
+                        f << app_id << "\n";
+                        f.close();
+                        persisted =
+                            static_cast<bool>(f);
+                    }
+                    if (persisted) {
+                        std::ifstream back(
+                            hidden, std::ios::binary);
+                        std::string line;
+                        persisted = false;
+                        while (std::getline(back, line)) {
+                            while (!line.empty() &&
+                                   (line.back() == '\r' ||
+                                    line.back() == ' '))
+                                line.pop_back();
+                            if (line == app_id)
+                                persisted = true;
+                        }
+                    }
+                    const std::string hidden_log =
+                        lsm::runtime::
+                            hidden_apps_record_log(
+                                vm_name, persisted);
+                    if (!hidden_log.empty())
+                        std::cerr << "[lsmd] "
+                                  << hidden_log
+                                  << "\n";
+                }
                 resp = http_response(200,
                     lsm::runtime::apps_remove_json(removed, vm_name));
             }

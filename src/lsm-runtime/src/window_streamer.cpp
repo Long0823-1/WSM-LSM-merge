@@ -17,6 +17,7 @@
 #include "lsm/app_icon_cache.hpp"
 #include "lsm/recent_apps.hpp"
 #include "lsm/post_setup_cleanup.hpp"
+#include "lsm/internal_save_answers.hpp"
 #include "lsm/setup_lock.hpp"
 #include "lsm/paths.hpp"
 
@@ -31,6 +32,8 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <iostream>
+#include <iterator>
 #include <sstream>
 #include <filesystem>
 #include <algorithm>
@@ -940,10 +943,52 @@ void WindowStreamer::post_setup_cleanup() {
         uint64_t sz = e.file_size(ec);
         if (fs::remove(e.path(), ec)) freed += sz;
     }
-    std::ofstream(cleaned) << "installer images removed: " << (freed >> 20) << " MB\n" << out;
+    // Parity item 258: both one-shot markers
+    // close and read back; a write that never
+    // landed logs naming the VM instead of the
+    // cleanup repeating at every start or the
+    // freed space never being given back.
+    const auto write_marker =
+        [](const std::string& path,
+           const std::string& content) {
+            {
+                std::ofstream f(path, std::ios::binary);
+                f << content;
+                f.close();
+                if (!f) return false;
+            }
+            std::ifstream back(path, std::ios::binary);
+            const std::string read_back(
+                (std::istreambuf_iterator<char>(back)),
+                std::istreambuf_iterator<char>());
+            return static_cast<bool>(back) &&
+                   read_back == content;
+        };
+    {
+        const std::string marker_log =
+            post_setup_marker_persist_log(
+                "setup-cleaned", vm_,
+                write_marker(
+                    cleaned,
+                    "installer images removed: " +
+                        std::to_string(freed >> 20) +
+                        " MB\n" + out));
+        if (!marker_log.empty())
+            std::cerr << "[lsmd] " << marker_log
+                      << "\n";
+    }
     // The disk image only gives the freed space back when it's rewritten offline; lsmd does
     // that the next time the runtime is idle.
-    std::ofstream(compact_pending) << "after setup\n";
+    {
+        const std::string marker_log =
+            post_setup_marker_persist_log(
+                "compact-pending", vm_,
+                write_marker(compact_pending,
+                             "after setup\n"));
+        if (!marker_log.empty())
+            std::cerr << "[lsmd] " << marker_log
+                      << "\n";
+    }
 }
 
 void WindowStreamer::apply_window_list(const std::string& list) {

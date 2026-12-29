@@ -78,7 +78,7 @@ int main() {
     assert(!setup_lock_active(root));
     assert(!clear_stale_setup_lock(root, false));
 
-    write_setup_lock(root, "Tahoe");
+    assert(write_setup_lock(root, "Tahoe"));
     SetupLockRecord written;
     assert(read_setup_lock(root, written));
     assert(written.vm == "Tahoe");
@@ -86,7 +86,7 @@ int main() {
     assert(setup_lock_active(root));
     assert(!clear_stale_setup_lock(root, false));
     assert(fs::exists(setup_lock_path(root)));
-    remove_own_setup_lock(root);
+    assert(remove_own_setup_lock(root));
     assert(!fs::exists(setup_lock_path(root)));
 
     fs::create_directories(fs::path(setup_lock_path(root)).parent_path());
