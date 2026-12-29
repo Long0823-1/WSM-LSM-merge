@@ -9004,6 +9004,57 @@ Linux packaging scripts only.
     unchanged; a create landing
     after the wait is destroyed.
     Real-hardware readback 🔬.
+243. ✅ Intel integrated-GPU
+    comfort preset
+    (2026-12-29 user
+    request): shared
+    `lsm/intel_igpu_preset.hpp`
+    detects an Intel iGPU
+    (UHD/Iris/HD Graphics,
+    Arc discrete excluded)
+    and tunes CPU/memory
+    (6/4/2 vCPU, RAM ~1/3
+    host capped at 8 GiB --
+    the iGPU shares system
+    RAM), fixed guest
+    resolution (1600x900,
+    1280x720 under 8 GiB,
+    1920x1080 only on a
+    roomy host), 90 Hz
+    refresh, guest visual
+    effects "performance",
+    CPU pinning off below
+    12 host threads (the
+    reserve tail is 1-2
+    cores there and starves
+    the reims threads) and
+    rootless scale 100%.
+    `POST /api/vm/settings`
+    `preset=intel-igpu`
+    expands to those values
+    on both daemons
+    (explicit keys win);
+    VM Settings gains an
+    "Intel integrated GPU
+    preset" Apply button;
+    a fresh install on an
+    Intel iGPU host is
+    created with the preset
+    automatically (both
+    provisioners; existing
+    VMs are never retuned
+    silently, and a global
+    cpu-pinning choice is
+    only seeded when none
+    exists). G83
+    (i5-10210U, 8 threads,
+    16 GiB, UHD Graphics)
+    preset: 4 vCPU, 5 GiB,
+    1600x900 @ 90 Hz,
+    performance effects,
+    pinning off. Real-
+    hardware comfort/FPS
+    🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

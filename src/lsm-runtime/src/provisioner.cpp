@@ -1,6 +1,7 @@
 #include "lsm/child_processes.hpp"
 #include "lsm/provisioner.hpp"
 #include "lsm/host_probe.hpp"
+#include "lsm/intel_igpu_preset.hpp"
 #include "lsm/qmp_unix.hpp"
 #include "lsm/setup_assistant.hpp"
 #include "lsm/ssh_private_key.hpp"
@@ -1160,6 +1161,37 @@ bool Provisioner::step_create_runtime() {
     uint32_t setup_cpus_u = 6, install_mib_u = 8192;
     lsm::core::compute_recommended_guest_resources(setup_cpus_u,
                                                    install_mib_u);
+    // Intel iGPU comfort preset, auto-applied from the first
+    // install (lsm/intel_igpu_preset.hpp): when the probed GPU is
+    // an Intel integrated GPU, the new VM is created with the
+    // preset CPU/memory and, right after creation below, its
+    // resolution/refresh/visual-effects values, so a UHD/Iris PC
+    // is comfortable without the user finding the settings first.
+    // Existing VMs are never retuned here; the Manager preset
+    // button applies the same values on request.
+    const auto igpu = lsm::core::probe_primary_gpu();
+    const bool intel_igpu = lsm::runtime::intel_igpu_detected(
+        igpu.name, igpu.vendor_id, igpu.is_discrete);
+    IntelIgpuPreset igpu_preset;
+    if (intel_igpu) {
+        SYSTEM_INFO si{};
+        GetSystemInfo(&si);
+        MEMORYSTATUSEX ms{};
+        ms.dwLength = sizeof(ms);
+        const long long host_ram_mib =
+            GlobalMemoryStatusEx(&ms)
+                ? static_cast<long long>(ms.ullTotalPhys / (1024ULL * 1024ULL))
+                : 0;
+        igpu_preset = lsm::runtime::intel_igpu_preset(
+            static_cast<long>(si.dwNumberOfProcessors), host_ram_mib);
+        setup_cpus_u = static_cast<uint32_t>(igpu_preset.cpus);
+        install_mib_u = static_cast<uint32_t>(igpu_preset.memory_mib);
+        log("Intel iGPU preset for fresh install: gpu=\"" + igpu.name +
+            "\" cpus=" + std::to_string(igpu_preset.cpus) +
+            " memory_mib=" + std::to_string(igpu_preset.memory_mib) +
+            " resolution=" + igpu_preset.guest_resolution +
+            " refresh=" + igpu_preset.guest_refresh_rate);
+    }
     const std::string memory_arg = std::to_string(install_mib_u) + "M";
     // Use the discovered image explicitly: a newer Apple catalog must not turn a
     // reusable local installer into another full macOS download.
@@ -1193,6 +1225,46 @@ bool Provisioner::step_create_runtime() {
         return false;
     }
     reims("set " + vm_ + " --env REIMS_VGPU_WINDOW=1");
+    if (intel_igpu) {
+        // Rest of the preset (see above). Best-effort like the
+        // REIMS_VGPU_WINDOW set: a failed tuning write must not
+        // fail the install, and every value stays changeable in
+        // VM Settings afterwards.
+        reims("set " + vm_ + " --refresh-rate " +
+              igpu_preset.guest_refresh_rate);
+        reims("set " + vm_ + " --env LSM_AUTO_RESOLUTION=0");
+        // Fixed framebuffer size in vm.toml [display], the same
+        // place the settings endpoint writes it.
+        const std::string toml_path = vm_dir_ + "\\vm.toml";
+        std::string toml = read_all(toml_path);
+        if (!toml.empty() &&
+            toml.find("resolution") == std::string::npos) {
+            std::ofstream out(toml_path, std::ios::binary | std::ios::app);
+            out << "\n[display]\nresolution = \""
+                << igpu_preset.guest_resolution << "\"\n";
+        }
+        // Visual effects: only when the user has not chosen a
+        // mode for this VM yet (fresh VM: normally absent).
+        const std::string settings_path = vm_dir_ + "\\lsm-settings.conf";
+        if (read_all(settings_path).find("guest_performance=") ==
+            std::string::npos) {
+            std::ofstream out(settings_path,
+                              std::ios::binary | std::ios::app);
+            out << "guest_performance=" << igpu_preset.guest_performance
+                << "\n";
+        }
+        // CPU pinning is a global setting: seed it from the
+        // preset only when no explicit choice exists yet.
+        const std::string pinning_path =
+            root_ + "\\runtime\\config\\cpu-pinning";
+        std::error_code pin_ec;
+        if (!fs::exists(pinning_path, pin_ec)) {
+            fs::create_directories(root_ + "\\runtime\\config", pin_ec);
+            std::ofstream out(pinning_path,
+                              std::ios::binary | std::ios::trunc);
+            out << (igpu_preset.cpu_pinning ? "on\n" : "off\n");
+        }
+    }
     // Keep the entire 128 GiB qcow2 L2 metadata table (16 MiB) in RAM during installation so
     // macOS's ~200 GB of install I/O never thrashes NTFS with metadata seeks.
     apply_install_io_profile();

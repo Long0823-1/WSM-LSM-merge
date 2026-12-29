@@ -843,6 +843,22 @@ $("vm-guest-performance").onchange = async () => {
   await refreshVmSettings(name);
 };
 
+$("vm-intel-igpu-preset").onclick = async () => {
+  const name = $("vm-select").value;
+  const button = $("vm-intel-igpu-preset");
+  button.disabled = true;
+  try {
+    const r = await api(`/api/vm/settings?name=${encodeURIComponent(name)}`, {
+      method: "POST", body: "preset=intel-igpu\n",
+    }).catch(() => ({ ok: false }));
+    if (!r.ok) { toast(r.error || "Couldn't apply the Intel integrated GPU preset.", "bad"); await refreshVmSettings(name); return; }
+    toast(`Intel integrated GPU preset applied: ${r.cpus} CPU, ${Math.round(r.memory_mib / 1024)} GiB, ${r.guest_resolution || "auto"} @ ${r.guest_refresh_rate || "auto"} Hz, effects ${r.guest_performance}, CPU pinning ${r.cpu_pinning ? "on" : "off"}. CPU/memory/resolution/refresh apply at next VM start.`);
+    await refreshVmSettings(name);
+  } finally {
+    button.disabled = false;
+  }
+};
+
 $("vm-cpu-pinning").onchange = async () => {
   const name = $("vm-select").value;
   const v = $("vm-cpu-pinning").value;

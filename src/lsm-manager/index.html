@@ -232,6 +232,8 @@
               <option value="balanced">Balanced</option>
               <option value="performance">Performance</option>
             </select></div>
+          <div class="row"><div><div class="row-title">Intel integrated GPU preset</div><div class="row-sub">Tunes CPU, memory, guest resolution/refresh, visual effects, CPU pinning and display scale for a PC whose only GPU is Intel UHD/Iris/HD Graphics (shared memory). Applies immediately where possible; CPU/memory/resolution/refresh take effect at next VM start.</div></div>
+            <button class="btn" id="vm-intel-igpu-preset">Apply preset</button></div>
           <div class="row"><div><div class="row-title">CPU pinning</div><div class="row-sub">Pins each QEMU vCPU thread to its own host core and keeps QEMU/LSM helper threads on reserved cores. Raises rootless FPS on many-core hosts. Applies immediately.</div></div>
             <select id="vm-cpu-pinning" aria-label="CPU pinning">
               <option value="on">On</option>
