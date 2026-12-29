@@ -11297,6 +11297,62 @@ Linux packaging scripts only.
     (inset measurement, expansion and
     read-back combinations). Real-hardware
     readback 🔬.
+304. ✅ The caption hit-test samples the
+    retained frame at the pointer's frame
+    pixel, and a maximized host window sends
+    no Move/Resize, on Windows. hit_caption
+    receives guest points (map_point divided
+    by the UI scale) but sampled the frame
+    -- bounds x frame density pixels -- as
+    if they were frame pixels, and the
+    detected yellow/green centres were
+    stored in frame pixels and compared
+    against guest points, so at any density
+    other than 1 the smoothness/title
+    sampling read the top-left 1/density of
+    the title bar and the traffic lights
+    never hit (minimize / host-fullscreen
+    clicks fell through to the app); Linux
+    divides by its zoom before the same
+    test. Centres are now stored in guest
+    points, the detection scan region
+    (110x56 points) and its pixel-count
+    threshold scale with the density, and
+    the sampling converts to frame pixels
+    and steps by the density so the
+    neighbourhood covers the same
+    guest-point extent (shared
+    `lsm/compositor.hpp` caption_frame_point
+    / caption_guest_point /
+    caption_scan_extent / caption_sample_step;
+    density 1 is byte-identical). A
+    maximized framed window also sent its
+    work-area size/origin to the guest as
+    Resize/Move with no pre-maximize bounds
+    remembered (fullscreen/minimized were
+    already excluded by item 301); Move/
+    Resize are now not sent while maximized
+    (window_size_action_due), the frame
+    keeps drawing at the tracked bounds,
+    and restoring returns the exact guest
+    geometry -- host-maximize resizing the
+    guest as Linux does remains a feature
+    gap. Audited and left best-effort on
+    purpose: guest-agent hover
+    (inject_mouse_move posts a CGEvent
+    mouseMoved at the guest location, so a
+    window covered in the guest stacking
+    hovers the covering app; activating on
+    hover would steal focus on every
+    pointer entry, and there is no
+    per-window targeted mouseMoved that
+    bypasses WindowServer routing, so this
+    stays as macOS routes it). Success
+    behaviour and bytes are otherwise
+    unchanged. Both-OS
+    `lsm_app_install_status_tests` extended
+    (conversion / scan / step / size-kind
+    combinations). Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

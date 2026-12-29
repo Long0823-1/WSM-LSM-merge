@@ -107,7 +107,7 @@ private:
         uint64_t last_hash = 0;
         int64_t changed_ms = 0;   // last geometry change in the runtime
         int z = 0;                // stacking order in the runtime (higher = in front)
-        int min_x = 49, min_y = 26;   // macOS minimize ("yellow") button centre, client px
+        int min_x = 49, min_y = 26;   // macOS minimize ("yellow") button centre, guest points (item 304)
         int zoom_x = 72, zoom_y = 26; // zoom ("green") button centre
         // Host-window sync state (parity item 228): a failed sync is
         // retried on the next window list, not only on a guest move.

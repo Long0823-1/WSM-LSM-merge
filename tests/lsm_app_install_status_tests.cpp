@@ -1042,6 +1042,74 @@ int main() {
         assert(none.right == 8 && none.bottom == 8);
     }
 
+    // Parity item 304: caption hit-test
+    // coordinates are guest points, the
+    // retained frame is bounds x density
+    // pixels. Conversions are the identity
+    // at density 1, scale at other
+    // densities, and clamp; the detection
+    // scan extent rounds up; a maximized
+    // host window sends no Move/Resize.
+    {
+        using lsm::compositor::caption_frame_point;
+        using lsm::compositor::caption_guest_point;
+        using lsm::compositor::caption_sample_step;
+        using lsm::compositor::caption_scan_extent;
+        using lsm::compositor::window_size_action_due;
+        // Density 1: identity both ways.
+        auto p = caption_frame_point(49, 26, 800, 600, 800, 600);
+        assert(p.x == 49 && p.y == 26);
+        p = caption_guest_point(72, 26, 800, 600, 800, 600);
+        assert(p.x == 72 && p.y == 26);
+        // Density 2: guest point doubles into
+        // the frame; a detected centre at
+        // frame (98, 52) is guest (49, 26),
+        // the yellow button's default.
+        p = caption_frame_point(49, 26, 800, 600, 1600, 1200);
+        assert(p.x == 98 && p.y == 52);
+        p = caption_guest_point(98, 52, 800, 600, 1600, 1200);
+        assert(p.x == 49 && p.y == 26);
+        p = caption_guest_point(144, 52, 800, 600, 1600, 1200);
+        assert(p.x == 72 && p.y == 26);
+        // Density 0.5 and non-uniform axes.
+        p = caption_frame_point(400, 300, 800, 600, 400, 300);
+        assert(p.x == 200 && p.y == 150);
+        p = caption_frame_point(100, 100, 800, 600, 1600, 600);
+        assert(p.x == 200 && p.y == 100);
+        // Out-of-range clamps to the frame;
+        // degenerate dimensions yield -1.
+        p = caption_frame_point(900, -5, 800, 600, 1600, 1200);
+        assert(p.x == 1599 && p.y == 0);
+        p = caption_frame_point(10, 10, 0, 600, 1600, 1200);
+        assert(p.x == -1 && p.y == 20);
+        p = caption_guest_point(10, 10, 800, 600, 0, 0);
+        assert(p.x == -1 && p.y == -1);
+        // Scan extent: identity at 1, scaled
+        // and rounded up otherwise, degenerate
+        // density keeps the point extent.
+        assert(caption_scan_extent(110, 1.0) == 110);
+        assert(caption_scan_extent(110, 2.0) == 220);
+        assert(caption_scan_extent(56, 1.5) == 84);
+        assert(caption_scan_extent(55, 1.5) == 83);
+        assert(caption_scan_extent(110, 0.0) == 110);
+        assert(caption_scan_extent(0, 2.0) == 0);
+        // Sample step: 1 at density 1 (and
+        // below), the density otherwise.
+        assert(caption_sample_step(800, 800) == 1);
+        assert(caption_sample_step(800, 1600) == 2);
+        assert(caption_sample_step(800, 400) == 1);
+        assert(caption_sample_step(0, 800) == 1);
+        assert(caption_sample_step(800, 0) == 1);
+        // WM_SIZE kinds: restored / maxshow /
+        // maxhide are due; minimized and
+        // maximized are host states.
+        assert(window_size_action_due(0));
+        assert(!window_size_action_due(1));
+        assert(!window_size_action_due(2));
+        assert(window_size_action_due(3));
+        assert(window_size_action_due(4));
+    }
+
     std::cout << "lsm_app_install_status_tests: ok\n";
     return 0;
 }

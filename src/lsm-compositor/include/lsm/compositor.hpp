@@ -237,6 +237,120 @@ inline WindowHostRect client_rect_for_window(
     return client;
 }
 
+// Parity item 304: the Windows caption
+// hit-test (hit_caption) receives the pointer
+// in guest (runtime) points -- map_point has
+// already divided the client pixels by the UI
+// scale -- but it sampled the retained frame
+// as if those points were frame pixels. The
+// frame is bounds x frame density (sx =
+// framebuffer width / guest screen width), so
+// at any density other than 1 the smoothness /
+// title sampling read the wrong place (the
+// top-left 1/sx of the title bar), and the
+// detected yellow/green button centres were
+// stored in frame pixels and compared against
+// guest points, so at density 2 they sat twice
+// as far out as the pointer could ever report
+// and minimize / host-fullscreen clicks on the
+// traffic lights never hit. Linux divides by
+// its zoom before the same test. The centres
+// are now stored in guest points (like their
+// defaults), the detection scan region and
+// pixel-count threshold scale with the
+// density, and the sampling converts the
+// guest point to frame pixels and steps by
+// the density so the sampled neighbourhood
+// covers the same guest-point extent. At
+// density 1 every value is identical to
+// before. Success behaviour is otherwise
+// unchanged.
+struct CaptionPoint {
+    int32_t x = -1;
+    int32_t y = -1;
+};
+
+inline int32_t caption_scaled_coord(
+    int32_t value, int32_t from_dim,
+    int32_t to_dim) {
+    if (from_dim <= 0 || to_dim <= 0) return -1;
+    int64_t scaled =
+        static_cast<int64_t>(value) * to_dim / from_dim;
+    if (scaled < 0) scaled = 0;
+    if (scaled > to_dim - 1) scaled = to_dim - 1;
+    return static_cast<int32_t>(scaled);
+}
+
+// Guest point -> retained-frame pixel.
+inline CaptionPoint caption_frame_point(
+    int32_t guest_x, int32_t guest_y,
+    int32_t guest_w, int32_t guest_h,
+    int32_t frame_w, int32_t frame_h) {
+    return {caption_scaled_coord(guest_x, guest_w, frame_w),
+            caption_scaled_coord(guest_y, guest_h, frame_h)};
+}
+
+// Retained-frame pixel -> guest point (the
+// detected traffic-light centres).
+inline CaptionPoint caption_guest_point(
+    int32_t frame_x, int32_t frame_y,
+    int32_t guest_w, int32_t guest_h,
+    int32_t frame_w, int32_t frame_h) {
+    return {caption_scaled_coord(frame_x, frame_w, guest_w),
+            caption_scaled_coord(frame_y, frame_h, guest_h)};
+}
+
+// A guest-point extent (the detection scan
+// region) in frame pixels at this density,
+// rounded up so the region never shrinks
+// below the point extent it must cover.
+inline int32_t caption_scan_extent(
+    int32_t points, double density) {
+    if (points <= 0) return 0;
+    if (!(density > 0)) return points;
+    return static_cast<int32_t>(
+        std::ceil(points * density));
+}
+
+// Frame-pixel step covering one guest point,
+// for the smoothness neighbourhood.
+inline int32_t caption_sample_step(
+    int32_t guest_dim, int32_t frame_dim) {
+    if (guest_dim <= 0 || frame_dim <= 0) return 1;
+    int32_t step = static_cast<int32_t>(std::lround(
+        static_cast<double>(frame_dim) / guest_dim));
+    return step > 0 ? step : 1;
+}
+
+// Parity item 304 (continued): a maximized
+// host window is a host state like the
+// fullscreen / minimized ones item 301
+// already excludes, but WM_SIZE with
+// SIZE_MAXIMIZED still sent the work-area
+// size to the guest as a Resize (and the
+// accompanying WM_MOVE its origin), with no
+// pre-maximize bounds remembered and no
+// aspect-fit bookkeeping of the kind Linux
+// applies on maximize -- the guest window
+// was resized/moved to the host work area
+// and the descriptor sync then fought the
+// maximized host window. Move/Resize are
+// now not sent while the host window is
+// maximized; the frame keeps drawing at the
+// tracked bounds in the larger client and
+// restoring returns the exact guest
+// geometry. (Host-maximize resizing the
+// guest, as Linux does, remains a feature
+// gap, not a geometry corruption.)
+// size_kind is the WM_SIZE wParam:
+// SIZE_RESTORED 0, SIZE_MINIMIZED 1,
+// SIZE_MAXIMIZED 2, SIZE_MAXSHOW 3,
+// SIZE_MAXHIDE 4.
+inline bool window_size_action_due(
+    int32_t size_kind) {
+    return size_kind != 1 && size_kind != 2;
+}
+
 struct WindowSummary {
     uint64_t window_id = 0;
     uint32_t pid = 0;
