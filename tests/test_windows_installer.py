@@ -12547,6 +12547,43 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 267", self.docs)
 
+    def test_unit_test_asserts_active_in_release(self):
+        # Parity item 268: CI builds Release on both OSes, where
+        # NDEBUG compiled every assert() in the unit tests out --
+        # including side-effecting calls inside assert(...),
+        # which then never ran (item 262's register_app chain
+        # included, found by item 265). Test targets only now
+        # undefine NDEBUG; product Release flags are untouched,
+        # and a canary fails if NDEBUG reaches a test again.
+        cmake = read("tests/CMakeLists.txt")
+        self.assertIn("Parity item 268", cmake)
+        self.assertIn("function(lsm_enable_test_asserts)", cmake)
+        self.assertIn("BUILDSYSTEM_TARGETS", cmake)
+        self.assertIn(
+            "target_compile_options(${_lsm_target} "
+            "PRIVATE /UNDEBUG)", cmake)
+        self.assertIn(
+            "target_compile_options(${_lsm_target} "
+            "PRIVATE -UNDEBUG)", cmake)
+        # Both OS sections apply it: the Linux section returns
+        # early, the Windows section runs to the end of file.
+        self.assertEqual(cmake.count("lsm_enable_test_asserts()"), 2)
+        self.assertEqual(
+            cmake.count(
+                "add_executable(lsm_assert_active_tests "
+                "lsm_assert_active_tests.cpp)"), 2)
+        # Product code must not gain the undefine.
+        root_cmake = read("CMakeLists.txt")
+        self.assertNotIn("UNDEBUG", root_cmake)
+        canary = read("tests/lsm_assert_active_tests.cpp")
+        self.assertIn("item 268", canary)
+        self.assertIn("#ifdef NDEBUG", canary)
+        self.assertIn("assert(bump());", canary)
+        self.assertIn(
+            "268. \u2705 The unit tests actually run",
+            self.parity)
+        self.assertIn("parity item 268", self.docs)
+
     def test_whpx_probe_tolerates_crlf_output(self):
         # Parity item 251: QEMU prints CRLF on Windows and .NET
         # regex $ anchors before \n only, so (?m)^whpx$ never

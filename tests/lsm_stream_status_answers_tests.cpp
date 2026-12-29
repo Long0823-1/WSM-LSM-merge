@@ -134,8 +134,10 @@ int main() {
                      "\"scale\":1.25,\"dpi\":120,"
                      "\"primary\":true}]") !=
            std::string::npos);
-    assert(live.size() >= 34 &&
-           live.substr(live.size() - 34) ==
+    // The tail is 35 chars (item 268: this said 34
+    // while assert() was compiled out in Release CI).
+    assert(live.size() >= 35 &&
+           live.substr(live.size() - 35) ==
                ",\"watching\":true,"
                "\"transport\":\"vnc\"}");
 

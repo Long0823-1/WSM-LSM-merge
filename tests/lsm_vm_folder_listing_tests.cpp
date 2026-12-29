@@ -91,8 +91,11 @@ int main() {
 
     const std::vector<std::string> names =
         vm_folder_names(vms, valid_name);
+    // Sorted order (item 268: the old want appended
+    // "linked-vm" after "plain-vm", which the sorted
+    // listing never matched; assert() was compiled out).
     std::vector<std::string> want = {"bare-folder", "plain-vm"};
-    if (links_ok) want.push_back("linked-vm");
+    if (links_ok) want = {"bare-folder", "linked-vm", "plain-vm"};
     // Sorted, exactly the listed folders.
     assert(names == want);
 

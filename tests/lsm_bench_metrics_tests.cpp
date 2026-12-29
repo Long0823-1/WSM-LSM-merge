@@ -53,7 +53,10 @@ int main() {
     assert(m.frames == 3);
     assert(near(m.avg_us, 20.0));
     assert(near(m.p50_us, 20.0));
-    assert(near(m.p99_us, 20.0));
+    // p99 index (3*99)/100 = 2, the largest sample
+    // (item 268: this pinned 20.0 while assert() was
+    // compiled out in Release CI).
+    assert(near(m.p99_us, 30.0));
 
     std::vector<double> hundred;
     for (int i = 1; i <= 100; ++i)
