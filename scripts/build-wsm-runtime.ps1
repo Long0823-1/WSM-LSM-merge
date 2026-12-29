@@ -411,7 +411,9 @@ if (-not (Test-Path $installToml)) { throw "build finished but $installToml is m
 $versionResult = Invoke-WithTimeout $qemuExe "--version" 30000
 Say (($versionResult.Output -split "`r?`n")[0])
 $accel = (Invoke-WithTimeout $qemuExe "-accel help" 30000).Output
-if ($accel -notmatch "(?m)^whpx$") { throw "placed QEMU has no whpx accelerator" }
+# QEMU prints CRLF on Windows and .NET regex $ anchors before \n
+# only, so ^whpx$ never matches "whpx\r" (parity item 251).
+if ($accel -notmatch "(?m)^whpx\r?$") { throw "placed QEMU has no whpx accelerator" }
 Say "accelerator whpx: present"
 $devices = (Invoke-WithTimeout $qemuExe "-device help" 30000).Output
 if ($devices -notmatch "reims-graphics-pci") {
