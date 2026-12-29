@@ -11472,6 +11472,55 @@ Linux packaging scripts only.
     (unclipped / clipped / one-axis points,
     crop extent combinations).
     Real-hardware readback 🔬.
+307. ✅ Punctuation, F1-F12, numpad,
+    Home/End/PgUp/PgDn, Caps Lock, Insert
+    and the right Windows key reach the
+    guest, on Windows. Each OS carried its
+    own copy of the VK -> mac keycode table
+    (vk_to_mac_keycode) and the Windows copy
+    had fallen behind the Linux one: it
+    mapped only letters, digits,
+    Return/Tab/Space/Backspace/Escape, the
+    left modifiers, arrows and Delete, so
+    every VK_OEM_* punctuation key
+    (- = [ ] ; ' ` \ , . /), F1-F12, the
+    numpad, Home/End/PgUp/PgDn, Caps Lock,
+    Insert and VK_RWIN produced mac_keycode
+    0xFF, which the guest agent drops
+    silently -- typing a hyphen or a period
+    in a macOS app did nothing on Windows,
+    while the same keys worked from Linux.
+    The table now lives once in the shared
+    `lsm/compositor.hpp` (the Linux
+    punctuation / numpad / navigation /
+    F-key / caps / insert entries verbatim,
+    plus VK_RSHIFT / VK_RCONTROL / VK_RMENU
+    / VK_RWIN at their right-side mac
+    keycodes -- the Linux X11/Wayland paths
+    already produced the first two and they
+    likewise mapped to 0xFF); both OS
+    copies are deleted. Keys that already
+    mapped keep their exact mac keycode,
+    and an unmapped VK still yields 0xFF.
+    Audited and left as-is: Windows
+    WM_KEYDOWN reports the generic
+    VK_SHIFT / VK_CONTROL / VK_MENU for
+    both sides, so right Shift/Ctrl/Alt
+    still arrive as the left mac keycodes
+    there (as before); JIS-specific Windows
+    VKs (hankaku/zenkaku, henkan/muhenkan,
+    yen/ro positions) are not mapped yet --
+    the Linux private-VK eisu/kana/yen/ro
+    entries are kept, and the Windows JIS
+    VK values need hardware confirmation
+    before mapping them. Success behaviour
+    and bytes are otherwise unchanged.
+    Both-OS `lsm_app_install_status_tests`
+    extended (already-mapped keys pinned,
+    punctuation / navigation / numpad /
+    F-key / right-modifier / private-VK /
+    unmapped combinations).
+    Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

@@ -1265,6 +1265,87 @@ int main() {
         assert(drawn_source_extent(800, 1, 2.0) == 1);
     }
 
+    // Parity item 307: the VK -> mac keycode
+    // table is shared by both OSes. The
+    // Windows copy mapped only letters,
+    // digits, editing keys, left modifiers,
+    // arrows and Delete, so punctuation,
+    // F1-F12, numpad, Home/End/PgUp/PgDn,
+    // Caps Lock, Insert and the right
+    // Windows key reached the guest as
+    // 0xFF and were dropped there.
+    {
+        using lsm::compositor::vk_to_mac_keycode;
+        // Already-mapped keys keep their
+        // exact mac keycode.
+        assert(vk_to_mac_keycode('A') == 0x00);
+        assert(vk_to_mac_keycode('M') == 0x2E);
+        assert(vk_to_mac_keycode('1') == 0x12);
+        assert(vk_to_mac_keycode('0') == 0x1D);
+        assert(vk_to_mac_keycode(0x0D) == 0x24);
+        assert(vk_to_mac_keycode(0x1B) == 0x35);
+        assert(vk_to_mac_keycode(0x5B) == 0x37);
+        assert(vk_to_mac_keycode(0x10) == 0x38);
+        assert(vk_to_mac_keycode(0xA0) == 0x38);
+        assert(vk_to_mac_keycode(0x12) == 0x3A);
+        assert(vk_to_mac_keycode(0xA4) == 0x3A);
+        assert(vk_to_mac_keycode(0x11) == 0x3B);
+        assert(vk_to_mac_keycode(0xA2) == 0x3B);
+        assert(vk_to_mac_keycode(0x25) == 0x7B);
+        assert(vk_to_mac_keycode(0x2E) == 0x75);
+        // Punctuation row (VK_OEM_*), the
+        // Linux table verbatim.
+        assert(vk_to_mac_keycode(0xBD) == 0x1B);
+        assert(vk_to_mac_keycode(0xBB) == 0x18);
+        assert(vk_to_mac_keycode(0xDB) == 0x21);
+        assert(vk_to_mac_keycode(0xDD) == 0x1E);
+        assert(vk_to_mac_keycode(0xBA) == 0x29);
+        assert(vk_to_mac_keycode(0xDE) == 0x27);
+        assert(vk_to_mac_keycode(0xC0) == 0x32);
+        assert(vk_to_mac_keycode(0xDC) == 0x2A);
+        assert(vk_to_mac_keycode(0xBC) == 0x2B);
+        assert(vk_to_mac_keycode(0xBE) == 0x2F);
+        assert(vk_to_mac_keycode(0xBF) == 0x2C);
+        // Caps Lock / Insert / navigation.
+        assert(vk_to_mac_keycode(0x14) == 0x39);
+        assert(vk_to_mac_keycode(0x2D) == 0x72);
+        assert(vk_to_mac_keycode(0x24) == 0x73);
+        assert(vk_to_mac_keycode(0x23) == 0x77);
+        assert(vk_to_mac_keycode(0x21) == 0x74);
+        assert(vk_to_mac_keycode(0x22) == 0x79);
+        // Numpad digits and operators.
+        assert(vk_to_mac_keycode(0x60) == 0x52);
+        assert(vk_to_mac_keycode(0x69) == 0x5C);
+        assert(vk_to_mac_keycode(0x6A) == 0x43);
+        assert(vk_to_mac_keycode(0x6B) == 0x45);
+        assert(vk_to_mac_keycode(0x6D) == 0x4E);
+        assert(vk_to_mac_keycode(0x6E) == 0x41);
+        assert(vk_to_mac_keycode(0x6F) == 0x4B);
+        // F1-F12.
+        assert(vk_to_mac_keycode(0x70) == 0x7A);
+        assert(vk_to_mac_keycode(0x71) == 0x78);
+        assert(vk_to_mac_keycode(0x72) == 0x63);
+        assert(vk_to_mac_keycode(0x7B) == 0x6F);
+        // Right-side modifiers at their
+        // right-side mac keycodes (the
+        // Linux X11/Wayland paths already
+        // produce VK_RSHIFT/VK_RCONTROL;
+        // Windows sends VK_RWIN).
+        assert(vk_to_mac_keycode(0x5C) == 0x36);
+        assert(vk_to_mac_keycode(0xA1) == 0x3C);
+        assert(vk_to_mac_keycode(0xA5) == 0x3D);
+        assert(vk_to_mac_keycode(0xA3) == 0x3E);
+        // Guest-IME private VKs (Linux).
+        assert(vk_to_mac_keycode(0xF0) == 0x66);
+        assert(vk_to_mac_keycode(0xF1) == 0x68);
+        assert(vk_to_mac_keycode(0xF2) == 0x5D);
+        assert(vk_to_mac_keycode(0xF3) == 0x5E);
+        // Unmapped stays 0xFF (guest drops).
+        assert(vk_to_mac_keycode(0) == 0xFF);
+        assert(vk_to_mac_keycode(0x07) == 0xFF);
+        assert(vk_to_mac_keycode(0xFF) == 0xFF);
+    }
+
     std::cout << "lsm_app_install_status_tests: ok\n";
     return 0;
 }
