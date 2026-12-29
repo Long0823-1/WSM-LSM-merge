@@ -1822,7 +1822,11 @@ void WindowStreamer::capture_loop() {
             }
         }
 
-        struct Out { uint32_t wid; int pw, ph, y0, y1; bool full; std::vector<uint8_t> px; double radius = 24; };
+        // Parity item 305: crop_offset_*/density_* record
+        // how this crop was clipped from the guest
+        // window (see Frame), for the caption hit-test.
+        struct Out { uint32_t wid; int pw, ph, y0, y1; bool full; std::vector<uint8_t> px; double radius = 24;
+                     int crop_offset_x = 0, crop_offset_y = 0; double density_x = 1.0, density_y = 1.0; };
         std::vector<Out> outs;
         for (const GuestWin& g : list) {
             int px = static_cast<int>(g.x * sx), py = static_cast<int>(g.y * sy);
@@ -1866,6 +1870,16 @@ void WindowStreamer::capture_loop() {
             }
             Out o{g.wid, pw, ph, 0, ph - 1, true, {}};
             o.radius = (app_layer(g.layer) ? 24.0 : 8.0) * std::min(sx, sy);
+            // Parity item 305: the crop above clipped
+            // the window to the guest screen; record
+            // the clipped left/top points and the
+            // density for the caption conversions.
+            const auto crop_offset =
+                compositor::caption_crop_offset(g.x, g.y);
+            o.crop_offset_x = crop_offset.x;
+            o.crop_offset_y = crop_offset.y;
+            o.density_x = sx;
+            o.density_y = sy;
             o.px.resize(static_cast<size_t>(pw) * ph * 4);
             const size_t stride = static_cast<size_t>(pw) * 4;
             for (int row = 0; row < ph; ++row) {
@@ -1948,17 +1962,36 @@ void WindowStreamer::capture_loop() {
                     // The pixel-count threshold scales with the
                     // density squared (button area in frame pixels).
                     const long min_px = std::max(1L, std::lround(30.0 * sx * sy));
+                    // Parity item 305: the crop may be
+                    // clipped to the guest screen, so
+                    // the centre converts by density +
+                    // crop offset, not frame/bounds
+                    // (which inflated it when the
+                    // window hung off the right/bottom
+                    // edge). A centre landing outside
+                    // the 110x56 title-bar corner is
+                    // content, not a traffic light
+                    // (the scan starts at the crop's
+                    // corner, which a left/top clip
+                    // moves into the window).
+                    const compositor::CaptionCrop crop{
+                        o.crop_offset_x, o.crop_offset_y,
+                        o.density_x, o.density_y};
                     if (yn > min_px) {
-                        const auto c = compositor::caption_guest_point(
+                        const auto c = compositor::caption_guest_point_cropped(
                             static_cast<int>(yx / yn), static_cast<int>(yy / yn),
-                            w->second.w, w->second.h, o.pw, o.ph);
-                        if (c.x >= 0 && c.y >= 0) { w->second.min_x = c.x; w->second.min_y = c.y; }
+                            crop);
+                        if (c.x >= 0 && c.x < 110 && c.y >= 0 && c.y < 56) {
+                            w->second.min_x = c.x; w->second.min_y = c.y;
+                        }
                     }
                     if (gn > min_px) {
-                        const auto c = compositor::caption_guest_point(
+                        const auto c = compositor::caption_guest_point_cropped(
                             static_cast<int>(gx / gn), static_cast<int>(gy / gn),
-                            w->second.w, w->second.h, o.pw, o.ph);
-                        if (c.x >= 0 && c.y >= 0) { w->second.zoom_x = c.x; w->second.zoom_y = c.y; }
+                            crop);
+                        if (c.x >= 0 && c.x < 110 && c.y >= 0 && c.y < 56) {
+                            w->second.zoom_x = c.x; w->second.zoom_y = c.y;
+                        }
                     }
                 }
             }
@@ -1966,6 +1999,10 @@ void WindowStreamer::capture_loop() {
                 std::lock_guard<std::mutex> lk(frame_mu_);
                 Frame& fr = frames_by_win_[o.wid];
                 fr.w = o.pw; fr.h = o.ph; fr.px = o.px;
+                fr.crop_offset_x = o.crop_offset_x;
+                fr.crop_offset_y = o.crop_offset_y;
+                fr.density_x = o.density_x;
+                fr.density_y = o.density_y;
             }
             last = std::move(o.px);
         }
@@ -2309,38 +2346,60 @@ void WindowStreamer::debug_key(const std::string& q) {
 int WindowStreamer::hit_caption(uint64_t window_id, int x, int y) {
     GuestWin g;
     if (!lookup(window_id, g)) return 0;
+    // Parity item 305: (x, y) are drawn-frame points
+    // (0 at the retained crop's left/top edge, as
+    // map_point reports over the drawn view). The
+    // crop is clipped to the guest screen, so the
+    // frame pixel is (x, y) x density -- not scaled
+    // by frame/bounds, which compressed the sampling
+    // when the window hung off the right/bottom
+    // edge -- and the window-relative point the
+    // traffic-light centres and title band use is
+    // (x, y) plus the points clipped from the
+    // left/top. No retained frame yet: offset 0,
+    // density 1, exactly as before.
+    compositor::CaptionCrop crop;
     {
         std::lock_guard<std::mutex> lock(frame_mu_);
-        if (auto it = frames_by_win_.find(g.wid); it != frames_by_win_.end() && g.w > 0 && g.h > 0 &&
-            x >= 0 && y >= 0 && x < g.w && y < g.h && !it->second.px.empty()) {
+        if (auto it = frames_by_win_.find(g.wid); it != frames_by_win_.end()) {
             const auto& frame = it->second;
-            // Parity item 304: (x, y) are guest points, the frame is
-            // bounds x density pixels; convert before sampling.
-            const auto fp = compositor::caption_frame_point(x, y, g.w, g.h, frame.w, frame.h);
-            if (fp.x >= 0 && fp.y >= 0 &&
-                frame.px[(static_cast<size_t>(fp.y) * frame.w + fp.x) * 4 + 3] < 16) return HTTRANSPARENT;
+            crop = {frame.crop_offset_x, frame.crop_offset_y,
+                    frame.density_x, frame.density_y};
+            if (x >= 0 && y >= 0 && !frame.px.empty() &&
+                x * crop.density_x < frame.w &&
+                y * crop.density_y < frame.h) {
+                const auto fp = compositor::caption_frame_point_cropped(
+                    x, y, crop, frame.w, frame.h);
+                if (fp.x >= 0 && fp.y >= 0 &&
+                    frame.px[(static_cast<size_t>(fp.y) * frame.w + fp.x) * 4 + 3] < 16)
+                    return HTTRANSPARENT;
+            }
         }
     }
     if (!app_layer(g.layer)) return 0;
+    const int wx = x + crop.offset_x, wy = y + crop.offset_y;
     // macOS's yellow button minimizes the Windows window (in the runtime it would hide the
     // window in the Dock, which nobody can see); green toggles host fullscreen without
     // creating a hidden macOS Space. Red goes to the app and closes its window properly.
-    auto close_to = [&](int cx, int cy) { return (x - cx) * (x - cx) + (y - cy) * (y - cy) <= 81; };
+    auto close_to = [&](int cx, int cy) { return (wx - cx) * (wx - cx) + (wy - cy) * (wy - cy) <= 81; };
     if (close_to(g.min_x, g.min_y)) return 8;    // HTMINBUTTON
     if (close_to(g.zoom_x, g.zoom_y)) return 9;  // HTMAXBUTTON: host fullscreen
-    if (y < 0 || y >= 52 || x < 80) return 0;   // title band; traffic lights excluded
+    if (wy < 0 || wy >= 52 || wx < 80) return 0;   // title band; traffic lights excluded
     std::lock_guard<std::mutex> lk(frame_mu_);
     auto it = frames_by_win_.find(g.wid);
     if (it == frames_by_win_.end()) return 0;
     const Frame& f = it->second;
-    // Parity item 304: sample the frame at the pointer's frame
-    // pixel, stepping by the density so the neighbourhood below
-    // covers the same guest-point extent at any density (at
-    // density 1 this is exactly the old sampling).
-    const auto fp = compositor::caption_frame_point(x, y, g.w, g.h, f.w, f.h);
+    // Parity item 304/305: sample the frame at the pointer's
+    // frame pixel, stepping by the density so the
+    // neighbourhood below covers the same guest-point extent
+    // at any density (at density 1, unclipped, this is
+    // exactly the old sampling).
+    const compositor::CaptionCrop frame_crop{
+        f.crop_offset_x, f.crop_offset_y, f.density_x, f.density_y};
+    const auto fp = compositor::caption_frame_point_cropped(x, y, frame_crop, f.w, f.h);
     if (fp.x < 0 || fp.y < 0) return 0;
-    const int step_x = compositor::caption_sample_step(g.w, f.w);
-    const int step_y = compositor::caption_sample_step(g.h, f.h);
+    const int step_x = compositor::caption_sample_step_density(f.density_x);
+    const int step_y = compositor::caption_sample_step_density(f.density_y);
     const int fx = fp.x, fy = fp.y;
     if (fx >= f.w - 8 * step_x || fy >= f.h) return 0;
     // The bar can be grabbed wherever nothing sharp is drawn: plain title bar, Safari's glass

@@ -270,7 +270,17 @@ private:
     float wheel_remainder_x_ = 0; // parity item 302: horizontal axis, same retention
     int screen_w_ = 1920, screen_h_ = 1080;               // runtime screen, points
 
-    struct Frame { int w = 0, h = 0; std::vector<uint8_t> px; };
+    // Parity item 305: the retained frame is the crop
+    // clipped to the guest screen, so it also records
+    // the guest points clipped from the left/top and
+    // the density it was cut at; hit_caption converts
+    // with those, not frame/bounds.
+    struct Frame {
+        int w = 0, h = 0;
+        std::vector<uint8_t> px;
+        int crop_offset_x = 0, crop_offset_y = 0;
+        double density_x = 1.0, density_y = 1.0;
+    };
     std::mutex frame_mu_;
     std::map<uint32_t, Frame> frames_by_win_;   // last presented pixels (BGRA) per window
 

@@ -351,6 +351,137 @@ inline bool window_size_action_due(
     return size_kind != 1 && size_kind != 2;
 }
 
+// Parity item 305: item 304's conversions
+// assumed the retained frame covers the
+// whole guest window (frame = bounds x
+// density), but the streamer's crop is
+// clipped to the guest screen: a window
+// hanging off the right/bottom edge keeps
+// a narrower/shorter frame, and one off
+// the left/top edge starts part-way into
+// the window. Scaling by frame/bounds
+// then compressed the caption sampling
+// toward the top-left and inflated the
+// detected traffic-light centres (a
+// half-off-right window put the yellow
+// centre at twice its guest x, outside
+// the hit radius), and the sample step
+// shrank with the crop. The crop now
+// records its offset (guest points
+// clipped from the left/top) and the
+// frame density it was cut at; the
+// pointer's drawn-frame points convert
+// to frame pixels by the density alone,
+// detected centres convert back by the
+// density plus the offset (window-
+// relative guest points, as item 304
+// stores them), and the title-band /
+// traffic-light exclusion checks run on
+// window-relative points. An unclipped
+// crop (offset 0) is identical to item
+// 304 at the same density.
+struct CaptionCrop {
+    int32_t offset_x = 0;  // guest points clipped left
+    int32_t offset_y = 0;  // guest points clipped top
+    double density_x = 1.0;
+    double density_y = 1.0;
+};
+
+inline CaptionPoint caption_crop_offset(
+    int32_t guest_x, int32_t guest_y) {
+    return {guest_x < 0 ? -guest_x : 0,
+            guest_y < 0 ? -guest_y : 0};
+}
+
+inline int32_t caption_clamped_frame_coord(
+    int64_t value, int32_t frame_dim) {
+    if (frame_dim <= 0) return -1;
+    if (value < 0) value = 0;
+    if (value > frame_dim - 1) value = frame_dim - 1;
+    return static_cast<int32_t>(value);
+}
+
+// Drawn-frame point (0 at the crop's
+// left/top edge, as map_point reports
+// over the drawn view) -> frame pixel.
+inline CaptionPoint caption_frame_point_cropped(
+    int32_t drawn_x, int32_t drawn_y,
+    CaptionCrop crop,
+    int32_t frame_w, int32_t frame_h) {
+    if (!(crop.density_x > 0) ||
+        !(crop.density_y > 0))
+        return {-1, -1};
+    return {caption_clamped_frame_coord(
+                static_cast<int64_t>(drawn_x * crop.density_x),
+                frame_w),
+            caption_clamped_frame_coord(
+                static_cast<int64_t>(drawn_y * crop.density_y),
+                frame_h)};
+}
+
+// Frame pixel -> window-relative guest
+// point (the detected traffic-light
+// centres).
+inline CaptionPoint caption_guest_point_cropped(
+    int32_t frame_x, int32_t frame_y,
+    CaptionCrop crop) {
+    if (!(crop.density_x > 0) ||
+        !(crop.density_y > 0))
+        return {-1, -1};
+    return {static_cast<int32_t>(
+                crop.offset_x +
+                static_cast<int64_t>(frame_x / crop.density_x)),
+            static_cast<int32_t>(
+                crop.offset_y +
+                static_cast<int64_t>(frame_y / crop.density_y))};
+}
+
+// Frame-pixel step covering one guest
+// point, from the crop density alone
+// (a clipped frame must not shrink it).
+inline int32_t caption_sample_step_density(
+    double density) {
+    if (!(density > 0)) return 1;
+    int32_t step = static_cast<int32_t>(
+        std::lround(density));
+    return step > 0 ? step : 1;
+}
+
+// Parity item 305 (continued): the
+// WM_NCHITTEST resize band excluded the
+// title bar with a bare `pt.y > 52`,
+// but pt is in host client pixels while
+// 52 is the caption band in guest points
+// (hit_caption's y >= 52): at UI scale 2
+// the side resize bands started halfway
+// down the title bar and stole its
+// edges, and at scale 0.5 they were
+// missing for the first 52 guest points
+// below it. The band width already
+// scaled; the title exclusion now scales
+// the same way. At scale 1 both values
+// are exactly the old constants.
+inline int32_t caption_title_band_host_px(
+    double ui_scale) {
+    if (!(ui_scale > 0)) return 52;
+    return static_cast<int32_t>(
+        std::lround(52.0 * ui_scale));
+}
+
+inline bool resize_band_below_caption(
+    int32_t client_y, double ui_scale) {
+    return client_y >
+           caption_title_band_host_px(ui_scale);
+}
+
+inline int32_t resize_band_host_px(
+    double ui_scale) {
+    if (!(ui_scale > 0)) return 5;
+    int32_t band = static_cast<int32_t>(
+        std::lround(4.0 * ui_scale));
+    return band > 5 ? band : 5;
+}
+
 struct WindowSummary {
     uint64_t window_id = 0;
     uint32_t pid = 0;
