@@ -221,6 +221,16 @@ int main() {
            "Couldn't unmount the Windows folders share in "
            "the macOS runtime; it may still be visible "
            "there.");
+    // Parity item 282: a failed share link/sidebar
+    // follow-up step is named, success is silent; no
+    // guest/host path or guest error text is echoed.
+    assert(share_link_warning(true).empty());
+    assert(share_link_warning(false) ==
+           "Couldn't finish setting up the Windows "
+           "folders links in the macOS runtime; the "
+           "Windows Desktop, Documents and Downloads "
+           "links or Finder sidebar entries may be "
+           "missing there.");
     // Parity item 281: a failed first-connect trim run
     // is named, success is silent; no guest path or
     // guest error text is echoed.

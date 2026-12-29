@@ -444,6 +444,36 @@ inline std::string share_mount_warning(bool on, bool ok) {
            "there.";
 }
 
+// Parity item 282: the follow-up step after a
+// successful share mount (WindowStreamer::mount_share:
+// the Windows Desktop/Documents/Downloads home links,
+// the one-shot Finder sidebar entries and the save
+// dialog start folder) discarded its guest result --
+// the command even ended in `true`, so a failed link,
+// sidebar add or defaults write always reported
+// success, and the .finder-sidebar done marker was
+// touched regardless, so a sidebar setup that never
+// landed was never retried. The guest command now
+// verifies each link it makes, tracks every step's
+// failure, writes the marker only when the sidebar
+// step completed, and exits nonzero otherwise; the
+// streamer logs this shared warning (empty when the
+// step landed) to window-stream.log while the mount
+// verdict itself stays successful. No guest path,
+// host path, share URL or guest error text is
+// echoed. Linux mounts no WebDAV share into the
+// guest this way; the wording lives here so both
+// OSes pin it. Success behaviour and bytes are
+// unchanged.
+inline std::string share_link_warning(bool ok) {
+    if (ok) return "";
+    return "Couldn't finish setting up the Windows "
+           "folders links in the macOS runtime; the "
+           "Windows Desktop, Documents and Downloads "
+           "links or Finder sidebar entries may be "
+           "missing there.";
+}
+
 // Parity item 279: the Windows clipboard push into the
 // guest (WindowStreamer::set_guest_clipboard) discarded
 // its guest pbcopy result, and the dedup record was set

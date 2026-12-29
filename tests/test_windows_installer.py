@@ -11081,6 +11081,44 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 281", self.docs)
 
+    def test_share_link_failure_named(self):
+        # Parity item 282: the
+        # mount_share follow-up
+        # link/sidebar command
+        # discarded its result
+        # (it ended in `true`)
+        # and touched the
+        # .finder-sidebar marker
+        # even when a step had
+        # failed, so missing
+        # links/sidebar entries
+        # were silent and never
+        # retried.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_install_status.hpp")
+        self.assertIn("Parity item 282", header)
+        self.assertIn(
+            "share_link_warning(", header)
+        streamer = read(
+            "src/lsm-runtime/src/"
+            "window_streamer.cpp")
+        self.assertIn(
+            "Parity item 282", streamer)
+        self.assertIn(
+            "share_link_warning(linked)",
+            streamer)
+        self.assertIn(
+            "lsm_sidebar_fail", streamer)
+        self.assertIn(
+            "Parity item 282",
+            read("tests/"
+                 "lsm_app_install_status_tests.cpp"))
+        self.assertIn(
+            "282. \u2705", self.parity)
+        self.assertIn(
+            "parity item 282", self.docs)
+
     def test_guest_scripts_resolve_from_dev_build(self):
         # Parity item 232: lsmd.exe
         # running from

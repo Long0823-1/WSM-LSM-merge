@@ -653,18 +653,42 @@ bool WindowStreamer::mount_share() {
         const std::string desk = known_folder_guest(FOLDERID_Desktop);
         const std::string docs = known_folder_guest(FOLDERID_Documents);
         const std::string down = known_folder_guest(FOLDERID_Downloads);
-        std::string cmd = "mount | grep -q \" on $HOME/Windows \" || exit 0; ";
+        // Parity item 282: this follow-up step discarded its
+        // guest result (the command ended in `true`) and
+        // touched the .finder-sidebar done marker even when
+        // a link, sidebar add or defaults write had failed,
+        // so missing links/sidebar entries were silent and
+        // never retried. Track every step in the guest,
+        // verify each link points where it should, write
+        // the marker only when the sidebar step completed,
+        // and name a failed step in window-stream.log; the
+        // mount verdict itself stays successful.
+        std::string cmd = "lsm_share_fail=0; "
+                          "if mount | grep -q \" on $HOME/Windows \"; then ";
         const std::pair<const char*, std::string> links[] = {{"Windows Desktop", desk}, {"Windows Documents", docs}, {"Windows Downloads", down}};
         for (const auto& [name, target] : links) {
             if (target.empty()) continue;
-            cmd += "[ -d " + dq_home(target) + " ] && ln -sfn " + dq_home(target) + " \"$HOME/" + name + "\"; ";
+            cmd += "if [ -d " + dq_home(target) + " ]; then "
+                   "ln -sfn " + dq_home(target) + " \"$HOME/" + name + "\" && "
+                   "[ \"$(readlink \"$HOME/" + name + "\")\" = " + dq_home(target) + " ] || "
+                   "lsm_share_fail=1; fi; ";
         }
         cmd += "if [ ! -e ~/Library/Caches/LSM/.finder-sidebar ]; then "
+               "lsm_sidebar_fail=0; "
                "for f in \"$HOME/Windows\" \"$HOME/Windows Desktop\" \"$HOME/Windows Documents\" \"$HOME/Windows Downloads\"; do "
-               "[ -e \"$f\" ] && /usr/bin/sfltool add-item com.apple.LSSharedFileList.FavoriteItems \"file://$f/\" >/dev/null 2>&1; done; "
-               "[ -d \"$HOME/Windows Documents\" ] && defaults write -g NSNavLastRootDirectory -string \"$HOME/Windows Documents\"; "
-               "mkdir -p ~/Library/Caches/LSM && touch ~/Library/Caches/LSM/.finder-sidebar; fi; true";
-        quick(cmd, nullptr, 30000);
+               "if [ -e \"$f\" ]; then /usr/bin/sfltool add-item com.apple.LSSharedFileList.FavoriteItems \"file://$f/\" >/dev/null 2>&1 || lsm_sidebar_fail=1; fi; done; "
+               "if [ -d \"$HOME/Windows Documents\" ]; then "
+               "defaults write -g NSNavLastRootDirectory -string \"$HOME/Windows Documents\" || lsm_sidebar_fail=1; fi; "
+               "if [ $lsm_sidebar_fail -eq 0 ]; then "
+               "mkdir -p ~/Library/Caches/LSM && touch ~/Library/Caches/LSM/.finder-sidebar || lsm_share_fail=1; "
+               "else lsm_share_fail=1; fi; fi; "
+               "else lsm_share_fail=1; fi; "
+               "[ $lsm_share_fail -eq 0 ]";
+        const bool linked = quick(cmd, nullptr, 30000) == 0;
+        if (const std::string warning = share_link_warning(linked);
+            !warning.empty())
+            std::ofstream(root_ + "\\logs\\window-stream.log", std::ios::app)
+                << warning << "\n";
         return verdict(true);
     }
     const bool unmounted =
