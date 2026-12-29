@@ -11194,6 +11194,40 @@ Linux packaging scripts only.
     empty/non-empty, key+button mix, re-press
     after focus lost). Real-hardware
     readback 🔬.
+301. ✅ Bridge-window Move/Resize args are the host window
+    rectangle, and a sync echo is not sent back to the guest.
+    The Windows compositor took the args from WM_MOVE/WM_SIZE,
+    which report the client area, while it places host windows
+    by their window rectangle (tracked bounds x UI scale) --
+    identical for a popup streamer window, but a bridge app
+    window carries a Windows frame (guest style 0x7 has no
+    popup bit), so every programmatic sync echoed a Move
+    offset by the frame and a Resize short by the frame; the
+    guest moved and shrank, the descriptor heartbeat synced
+    the host window to the new bounds, and the echo repeated,
+    creeping the window down-right and shrinking it by the
+    frame each round. Args are now the window rectangle in
+    runtime points (shared `lsm/compositor.hpp`
+    window_geometry_points), and a geometry still matching the
+    tracked bounds within the Linux X11 sync's 2-point
+    tolerance is not sent (window_geometry_action_due), so a
+    sync echo -- including one the guest would clamp, such as
+    a window partly off the guest display -- cannot move the
+    guest window; fullscreen/minimized sizes are host states
+    and are not sent either. A user drag past the tolerance
+    still sends, as on Linux (Wayland sends no Move, host
+    position being unknowable there). Audited and left best-
+    effort on purpose: traffic-light/caption hit-testing
+    already works in window-local points on both OSes (Linux
+    zoom plus X11 letterbox offset, Windows map_point plus
+    detected button centres and title-bar smoothness --
+    different detectors for the streamer and bridge captures,
+    same coordinate space), and guest mouse-move still does
+    not raise its window (hover must not activate like a
+    click; key/button/scroll already ensure frontmost).
+    Success behaviour and bytes are otherwise unchanged. Both-
+    OS `lsm_app_install_status_tests` extended (conversion and
+    echo/drag combinations). Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

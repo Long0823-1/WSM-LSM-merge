@@ -11983,6 +11983,39 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 300", self.docs)
 
+    def test_bridge_window_geometry_args(self):
+        # Parity item 301: WM_MOVE/WM_SIZE
+        # report the client area, so a framed
+        # bridge window echoed its frame
+        # offset/shortfall to the guest on
+        # every sync and crept/shrank each
+        # round; args are the window rectangle
+        # and a matching geometry is not sent.
+        hdr = read(
+            "src/lsm-compositor/include/lsm/"
+            "compositor.hpp")
+        self.assertIn("Parity item 301", hdr)
+        self.assertIn(
+            "window_geometry_points", hdr)
+        self.assertIn(
+            "window_geometry_action_due", hdr)
+        comp = read(
+            "src/lsm-compositor/src/"
+            "compositor.cpp")
+        self.assertIn("Parity item 301", comp)
+        self.assertIn("GetWindowRect", comp)
+        self.assertIn("SIZE_MINIMIZED", comp)
+        self.assertNotIn(
+            "LOWORD(lParam) / k", comp)
+        self.assertIn(
+            "Parity item 301",
+            read("tests/"
+                 "lsm_app_install_status_tests.cpp"))
+        self.assertIn(
+            "301. \u2705", self.parity)
+        self.assertIn(
+            "parity item 301", self.docs)
+
     def test_guest_scripts_resolve_from_dev_build(self):
         # Parity item 232: lsmd.exe
         # running from

@@ -930,6 +930,49 @@ int main() {
         assert(held.empty());
     }
 
+    // Parity item 301: Move/Resize args are
+    // the host window rectangle in runtime
+    // points, and a geometry matching the
+    // tracked bounds is a sync echo that is
+    // not sent (a framed bridge window used
+    // to echo its frame offset/shortfall to
+    // the guest and creep/shrink each sync).
+    {
+        using lsm::compositor::window_geometry_action_due;
+        using lsm::compositor::window_geometry_points;
+        // Window-rect conversion, incl. a
+        // negative (left-monitor) origin and a
+        // degenerate scale.
+        assert(window_geometry_points(300, 1.5) == 200);
+        assert(window_geometry_points(-450, 1.5) == -300);
+        assert(window_geometry_points(101, 2.0) == 51);
+        assert(window_geometry_points(101, 0.0) == 101);
+        assert(window_geometry_points(101, -1.0) == 101);
+        // Exact echo and within-tolerance
+        // rounding are not due, either axis.
+        assert(!window_geometry_action_due(
+            300, 140, 300, 140));
+        assert(!window_geometry_action_due(
+            300, 140, 302, 138));
+        assert(!window_geometry_action_due(
+            800, 600, 798, 602));
+        // Past the tolerance on either axis
+        // (a user drag/resize) is due.
+        assert(window_geometry_action_due(
+            300, 140, 303, 140));
+        assert(window_geometry_action_due(
+            300, 140, 300, 137));
+        assert(window_geometry_action_due(
+            800, 600, 803, 600));
+        assert(window_geometry_action_due(
+            800, 600, 800, 597));
+        // A partly off-display tracked origin
+        // echoes unchanged instead of being
+        // clamped into the guest.
+        assert(!window_geometry_action_due(
+            -500, 10, -500, 10));
+    }
+
     std::cout << "lsm_app_install_status_tests: ok\n";
     return 0;
 }
