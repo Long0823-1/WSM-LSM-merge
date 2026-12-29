@@ -1256,15 +1256,34 @@ void WindowStreamer::apply_window_list(const std::string& list) {
             // window, a splash or progress window) must never take the whole app down.
             const auto closed = user_close_ms_.find(g.pid);
             if (closed == user_close_ms_.end() || t - closed->second > 10000) continue;
-            pid_empty_since_.emplace(g.pid, t);
+            pid_empty_since_.emplace(g.pid, std::make_pair(t, g.owner));
         }
         for (auto it = user_close_ms_.begin(); it != user_close_ms_.end();)
             it = t - it->second > 60000 ? user_close_ms_.erase(it) : std::next(it);
         for (auto it = pid_empty_since_.begin(); it != pid_empty_since_.end();) {
             if (now_count.count(it->first)) { it = pid_empty_since_.erase(it); continue; }
-            if (t - it->second > 2500) {
+            if (t - it->second.first > 2500) {
                 uint32_t pid = it->first;
-                std::thread([this, pid] { quick("kill -TERM " + std::to_string(pid), nullptr, 15000); }).detach();
+                std::string owner = it->second.second;
+                // Parity item 284: name a quit that never
+                // landed instead of discarding the result
+                // (the record is erased below, so it was
+                // never retried and the app stayed running
+                // windowless). A SIGTERM that fails only
+                // because the app already exited re-checks
+                // the pid guest-side and stays silent; no
+                // guest error text is echoed.
+                std::thread([this, pid, owner] {
+                    const std::string p = std::to_string(pid);
+                    const bool quit_sent =
+                        quick("kill -TERM " + p + " 2>/dev/null || ! ps -p " + p + " >/dev/null 2>&1",
+                              nullptr, 15000) == 0;
+                    if (const std::string warning =
+                            windowless_app_quit_warning(owner, quit_sent);
+                        !warning.empty())
+                        std::ofstream(root_ + "\\logs\\window-stream.log", std::ios::app)
+                            << warning << "\n";
+                }).detach();
                 pid_offset_.erase(pid);
                 it = pid_empty_since_.erase(it);
                 continue;
@@ -1411,7 +1430,21 @@ bool WindowStreamer::focus_guest_window(const GuestWin& g, bool pointer_click, i
     // operate a different application underneath the independent host window.
     if (!g.bundle.empty() && now - last_raise_ms_.load() >= 300) {
         last_raise_pid_ = 0; last_raise_ms_ = now;
-        std::thread([this, bundle = g.bundle] { quick(gui_open_command(bundle), nullptr, 15000); }).detach();
+        // Parity item 284: this click is consumed above,
+        // so name a raise that never landed instead of
+        // discarding the guest open result; clicking
+        // again retries (the 300 ms throttle is
+        // unchanged). No bundle id or guest error text
+        // is echoed.
+        std::thread([this, bundle = g.bundle, owner = g.owner] {
+            const bool raised =
+                quick(gui_open_command(bundle), nullptr, 15000) == 0;
+            if (const std::string warning =
+                    covered_window_raise_warning(owner, raised);
+                !warning.empty())
+                std::ofstream(root_ + "\\logs\\window-stream.log", std::ios::app)
+                    << warning << "\n";
+        }).detach();
     }
     return false;
 }

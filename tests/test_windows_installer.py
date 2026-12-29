@@ -11157,6 +11157,49 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 283", self.docs)
 
+    def test_windowless_quit_and_covered_raise_named(self):
+        # Parity item 284: the
+        # last-window-closed guest
+        # SIGTERM and the
+        # completely-covered-click
+        # guest open discarded
+        # their results, so an app
+        # left running windowless
+        # or a consumed click
+        # whose raise never landed
+        # was silent.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_install_status.hpp")
+        self.assertIn("Parity item 284", header)
+        self.assertIn(
+            "windowless_app_quit_warning(",
+            header)
+        self.assertIn(
+            "covered_window_raise_warning(",
+            header)
+        streamer = read(
+            "src/lsm-runtime/src/"
+            "window_streamer.cpp")
+        self.assertIn(
+            "Parity item 284", streamer)
+        self.assertIn(
+            "windowless_app_quit_warning(",
+            streamer)
+        self.assertIn(
+            "covered_window_raise_warning(",
+            streamer)
+        self.assertIn(
+            "ps -p ", streamer)
+        self.assertIn(
+            "Parity item 284",
+            read("tests/"
+                 "lsm_app_install_status_tests.cpp"))
+        self.assertIn(
+            "284. \u2705", self.parity)
+        self.assertIn(
+            "parity item 284", self.docs)
+
     def test_guest_scripts_resolve_from_dev_build(self):
         # Parity item 232: lsmd.exe
         # running from
