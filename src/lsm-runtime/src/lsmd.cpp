@@ -3770,8 +3770,48 @@ int main(int argc, char** argv) {
                     return;
                 }
             }
-            { std::ofstream st(vm_dir + "\\lsm-import-state.conf", std::ios::trunc);
-              st << "source=" << path << "\nconverted=" << res.output_path << "\n"; }
+            {
+                // Parity item 274: this marker is what lets a
+                // retry resume into the VM folder this import
+                // created; write it to a .tmp sibling, rename
+                // over the file and read it back, failing the
+                // job by VM name instead of proceeding on a
+                // marker that never landed.
+                const std::string state_file =
+                    vm_dir + "\\lsm-import-state.conf";
+                const std::string expected =
+                    lsm::runtime::import_state_content(
+                        path, res.output_path);
+                const std::string tmp = state_file + ".tmp";
+                bool written = false;
+                {
+                    std::ofstream st(tmp, std::ios::trunc);
+                    st << expected;
+                    st.close();
+                    written = static_cast<bool>(st);
+                }
+                std::error_code rec;
+                if (written) {
+                    std::filesystem::rename(tmp, state_file, rec);
+                    if (rec) {  // rename-over-existing is not portable
+                        rec.clear();
+                        std::filesystem::remove(state_file, rec);
+                        rec.clear();
+                        std::filesystem::rename(tmp, state_file, rec);
+                    }
+                }
+                const bool persisted =
+                    written && !rec &&
+                    lsm::runtime::import_state_persisted(
+                        expected, read_file_text(state_file), true);
+                if (!persisted) {
+                    std::error_code cec;
+                    std::filesystem::remove(tmp, cec);
+                    import_fail(lsm::runtime::import_state_error(
+                        name, persisted));
+                    return;
+                }
+            }
             import_set(4, "vm-create", "Creating the VM",
                        "OpenCore, firmware and VM settings for '" + name + "'");
             const int ssh_port = allocate_ssh_port(name);

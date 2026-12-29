@@ -141,4 +141,43 @@ inline bool parse_import_job_state(
     return true;
 }
 
+// Parity item 274: the per-VM lsm-import-state.conf marker a
+// disk-image import writes after conversion. Its existence is
+// what lets a later import resume into a VM folder this import
+// created (once the converted disk has been renamed to
+// disk.qcow2 it is the only such marker), yet both daemons
+// wrote it unchecked: a failed or truncated write was silently
+// treated as recorded, and a retry was then refused with
+// "already exists and was not created by this import". The
+// content is the existing source=/converted= record, byte for
+// byte; it counts as recorded only when the file read back
+// after the write holds exactly that record (a CRLF rendering
+// of the same lines, as a Windows text-mode write produced,
+// also counts).
+inline std::string import_state_content(
+    const std::string& source, const std::string& converted) {
+    return "source=" + source + "\nconverted=" + converted + "\n";
+}
+
+inline bool import_state_persisted(const std::string& expected,
+                                   const std::string& read_back,
+                                   bool read_ok) {
+    if (!read_ok) return false;
+    if (read_back == expected) return true;
+    std::string crlf;
+    for (char c : expected) {
+        if (c == '\n') crlf += '\r';
+        crlf += c;
+    }
+    return read_back == crlf;
+}
+
+inline std::string import_state_error(const std::string& vm_name,
+                                      bool persisted) {
+    if (persisted) return "";
+    return "could not record the import state of VM '" + vm_name +
+           "' (lsm-import-state.conf); the converted disk was "
+           "kept, fix the cause and retry the import";
+}
+
 }  // namespace lsm::runtime

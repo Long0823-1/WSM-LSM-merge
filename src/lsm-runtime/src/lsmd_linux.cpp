@@ -25,6 +25,7 @@
 #include "lsm/graphical_session_linux.hpp"
 #include "lsm/host_probe.hpp"
 #include "lsm/install_progress.hpp"
+#include "lsm/import_job_state.hpp"
 #include "lsm/setup_progress_answers.hpp"
 #include "lsm/provision_status_answers.hpp"
 #include "lsm/desktop_open_answers.hpp"
@@ -2911,8 +2912,28 @@ struct Daemon{
          return;
        }
      }
-     {std::ofstream st(vm_dir/"lsm-import-state.conf",std::ios::trunc);
-      st<<"source="<<path<<"\nconverted="<<res.output_path<<"\n";}
+     {
+       // Parity item 274: same verified marker write as Windows;
+       // a marker that never landed fails the job by VM name
+       // instead of silently losing the resume point.
+       fs::path state_file=vm_dir/"lsm-import-state.conf";
+       std::string expected=lsm::runtime::import_state_content(
+           path,res.output_path);
+       fs::path tmp=state_file;tmp+=".tmp";
+       bool written=false;
+       {std::ofstream st(tmp,std::ios::trunc);st<<expected;st.close();
+        written=static_cast<bool>(st);}
+       std::error_code rec;
+       if(written)fs::rename(tmp,state_file,rec);
+       bool persisted=written&&!rec&&
+           lsm::runtime::import_state_persisted(
+               expected,read_file(state_file),true);
+       if(!persisted){
+         std::error_code cec;fs::remove(tmp,cec);
+         fail(lsm::runtime::import_state_error(name,persisted));
+         return;
+       }
+     }
      import_set(4,"vm-create","Creating the VM",
                 "OpenCore, firmware and VM settings for '"+name+"'");
      if(!fs::exists(vm_dir/"vm.toml")){

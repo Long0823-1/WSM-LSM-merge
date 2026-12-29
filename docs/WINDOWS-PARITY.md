@@ -10201,6 +10201,40 @@ Linux packaging scripts only.
     `lsm_hidden_apps_tests`
     extended. Real-hardware
     readback 🔬.
+274. ✅ A disk-image import no
+    longer proceeds on an
+    import-state marker that never
+    landed. After conversion both
+    daemons wrote the per-VM
+    lsm-import-state.conf
+    unchecked; its existence is
+    what lets a retry resume into
+    the VM folder the import
+    created (once the converted
+    disk is renamed to disk.qcow2
+    it is the only such marker),
+    so a failed or truncated write
+    silently lost the resume point
+    and a retry was refused as a
+    pre-existing VM. The shared
+    lsm/import_job_state.hpp
+    import_state_content keeps the
+    existing source=/converted=
+    record byte for byte; both
+    daemons now write it to a .tmp
+    sibling, rename over the file
+    and read it back through
+    import_state_persisted before
+    creating the VM, failing the
+    job with import_state_error
+    (VM name only, converted disk
+    kept for the retry) instead of
+    continuing. Success behaviour
+    and bytes are unchanged.
+    Both-OS
+    lsm_import_job_state_tests
+    extended. Real-hardware
+    readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

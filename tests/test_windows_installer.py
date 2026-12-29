@@ -10691,6 +10691,67 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 273", self.docs)
 
+    def test_import_state_marker_verified_write(self):
+        # Parity item 274: both
+        # daemons wrote the per-VM
+        # lsm-import-state.conf
+        # resume marker unchecked, so
+        # a failed/truncated write
+        # silently lost the resume
+        # point and a retry was
+        # refused as a pre-existing
+        # VM.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "import_job_state.hpp")
+        self.assertIn("Parity item 274", header)
+        self.assertIn(
+            "import_state_content(", header)
+        self.assertIn(
+            "import_state_persisted(", header)
+        self.assertIn(
+            "import_state_error(", header)
+        lsmd = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        self.assertIn("Parity item 274", lsmd)
+        self.assertIn(
+            "state_file + \".tmp\"", lsmd)
+        self.assertIn(
+            "import_state_persisted(", lsmd)
+        self.assertIn(
+            "import_fail(lsm::runtime::"
+            "import_state_error(",
+            lsmd)
+        self.assertNotIn(
+            "std::ofstream st(vm_dir + "
+            '"\\\\lsm-import-state.conf"',
+            lsmd)
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertIn("Parity item 274", linux)
+        self.assertIn(
+            '#include "lsm/import_job_state.hpp"',
+            linux)
+        self.assertIn(
+            "import_state_persisted(", linux)
+        self.assertIn(
+            "fail(lsm::runtime::"
+            "import_state_error(",
+            linux)
+        self.assertNotIn(
+            'std::ofstream st(vm_dir/'
+            '"lsm-import-state.conf"',
+            linux)
+        self.assertIn(
+            "Parity item 274",
+            read("tests/"
+                 "lsm_import_job_state_tests.cpp"))
+        self.assertIn(
+            "274. \u2705", self.parity)
+        self.assertIn(
+            "parity item 274", self.docs)
+
     def test_guest_scripts_resolve_from_dev_build(self):
         # Parity item 232: lsmd.exe
         # running from
