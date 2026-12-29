@@ -12066,6 +12066,42 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 302", self.docs)
 
+    def test_framed_bridge_window_client_size(self):
+        # Parity item 303: a framed bridge
+        # window was placed by its window
+        # rectangle at bounds x scale, so its
+        # client area was smaller by the
+        # Windows frame and the frame's right
+        # and bottom strips were clipped; the
+        # window now expands by the measured
+        # insets and geometry reads back from
+        # the client rectangle.
+        hdr = read(
+            "src/lsm-compositor/include/lsm/"
+            "compositor.hpp")
+        self.assertIn("Parity item 303", hdr)
+        self.assertIn(
+            "window_rect_for_client", hdr)
+        self.assertIn(
+            "client_rect_for_window", hdr)
+        self.assertIn(
+            "frame_insets_from_rects", hdr)
+        comp = read(
+            "src/lsm-compositor/src/"
+            "compositor.cpp")
+        self.assertIn("Parity item 303", comp)
+        self.assertIn("AdjustWindowRectEx", comp)
+        self.assertIn("refresh_frame_insets", comp)
+        self.assertIn("ClientToScreen", comp)
+        self.assertIn(
+            "Parity item 303",
+            read("tests/"
+                 "lsm_app_install_status_tests.cpp"))
+        self.assertIn(
+            "303. \u2705", self.parity)
+        self.assertIn(
+            "parity item 303", self.docs)
+
     def test_guest_scripts_resolve_from_dev_build(self):
         # Parity item 232: lsmd.exe
         # running from

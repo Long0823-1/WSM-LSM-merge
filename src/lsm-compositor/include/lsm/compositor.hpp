@@ -169,6 +169,74 @@ inline float horizontal_wheel_delta_x(
            static_cast<float>(wheel_unit);
 }
 
+// Parity item 303: a framed (non-popup) bridge
+// window on Windows was placed by its window
+// rectangle at tracked bounds x UI scale, so
+// its client area -- where the frame is drawn
+// at bounds x scale, top-left aligned -- was
+// smaller than the frame by the Windows frame
+// (caption + sizing borders) and the right and
+// bottom strips of the guest window were
+// clipped away and unreachable by the pointer.
+// Linux X11 sizes the client to the bounds and
+// the window manager's frame sits outside it.
+// The host window rectangle is now the client
+// rectangle (bounds x scale, guest origin at
+// the client origin) expanded by the measured
+// frame insets, and Move/Resize / resize-drag
+// geometry is read back from the client
+// rectangle, so item 301's echo suppression
+// still compares like with like. Popup
+// (streamer) windows have no frame, so their
+// insets are zero and nothing changes for
+// them. Success behaviour is otherwise
+// unchanged.
+struct WindowFrameInsets {
+    int32_t left = 0;
+    int32_t top = 0;
+    int32_t right = 0;
+    int32_t bottom = 0;
+};
+
+struct WindowHostRect {
+    int32_t left = 0;
+    int32_t top = 0;
+    int32_t right = 0;
+    int32_t bottom = 0;
+};
+
+inline int32_t frame_inset_clamped(int32_t v) {
+    return v > 0 ? v : 0;
+}
+
+inline WindowFrameInsets frame_insets_from_rects(
+    WindowHostRect window, WindowHostRect client) {
+    return {frame_inset_clamped(client.left - window.left),
+            frame_inset_clamped(client.top - window.top),
+            frame_inset_clamped(window.right - client.right),
+            frame_inset_clamped(window.bottom - client.bottom)};
+}
+
+inline WindowHostRect window_rect_for_client(
+    WindowHostRect client, WindowFrameInsets insets) {
+    return {client.left - frame_inset_clamped(insets.left),
+            client.top - frame_inset_clamped(insets.top),
+            client.right + frame_inset_clamped(insets.right),
+            client.bottom + frame_inset_clamped(insets.bottom)};
+}
+
+inline WindowHostRect client_rect_for_window(
+    WindowHostRect window, WindowFrameInsets insets) {
+    WindowHostRect client{
+        window.left + frame_inset_clamped(insets.left),
+        window.top + frame_inset_clamped(insets.top),
+        window.right - frame_inset_clamped(insets.right),
+        window.bottom - frame_inset_clamped(insets.bottom)};
+    if (client.right < client.left) client.right = client.left;
+    if (client.bottom < client.top) client.bottom = client.top;
+    return client;
+}
+
 struct WindowSummary {
     uint64_t window_id = 0;
     uint32_t pid = 0;

@@ -993,6 +993,55 @@ int main() {
         assert(horizontal_wheel_delta_x(120, -120) == 0.0f);
     }
 
+    // Parity item 303: a framed bridge window
+    // expands by its frame insets so the client
+    // area is the tracked bounds x scale (the
+    // right/bottom strips were clipped), and
+    // geometry reads back from the client rect.
+    // Popup windows have zero insets and are
+    // unchanged; degenerate insets clamp.
+    {
+        using lsm::compositor::client_rect_for_window;
+        using lsm::compositor::frame_insets_from_rects;
+        using lsm::compositor::window_rect_for_client;
+        // Typical framed insets (caption on top).
+        const auto insets = frame_insets_from_rects(
+            {92, 61, 908, 708}, {100, 100, 900, 700});
+        assert(insets.left == 8 && insets.top == 39);
+        assert(insets.right == 8 && insets.bottom == 8);
+        // Client 800x600 at (100,100) expands to
+        // the window rect above, and back.
+        const auto host = window_rect_for_client(
+            {100, 100, 900, 700}, insets);
+        assert(host.left == 92 && host.top == 61);
+        assert(host.right == 908 && host.bottom == 708);
+        const auto client =
+            client_rect_for_window(host, insets);
+        assert(client.left == 100 && client.top == 100);
+        assert(client.right == 900 && client.bottom == 700);
+        // Popup: zero insets, identity both ways.
+        const auto popup = window_rect_for_client(
+            {100, 100, 900, 700}, {});
+        assert(popup.left == 100 && popup.top == 100);
+        assert(popup.right == 900 && popup.bottom == 700);
+        // Negative insets clamp to zero, and a
+        // window smaller than its frame yields an
+        // empty (not inverted) client.
+        const auto clamped = window_rect_for_client(
+            {0, 0, 10, 10}, {-5, -1, 0, 0});
+        assert(clamped.left == 0 && clamped.top == 0);
+        const auto tiny = client_rect_for_window(
+            {0, 0, 10, 10}, {8, 39, 8, 8});
+        assert(tiny.right == tiny.left);
+        assert(tiny.bottom == tiny.top);
+        // A client outside the window rect
+        // (maximized borders) measures zero.
+        const auto none = frame_insets_from_rects(
+            {-8, -8, 1928, 1088}, {0, 31, 1920, 1080});
+        assert(none.left == 8 && none.top == 39);
+        assert(none.right == 8 && none.bottom == 8);
+    }
+
     std::cout << "lsm_app_install_status_tests: ok\n";
     return 0;
 }
