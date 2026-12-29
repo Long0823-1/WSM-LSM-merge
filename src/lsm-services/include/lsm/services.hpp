@@ -14,7 +14,15 @@ public:
     ~ClipboardBridge();
 
     using TextCallback = std::function<void(const std::string& utf8_text)>;
+    using FailureCallback = std::function<void()>;
 
+    // Parity item 298: called once per episode
+    // when the monitor dies mid-run and is being
+    // restarted, so the daemon can name it instead
+    // of host copies silently stopping. Set before
+    // start(). The Linux poll loop has no such
+    // death path, so its setter is a no-op.
+    void set_on_monitor_failure(FailureCallback cb);
     bool start(TextCallback on_host_clipboard_change);
     void stop();
     bool set_host_text(const std::string& utf8_text);
@@ -24,6 +32,23 @@ private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
+
+// Parity item 298: the Windows clipboard monitor
+// treated every GetMessage exit alike, so an error
+// exit (-1) killed host-to-guest copies silently
+// for the rest of the daemon's life -- no restart,
+// no naming -- and left a joinable thread that
+// stop() skipped (running was already false), so
+// the destructor terminated the process and a
+// later start() overwrote a joinable thread. Only
+// an error exit restarts (throttled in the monitor
+// thread); WM_QUIT (0, an explicit stop) and a
+// stop already in progress never do. Success
+// behaviour is unchanged.
+inline bool clipboard_monitor_should_restart(
+    int message_result, bool stopping) {
+    return message_result < 0 && !stopping;
+}
 
 // Parity item 296: the audio bridge was initialized
 // once at daemon start, so a device plugged in later

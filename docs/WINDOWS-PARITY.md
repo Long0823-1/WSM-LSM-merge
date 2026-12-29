@@ -11079,6 +11079,45 @@ Linux packaging scripts only.
     `lsm_app_install_status_tests` extended
     (warning combinations). Real-hardware
     readback 🔬.
+298. ✅ A clipboard monitor that dies mid-run is
+    restarted and named instead of staying dead.
+    The Windows monitor treated every GetMessage
+    exit alike, so an error exit (-1) ended the
+    thread silently and host copies never reached
+    the runtime again until the daemon restarted
+    (item 294 only named a monitor that never
+    started); it also left a joinable thread that
+    stop() skipped because running was already
+    false, so the destructor terminated the
+    process, a later start() overwrote a joinable
+    thread, and a guest copy landed while the
+    monitor was down left suppress_next set to eat
+    the first real host copy after any revival.
+    Only an error exit now restarts the monitor
+    (shared `lsm/services.hpp`
+    clipboard_monitor_should_restart; WM_QUIT and
+    an explicit stop never do), throttled to one
+    recreate attempt per 5 s and named once per
+    episode in the daemon log (shared
+    `lsm/app_install_status.hpp`
+    clipboard_monitor_died_warning), stop() always
+    joins and interrupts a restart wait, start()
+    joins a dead thread first, and suppress_next
+    is only armed while watching and cleared on
+    (re)start. Linux keeps its poll loop (no such
+    death path; the failure setter is a no-op) but
+    its start() likewise no longer overwrites a
+    joinable thread on a second call or after
+    stop(). Audited and left best-effort on
+    purpose: recreate failures inside an episode
+    (already named once, retried throttled),
+    non-text copies (item 294), and bridge-window
+    click/scroll coordinates (kept as a later
+    candidate). Success behaviour and bytes are
+    unchanged. Both-OS
+    `lsm_app_install_status_tests` extended
+    (restart-decision combinations and warning).
+    Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

@@ -3966,6 +3966,14 @@ int main(int argc, char** argv) {
     std::thread export_thread;
 
     // Shared clipboard: Windows <-> the Mac apps (text).
+    // Parity item 298: name a monitor that dies
+    // mid-run (it restarts itself throttled).
+    clipboard.set_on_monitor_failure([] {
+        std::cerr << "[lsmd] "
+                  << lsm::runtime::
+                         clipboard_monitor_died_warning()
+                  << "\n";
+    });
     // Parity item 294: name a monitor that never
     // started instead of discarding the result.
     if (const std::string warning =

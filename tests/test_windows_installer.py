@@ -11858,6 +11858,53 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 297", self.docs)
 
+    def test_clipboard_monitor_restart(self):
+        # Parity item 298: a GetMessage error exit
+        # killed the Windows clipboard monitor
+        # silently for the daemon's life and left a
+        # joinable thread stop() skipped, so the
+        # destructor terminated and a later start
+        # overwrote a joinable thread.
+        svc_hdr = read(
+            "src/lsm-services/include/lsm/"
+            "services.hpp")
+        self.assertIn("Parity item 298", svc_hdr)
+        self.assertIn(
+            "clipboard_monitor_should_restart(",
+            svc_hdr)
+        self.assertIn(
+            "set_on_monitor_failure", svc_hdr)
+        svc = read("src/lsm-services/src/services.cpp")
+        self.assertIn("Parity item 298", svc)
+        self.assertIn(
+            "clipboard_monitor_should_restart(",
+            svc)
+        self.assertIn("on_failure", svc)
+        linux = read(
+            "src/lsm-services/src/services_linux.cpp")
+        self.assertIn("Parity item 298", linux)
+        self.assertIn(
+            "set_on_monitor_failure", linux)
+        hdr = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_install_status.hpp")
+        self.assertIn("Parity item 298", hdr)
+        self.assertIn(
+            "clipboard_monitor_died_warning(", hdr)
+        daemon = read("src/lsm-runtime/src/lsmd.cpp")
+        self.assertIn("Parity item 298", daemon)
+        self.assertIn(
+            "clipboard_monitor_died_warning(",
+            daemon)
+        self.assertIn(
+            "Parity item 298",
+            read("tests/"
+                 "lsm_app_install_status_tests.cpp"))
+        self.assertIn(
+            "298. \u2705", self.parity)
+        self.assertIn(
+            "parity item 298", self.docs)
+
     def test_guest_scripts_resolve_from_dev_build(self):
         # Parity item 232: lsmd.exe
         # running from
