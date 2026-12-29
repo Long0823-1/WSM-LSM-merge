@@ -19,6 +19,7 @@
 #include "lsm/served_vm.hpp"
 #include "lsm/drive_kind.hpp"
 #include "lsm/runtime_ready.hpp"
+#include "lsm/internal_save_answers.hpp"
 #include "lsm/runtime_password_paths.hpp"
 #include "lsm/setup_lock.hpp"
 #include "lsm/app_registry.hpp"
@@ -2998,7 +2999,12 @@ bool Provisioner::step_finish() {
     // left roots whose VM is named e.g. "Tahoe" stuck in the setup
     // wizard. mark_runtime_ready also selects this VM when it is the
     // only usable one and no valid selection exists.
-    lsm::core::mark_runtime_ready(root_, vm_);
+    // Parity item 256: a ready record that did not persist
+    // logs naming the VM instead of being discarded.
+    { const std::string ready_log =
+          lsm::runtime::runtime_ready_persist_log(
+              vm_, lsm::core::mark_runtime_ready(root_, vm_));
+      if (!ready_log.empty()) log(ready_log); }
     std::error_code ec;
     fs::remove(vm_dir_ + "\\lsm-installing", ec);
     // Record the chosen account (guest-ssh-<vm>.conf + ready state)

@@ -11760,6 +11760,126 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 255", self.docs)
 
+    def test_shortcut_registry_ready_saves_verified(self):
+        # Parity item 256: the remaining
+        # unchecked writes. The
+        # provisioner discarded
+        # mark_runtime_ready (pre-close
+        # stream state), the Windows
+        # daemon startup discarded the
+        # shell-association registry
+        # writes and the auto-start Run
+        # value, the auto-start handler
+        # trusted its marker pre-close,
+        # the Linux .desktop/mimeapps
+        # writes were pre-close, the
+        # Linux start-menu shortcut
+        # discarded its Desktop copy and
+        # the Linux import/repair flows
+        # discarded the Manager
+        # shortcut. Writes close and
+        # read back; failures log the
+        # shared line; answers unchanged.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "internal_save_answers.hpp")
+        self.assertIn(
+            "Parity item 256", header)
+        for fn in ("runtime_ready_"
+                   "persist_log",
+                   "shell_association_"
+                   "persist_log",
+                   "manager_shortcut_"
+                   "persist_log",
+                   "auto_start_registry_"
+                   "persist_log"):
+            self.assertIn(fn, header)
+        # Runtime-ready marker, selection
+        # and adopted cleaned marker read
+        # back; the provisioner logs.
+        ready = read(
+            "src/lsm-core/include/lsm/"
+            "runtime_ready.hpp")
+        self.assertIn(
+            "runtime_ready_marker_vm(root)"
+            " == vm", ready)
+        self.assertIn(
+            "read_selected_vm(root) == vm",
+            ready)
+        self.assertIn(
+            "landed != note", ready)
+        provisioner = read(
+            "src/lsm-runtime/src/"
+            "provisioner.cpp")
+        self.assertIn(
+            "runtime_ready_persist_log(",
+            provisioner)
+        self.assertNotIn(
+            "\n    lsm::core::"
+            "mark_runtime_ready(root_, "
+            "vm_);", provisioner)
+        # Windows startup logs both
+        # registrations; the Run value
+        # and the auto-start marker read
+        # back; registry writes read
+        # back in the helper.
+        self.assertIn(
+            "shell_association_persist_"
+            "log(", self.daemon)
+        self.assertIn(
+            "auto_start_registry_persist_"
+            "log(", self.daemon)
+        self.assertIn(
+            "return present == enabled;",
+            self.daemon)
+        shell = read(
+            "src/lsm-runtime/src/"
+            "shell_integration.cpp")
+        self.assertIn(
+            "RegQueryValueExA(hKey,",
+            shell)
+        # Linux: .desktop and mimeapps
+        # read back, the Desktop copy
+        # counts, import/repair Manager
+        # shortcut failures log.
+        linux_shell = read(
+            "src/lsm-runtime/src/"
+            "shell_integration_linux.cpp")
+        self.assertIn(
+            "landed==generated",
+            linux_shell)
+        self.assertIn(
+            "landed!=entry", linux_shell)
+        self.assertIn(
+            "landed!=existing",
+            linux_shell)
+        self.assertIn(
+            "ok=write_desktop(desktop_dir()"
+            "/file", linux_shell)
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertEqual(
+            linux.count(
+                "manager_shortcut_persist_"
+                "log("), 2)
+        provisioner_linux = read(
+            "src/lsm-runtime/src/"
+            "provisioner_linux.cpp")
+        self.assertIn(
+            "manager_shortcut_persist_"
+            "log(", provisioner_linux)
+        tests = read(
+            "tests/"
+            "lsm_internal_save_answers_"
+            "tests.cpp")
+        self.assertIn("item 256", tests)
+        self.assertIn(
+            "256. \u2705 Shortcut/registry",
+            self.parity)
+        self.assertIn(
+            "parity item 256", self.docs)
+
     def test_whpx_probe_tolerates_crlf_output(self):
         # Parity item 251: QEMU prints CRLF on Windows and .NET
         # regex $ anchors before \n only, so (?m)^whpx$ never

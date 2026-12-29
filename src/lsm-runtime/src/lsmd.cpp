@@ -3890,8 +3890,19 @@ int main(int argc, char** argv) {
                 type == REG_SZ && size > 0 && size < sizeof(value) && _stricmp(value, expected.c_str()) == 0)
                 result = RegDeleteValueA(run, "LSM");
         }
+        if (result != ERROR_SUCCESS) { RegCloseKey(run); return false; }
+        // Parity item 256: read the Run value back; enabled
+        // means our value is there, disabled means our value
+        // is gone (a foreign value is left alone, as before).
+        char value[4096]{}; DWORD type = 0, size = sizeof(value);
+        const bool present =
+            RegQueryValueExA(run, "LSM", nullptr, &type,
+                             reinterpret_cast<BYTE*>(value), &size) ==
+                ERROR_SUCCESS &&
+            type == REG_SZ && size > 0 && size < sizeof(value) &&
+            _stricmp(value, expected.c_str()) == 0;
         RegCloseKey(run);
-        return result == ERROR_SUCCESS;
+        return present == enabled;
     };
     // Register file associations; automatic startup is an explicit user preference.
     {
@@ -3900,8 +3911,21 @@ int main(int argc, char** argv) {
         std::string launcher = lsm::runtime::shell_association_launcher_path(
             std::filesystem::path(me).string());
         std::string assoc_err;
-        lsm::runtime::register_windows_shell_associations(launcher, assoc_err);
-        configure_startup(std::filesystem::exists(auto_start_file));
+        // Parity item 256: startup registration failures log
+        // instead of being discarded.
+        const std::string assoc_log =
+            lsm::runtime::shell_association_persist_log(
+                lsm::runtime::register_windows_shell_associations(
+                    launcher, assoc_err),
+                assoc_err);
+        if (!assoc_log.empty())
+            std::cerr << "[lsmd] " << assoc_log << "\n";
+        const bool auto_start = std::filesystem::exists(auto_start_file);
+        const std::string run_log =
+            lsm::runtime::auto_start_registry_persist_log(
+                auto_start, configure_startup(auto_start));
+        if (!run_log.empty())
+            std::cerr << "[lsmd] " << run_log << "\n";
     }
 
     std::atomic<bool> app_scan_busy{false};
@@ -6834,7 +6858,14 @@ int main(int argc, char** argv) {
             std::error_code ec;
             if (enabled) { std::filesystem::create_directories(std::filesystem::path(auto_start_file).parent_path(), ec); }
             bool ok = !ec && configure_startup(enabled);
-            if (ok && enabled) { std::ofstream f(auto_start_file); ok = static_cast<bool>(f); }
+            if (ok && enabled) {
+                // Parity item 256: close and read the marker
+                // back (present = on, as the GET reads it).
+                std::ofstream f(auto_start_file);
+                f.close();
+                ok = static_cast<bool>(f) &&
+                     std::filesystem::exists(auto_start_file);
+            }
             else if (ok) { std::filesystem::remove(auto_start_file, ec); ok = !ec; }
             if (!ok && enabled) configure_startup(false);
             resp = ok

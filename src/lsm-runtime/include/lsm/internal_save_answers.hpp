@@ -233,4 +233,80 @@ inline std::string vm_delete_current_fixup_log(
            "at the next launch";
 }
 
+// Parity item 256: the remaining
+// unchecked writes the item 255 audit
+// left -- shortcut/registry saves and
+// the runtime-ready marker. The
+// provisioner discarded
+// mark_runtime_ready, whose marker and
+// selected-vm writes returned the
+// pre-close stream state, so a finish
+// that never landed left no trace (and
+// the adopted-VM setup-cleaned marker
+// was trusted pre-close before the
+// ready marker landed, the ordering
+// that keeps post-setup cleanup away
+// from an adopted VM's installer
+// images). The Windows daemon startup
+// discarded the shell-association
+// registry writes and the auto-start
+// Run value, and the auto-start
+// handler trusted the pre-close state
+// of its marker file. The Linux
+// shortcut writes returned the
+// pre-close stream state for a new
+// .desktop file, the shell
+// registration never checked its
+// lsm-open.desktop close and trusted
+// the pre-close mimeapps.list state,
+// the start-menu shortcut discarded
+// its Desktop copy's result (Windows
+// requires both copies), and the
+// Linux import/repair flows discarded
+// the Manager desktop shortcut. The
+// writes now close and read back, and
+// a failure logs the shared line
+// below naming the record; answers,
+// success lines and exit codes are
+// unchanged.
+inline std::string runtime_ready_persist_log(
+    const std::string& vm_name, bool persisted) {
+    if (persisted) return "";
+    return "could not record " + vm_name +
+           " as the ready runtime; the "
+           "runtime-ready marker and saved "
+           "selection are retried at the "
+           "next setup finish";
+}
+
+inline std::string shell_association_persist_log(
+    bool persisted, const std::string& error) {
+    if (persisted) return "";
+    return "could not register the shell "
+           "associations" +
+           (error.empty() ? std::string()
+                          : ": " + error);
+}
+
+inline std::string manager_shortcut_persist_log(
+    const std::string& context,
+    const std::string& error) {
+    return "could not place the Manager "
+           "desktop shortcut after " +
+           context +
+           (error.empty() ? std::string()
+                          : ": " + error);
+}
+
+inline std::string auto_start_registry_persist_log(
+    bool enabled, bool persisted) {
+    if (persisted) return "";
+    return std::string("could not ") +
+           (enabled ? "register" : "remove") +
+           " the auto-start Run value; "
+           "automatic startup does not "
+           "match the saved setting until "
+           "the next daemon start";
+}
+
 }  // namespace lsm::runtime

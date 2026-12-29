@@ -155,6 +155,67 @@ int main() {
            "TahoeFresh; it still names the "
            "deleted VM at the next launch");
 
+    // Parity item 256: shortcut/registry
+    // saves and the runtime-ready marker.
+    assert(runtime_ready_persist_log(
+               "TahoeFresh", true)
+               .empty());
+    assert(runtime_ready_persist_log(
+               "TahoeFresh", false) ==
+           "could not record TahoeFresh as "
+           "the ready runtime; the "
+           "runtime-ready marker and saved "
+           "selection are retried at the "
+           "next setup finish");
+    assert(shell_association_persist_log(
+               true, "ignored")
+               .empty());
+    assert(shell_association_persist_log(
+               false, "") ==
+           "could not register the shell "
+           "associations");
+    assert(shell_association_persist_log(
+               false,
+               "Failed to write HKCU shell "
+               "association for .dmg") ==
+           "could not register the shell "
+           "associations: Failed to write "
+           "HKCU shell association for "
+           ".dmg");
+    assert(manager_shortcut_persist_log(
+               "importing TahoeFresh",
+               "no free shortcut name on the "
+               "desktop") ==
+           "could not place the Manager "
+           "desktop shortcut after "
+           "importing TahoeFresh: no free "
+           "shortcut name on the desktop");
+    assert(manager_shortcut_persist_log(
+               "repairing lsm-default", "") ==
+           "could not place the Manager "
+           "desktop shortcut after "
+           "repairing lsm-default");
+    assert(auto_start_registry_persist_log(
+               true, true)
+               .empty());
+    assert(auto_start_registry_persist_log(
+               false, true)
+               .empty());
+    assert(auto_start_registry_persist_log(
+               true, false) ==
+           "could not register the "
+           "auto-start Run value; "
+           "automatic startup does not "
+           "match the saved setting until "
+           "the next daemon start");
+    assert(auto_start_registry_persist_log(
+               false, false) ==
+           "could not remove the "
+           "auto-start Run value; "
+           "automatic startup does not "
+           "match the saved setting until "
+           "the next daemon start");
+
     std::cout << "internal save answers ok\n";
     return 0;
 }
