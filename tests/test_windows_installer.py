@@ -11432,6 +11432,51 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 288", self.docs)
 
+    def test_compositor_pump_create_named(self):
+        # Parity item 289: the Windows pump's
+        # CreateWindowExW failure was discarded
+        # after the queued create already read
+        # as synced, so the window stayed
+        # missing silently while creation was
+        # retried.
+        comp_h = read(
+            "src/lsm-compositor/include/lsm/"
+            "compositor.hpp")
+        self.assertIn("Parity item 289", comp_h)
+        self.assertIn(
+            "compositor_window_create_warning(",
+            comp_h)
+        self.assertIn(
+            "set_create_failure_log_path(",
+            comp_h)
+        comp = read(
+            "src/lsm-compositor/src/"
+            "compositor.cpp")
+        self.assertIn("Parity item 289", comp)
+        for token in ("create_warned",
+                      "create_failure_log_path",
+                      "compositor_window_create_"
+                      "warning(false, warned)"):
+            self.assertIn(token, comp)
+        self.assertNotIn("if (!hwnd) return;", comp)
+        linux = read(
+            "src/lsm-compositor/src/"
+            "compositor_linux.cpp")
+        self.assertIn("Parity item 289", linux)
+        self.assertIn(
+            "set_create_failure_log_path", linux)
+        lsmd = read("src/lsm-runtime/src/lsmd.cpp")
+        self.assertIn(
+            "set_create_failure_log_path(", lsmd)
+        self.assertIn(
+            "Parity item 289",
+            read("tests/"
+                 "lsm_app_install_status_tests.cpp"))
+        self.assertIn(
+            "289. \u2705", self.parity)
+        self.assertIn(
+            "parity item 289", self.docs)
+
     def test_guest_scripts_resolve_from_dev_build(self):
         # Parity item 232: lsmd.exe
         # running from

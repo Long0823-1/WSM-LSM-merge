@@ -1368,6 +1368,12 @@ int main(int argc, char** argv) {
     };
 
     std::string err;
+    // Parity item 289: a failed asynchronous
+    // host-window creation on the compositor
+    // pump is named in window-stream.log (the
+    // queued create already read as synced).
+    compositor.set_create_failure_log_path(
+        lsm_root + "\\logs\\window-stream.log");
     if (compositor.start(input_cbs, err)) {
         std::cout << "[lsmd] DirectComposition compositor ready on " << compositor.gpu_adapter_name() << "\n";
     } else {
