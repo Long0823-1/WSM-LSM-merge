@@ -5696,8 +5696,26 @@ int main(int argc, char** argv) {
                         // cleanup (items 58-69) is shared with
                         // the offline `lsm vm delete` CLI, which
                         // previously removed only part of it.
-                        lsm::runtime::vm_delete_state_cleanup(
-                            lsm_root, name, remaining);
+                        {
+                            // Parity item 257: a
+                            // cleanup record that
+                            // stayed is inherited
+                            // by a same-name VM;
+                            // log it naming the
+                            // records (the deleted
+                            // answer is unchanged).
+                            const std::string log =
+                                lsm::runtime::
+                                    vm_delete_cleanup_leftover_log(
+                                        name,
+                                        lsm::runtime::
+                                            vm_delete_state_cleanup(
+                                                lsm_root, name,
+                                                remaining));
+                            if (!log.empty())
+                                std::cerr << "[lsmd] "
+                                          << log << "\n";
+                        }
                         if (name == current_vm) apps.load();
                         const bool was_current = name == current_vm;
                         std::string current = current_vm;

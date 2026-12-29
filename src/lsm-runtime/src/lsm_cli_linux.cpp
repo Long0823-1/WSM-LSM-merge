@@ -853,17 +853,33 @@ int main(int argc,char** argv){
      if(!vm_delete(root,name,confirm,info,err)){
        std::cerr<<"Error: "<<err<<"\n";return 1;
      }
+     // Parity item 257: as the Linux daemon; a
+     // cleanup record that stayed is inherited by
+     // a same-name VM, so verify each removal and
+     // warn naming the leftovers (success line
+     // and exit code unchanged).
+     std::vector<std::string> delete_leftovers;
+     auto delete_gone=[&](const char* label,const fs::path& path){
+       std::error_code xec;
+       if(fs::exists(path,xec)||xec)delete_leftovers.push_back(label);};
      {
        std::error_code ec;
        auto reg=lsm::runtime::AppRegistry(lsm::runtime::app_registry_path(root,name));
        reg.load();
        for(auto&app:reg.list())remove_app_shortcuts(app.name,app.id,name);
        fs::remove(lsm::runtime::app_registry_path(root,name),ec);
+       delete_gone("app registry",lsm::runtime::app_registry_path(root,name));
        fs::remove_all(fs::path(root)/"runtime"/"config"/"apps"/name,ec);
+       delete_gone("app registry folder",fs::path(root)/"runtime"/"config"/"apps"/name);
        lsm::runtime::remove_guest_ssh_config(root,name);
+       {lsm::runtime::GuestSshConfig ssh;
+        if(lsm::runtime::load_guest_ssh_config(root,name,ssh))
+          delete_leftovers.push_back("guest SSH config");}
        if(lsm::runtime::legacy_app_registry_owner(root)==name){
          fs::remove(fs::path(root)/"runtime"/"config"/"apps.json",ec);
+         delete_gone("legacy app library",fs::path(root)/"runtime"/"config"/"apps.json");
          fs::remove(fs::path(root)/"runtime"/"config"/"apps"/".legacy-owner",ec);
+         delete_gone("legacy app-library owner",fs::path(root)/"runtime"/"config"/"apps"/".legacy-owner");
        }
      }
      // Keep current-VM references consistent when deleting offline.
@@ -924,12 +940,17 @@ int main(int argc,char** argv){
          if(!log.empty())std::cerr<<"Warning: "<<log<<"\n";
        }
        fs::remove(fs::path(root)/"runtime"/"config"/"fresh-install.state",ec);
+       delete_gone("fresh-install state",fs::path(root)/"runtime"/"config"/"fresh-install.state");
        if(remaining.empty()){
          remove_generated_app_shortcuts();
          fs::remove(fs::path(root)/"runtime"/"config"/"apps.json",ec);
+         delete_gone("legacy app library",fs::path(root)/"runtime"/"config"/"apps.json");
        }
        std::cout<<lsm::runtime::vm_delete_current_message(next);
      }
+     {std::string log=lsm::runtime::vm_delete_cleanup_leftover_log(
+        name,delete_leftovers);
+      if(!log.empty())std::cerr<<"Warning: "<<log<<"\n";}
      std::cout<<lsm::runtime::vm_delete_success_message(name,info.total_bytes);
      return 0;
    }

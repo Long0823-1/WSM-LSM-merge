@@ -648,7 +648,20 @@ static int run_vm_cli(int argc, char** argv) {
         }
         // The same full per-VM state cleanup the daemon runs
         // (items 58-69), shared since parity item 78.
-        vm_delete_state_cleanup(root, name, remaining);
+        {
+            // Parity item 257: as the daemon; the
+            // success line and exit code are
+            // unchanged, a leftover warns.
+            const std::string log =
+                lsm::runtime::
+                    vm_delete_cleanup_leftover_log(
+                        name,
+                        vm_delete_state_cleanup(
+                            root, name, remaining));
+            if (!log.empty())
+                std::cerr << "Warning: " << log
+                          << "\n";
+        }
         // A persisted selection naming the deleted VM moves to
         // the first remaining VM or is removed. Deleting the
         // current VM also answers `Current VM: <next>` (or

@@ -2001,6 +2001,20 @@ struct Daemon{
    }
    std::vector<std::string> remaining=vm_names();
    std::string current=cfg.name;
+   // Parity item 257: the delete cleanup discarded
+   // every removal, so a record that stayed (the
+   // app library, guest SSH config, shared-folder
+   // config, WebDAV token, legacy app library,
+   // fresh-install state) was inherited by a VM
+   // recreated under the same name behind the
+   // deleted answer with no trace. Verify each
+   // record is gone and log the shared line
+   // naming the leftovers; the answer is
+   // unchanged because the VM is already deleted.
+   std::vector<std::string> delete_leftovers;
+   auto delete_gone=[&](const char* label,const fs::path& path){
+     std::error_code xec;
+     if(fs::exists(path,xec)||xec)delete_leftovers.push_back(label);};
    {
      // The deleted VM's app library, icons and shortcuts go with it;
      // other VMs' libraries are untouched.
@@ -2009,15 +2023,24 @@ struct Daemon{
      for(auto& app:reg.list())
        lsm::runtime::remove_app_shortcuts(app.name,app.id,name);
      fs::remove(lsm::runtime::app_registry_path(root,name),ec);
+     delete_gone("app registry",lsm::runtime::app_registry_path(root,name));
      fs::remove_all(config_dir()/"apps"/name,ec);
+     delete_gone("app registry folder",config_dir()/"apps"/name);
      lsm::runtime::remove_guest_ssh_config(root,name);
+     {lsm::runtime::GuestSshConfig ssh;
+      if(lsm::runtime::load_guest_ssh_config(root,name,ssh))
+        delete_leftovers.push_back("guest SSH config");}
      if(webdav)webdav->clear_shares(webdav_token_for(name));
      fs::remove(lsm::runtime::shared_folders_config_path(root,name),ec);
+     delete_gone("shared-folder config",lsm::runtime::shared_folders_config_path(root,name));
      fs::remove(config_dir()/("webdav-token-"+name+".txt"),ec);
+     delete_gone("WebDAV token",config_dir()/("webdav-token-"+name+".txt"));
      shared_applied.erase(name);shared_retry_after.erase(name);
      if(lsm::runtime::legacy_app_registry_owner(root)==name){
        fs::remove(config_dir()/"apps.json",ec);
+       delete_gone("legacy app library",config_dir()/"apps.json");
        fs::remove(config_dir()/"apps"/".legacy-owner",ec);
+       delete_gone("legacy app-library owner",config_dir()/"apps"/".legacy-owner");
      }
      if(bridge_vm_name==name)bridge_vm_name.clear();
    }
@@ -2032,16 +2055,21 @@ struct Daemon{
      update_env_file("LSM_VM_NAME",current);
      std::error_code ec;
      fs::remove(config_dir()/"fresh-install.state",ec);
+     delete_gone("fresh-install state",config_dir()/"fresh-install.state");
      if(remaining.empty()){
        // No VM remains: generated Mac-app shortcuts would point at a
        // deleted guest, so clear them. The Manager shortcut is kept.
        lsm::runtime::remove_generated_app_shortcuts();
        fs::remove(fs::path(root)/"runtime"/"config"/"apps.json",ec);
+       delete_gone("legacy app library",fs::path(root)/"runtime"/"config"/"apps.json");
      }
      build_cfg();
      current=cfg.name;
      if(remaining.empty())current="";
    }
+   {std::string log=lsm::runtime::vm_delete_cleanup_leftover_log(
+      name,delete_leftovers);
+    if(!log.empty())daemon_log(log);}
    return lsm::runtime::vm_delete_deleted_json(
        name,info.total_bytes,was_current,current,nullptr,
        remaining,info.warnings);

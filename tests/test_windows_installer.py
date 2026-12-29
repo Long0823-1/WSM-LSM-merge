@@ -11880,6 +11880,84 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 256", self.docs)
 
+    def test_vm_delete_cleanup_leftovers_logged(self):
+        # Parity item 257: deleting a VM
+        # discarded every state-cleanup
+        # removal (the shared Windows
+        # cleanup and the Linux
+        # daemon/CLI delete paths), so a
+        # record that stayed -- app
+        # library, shared-folder
+        # config/token, guest SSH config,
+        # saved password -- was inherited
+        # by a VM recreated under the
+        # same name behind the deleted
+        # success answer. Removals verify
+        # the record is gone; leftovers
+        # log/warn the shared line.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "internal_save_answers.hpp")
+        self.assertIn(
+            "Parity item 257", header)
+        self.assertIn(
+            "vm_delete_cleanup_leftover_"
+            "log(", header)
+        cleanup = read(
+            "src/lsm-runtime/include/lsm/"
+            "vm_delete_state_cleanup.hpp")
+        self.assertIn(
+            "std::vector<std::string> "
+            "vm_delete_state_cleanup(",
+            cleanup)
+        self.assertIn("remove_checked(", cleanup)
+        self.assertIn(
+            "remove_all_checked(", cleanup)
+        self.assertIn(
+            '"saved password"', cleanup)
+        self.assertIn(
+            '"guest SSH config"', cleanup)
+        self.assertIn(
+            '"temporary-CSR state"', cleanup)
+        # Only the checked helpers remove.
+        self.assertEqual(
+            cleanup.count(
+                "std::filesystem::remove("), 1)
+        self.assertEqual(
+            cleanup.count(
+                "std::filesystem::remove_all("),
+            1)
+        for src in (self.daemon, self.cli):
+            self.assertIn(
+                "vm_delete_cleanup_leftover_"
+                "log(", src)
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        linux_cli = read(
+            "src/lsm-runtime/src/"
+            "lsm_cli_linux.cpp")
+        for src in (linux, linux_cli):
+            self.assertIn(
+                "vm_delete_cleanup_leftover_"
+                "log(", src)
+            self.assertIn("delete_gone(", src)
+            self.assertIn(
+                '"app registry"', src)
+            self.assertIn(
+                '"guest SSH config"', src)
+        self.assertIn('"WebDAV token"', linux)
+        tests = read(
+            "tests/"
+            "lsm_internal_save_answers_"
+            "tests.cpp")
+        self.assertIn("item 257", tests)
+        self.assertIn(
+            "257. \u2705 VM-delete cleanup",
+            self.parity)
+        self.assertIn(
+            "parity item 257", self.docs)
+
     def test_whpx_probe_tolerates_crlf_output(self):
         # Parity item 251: QEMU prints CRLF on Windows and .NET
         # regex $ anchors before \n only, so (?m)^whpx$ never

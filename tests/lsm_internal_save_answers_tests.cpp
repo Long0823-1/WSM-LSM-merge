@@ -216,6 +216,37 @@ int main() {
            "match the saved setting until "
            "the next daemon start");
 
+    // Parity item 257: VM-delete cleanup
+    // leftovers (records still present
+    // after their removal).
+    assert(vm_delete_cleanup_leftover_log(
+               "TahoeFresh", {})
+               .empty());
+    assert(vm_delete_cleanup_leftover_log(
+               "TahoeFresh", {"", ""})
+               .empty());
+    assert(vm_delete_cleanup_leftover_log(
+               "TahoeFresh",
+               {"saved password"}) ==
+           "could not remove the saved "
+           "password of deleted VM "
+           "TahoeFresh; recreating that "
+           "name could inherit it");
+    // Duplicates collapse, order kept;
+    // a label that is a substring of an
+    // earlier one is not a duplicate.
+    assert(vm_delete_cleanup_leftover_log(
+               "lsm-default",
+               {"app registry folder",
+                "app registry",
+                "app registry folder",
+                "WebDAV token"}) ==
+           "could not remove the app "
+           "registry folder, app registry, "
+           "WebDAV token of deleted VM "
+           "lsm-default; recreating that "
+           "name could inherit it");
+
     std::cout << "internal save answers ok\n";
     return 0;
 }

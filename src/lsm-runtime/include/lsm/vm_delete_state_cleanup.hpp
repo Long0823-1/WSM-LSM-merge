@@ -34,6 +34,24 @@ namespace lsm::runtime {
 // go only with their recorded owner (or, unclaimed, the legacy
 // app-library owner), never another VM's.
 //
+// Parity item 257: every removal below
+// discarded its result, so a record that
+// stayed (read-only, locked, a non-empty
+// directory) was inherited by a VM
+// recreated under the same name -- the
+// old app library, shared folders and
+// token, or the saved password -- behind
+// the deleted success answer with no
+// trace. The cleanup now returns the
+// labels of the records still present
+// after their removal (an unreadable
+// existence check proves nothing) and
+// the caller logs/warns the shared
+// vm_delete_cleanup_leftover_log line;
+// answers and success lines are
+// unchanged because the VM itself is
+// already deleted.
+//
 // `remaining_sorted` is every VM folder left after the delete,
 // sorted; it decides which shared icon-cache ids and legacy
 // shortcuts are still referenced. Daemon-only effects (stopping
@@ -52,10 +70,28 @@ inline std::string vm_delete_read_owner_file(const std::string& path) {
     return recorded;
 }
 
-inline void vm_delete_state_cleanup(
+inline std::vector<std::string> vm_delete_state_cleanup(
     const std::string& root, const std::string& name,
     const std::vector<std::string>& remaining_sorted) {
-    std::error_code dec;
+    std::vector<std::string> leftovers;
+    const auto remove_checked =
+        [&](const std::string& label,
+            const std::filesystem::path& path) {
+            std::error_code dec;
+            std::filesystem::remove(path, dec);
+            std::error_code xec;
+            if (std::filesystem::exists(path, xec) || xec)
+                leftovers.push_back(label);
+        };
+    const auto remove_all_checked =
+        [&](const std::string& label,
+            const std::filesystem::path& path) {
+            std::error_code dec;
+            std::filesystem::remove_all(path, dec);
+            std::error_code xec;
+            if (std::filesystem::exists(path, xec) || xec)
+                leftovers.push_back(label);
+        };
     {
         AppRegistry gone_reg(app_registry_path(root, name));
         gone_reg.load();
@@ -75,25 +111,27 @@ inline void vm_delete_state_cleanup(
         // may go.
         for (const std::string& id :
              app_icon_cache_orphan_ids(gone_ids, kept_ids)) {
-            std::filesystem::remove(app_icon_cache_path(root, id, ".ico"),
-                                    dec);
-            std::filesystem::remove(app_icon_cache_path(root, id, ".png"),
-                                    dec);
+            remove_checked("app icon cache",
+                           app_icon_cache_path(root, id, ".ico"));
+            remove_checked("app icon cache",
+                           app_icon_cache_path(root, id, ".png"));
         }
-        std::filesystem::remove(app_registry_path(root, name), dec);
-        std::filesystem::remove_all(
-            std::filesystem::path(root) / "runtime" / "config" / "apps" /
-                name,
-            dec);
+        remove_checked("app registry",
+                       app_registry_path(root, name));
+        remove_all_checked(
+            "app registry folder",
+            std::filesystem::path(root) / "runtime" / "config" /
+                "apps" / name);
         const std::string hidden_file = hidden_apps_path(root, name);
-        if (!hidden_file.empty()) std::filesystem::remove(hidden_file, dec);
+        if (!hidden_file.empty())
+            remove_checked("hidden apps", hidden_file);
     }
     // Parity item 65: the deleted VM's shared-folder config and
     // WebDAV token go with it (like the Linux daemon), so a VM
     // recreated under the same name cannot inherit its host
     // folders or token.
     for (const std::string& p : shared_folder_cleanup_paths(root, name))
-        std::filesystem::remove(p, dec);
+        remove_checked("shared-folder config/token", p);
     // Parity item 66: the deleted VM's identity state goes with
     // it -- its recorded guest account/SSH target (as on Linux),
     // fresh-install state and temporary-CSR state -- so a VM
@@ -103,26 +141,39 @@ inline void vm_delete_state_cleanup(
     // VM (or is a legacy marker for lsm-default).
     for (const std::string& p :
          vm_delete_identity_cleanup_paths(root, name))
-        std::filesystem::remove(p, dec);
+        remove_checked("identity state", p);
     remove_guest_ssh_config(root, name);
+    {
+        GuestSshConfig ssh;
+        if (load_guest_ssh_config(root, name, ssh))
+            leftovers.push_back("guest SSH config");
+    }
     clear_temporary_csr_state(root, name);
+    {
+        TemporaryCsrState csr;
+        if (load_temporary_csr_state(root, name, csr))
+            leftovers.push_back("temporary-CSR state");
+    }
     if (runtime_ready_marker_removable_on_delete(
             lsm::core::runtime_ready_marker_vm(root), name))
-        std::filesystem::remove(lsm::core::runtime_ready_marker(root), dec);
+        remove_checked("runtime-ready marker",
+                       lsm::core::runtime_ready_marker(root));
     // Parity item 59: the deleted VM's own recent-apps list goes
     // with it; the legacy shared list only when this VM owns it
     // (recorded claim, or the legacy app-library owner), never
     // another VM's.
     {
         const std::string recent_file = recent_apps_path(root, name);
-        if (!recent_file.empty()) std::filesystem::remove(recent_file, dec);
+        if (!recent_file.empty())
+            remove_checked("recent apps", recent_file);
         if (recent_apps_legacy_removable(
                 vm_delete_read_owner_file(
                     legacy_recent_apps_owner_path(root)),
                 legacy_app_registry_owner(root), name)) {
-            std::filesystem::remove(legacy_recent_apps_path(root), dec);
-            std::filesystem::remove(legacy_recent_apps_owner_path(root),
-                                    dec);
+            remove_checked("legacy recent apps",
+                           legacy_recent_apps_path(root));
+            remove_checked("legacy recent-apps owner",
+                           legacy_recent_apps_owner_path(root));
         }
     }
     // Parity item 60: the deleted VM's own post-setup cleanup /
@@ -130,22 +181,27 @@ inline void vm_delete_state_cleanup(
     // when this VM owns it (recorded claim, or the legacy
     // app-library owner), never another VM's.
     {
-        const auto remove_marker = [&](const std::string& per_vm_file,
-                                       const std::string& legacy_file,
-                                       const std::string& owner_file) {
-            if (!per_vm_file.empty())
-                std::filesystem::remove(per_vm_file, dec);
-            if (post_setup_legacy_removable(
-                    vm_delete_read_owner_file(owner_file),
-                    legacy_app_registry_owner(root), name)) {
-                std::filesystem::remove(legacy_file, dec);
-                std::filesystem::remove(owner_file, dec);
-            }
-        };
-        remove_marker(setup_cleaned_path(root, name),
+        const auto remove_marker =
+            [&](const std::string& label,
+                const std::string& per_vm_file,
+                const std::string& legacy_file,
+                const std::string& owner_file) {
+                if (!per_vm_file.empty())
+                    remove_checked(label, per_vm_file);
+                if (post_setup_legacy_removable(
+                        vm_delete_read_owner_file(owner_file),
+                        legacy_app_registry_owner(root), name)) {
+                    remove_checked("legacy " + label, legacy_file);
+                    remove_checked("legacy " + label + " owner",
+                                   owner_file);
+                }
+            };
+        remove_marker("setup-cleaned marker",
+                      setup_cleaned_path(root, name),
                       legacy_setup_cleaned_path(root),
                       legacy_setup_cleaned_owner_path(root));
-        remove_marker(compact_pending_path(root, name),
+        remove_marker("compact-pending marker",
+                      compact_pending_path(root, name),
                       legacy_compact_pending_path(root),
                       legacy_compact_pending_owner_path(root));
     }
@@ -157,19 +213,22 @@ inline void vm_delete_state_cleanup(
     {
         const std::string saved = runtime_password_path(root, name);
         if (!saved.empty()) {
-            std::filesystem::remove(saved, dec);
-            std::filesystem::remove(
-                runtime_password_pending_path(root, name), dec);
+            remove_checked("saved password", saved);
+            remove_checked(
+                "pending saved password",
+                runtime_password_pending_path(root, name));
         }
         if (runtime_password_legacy_removable(
                 legacy_runtime_password_owner(root),
                 legacy_app_registry_owner(root), name)) {
-            std::filesystem::remove(legacy_runtime_password_path(root),
-                                    dec);
-            std::filesystem::remove(
-                legacy_runtime_password_pending_path(root), dec);
-            std::filesystem::remove(
-                legacy_runtime_password_owner_path(root), dec);
+            remove_checked("legacy saved password",
+                           legacy_runtime_password_path(root));
+            remove_checked(
+                "legacy pending saved password",
+                legacy_runtime_password_pending_path(root));
+            remove_checked(
+                "legacy saved-password owner",
+                legacy_runtime_password_owner_path(root));
         }
     }
     // Parity item 69: the legacy hidden-apps list goes only with
@@ -178,14 +237,20 @@ inline void vm_delete_state_cleanup(
     if (hidden_apps_legacy_removable(
             vm_delete_read_owner_file(legacy_hidden_apps_owner_path(root)),
             legacy_app_registry_owner(root), name)) {
-        std::filesystem::remove(legacy_hidden_apps_path(root), dec);
-        std::filesystem::remove(legacy_hidden_apps_owner_path(root), dec);
+        remove_checked("legacy hidden apps",
+                       legacy_hidden_apps_path(root));
+        remove_checked("legacy hidden-apps owner",
+                       legacy_hidden_apps_owner_path(root));
     }
     if (legacy_app_registry_owner(root) == name) {
-        std::filesystem::remove(root + "\\runtime\\config\\apps.json", dec);
-        std::filesystem::remove(
-            root + "\\runtime\\config\\apps\\.legacy-owner", dec);
+        remove_checked(
+            "legacy app library",
+            root + "\\runtime\\config\\apps.json");
+        remove_checked(
+            "legacy app-library owner",
+            root + "\\runtime\\config\\apps\\.legacy-owner");
     }
+    return leftovers;
 }
 
 }  // namespace lsm::runtime
