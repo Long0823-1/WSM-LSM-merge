@@ -1297,12 +1297,30 @@ void WindowStreamer::apply_window_list(const std::string& list) {
     const bool disconnected = list == kDisconnected;
     for (auto& [wid, g] : wins_) {
         if (wid == kMenuBarWid) continue;     // LSM's own menu bar strip
-        if (seen.count(wid)) { g.missing = 0; continue; }
+        if (seen.count(wid)) { g.missing = 0; g.destroy_warned = false; continue; }
         if (disconnected || ++g.missing >= 3) gone.push_back(wid);
     }
     for (uint32_t wid : gone) {
-        compositor_.destroy_window(kIdBase | wid);
-        wins_.erase(wid);
+        auto it = wins_.find(wid);
+        if (it == wins_.end()) continue;
+        if (compositor_.destroy_window(kIdBase | wid)) {
+            wins_.erase(it);
+            continue;
+        }
+        // Parity item 285: a destroy that never landed
+        // (full message queue, compositor stopped) used
+        // to erase the tracking entry anyway, leaving a
+        // ghost host window that was never retried.
+        // Keep the entry so the next window list retries
+        // the destroy, and name it once per window (app
+        // display name only).
+        if (const std::string warning = gone_window_destroy_warning(
+                it->second.owner, false, it->second.destroy_warned);
+            !warning.empty()) {
+            std::ofstream(root_ + "\\logs\\window-stream.log", std::ios::app)
+                << warning << "\n";
+            it->second.destroy_warned = true;
+        }
     }
     for (auto& [wid, s] : seen) {
         auto it = wins_.find(wid);
@@ -1385,13 +1403,34 @@ void WindowStreamer::sync_host_window(GuestWin& g) {
                                 compositor_.create_or_update_window(d, g.owner))) {
         std::string bundle = g.bundle, owner = g.owner, icon = app_icon_cache_path(root_, g.bundle, ".ico");
         uint64_t id = d.window_id;
+        uint32_t pid = g.pid;
         // The HWND is created asynchronously on the compositor thread.
-        std::thread([this, id, bundle, icon] {
+        std::thread([this, id, pid, bundle, owner, icon] {
+            bool applied = false;
             for (int i = 0; i < 20; ++i) {
                 Sleep(50);
                 if (compositor_.set_window_identity(id, bundle.empty() ? "" : "LSM.App." + bundle,
-                                                    std::filesystem::exists(icon) ? icon : "")) break;
+                                                    std::filesystem::exists(icon) ? icon : "")) {
+                    applied = true;
+                    break;
+                }
             }
+            // Parity item 285: name a final identity
+            // failure instead of discarding it (this
+            // thread starts only on the first host sync,
+            // so nothing retried it and the window kept
+            // a generic taskbar identity silently). A
+            // window that closed meanwhile (or was
+            // replaced by another app's) is not a
+            // failure. No bundle id or icon path echoed.
+            GuestWin current;
+            const bool still_tracked =
+                lookup(id, current) && current.pid == pid;
+            if (const std::string warning =
+                    window_identity_warning(owner, applied, still_tracked);
+                !warning.empty())
+                std::ofstream(root_ + "\\logs\\window-stream.log", std::ios::app)
+                    << warning << "\n";
         }).detach();
     }
 }
@@ -2246,7 +2285,24 @@ void WindowStreamer::menubar_loop() {
         const bool shown = menubar_pid_ != 0;
         auto hide = [&]() {
             if (!shown) return;
-            compositor_.destroy_window(kIdBase | kMenuBarWid);
+            if (!compositor_.destroy_window(kIdBase | kMenuBarWid)) {
+                // Parity item 285: keep the strip tracked
+                // and shown so the next iteration retries
+                // the destroy instead of leaving a ghost
+                // bar; name it once.
+                auto bar = wins_.find(kMenuBarWid);
+                if (bar != wins_.end()) {
+                    if (const std::string warning = menubar_destroy_warning(
+                            false, bar->second.destroy_warned);
+                        !warning.empty()) {
+                        std::ofstream(root_ + "\\logs\\window-stream.log",
+                                      std::ios::app)
+                            << warning << "\n";
+                        bar->second.destroy_warned = true;
+                    }
+                }
+                return;
+            }
             wins_.erase(kMenuBarWid);
             menubar_pid_ = 0;
         };
@@ -2292,7 +2348,7 @@ void WindowStreamer::menubar_loop() {
         b.wid = kMenuBarWid; b.pid = g.pid; b.layer = 25; b.owner = g.owner; b.bundle = g.bundle;
         b.x = menubar_x0_; b.y = 0; b.w = width; b.h = menubar_h_;
         b.z = 1 << 30;                    // in front of everything in the runtime, like the real bar
-        b.changed_ms = 0; b.last_hash = 0;
+        b.changed_ms = 0; b.last_hash = 0; b.destroy_warned = false;
         sync_host_window(b);
         for (auto& [wid, w] : wins_) if (w.menubar_child) sync_host_window(w);
     }

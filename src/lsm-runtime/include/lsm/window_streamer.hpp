@@ -113,6 +113,7 @@ private:
         WindowHostSync host_sync;
         int missing = 0;
         bool menubar_child = false;   // a menu opened from LSM's menu bar: placed under it
+        bool destroy_warned = false;  // failed host destroy already named (item 285)
         int covered_rects = -1;   // diagnostics: rects masked in its last rendered frame          // consecutive window lists without it (activation blips)
     };
 

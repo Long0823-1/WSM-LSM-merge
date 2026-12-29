@@ -352,6 +352,55 @@ int main() {
            "macOS runtime; the click that asked for it "
            "was held back, so click its window again.");
 
+    // Parity item 285: a taskbar identity that never
+    // landed is named only while its window is still
+    // tracked (closed meanwhile is silent), and a
+    // host destroy that never landed is named once
+    // per window while it is retried; success and
+    // already-warned are silent, empty name falls
+    // back to "app", no path or error text echoed.
+    assert(window_identity_warning("Safari", true, true)
+               .empty());
+    assert(window_identity_warning("Safari", true, false)
+               .empty());
+    assert(window_identity_warning("Safari", false, false)
+               .empty());
+    assert(window_identity_warning("", false, false)
+               .empty());
+    assert(window_identity_warning("Safari", false, true) ==
+           "Couldn't set the Windows taskbar identity "
+           "or icon for Safari; its window may group "
+           "under a generic icon.");
+    assert(window_identity_warning("", false, true) ==
+           "Couldn't set the Windows taskbar identity "
+           "or icon for app; its window may group "
+           "under a generic icon.");
+    assert(gone_window_destroy_warning("Safari", true, false)
+               .empty());
+    assert(gone_window_destroy_warning("Safari", true, true)
+               .empty());
+    assert(gone_window_destroy_warning("Safari", false, true)
+               .empty());
+    assert(gone_window_destroy_warning("", false, true)
+               .empty());
+    assert(gone_window_destroy_warning("Safari", false, false) ==
+           "Couldn't close the Windows window for "
+           "Safari after it closed in the macOS "
+           "runtime; it may stay on screen while "
+           "closing is retried.");
+    assert(gone_window_destroy_warning("", false, false) ==
+           "Couldn't close the Windows window for "
+           "app after it closed in the macOS "
+           "runtime; it may stay on screen while "
+           "closing is retried.");
+    assert(menubar_destroy_warning(true, false).empty());
+    assert(menubar_destroy_warning(true, true).empty());
+    assert(menubar_destroy_warning(false, true).empty());
+    assert(menubar_destroy_warning(false, false) ==
+           "Couldn't hide the Windows menu bar strip; "
+           "it may stay on screen while hiding is "
+           "retried.");
+
     std::cout << "lsm_app_install_status_tests: ok\n";
     return 0;
 }

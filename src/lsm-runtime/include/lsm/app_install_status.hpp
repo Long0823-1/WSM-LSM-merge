@@ -616,4 +616,61 @@ inline std::string covered_window_raise_warning(
            "back, so click its window again.";
 }
 
+// Parity item 285: two more WindowStreamer host
+// steps discarded their results. The taskbar
+// identity/icon thread retried set_window_identity
+// 20 times and dropped the final failure, and
+// set_window_identity itself reported success when
+// the property store or the icon load failed, so a
+// window could keep a generic taskbar identity
+// forever with nothing logged (the identity thread
+// starts only on the first host sync). A window
+// that left the guest list (or the menu bar strip
+// being hidden) was erased from tracking whether
+// or not destroy_window's PostMessage landed, so a
+// failed post left a ghost host window that was
+// never retried. The identity failure is now named
+// when the window is still tracked (a window that
+// closed meanwhile is not a failure), and a failed
+// destroy keeps the tracking entry so the next
+// window list / menu bar iteration retries it,
+// named once per window. App display name only; no
+// bundle id, icon path or host error text. Linux
+// destroys synchronously (false there means the
+// window is already gone) and has no WindowStreamer
+// identity/destroy site to align; the wording
+// lives here so both OSes pin it. Success
+// behaviour and bytes are unchanged.
+inline std::string window_identity_warning(
+    const std::string& app_name, bool applied,
+    bool still_tracked) {
+    if (applied || !still_tracked) return {};
+    const std::string name =
+        app_name.empty() ? "app" : app_name;
+    return "Couldn't set the Windows taskbar "
+           "identity or icon for " + name +
+           "; its window may group under a "
+           "generic icon.";
+}
+
+inline std::string gone_window_destroy_warning(
+    const std::string& app_name, bool destroyed,
+    bool already_warned) {
+    if (destroyed || already_warned) return {};
+    const std::string name =
+        app_name.empty() ? "app" : app_name;
+    return "Couldn't close the Windows window "
+           "for " + name + " after it closed in "
+           "the macOS runtime; it may stay on "
+           "screen while closing is retried.";
+}
+
+inline std::string menubar_destroy_warning(
+    bool destroyed, bool already_warned) {
+    if (destroyed || already_warned) return {};
+    return "Couldn't hide the Windows menu bar "
+           "strip; it may stay on screen while "
+           "hiding is retried.";
+}
+
 }  // namespace lsm::runtime

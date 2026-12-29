@@ -1150,18 +1150,29 @@ bool RootlessCompositor::set_window_identity(uint64_t window_id, const std::stri
         hwnd = it->second->hwnd;
     }
     if (!hwnd) return false;
+    // Parity item 285: report whether what was asked
+    // for actually landed. Success used to be returned
+    // even when the property store or the icon load
+    // failed, so the streamer's retry loop broke on a
+    // failure and the window kept a generic taskbar
+    // identity with nothing logged. An icon counts as
+    // applied when at least one size loads (the other
+    // size is scaled by Windows as before).
+    bool applied = true;
     if (!app_user_model_id.empty()) {
+        bool id_set = false;
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         IPropertyStore* props = nullptr;
         if (SUCCEEDED(SHGetPropertyStoreForWindow(hwnd, IID_PPV_ARGS(&props)))) {
             PROPVARIANT pv;
             std::wstring id = utf8_to_wide(app_user_model_id);
             if (SUCCEEDED(InitPropVariantFromString(id.c_str(), &pv))) {
-                props->SetValue(PKEY_AppUserModel_ID, pv);
+                id_set = SUCCEEDED(props->SetValue(PKEY_AppUserModel_ID, pv));
                 PropVariantClear(&pv);
             }
             props->Release();
         }
+        applied = id_set;
     }
     if (!icon_path.empty()) {
         std::wstring ip = utf8_to_wide(icon_path);
@@ -1169,8 +1180,9 @@ bool RootlessCompositor::set_window_identity(uint64_t window_id, const std::stri
         auto little = static_cast<HICON>(LoadImageW(nullptr, ip.c_str(), IMAGE_ICON, 16, 16, LR_LOADFROMFILE));
         if (big) SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(big));
         if (little) SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(little));
+        if (!big && !little) applied = false;
     }
-    return true;
+    return applied;
 }
 
 void RootlessCompositor::clear_windows() {
