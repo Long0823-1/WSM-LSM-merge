@@ -7,6 +7,7 @@
 
 #include <cassert>
 #include <iostream>
+#include <set>
 #include <string>
 
 int main() {
@@ -82,6 +83,35 @@ int main() {
     assert(!hidden_apps_legacy_removable("", "", "Tahoe"));
     assert(!hidden_apps_legacy_removable("Tahoe", "Tahoe",
                                          "..\\evil"));
+
+    // Parity item 273: the scan prune drops hidden entries
+    // whose app left macOS (Apple's stay), but an empty scan
+    // is no evidence and prunes nothing, and the pruned list
+    // counts as saved only when the read-back matches it.
+    const std::set<std::string> hidden = {
+        "com.apple.Safari", "com.example.Gone",
+        "com.example.Still"};
+    assert(hidden_apps_pruned(
+               hidden, {"com.example.Still"}) ==
+           std::set<std::string>({"com.apple.Safari",
+                                  "com.example.Still"}));
+    assert(hidden_apps_pruned(hidden, {}) == hidden);
+    assert(hidden_apps_pruned({}, {"com.example.Still"})
+               .empty());
+    assert(hidden_apps_prune_persisted(
+        {"com.apple.Safari"}, {"com.apple.Safari"}, true));
+    assert(hidden_apps_prune_persisted({}, {}, true));
+    assert(!hidden_apps_prune_persisted(
+        {"com.apple.Safari"}, {}, true));
+    assert(!hidden_apps_prune_persisted(
+        {"com.apple.Safari"},
+        {"com.apple.Safari", "com.example.Gone"}, true));
+    assert(!hidden_apps_prune_persisted(
+        {"com.apple.Safari"}, {"com.apple.Safari"}, false));
+    assert(hidden_apps_prune_log("Tahoe", true).empty());
+    assert(hidden_apps_prune_log("Tahoe", false).find(
+               "hidden-apps list of Tahoe") !=
+           std::string::npos);
 
     std::cout << "lsm_hidden_apps_tests ok\n";
     return 0;

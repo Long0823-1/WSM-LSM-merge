@@ -1,6 +1,7 @@
 #pragma once
 #include "lsm/served_vm.hpp"
 
+#include <set>
 #include <string>
 
 namespace lsm::runtime {
@@ -89,6 +90,48 @@ inline bool hidden_apps_legacy_removable(
     if (!served_vm_name_valid(deleted_vm)) return false;
     if (!recorded_owner.empty()) return recorded_owner == deleted_vm;
     return legacy_library_owner == deleted_vm;
+}
+
+// Parity item 273: the app scan prunes hidden entries whose app
+// is no longer in macOS, so a later App Store download of the
+// same app shows up again (Apple's stay hidden). The prune
+// trusted the scan output blindly: the scan command ends in
+// "; true", so a guest hiccup that produced no APP lines still
+// answered success, present came back empty, and every non-Apple
+// hidden entry was dropped -- apps the user took off the library
+// returned on the next successful scan. An empty present set is
+// no evidence about any app, so it prunes nothing; the next
+// round that sees apps prunes then.
+inline std::set<std::string> hidden_apps_pruned(
+    const std::set<std::string>& hidden,
+    const std::set<std::string>& present) {
+    if (present.empty()) return hidden;
+    std::set<std::string> keep;
+    for (const std::string& h : hidden)
+        if (h.rfind("com.apple.", 0) == 0 || present.count(h))
+            keep.insert(h);
+    return keep;
+}
+
+// The pruned list counts as saved only when the file read back
+// after the write holds exactly the kept entries (items
+// 248/252/258): the scan rewrote the file unchecked and swapped
+// its in-memory list regardless, so a failed or truncated write
+// silently lost hidden entries the file no longer held, or
+// diverged from a file that still held them.
+inline bool hidden_apps_prune_persisted(
+    const std::set<std::string>& keep,
+    const std::set<std::string>& read_back, bool read_ok) {
+    return read_ok && read_back == keep;
+}
+
+inline std::string hidden_apps_prune_log(
+    const std::string& vm_name, bool persisted) {
+    if (persisted) return "";
+    return "could not save the pruned hidden-apps list of " +
+           vm_name +
+           "; removed apps stay hidden and the prune "
+           "retries next scan";
 }
 
 }  // namespace lsm::runtime
