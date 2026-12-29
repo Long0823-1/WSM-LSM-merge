@@ -241,6 +241,49 @@ int main() {
            "\"vm_name\":\"Tahoe\",\"apps\":[{\"id\":"
            "\"com.example.CotEditor\",\"name\":\"CotEditor\"}]}");
 
+
+    // Parity item 279: a guest clipboard push that never
+    // landed is named (empty when it landed, text never
+    // echoed), and only a failed push whose text is still
+    // the dedup record clears it for a retry.
+    assert(guest_clipboard_push_warning(true).empty());
+    assert(guest_clipboard_push_warning(false) ==
+           "Couldn't copy the Windows clipboard into "
+           "the macOS runtime; pasting there will use "
+           "the previous clipboard.");
+    assert(guest_clipboard_push_clears_dedup(false, true));
+    assert(!guest_clipboard_push_clears_dedup(false, false));
+    assert(!guest_clipboard_push_clears_dedup(true, true));
+    assert(!guest_clipboard_push_clears_dedup(true, false));
+
+    // Parity item 279: the recent-apps save counts as
+    // persisted only when the closed stream was good and
+    // the read-back lines match what was written (CRLF
+    // from the text-mode write judged as the same lines);
+    // anything else is named, success is silent.
+    assert(recent_apps_save_persisted(
+        true, "com.example.A\ncom.example.B\n",
+        "com.example.A\ncom.example.B\n", true));
+    assert(recent_apps_save_persisted(
+        true, "com.example.A\ncom.example.B\n",
+        "com.example.A\r\ncom.example.B\r\n", true));
+    assert(!recent_apps_save_persisted(
+        false, "com.example.A\n", "com.example.A\n", true));
+    assert(!recent_apps_save_persisted(
+        true, "com.example.A\n", "com.example.A\n", false));
+    assert(!recent_apps_save_persisted(
+        true, "com.example.A\ncom.example.B\n",
+        "com.example.A\n", true));
+    assert(!recent_apps_save_persisted(
+        true, "com.example.A\n", "", true));
+    assert(!recent_apps_save_persisted(
+        true, "com.example.A\n", "com.example.B\n", true));
+    assert(recent_apps_save_warning(true).empty());
+    assert(recent_apps_save_warning(false) ==
+           "Couldn't save the recent-apps list for the "
+           "macOS runtime; recently used apps may not "
+           "be prewarmed at the next start.");
+
     std::cout << "lsm_app_install_status_tests: ok\n";
     return 0;
 }

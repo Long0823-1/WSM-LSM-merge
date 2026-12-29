@@ -10401,6 +10401,40 @@ Linux packaging scripts only.
     `lsm_app_install_status_tests`
     extended (all combinations).
     Real-hardware readback 🔬.
+279. ✅ A failed guest clipboard push is no longer
+    silent, and the recent-apps save is
+    verified.
+    WindowStreamer::set_guest_clipboard
+    discarded its guest pbcopy result and
+    recorded the text in the dedup record before
+    pushing, so a push that never landed was
+    silent and copying the same text again was
+    suppressed as already-pushed -- pasting in
+    macOS kept using the previous clipboard with
+    nothing in any log. The shared
+    `lsm/app_install_status.hpp`
+    guest_clipboard_push_warning now names the
+    failure in window-stream.log (clipboard text
+    never echoed), and a failed push clears the
+    dedup record while it still holds that text
+    (guest_clipboard_push_clears_dedup), so the
+    same copy retries.
+    WindowStreamer::remember_recent also rewrote
+    the per-VM recent-apps list unchecked,
+    truncating the old list first, so a failed
+    or truncated write silently lost the list
+    the next first-connect prewarms from; it now
+    closes and reads back through
+    recent_apps_save_persisted (text-mode CRLF
+    judged as the same lines) and names a save
+    that did not land (recent_apps_save_warning,
+    no app id or path echoed). Linux pushes no
+    host clipboard into the guest this way and
+    keeps no such list, so there is no Linux
+    site to align. Success behaviour and bytes
+    are unchanged. Both-OS
+    `lsm_app_install_status_tests` extended (all
+    combinations). Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
