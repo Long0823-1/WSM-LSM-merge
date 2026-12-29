@@ -1,5 +1,6 @@
 // LSM Linux daemon: Manager HTTP API + VM/QMP/guest-bridge/WebDAV ownership.
 #include "lsm/app_registry.hpp"
+#include "lsm/app_icon_convert.hpp"
 #include "lsm/app_install_status.hpp"
 #include "lsm/app_launch_status.hpp"
 #include "lsm/daemon_diagnostic_answers.hpp"
@@ -1060,7 +1061,15 @@ struct Daemon{
    fs::path out=fs::path(reg.icon_cache_dir())/(id+".png");
    if(found&&!info.icon_path.empty()&&fs::exists(info.icon_path)){
      if(fs::path(info.icon_path).extension()==".png")return read_file(info.icon_path);
-     if(!fs::exists(out))lsm::runtime::convert_icns_to_ico(info.icon_path,out.string());
+     // Parity item 269: a failed conversion is logged by
+     // name; the answer bytes/status are unchanged.
+     if(!fs::exists(out)){
+       bool converted=lsm::runtime::convert_icns_to_ico(info.icon_path,out.string());
+       std::string warning=lsm::runtime::app_icon_cache_warning(info.name,
+         lsm::runtime::app_icon_cache_warm(true,converted,
+           lsm::runtime::app_icon_ico_usable(out.string())));
+       if(!warning.empty())daemon_log(warning);
+     }
    }
    return read_file(out);
  }
@@ -1232,7 +1241,16 @@ struct Daemon{
      }
      if(ok){
        std::string icon=(fs::path(reg.icon_cache_dir())/(info.id+".png")).string();
-       if(!info.icon_path.empty())lsm::runtime::convert_icns_to_ico(info.icon_path,icon);
+       // Parity item 269: the install job still finishes
+       // Done, but a failed icon conversion is logged by
+       // name instead of discarded.
+       if(!info.icon_path.empty()){
+         bool converted=lsm::runtime::convert_icns_to_ico(info.icon_path,icon);
+         std::string warning=lsm::runtime::app_icon_cache_warning(info.name,
+           lsm::runtime::app_icon_cache_warm(true,converted,
+             lsm::runtime::app_icon_ico_usable(icon)));
+         if(!warning.empty())daemon_log(warning);
+       }
        // No desktop shortcut on install/launch either: only the
        // Manager's per-app "Create desktop shortcut" creates one
        // (parity item 156, lsm/app_install_status.hpp).

@@ -9988,6 +9988,38 @@ Linux packaging scripts only.
     and a Windows path spelling); no product
     code changes. Real-hardware
     readback 🔬.
+269. ✅ The remaining icon conversions
+    name their failure. Item 233
+    covered the shortcut routes, but
+    CLI import/open on both OSes, the
+    Linux daemon install job and both
+    daemons' icon route still
+    discarded the convert_icns_to_ico
+    result, so a source icon that
+    exists but does not convert left
+    a missing cached icon -- or a
+    stale one from an earlier
+    conversion -- with nothing naming
+    it anywhere. The shared
+    `lsm/app_icon_convert.hpp`
+    app_icon_cache_warm /
+    app_icon_cache_warning decision
+    now names it at every remaining
+    site: a Warning line on CLI
+    import/open, a daemon log line
+    from the install job and the icon
+    routes, saying whether no cached
+    icon is available or the previous
+    one is kept (app name only, never
+    a full path). Import/install
+    still succeed -- registration is
+    their product and the shortcut /
+    icon routes retry the conversion
+    -- so success bytes, stage and
+    exit codes are unchanged.
+    Both-OS `lsm_app_icon_convert_tests`
+    extended. Real-hardware readback
+    🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
