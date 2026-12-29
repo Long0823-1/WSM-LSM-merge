@@ -362,9 +362,21 @@ inline bool save_lsm_root(const std::string& new_root) {
         fs::copy_file(file, dir / "root.txt.bak", ec);
     fs::path tmp = file; tmp += ".tmp-lsm";
     { std::ofstream f(tmp, std::ios::trunc); if (!f) return false;
-      f << new_root << "\n"; if (!f) { fs::remove(tmp, ec); return false; } }
+      f << new_root << "\n"; f.close();
+      if (!f) { fs::remove(tmp, ec); return false; } }
     fs::rename(tmp, file, ec);
-    return !ec;
+    if (ec) return false;
+    // Parity item 254: prove the record
+    // landed -- read it back raw instead of
+    // trusting the rename, so a storage
+    // switch can refuse before the session
+    // moves to a root the next start would
+    // not resolve.
+    std::ifstream back(file, std::ios::binary);
+    if (!back) return false;
+    std::string landed((std::istreambuf_iterator<char>(back)),
+                       std::istreambuf_iterator<char>());
+    return landed == new_root + "\n";
 }
 inline void compute_recommended_guest_resources(uint32_t& out_vcpus, uint32_t& out_ram_mb) {
     unsigned threads = std::thread::hardware_concurrency(); if (!threads) threads=4;

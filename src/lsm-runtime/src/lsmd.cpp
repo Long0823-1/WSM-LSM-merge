@@ -4145,20 +4145,43 @@ int main(int argc, char** argv) {
     std::map<std::string, std::string> usb_errors;
     std::string usb_vm_pid;
     std::map<std::string, std::chrono::steady_clock::time_point> usb_retry_after;
-    auto usb_save_selection = [&] {  // caller holds usb_mu
+    // Parity item 254: the save verifies
+    // itself -- the selection file read back
+    // raw after the rename must be the
+    // serialized selection (shared
+    // usb_selection_persisted), instead of
+    // discarding open/write/rename failure
+    // and answering attach/detach success
+    // for a change the next daemon start
+    // silently reversed. Caller holds usb_mu.
+    auto usb_save_selection = [&] {
         std::error_code ec;
         std::filesystem::create_directories(lsm_root + "\\runtime\\config", ec);
+        const std::string expected =
+            lsm::runtime::usb_selection_serialize(usb_selected);
         const std::string tmp = usb_selection_file + ".tmp-wsm";
         {
-            std::ofstream f(tmp, std::ios::trunc);
-            if (!f) return;
-            f << lsm::runtime::usb_selection_serialize(usb_selected);
+            // Binary: text mode would write the
+            // serialized LF lines as CRLF and
+            // the raw read-back would never
+            // match the expected bytes.
+            std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+            if (!f)
+                return lsm::runtime::usb_selection_persisted(
+                    expected, read_file_text(usb_selection_file));
+            f << expected;
             f.close();
-            if (!f) { std::filesystem::remove(tmp, ec); return; }
+            if (!f) {
+                std::filesystem::remove(tmp, ec);
+                return lsm::runtime::usb_selection_persisted(
+                    expected, read_file_text(usb_selection_file));
+            }
         }
         if (!MoveFileExA(tmp.c_str(), usb_selection_file.c_str(),
                          MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
             std::filesystem::remove(tmp, ec);
+        return lsm::runtime::usb_selection_persisted(
+            expected, read_file_text(usb_selection_file));
     };
     auto usb_sync_vm_pid = [&] {  // caller holds usb_mu
         // The daemon's current VM, not a hardcoded lsm-default:
@@ -4558,13 +4581,28 @@ int main(int argc, char** argv) {
                 if (usb_action ==
                         lsm::runtime::UsbRouteAction::Detach &&
                     usb_selected.count(body)) {
+                    const std::string label = usb_selected[body];
                     usb_selected.erase(body);
-                    usb_save_selection();
-                    usb_retry_after.erase(body);
-                    usb_errors.erase(body);
-                    usb_attached.erase(body);
-                    resp = http_response(200,
-                        lsm::runtime::usb_detach_success_json());
+                    if (!usb_save_selection()) {
+                        // Parity item 254: roll the
+                        // session back to the
+                        // persisted selection so the
+                        // absent device stays
+                        // resolvable for a retry.
+                        usb_selected[body] = label;
+                        resp = http_response(
+                            lsm::runtime::
+                                kUsbSelectionPersistFailureHttpCode,
+                            lsm::runtime::usb_error_json(
+                                lsm::runtime::
+                                    kUsbSelectionPersistError));
+                    } else {
+                        usb_retry_after.erase(body);
+                        usb_errors.erase(body);
+                        usb_attached.erase(body);
+                        resp = http_response(200,
+                            lsm::runtime::usb_detach_success_json());
+                    }
                 } else {
                     resp = http_response(503, "{\"ok\":false,\"error\":\"USB support is unavailable in this runtime.\"}");
                 }
@@ -4712,9 +4750,31 @@ int main(int argc, char** argv) {
                     } else {
                         const auto& d = devices[matches[0]];
                         const std::string key = selection_key_for(d);
+                        const auto prior = usb_selected.find(key);
+                        const bool had_prior =
+                            prior != usb_selected.end();
+                        const std::string prior_label =
+                            had_prior ? prior->second : "";
                         usb_selected[key] = lsm::runtime::usb_selection_label(
                             {d.name, d.manufacturer}, d.kind);
-                        usb_save_selection();
+                        if (!usb_save_selection()) {
+                            // Parity item 254: not
+                            // persisted, not selected --
+                            // roll back and name the
+                            // failure instead of the
+                            // pending/attached success
+                            // the next start would undo.
+                            if (had_prior)
+                                usb_selected[key] = prior_label;
+                            else
+                                usb_selected.erase(key);
+                            resp = http_response(
+                                lsm::runtime::
+                                    kUsbSelectionPersistFailureHttpCode,
+                                lsm::runtime::usb_error_json(
+                                    lsm::runtime::
+                                        kUsbSelectionPersistError));
+                        } else {
                         usb_retry_after.erase(key);
                         if (pid.empty() ||
                             lsm::runtime::setup_lock_active(lsm_root)) {
@@ -4730,6 +4790,7 @@ int main(int argc, char** argv) {
                                 lsm::runtime::usb_error_json(
                                     lsm::runtime::usb_attach_failure_error(
                                         lsm::runtime::usb_cli_windows_attach_error())));
+                        }
                         }
                     }
                 } else if (matches.size() > 1 &&
@@ -4747,8 +4808,29 @@ int main(int argc, char** argv) {
                 } else {
                     const std::string key = usb_selected.count(body)
                         ? body : selection_key_for(devices[matches[0]]);
+                    const auto prior = usb_selected.find(key);
+                    const bool had_prior =
+                        prior != usb_selected.end();
+                    const std::string prior_label =
+                        had_prior ? prior->second : "";
                     usb_selected.erase(key);
-                    usb_save_selection();
+                    if (!usb_save_selection()) {
+                        // Parity item 254: the forget
+                        // did not persist; keep the
+                        // selection (and the device)
+                        // as persisted and name the
+                        // failure, instead of a
+                        // detached success the next
+                        // start resurrects.
+                        if (had_prior)
+                            usb_selected[key] = prior_label;
+                        resp = http_response(
+                            lsm::runtime::
+                                kUsbSelectionPersistFailureHttpCode,
+                            lsm::runtime::usb_error_json(
+                                lsm::runtime::
+                                    kUsbSelectionPersistError));
+                    } else {
                     usb_retry_after.erase(key);
                     usb_errors.erase(key);
                     if (!usb_attached.count(key) || pid.empty() || usb_detach_key(key)) {
@@ -4761,6 +4843,7 @@ int main(int argc, char** argv) {
                                 lsm::runtime::usb_detach_failure_error(
                                     "the device is still connected "
                                     "to macOS.")));
+                    }
                     }
                 }
             }

@@ -131,6 +131,35 @@ int main() {
     assert(!usb_legacy_selector_parse("05ac:12ab", legacy));
     assert(!usb_legacy_selector_parse("", legacy));
 
+    // Parity item 254: the selection save
+    // verdict is the file read back raw,
+    // byte-identical to the serialized
+    // selection (empty after the last
+    // detach); anything else -- the previous
+    // selection still on disk, a truncated
+    // write -- proves nothing landed and
+    // answers the named 500 instead of the
+    // pending/attached/detached success.
+    assert(usb_selection_persisted(
+        "05ac:1234:vp\tKeyboard\n",
+        "05ac:1234:vp\tKeyboard\n"));
+    assert(usb_selection_persisted("", ""));
+    assert(!usb_selection_persisted(
+        "05ac:1234:vp\tKeyboard\n", ""));
+    assert(!usb_selection_persisted(
+        "", "05ac:1234:vp\tKeyboard\n"));
+    assert(!usb_selection_persisted(
+        "05ac:1234:vp\tKeyboard\n",
+        "05ac:1234:vp\tKeyboar"));
+    assert(kUsbSelectionPersistFailureHttpCode ==
+           500);
+    assert(std::string(kUsbSelectionPersistError) ==
+           "Could not save the USB selection.");
+    assert(usb_error_json(
+               kUsbSelectionPersistError) ==
+           "{\"ok\":false,\"error\":\"Could not "
+           "save the USB selection.\"}");
+
     std::cout << "lsm_usb_daemon_answers_tests: ok\n";
     return 0;
 }
