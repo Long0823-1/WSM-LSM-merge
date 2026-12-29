@@ -985,9 +985,36 @@ void WindowStreamer::setup_assistant_loop() {
             // verified to leave the session alone. The loginwindow MiniBuddy is never ended (that
             // logs the user out): its launch flag is cleared so the next login doesn't show it,
             // and its window is shown so it can be answered.
-            quick("defaults delete com.apple.loginwindow MiniBuddyLaunch 2>/dev/null; "
-                  "P=$(pgrep -f 'Setup Assistant.app/Contents/MacOS/Setup Assistant$'); "
-                  "[ -f /var/db/.AppleSetupDone ] && [ -n \"$P\" ] && kill -TERM $P; true", nullptr, 15000);
+            // Parity item 283: verify the flag actually
+            // cleared (read-back; absent is cleared, so
+            // the normal no-flag case stays silent) and
+            // track a failed lookup/SIGTERM instead of
+            // ending in `true`. The two failures ride
+            // distinct exit-code bits (1 = flag still
+            // set, 2 = leftover assistant not ended) via
+            // a subshell, so the persistent guest shell
+            // itself never exits; any other code (guest
+            // unreachable, timeout) names both. A kill
+            // that fails only because the assistant
+            // already exited is not a failure.
+            const int dismiss_rc = quick(
+                "lsm_mb_code=0; "
+                "defaults delete com.apple.loginwindow MiniBuddyLaunch >/dev/null 2>&1; "
+                "defaults read com.apple.loginwindow MiniBuddyLaunch >/dev/null 2>&1 && lsm_mb_code=1; "
+                "lsm_mb_pids=$(pgrep -f 'Setup Assistant.app/Contents/MacOS/Setup Assistant$'); "
+                "lsm_mb_prc=$?; [ $lsm_mb_prc -gt 1 ] && lsm_mb_code=$((lsm_mb_code+2)); "
+                "if [ -f /var/db/.AppleSetupDone ] && [ -n \"$lsm_mb_pids\" ]; then "
+                "if ! kill -TERM ${=lsm_mb_pids} 2>/dev/null; then "
+                "pgrep -f 'Setup Assistant.app/Contents/MacOS/Setup Assistant$' >/dev/null 2>&1 && "
+                "lsm_mb_code=$((lsm_mb_code+2)); fi; fi; "
+                "(exit $lsm_mb_code)", nullptr, 15000);
+            if (const std::string warning =
+                    setup_assistant_dismiss_warning(
+                        dismiss_rc == 0 || dismiss_rc == 2,
+                        dismiss_rc == 0 || dismiss_rc == 1);
+                !warning.empty())
+                std::ofstream(root_ + "\\logs\\window-stream.log", std::ios::app)
+                    << warning << "\n";
         }
         std::string error;
         if (!q.capture_screendump_ppm(ppm, error)) { matching_frames = 0; Sleep(1000); continue; }

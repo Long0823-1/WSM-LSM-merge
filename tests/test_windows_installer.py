@@ -11119,6 +11119,44 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 282", self.docs)
 
+    def test_setup_assistant_dismiss_failure_named(self):
+        # Parity item 283: the
+        # unhandled Setup
+        # Assistant dismiss
+        # command discarded its
+        # result (it ended in
+        # `true`), so a relaunch
+        # flag that would not
+        # clear or a leftover
+        # assistant that would
+        # not end was silent and
+        # never retried.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_install_status.hpp")
+        self.assertIn("Parity item 283", header)
+        self.assertIn(
+            "setup_assistant_dismiss_warning(",
+            header)
+        streamer = read(
+            "src/lsm-runtime/src/"
+            "window_streamer.cpp")
+        self.assertIn(
+            "Parity item 283", streamer)
+        self.assertIn(
+            "setup_assistant_dismiss_warning(",
+            streamer)
+        self.assertIn(
+            "lsm_mb_code", streamer)
+        self.assertIn(
+            "Parity item 283",
+            read("tests/"
+                 "lsm_app_install_status_tests.cpp"))
+        self.assertIn(
+            "283. \u2705", self.parity)
+        self.assertIn(
+            "parity item 283", self.docs)
+
     def test_guest_scripts_resolve_from_dev_build(self):
         # Parity item 232: lsmd.exe
         # running from

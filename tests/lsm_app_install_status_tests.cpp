@@ -303,6 +303,27 @@ int main() {
            "macOS runtime; recently used apps may not "
            "be prewarmed at the next start.");
 
+    // Parity item 283: a Setup Assistant dismiss step
+    // that did not land is named per failed half (empty
+    // when both landed); no guest path or guest error
+    // text is echoed.
+    assert(setup_assistant_dismiss_warning(true, true)
+               .empty());
+    assert(setup_assistant_dismiss_warning(false, true) ==
+           "Couldn't clear the Setup Assistant "
+           "relaunch flag in the macOS runtime; "
+           "it may show again at the next login.");
+    assert(setup_assistant_dismiss_warning(true, false) ==
+           "Couldn't end the leftover Setup "
+           "Assistant in the macOS runtime; it may "
+           "stay on screen until it is answered.");
+    assert(setup_assistant_dismiss_warning(false, false) ==
+           "Couldn't clear the Setup Assistant "
+           "relaunch flag or end the leftover "
+           "Setup Assistant in the macOS "
+           "runtime; it may stay on screen and "
+           "show again at the next login.");
+
     std::cout << "lsm_app_install_status_tests: ok\n";
     return 0;
 }
