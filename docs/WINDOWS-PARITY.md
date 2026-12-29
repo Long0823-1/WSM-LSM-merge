@@ -9979,12 +9979,13 @@ Linux packaging scripts only.
     loudly if NDEBUG ever reaches a
     test target again, instead of the
     suite silently passing unchecked.
-    Six stale expectations the dead
+    Seven stale expectations the dead
     asserts had hidden are corrected
     to the shipped behaviour (item
     235's alternate locations, a
     sorted listing, bench p99, and
-    three JSON tail pins); no product
+    three JSON tail pins,
+    and a Windows path spelling); no product
     code changes. Real-hardware
     readback 🔬.
 Each item lands as its own PR with CI green before merge; this file

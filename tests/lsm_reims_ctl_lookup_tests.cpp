@@ -53,11 +53,25 @@ int main() {
                "/a:/b", "reims-ctl", ':')) ==
            std::vector<std::string>(
                {"/a/reims-ctl", "/b/reims-ctl"}));
+    // Item 268: generic_string() normalises the
+    // separator to "/" on Windows, so the Windows
+    // entries read back with "/" there; on Linux the
+    // backslash is a filename character and stays.
+    // This pinned the Linux spelling on both OSes
+    // while assert() was compiled out in Release CI.
+#ifdef _WIN32
+    assert(strings(reims_ctl_path_candidates(
+               "C:\\a;;\"C:\\b c\";", "reims-ctl.exe", ';')) ==
+           std::vector<std::string>(
+               {"C:/a/reims-ctl.exe", "./reims-ctl.exe",
+                "C:/b c/reims-ctl.exe", "./reims-ctl.exe"}));
+#else
     assert(strings(reims_ctl_path_candidates(
                "C:\\a;;\"C:\\b c\";", "reims-ctl.exe", ';')) ==
            std::vector<std::string>(
                {"C:\\a/reims-ctl.exe", "./reims-ctl.exe",
                 "C:\\b c/reims-ctl.exe", "./reims-ctl.exe"}));
+#endif
 
     // Selection: first existing candidate wins, so a
     // root copy beats the home copy and the home copy
