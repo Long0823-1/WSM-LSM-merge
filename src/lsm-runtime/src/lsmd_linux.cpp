@@ -1065,13 +1065,20 @@ struct Daemon{
    // Parity item 290: name a connected clipboard
    // send failure (text never logged); copying
    // while disconnected stays a silent no-op.
-   clipboard.start([this](const std::string& text){
+   // Parity item 294: name a clipboard monitor
+   // or audio bridge that never started instead
+   // of discarding the start results.
+   {std::string warning=lsm::runtime::clipboard_monitor_start_warning(
+     clipboard.start([this](const std::string& text){
      bool was_connected=bridge.is_connected();
      bool sent=bridge.send_frame(lsm::proto::Channel::Clipboard,lsm::proto::MsgType::ClipboardData,text.data(),static_cast<uint32_t>(text.size()));
      std::string warning=lsm::runtime::host_clipboard_send_warning(sent,was_connected);
      if(!warning.empty())daemon_log(warning);
-   });
-   audio.initialize(48000,2);
+   }));
+    if(!warning.empty())daemon_log(warning);}
+   {std::string warning=lsm::runtime::audio_bridge_start_warning(
+     audio.initialize(48000,2));
+    if(!warning.empty())daemon_log(warning);}
    bridge.start("127.0.0.1",cfg.agent_port);
    webdav=std::make_unique<lsm::runtime::WebDavServer>(lsm::core::resolve_webdav_port(),webdav_token());
    if(fs::exists(config_dir()/"share-off"))webdav->set_enabled(false);

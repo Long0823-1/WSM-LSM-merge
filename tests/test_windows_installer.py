@@ -11669,6 +11669,64 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 293", self.docs)
 
+    def test_daemon_auxiliary_startup_named(self):
+        # Parity item 294: the daemon's auxiliary
+        # services failed at startup silently --
+        # the Windows clipboard monitor reported
+        # started unconditionally, both daemons
+        # discarded the monitor/audio start
+        # results, and the tray icon and shutdown
+        # watcher discarded their window/icon
+        # creation.
+        hdr = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_install_status.hpp")
+        self.assertIn("Parity item 294", hdr)
+        for token in (
+                "clipboard_monitor_start_warning(",
+                "audio_bridge_start_warning(",
+                "tray_icon_warning(",
+                "session_watcher_warning("):
+            self.assertIn(token, hdr)
+        services = read(
+            "src/lsm-services/src/services.cpp")
+        self.assertIn("Parity item 294", services)
+        for token in (
+                "ERROR_CLASS_ALREADY_EXISTS",
+                "AddClipboardFormatListener",
+                "ready.store(-1)"):
+            self.assertIn(token, services)
+        tray = read(
+            "src/lsm-runtime/include/lsm/"
+            "tray_icon.hpp")
+        self.assertIn("Parity item 294", tray)
+        self.assertIn("on_failure", tray)
+        self.assertIn(
+            "Shell_NotifyIconW(NIM_ADD", tray)
+        lsmd = read("src/lsm-runtime/src/lsmd.cpp")
+        self.assertIn("Parity item 294", lsmd)
+        for token in (
+                "clipboard_monitor_start_warning(",
+                "audio_bridge_start_warning(",
+                "tray_icon_warning(",
+                "session_watcher_warning("):
+            self.assertIn(token, lsmd)
+        lsmd_linux = read(
+            "src/lsm-runtime/src/lsmd_linux.cpp")
+        self.assertIn("Parity item 294", lsmd_linux)
+        for token in (
+                "clipboard_monitor_start_warning(",
+                "audio_bridge_start_warning("):
+            self.assertIn(token, lsmd_linux)
+        self.assertIn(
+            "Parity item 294",
+            read("tests/"
+                 "lsm_app_install_status_tests.cpp"))
+        self.assertIn(
+            "294. \u2705", self.parity)
+        self.assertIn(
+            "parity item 294", self.docs)
+
     def test_guest_scripts_resolve_from_dev_build(self):
         # Parity item 232: lsmd.exe
         # running from

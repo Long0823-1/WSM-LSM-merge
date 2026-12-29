@@ -10912,6 +10912,49 @@ Linux packaging scripts only.
     `lsm_app_install_status_tests` extended
     (all combinations). Real-hardware
     readback 🔬.
+294. ✅ A daemon auxiliary service that fails
+    at startup is named instead of vanishing
+    silently. The Windows clipboard monitor
+    reported started unconditionally, so a
+    failed window creation or
+    clipboard-listener registration left host
+    copies never reaching the runtime with
+    nothing logged (items 279/290/293 name
+    per-copy failures, but a monitor that
+    never starts produces no copies to name);
+    it now reports honestly (an
+    already-registered window class still
+    counts as started, a failed start joins
+    its thread so a retry is possible) and
+    both daemons judge the monitor and
+    audio-bridge start results (shared
+    `lsm/app_install_status.hpp`
+    clipboard_monitor_start_warning /
+    audio_bridge_start_warning, named once in
+    the daemon log; on Windows only the audio
+    success was logged before). The Windows
+    tray icon likewise discarded its window
+    creation and Shell_NotifyIcon add
+    (Explorer not ready at logon is the
+    classic case; the TaskbarCreated re-add
+    may still heal it, tray_icon_warning),
+    and the shutdown watcher's hidden-window
+    creation was discarded, so a failure left
+    Windows shutdown unobserved and macOS to
+    be killed mid-flight
+    (session_watcher_warning). Audited and
+    left best-effort on purpose: the unused
+    SharedFolderManager registration (real
+    shares load through load_shared_folders),
+    the hide-runtime-windows WinEvent hook
+    (a 400 ms poll thread covers it),
+    non-text clipboard copies (sharing is
+    text-only) and the tray icon image
+    fallback. Success behaviour and bytes
+    are unchanged. Both-OS
+    `lsm_app_install_status_tests` extended
+    (all combinations). Real-hardware
+    readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

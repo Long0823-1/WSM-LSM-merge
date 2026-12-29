@@ -672,6 +672,32 @@ int main() {
            "runtime window; the drag won't "
            "change its size in the runtime.");
 
+    // Parity item 294: a daemon auxiliary service
+    // that fails at startup is named (clipboard
+    // monitor, audio bridge, tray icon, shutdown
+    // watcher); a started one stays silent.
+    assert(clipboard_monitor_start_warning(true).empty());
+    assert(clipboard_monitor_start_warning(false) ==
+           "Couldn't start watching this PC's "
+           "clipboard; copies made here won't "
+           "reach the macOS runtime.");
+    assert(audio_bridge_start_warning(true).empty());
+    assert(audio_bridge_start_warning(false) ==
+           "Couldn't start the audio bridge "
+           "on this PC; macOS sound may not "
+           "play here.");
+    assert(tray_icon_warning(true).empty());
+    assert(tray_icon_warning(false) ==
+           "Couldn't show the LSM tray icon; "
+           "the tray menu may not be "
+           "available.");
+    assert(session_watcher_warning(true).empty());
+    assert(session_watcher_warning(false) ==
+           "Couldn't watch for Windows "
+           "shutdown; macOS may not shut down "
+           "cleanly when this PC shuts down "
+           "or restarts.");
+
     std::cout << "lsm_app_install_status_tests: ok\n";
     return 0;
 }

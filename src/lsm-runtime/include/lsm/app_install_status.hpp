@@ -1008,4 +1008,67 @@ inline std::string resize_drag_start_warning(
            "change its size in the runtime.";
 }
 
+// Parity item 294: the daemon's auxiliary
+// services failed at startup silently. The
+// Windows clipboard monitor reported started
+// unconditionally -- a failed window creation
+// or clipboard-listener registration left
+// host copies never reaching the runtime
+// (items 279/290/293 name per-copy failures,
+// but a monitor that never starts produces
+// no copies to name) -- and both daemons
+// discarded the monitor and audio-bridge
+// start results. The Windows tray icon
+// likewise discarded its window creation and
+// Shell_NotifyIcon add (Explorer not ready at
+// logon is the classic case; the
+// TaskbarCreated re-add may still heal it),
+// and the shutdown watcher's hidden window
+// creation was discarded, so a failure left
+// Windows shutdown unobserved and macOS to
+// be killed mid-flight. Each failure is now
+// named once in the daemon log; the Windows
+// clipboard start reports honestly (an
+// already-registered window class still
+// counts as started). Audited and left
+// best-effort on purpose: the unused
+// SharedFolderManager registration (real
+// shares load through load_shared_folders),
+// the hide-runtime-windows WinEvent hook
+// (a 400 ms poll thread covers it), non-text
+// clipboard copies (sharing is text-only) and
+// the tray icon image fallback. Success
+// behaviour and bytes are unchanged.
+inline std::string clipboard_monitor_start_warning(
+    bool started) {
+    if (started) return {};
+    return "Couldn't start watching this PC's "
+           "clipboard; copies made here won't "
+           "reach the macOS runtime.";
+}
+
+inline std::string audio_bridge_start_warning(
+    bool started) {
+    if (started) return {};
+    return "Couldn't start the audio bridge "
+           "on this PC; macOS sound may not "
+           "play here.";
+}
+
+inline std::string tray_icon_warning(bool shown) {
+    if (shown) return {};
+    return "Couldn't show the LSM tray icon; "
+           "the tray menu may not be "
+           "available.";
+}
+
+inline std::string session_watcher_warning(
+    bool watching) {
+    if (watching) return {};
+    return "Couldn't watch for Windows "
+           "shutdown; macOS may not shut down "
+           "cleanly when this PC shuts down "
+           "or restarts.";
+}
+
 }  // namespace lsm::runtime

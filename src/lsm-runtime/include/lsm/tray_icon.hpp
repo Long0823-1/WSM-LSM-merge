@@ -11,14 +11,21 @@ enum class TrayAction { Open, StopRuntime, Quit };
 class TrayIcon {
 public:
     ~TrayIcon() { stop(); }
-    void start(std::function<void(TrayAction)> action) {
+    void start(std::function<void(TrayAction)> action,
+               std::function<void()> on_failure = {}) {
         action_ = std::move(action);
+        // Parity item 294: name a tray that never
+        // appears (window creation or the
+        // Shell_NotifyIcon add discarded their
+        // results) instead of leaving the tray
+        // menu silently missing.
+        failure_ = std::move(on_failure);
         thread_ = std::thread([this] {
             WNDCLASSW wc{}; wc.lpfnWndProc = window_proc; wc.hInstance = GetModuleHandleW(nullptr);
             wc.lpszClassName = L"LSM.Runtime.Tray"; RegisterClassW(&wc);
             HWND window = CreateWindowW(wc.lpszClassName, L"LSM", 0, 0, 0, 0, 0, nullptr, nullptr, wc.hInstance, this);
             window_.store(window);
-            if (!window) return;
+            if (!window) { if (failure_) failure_(); return; }
             add_icon(window);
             MSG message{};
             while (GetMessageW(&message, nullptr, 0, 0) > 0) { TranslateMessage(&message); DispatchMessageW(&message); }
@@ -39,7 +46,10 @@ private:
         data.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1));
         if (!data.hIcon) data.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
         wcscpy_s(data.szTip, L"LSM — Mac apps on Windows");
-        Shell_NotifyIconW(NIM_ADD, &data);
+        // Parity item 294: a failed add (Explorer
+        // not ready at logon) is named; the
+        // TaskbarCreated re-add may still heal it.
+        if (!Shell_NotifyIconW(NIM_ADD, &data) && failure_) failure_();
         if (stopping_) PostMessageW(window, WM_CLOSE, 0, 0);
     }
     static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
@@ -76,6 +86,7 @@ private:
     std::atomic<HWND> window_{nullptr};
     std::atomic<bool> stopping_{false};
     std::function<void(TrayAction)> action_;
+    std::function<void()> failure_;
     std::thread thread_;
 };
 }

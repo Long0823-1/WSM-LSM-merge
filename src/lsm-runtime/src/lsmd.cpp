@@ -3966,7 +3966,15 @@ int main(int argc, char** argv) {
     std::thread export_thread;
 
     // Shared clipboard: Windows <-> the Mac apps (text).
-    clipboard.start([&](const std::string& text) { streamer.set_guest_clipboard(text); });
+    // Parity item 294: name a monitor that never
+    // started instead of discarding the result.
+    if (const std::string warning =
+            lsm::runtime::clipboard_monitor_start_warning(
+                clipboard.start([&](const std::string& text) {
+                    streamer.set_guest_clipboard(text);
+                }));
+        !warning.empty())
+        std::cerr << "[lsmd] " << warning << "\n";
     streamer.set_on_guest_clipboard([&](const std::string& text) {
         // Parity item 287: name a guest copy that
         // never reached the host clipboard instead
@@ -4482,7 +4490,14 @@ int main(int argc, char** argv) {
         // A hidden top-level window: only those receive WM_QUERYENDSESSION.
         HWND h = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, L"LSM", WS_POPUP, 0, 0, 0, 0,
                                  nullptr, nullptr, wc.hInstance, nullptr);
-        (void)h;
+        // Parity item 294: name a watcher window
+        // that never appeared instead of discarding
+        // it; without it Windows shutdown goes
+        // unobserved and macOS is killed mid-flight.
+        if (const std::string warning =
+                lsm::runtime::session_watcher_warning(h != nullptr);
+            !warning.empty())
+            std::cerr << "[lsmd] " << warning << "\n";
         SetProcessShutdownParameters(0x3FF, 0);   // be asked early, while the network is still up
         MSG m;
         while (GetMessageW(&m, nullptr, 0, 0) > 0) { TranslateMessage(&m); DispatchMessageW(&m); }
@@ -4490,6 +4505,12 @@ int main(int argc, char** argv) {
 
     if (audio.initialize(48000, 2)) {
         std::cout << "[lsmd] WASAPI audio bridge ready on " << audio.device_name() << "\n";
+    } else if (const std::string warning =
+                   lsm::runtime::audio_bridge_start_warning(false);
+               !warning.empty()) {
+        // Parity item 294: name a failed audio
+        // bridge start; only the success was logged.
+        std::cerr << "[lsmd] " << warning << "\n";
     }
 
     {
@@ -4528,7 +4549,15 @@ int main(int argc, char** argv) {
 
     std::atomic<int> tray_request{-1};
     lsm::runtime::TrayIcon tray;
-    tray.start([&](lsm::runtime::TrayAction action) { tray_request.store(static_cast<int>(action)); });
+    // Parity item 294: name a tray icon that
+    // never appears instead of discarding it.
+    tray.start([&](lsm::runtime::TrayAction action) { tray_request.store(static_cast<int>(action)); },
+               [] {
+                   const std::string warning =
+                       lsm::runtime::tray_icon_warning(false);
+                   if (!warning.empty())
+                       std::cerr << "[lsmd] " << warning << "\n";
+               });
 
     // Remembered USB selection (parity with the Linux daemon): attach
     // persists the device in runtime\config\usb-passthrough.txt (same
