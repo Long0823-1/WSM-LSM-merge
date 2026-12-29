@@ -20,7 +20,9 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <fstream>
 #include <thread>
+#include <unordered_set>
 
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
@@ -156,6 +158,12 @@ struct RootlessCompositor::Impl {
     std::atomic<bool> scale_auto{true};    // display-scale pref is auto (follow monitor DPI)
     std::unordered_map<uint64_t, std::unique_ptr<WindowEntry>> windows;
     std::unordered_map<HWND, uint64_t> hwnd_to_id;
+    // Parity item 289: where a failed pump-side
+    // CreateWindowExW is named, and the window
+    // ids already named (mutex-guarded; cleared
+    // on success, destroy and pump exit).
+    std::string create_failure_log_path;
+    std::unordered_set<uint64_t> create_warned;
 
     bool init_d3d_and_dcomp(std::string& err) {
         UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
@@ -823,7 +831,32 @@ struct RootlessCompositor::Impl {
                 display.left, display.top, w, h,
                 nullptr, nullptr, GetModuleHandleW(nullptr), nullptr
             );
-            if (!hwnd) return;
+            // Parity item 289: retry once, then name
+            // a still-failed creation once per window
+            // instead of discarding it (the queued
+            // create already read as synced to the
+            // caller; the heartbeat / next sync
+            // retries it). No title is logged.
+            if (!hwnd)
+                hwnd = CreateWindowExW(
+                    ex_style, L"LsmRootlessWindowClass", wtitle.c_str(), style,
+                    display.left, display.top, w, h,
+                    nullptr, nullptr, GetModuleHandleW(nullptr), nullptr
+                );
+            if (!hwnd) {
+                const bool warned =
+                    create_warned.count(desc.window_id) != 0;
+                const std::string warning =
+                    compositor_window_create_warning(false, warned);
+                if (!warning.empty() &&
+                    !create_failure_log_path.empty())
+                    std::ofstream(create_failure_log_path,
+                                  std::ios::app)
+                        << warning << "\n";
+                create_warned.insert(desc.window_id);
+                return;
+            }
+            create_warned.erase(desc.window_id);
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
             if (popup) {
                 // The window's shape comes from its own pixels (transparent corners cut by the
@@ -879,6 +912,10 @@ struct RootlessCompositor::Impl {
 
     void handle_destroy(uint64_t wid) {
         std::lock_guard<std::recursive_mutex> lock(mutex);
+        // Parity item 289: a destroyed window's
+        // create failure is over; a recreated id
+        // may be named again.
+        create_warned.erase(wid);
         auto it = windows.find(wid);
         if (it == windows.end()) return;
         HWND hwnd = it->second->hwnd;
@@ -978,6 +1015,19 @@ bool RootlessCompositor::start(InputCallbacks callbacks, std::string& err) {
             0, L"LsmRootlessWindowClass", L"LsmControl", 0,
             0, 0, 0, 0, HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr
         );
+        // Parity item 289: without the control
+        // window every create/control post fails;
+        // name the root cause once instead of
+        // leaving only the downstream failures.
+        if (!impl_->control_hwnd) {
+            std::lock_guard<std::recursive_mutex> lock(impl_->mutex);
+            if (!impl_->create_failure_log_path.empty())
+                std::ofstream(impl_->create_failure_log_path,
+                              std::ios::app)
+                    << "Couldn't create the macOS runtime "
+                       "window control on this PC; runtime "
+                       "windows may stay missing.\n";
+        }
         SetWindowLongPtrW(impl_->control_hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(impl_.get()));
         impl_->pump_thread_id = GetCurrentThreadId();
         impl_->running.store(true);
@@ -996,6 +1046,7 @@ bool RootlessCompositor::start(InputCallbacks callbacks, std::string& err) {
         }
         impl_->windows.clear();
         impl_->hwnd_to_id.clear();
+        impl_->create_warned.clear();  // parity item 289
         if (impl_->control_hwnd) {
             DestroyWindow(impl_->control_hwnd);
             impl_->control_hwnd = nullptr;
@@ -1083,6 +1134,11 @@ bool RootlessCompositor::create_or_update_window(const proto::WindowDescriptor& 
     // would grow with every retry.
     delete payload;
     return false;
+}
+
+void RootlessCompositor::set_create_failure_log_path(const std::string& path) {
+    std::lock_guard<std::recursive_mutex> lock(impl_->mutex);
+    impl_->create_failure_log_path = path;
 }
 
 bool RootlessCompositor::destroy_window(uint64_t window_id) {

@@ -2507,6 +2507,11 @@ void RootlessCompositor::refresh_windows(){
 bool RootlessCompositor::windows_visible() const {
  return impl_->windows_visible.load();
 }
+// Parity item 289: Linux creates host windows
+// synchronously and reports a failed create to
+// the caller, which names it (item 287); there
+// is no asynchronous pump creation to log.
+void RootlessCompositor::set_create_failure_log_path(const std::string&){}
 // Parity item 288: Linux shows/hides
 // synchronously, so it always reports applied.
 bool RootlessCompositor::set_windows_visible(bool visible){

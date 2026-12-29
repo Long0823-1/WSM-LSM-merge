@@ -10690,6 +10690,47 @@ Linux packaging scripts only.
     Both-OS `lsm_app_install_status_tests`
     extended (all combinations). Real-hardware
     readback 🔬.
+289. ✅ A failed pump-side host-window creation is
+    retried once and named once per window. On
+    Windows a guest window's host window is
+    created asynchronously on the compositor
+    pump thread, after create_or_update_window
+    has already reported the create queued (item
+    287 names a failed queue post, and the
+    streamer's host-sync record, item 228, reads
+    the queued create as synced). A failed
+    CreateWindowExW on the pump was discarded
+    (`if (!hwnd) return;`), so the window stayed
+    missing with nothing logged while the bridge
+    descriptor heartbeat / next streamer sync
+    kept retrying it. The pump now retries the
+    creation once and names a still-failed
+    creation once per window in
+    `window-stream.log` (shared
+    `lsm/compositor.hpp`
+    compositor_window_create_warning; no title,
+    which may hold a document name; success,
+    destroy and pump exit reset the naming), and
+    a failed control-window creation is named
+    once as the root cause of the downstream
+    post failures. Linux creates synchronously
+    and reports failure to the caller, which
+    already names it (item 287), so its
+    set_create_failure_log_path is a no-op.
+    Audited and left unchanged: WindowStreamer
+    create results outside host sync (both sync
+    paths already record the result, item 228;
+    the pump failure above was the hole behind
+    them) and lsmd send_frame input results
+    (Windows input goes through the streamer
+    first, a disconnected bridge is a documented
+    no-op, and move/scroll are superseded by the
+    next event; the Linux host-to-guest
+    clipboard send is a separate candidate).
+    Success behaviour and bytes are unchanged.
+    Both-OS `lsm_app_install_status_tests`
+    extended (all combinations). Real-hardware
+    readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

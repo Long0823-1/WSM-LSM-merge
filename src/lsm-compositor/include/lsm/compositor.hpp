@@ -11,6 +11,34 @@
 
 namespace lsm::compositor {
 
+// Parity item 289: on Windows a guest window's
+// host window is created asynchronously on the
+// compositor pump thread, after
+// create_or_update_window has already reported
+// the create queued (item 287 names a failed
+// queue post). A failed CreateWindowExW on the
+// pump was discarded (`if (!hwnd) return;`), so
+// the window stayed missing with nothing logged
+// while the bridge heartbeat / streamer sync
+// kept retrying it, and the streamer's host-sync
+// record (item 228) read the queued create as
+// synced. The pump now retries the creation
+// once and names a still-failed creation once
+// per window (no title: it may hold a document
+// name) in the log the daemon points it at;
+// success, destroy and pump exit reset the
+// naming. Linux creates synchronously and
+// reports failure to the caller, which already
+// names it (item 287), so it needs no log path.
+// Success behaviour is unchanged.
+inline std::string compositor_window_create_warning(
+    bool created, bool already_warned) {
+    if (created || already_warned) return {};
+    return "Couldn't create a macOS runtime window "
+           "on this PC; it may stay missing while "
+           "creating it is retried.";
+}
+
 struct WindowSummary {
     uint64_t window_id = 0;
     uint32_t pid = 0;
@@ -174,6 +202,11 @@ public:
     // icon/grouping via Wayland app_id / X11 WM_CLASS; empty = generic.
     bool create_or_update_window(const proto::WindowDescriptor& desc, const std::string& title,
                                  const std::string& identity = "");
+    // Where a failed asynchronous host-window
+    // creation is named (parity item 289, Windows
+    // pump thread; empty = no log). Linux creates
+    // synchronously and ignores this.
+    void set_create_failure_log_path(const std::string& path);
     bool destroy_window(uint64_t window_id);
     // Supports full-frame or partial dirty-rect upload + DXGI Present1 damage tracking
     bool present_bgra_frame(uint64_t window_id, uint32_t width, uint32_t height,

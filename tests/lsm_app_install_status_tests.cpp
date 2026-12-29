@@ -20,6 +20,7 @@
 // wording verbatim); Linux has no such refusal
 // (one handler, no vetting, no busy check).
 #include "lsm/app_install_status.hpp"
+#include "lsm/compositor.hpp"  // parity item 289
 
 #include <cassert>
 #include <iostream>
@@ -465,6 +466,26 @@ int main() {
            "this PC; they may keep the "
            "previous size while applying it "
            "is retried.");
+
+    // Parity item 289: a guest window whose
+    // asynchronous pump-side host creation failed
+    // is named once while creation is retried;
+    // success and already-warned are silent, and
+    // no window title is echoed.
+    assert(lsm::compositor::
+               compositor_window_create_warning(true, false)
+               .empty());
+    assert(lsm::compositor::
+               compositor_window_create_warning(true, true)
+               .empty());
+    assert(lsm::compositor::
+               compositor_window_create_warning(false, true)
+               .empty());
+    assert(lsm::compositor::
+               compositor_window_create_warning(false, false) ==
+           "Couldn't create a macOS runtime window "
+           "on this PC; it may stay missing while "
+           "creating it is retried.");
 
     std::cout << "lsm_app_install_status_tests: ok\n";
     return 0;
