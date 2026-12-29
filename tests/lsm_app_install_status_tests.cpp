@@ -1214,6 +1214,57 @@ int main() {
         assert(resize_band_host_px(0.0) == 5);
     }
 
+    // Parity item 306: drawn-frame points
+    // (0 at the crop's left/top edge)
+    // convert to absolute guest points by
+    // the crop's guest origin, not the
+    // window origin, and fullscreen maps
+    // onto the drawn crop extent, not the
+    // full bounds.
+    {
+        using lsm::compositor::drawn_frame_guest_point;
+        using lsm::compositor::drawn_frame_window_point;
+        using lsm::compositor::drawn_source_extent;
+        // Unclipped: the old g + ev values.
+        auto p = drawn_frame_guest_point(10, 20, 100, 50);
+        assert(p.x == 110 && p.y == 70);
+        p = drawn_frame_window_point(10, 20, 100, 50);
+        assert(p.x == 10 && p.y == 20);
+        // Clipped left/top by (30, 12): the
+        // crop's top-left drawn point is
+        // guest (0, 0) and window (30, 12);
+        // g + ev put it at (-30, -12).
+        p = drawn_frame_guest_point(0, 0, -30, -12);
+        assert(p.x == 0 && p.y == 0);
+        p = drawn_frame_guest_point(49, 26, -30, -12);
+        assert(p.x == 49 && p.y == 26);
+        p = drawn_frame_window_point(19, 14, -30, -12);
+        assert(p.x == 49 && p.y == 26);
+        // One axis clipped only.
+        p = drawn_frame_guest_point(5, 5, -30, 50);
+        assert(p.x == 5 && p.y == 55);
+        p = drawn_frame_window_point(5, 5, 100, -12);
+        assert(p.x == 5 && p.y == 17);
+        // Fullscreen source extent: the
+        // drawn crop in points.
+        assert(drawn_source_extent(800, 800, 1.0) == 800);
+        assert(drawn_source_extent(800, 1600, 2.0) == 800);
+        // Half off the right edge at
+        // density 2: 400 points drawn.
+        assert(drawn_source_extent(800, 800, 2.0) == 400);
+        assert(drawn_source_extent(600, 300, 1.0) == 300);
+        // No surface / degenerate density:
+        // the old bounds extent.
+        assert(drawn_source_extent(800, 0, 1.0) == 800);
+        assert(drawn_source_extent(800, 800, 0.0) == 800);
+        assert(drawn_source_extent(0, 800, 1.0) == 0);
+        // A surface larger than the bounds
+        // (rounding / shadow) caps at the
+        // bounds; a tiny crop stays >= 1.
+        assert(drawn_source_extent(800, 1700, 2.0) == 800);
+        assert(drawn_source_extent(800, 1, 2.0) == 1);
+    }
+
     std::cout << "lsm_app_install_status_tests: ok\n";
     return 0;
 }

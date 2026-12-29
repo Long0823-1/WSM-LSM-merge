@@ -482,6 +482,72 @@ inline int32_t resize_band_host_px(
     return band > 5 ? band : 5;
 }
 
+// Parity item 306: pointer points the
+// Windows compositor reports are
+// drawn-frame points (0 at the retained
+// crop's left/top edge, as item 305
+// established for hit_caption), but the
+// streamer's input handlers added the
+// guest window origin verbatim
+// (g.x + ev.x). For a window clipped by
+// the guest screen's left/top edge the
+// crop starts at guest (0, 0), so every
+// hover / click / scroll landed the
+// clipped amount too far left/up --
+// off-screen, clamped to the screen
+// edge, in another app. The absolute
+// guest point is the crop's guest
+// origin (the window origin clamped to
+// the screen) plus the drawn point, and
+// the window-relative point (the red
+// close-button area check) is the drawn
+// point plus the clipped offset. An
+// unclipped window is identical to
+// before. Fullscreen had the same
+// mismatch inside map_point: it mapped
+// the fitted view onto the full bounds
+// while the drawn surface is the
+// clipped crop, stretching coordinates
+// over the clipped strip (and feeding
+// hit_caption bounds points where it
+// expects drawn-frame points); the
+// mapped source extent is now the drawn
+// crop in points (surface / density,
+// capped at the bounds), exactly what
+// the non-fullscreen path already used,
+// so fullscreen reports drawn-frame
+// points like every other state. No
+// surface yet, or an unclipped surface,
+// keeps the old bounds extent.
+inline CaptionPoint drawn_frame_guest_point(
+    int32_t drawn_x, int32_t drawn_y,
+    int32_t guest_x, int32_t guest_y) {
+    return {(guest_x > 0 ? guest_x : 0) + drawn_x,
+            (guest_y > 0 ? guest_y : 0) + drawn_y};
+}
+
+inline CaptionPoint drawn_frame_window_point(
+    int32_t drawn_x, int32_t drawn_y,
+    int32_t guest_x, int32_t guest_y) {
+    const auto offset =
+        caption_crop_offset(guest_x, guest_y);
+    return {drawn_x + offset.x,
+            drawn_y + offset.y};
+}
+
+inline int32_t drawn_source_extent(
+    int32_t bounds_dim, int32_t surface_px,
+    double density) {
+    if (bounds_dim <= 0) return bounds_dim;
+    if (surface_px <= 0 || !(density > 0))
+        return bounds_dim;
+    int32_t points = static_cast<int32_t>(
+        std::lround(surface_px / density));
+    if (points < 1) points = 1;
+    if (points > bounds_dim) points = bounds_dim;
+    return points;
+}
+
 struct WindowSummary {
     uint64_t window_id = 0;
     uint32_t pid = 0;
