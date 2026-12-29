@@ -72,4 +72,64 @@ inline std::string daemon_toggle_error_json(
            daemon_toggle_escape(error) + "\"}";
 }
 
+// Parity item 246: whether a
+// POST /api/settings/idle-shutdown
+// toggle actually persisted on
+// Windows. The setting is the
+// idle-shutdown marker file:
+// present means on (the GET and
+// the idle loop both read it
+// that way), absent means off.
+// The Windows handler discarded
+// the marker write/remove result
+// and answered {"ok":true}
+// regardless, so turning idle
+// shutdown on could silently
+// stay off (and turning it off
+// could silently stay on). The
+// verdict is the marker state
+// read back after the write, not
+// the write call's own result:
+// on needs the marker verifiably
+// present, off needs it
+// verifiably absent, and a
+// marker that cannot even be
+// stat'ed proves neither. There
+// is no separate in-memory state
+// to keep following the request:
+// the idle loop reads the marker
+// itself, so the session follows
+// the persisted state either way.
+// Only the success claim is
+// withheld, as a 500 carrying
+// the error like the Windows
+// auto-start apply failure
+// (parity item 100) and the share
+// toggle (parity item 244). The
+// success bytes above are
+// unchanged.
+inline bool idle_shutdown_toggle_persisted(
+    bool enabled, bool marker_present,
+    bool marker_read_ok) {
+    return marker_read_ok &&
+           enabled == marker_present;
+}
+
+inline int idle_shutdown_toggle_http_code(
+    bool persisted) {
+    return persisted ? 200 : 500;
+}
+
+// The POST answer for a toggle
+// whose persistence was verified
+// (or not).
+inline std::string idle_shutdown_toggle_answer_json(
+    bool persisted) {
+    if (persisted)
+        return daemon_toggle_success_json();
+    return daemon_toggle_error_json(
+        "Could not change idle shutdown "
+        "settings.");
+}
+
 }  // namespace lsm::runtime
