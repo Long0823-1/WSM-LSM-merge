@@ -1,4 +1,5 @@
 #include "lsm/updater.hpp"
+#include "lsm/daemon_toggle_answers.hpp"
 #include "lsm/update_install_answers.hpp"
 #include "lsm/update_status_answers.hpp"
 #include "lsm/version.hpp"
@@ -43,10 +44,24 @@ std::string Updater::state_json() const {
  return update_status_json(s.current,s.latest,s.available,s.checking,
    false,s.automatic,false,"linux",s.error,s.checked_at);
 }
-void Updater::set_automatic(bool on){
- {std::lock_guard<std::mutex> lk(mu_);st_.automatic=on;}
+bool Updater::set_automatic(bool on){
+ // Parity item 277: update-auto.txt is
+ // read back after the write, parsed
+ // as the constructor parses it
+ // (on/true/1; a missing file is the
+ // constructor's off); only a verified
+ // value is a persisted toggle, and
+ // the in-memory state follows the
+ // file, not the request.
  std::error_code ec;auto dir=std::filesystem::path(root_)/"runtime"/"config";std::filesystem::create_directories(dir,ec);
- std::ofstream f(dir/"update-auto.txt",std::ios::trunc);f<<(on?"on\n":"off\n");
+ auto file=dir/"update-auto.txt";
+ {std::ofstream f(file,std::ios::trunc);f<<(on?"on\n":"off\n");f.close();}
+ std::error_code vec;bool present=std::filesystem::exists(file,vec);
+ bool readback_ok=!vec;bool readback_on=false;
+ if(present){std::ifstream in(file);std::string v;readback_ok=static_cast<bool>(std::getline(in,v));readback_on=(v=="on"||v=="true"||v=="1");}
+ bool persisted=update_auto_toggle_persisted(on,readback_on,readback_ok);
+ if(readback_ok){std::lock_guard<std::mutex> lk(mu_);st_.automatic=readback_on;}
+ return persisted;
 }
 void Updater::check_async(){
  if(busy_.exchange(true))return;

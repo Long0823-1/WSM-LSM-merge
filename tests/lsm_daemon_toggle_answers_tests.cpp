@@ -89,6 +89,42 @@ int main() {
            "not change idle shutdown "
            "settings.\"}");
 
+    // Parity item 277: the
+    // update/auto toggle persists
+    // as the Windows auto-update
+    // marker (present = on) / the
+    // Linux update-auto.txt value,
+    // read back after the write;
+    // only a verified state earns
+    // the {"ok":true} answer.
+    assert(update_auto_toggle_persisted(
+        true, true, true));
+    assert(update_auto_toggle_persisted(
+        false, false, true));
+    assert(!update_auto_toggle_persisted(
+        true, false, true));
+    assert(!update_auto_toggle_persisted(
+        false, true, true));
+    // A state that cannot be read
+    // back proves neither.
+    assert(!update_auto_toggle_persisted(
+        true, true, false));
+    assert(!update_auto_toggle_persisted(
+        false, false, false));
+    assert(update_auto_toggle_http_code(
+               true) == 200);
+    assert(update_auto_toggle_http_code(
+               false) == 500);
+    // Success bytes unchanged; failure
+    // names the setting.
+    assert(update_auto_toggle_answer_json(
+               true) == "{\"ok\":true}");
+    assert(update_auto_toggle_answer_json(
+               false) ==
+           "{\"ok\":false,\"error\":\"Could "
+           "not change automatic update "
+           "settings.\"}");
+
     std::cout << "daemon toggle answers ok\n";
     return 0;
 }

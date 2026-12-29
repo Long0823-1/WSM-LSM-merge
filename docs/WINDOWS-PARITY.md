@@ -10325,6 +10325,44 @@ Linux packaging scripts only.
     `lsm_app_install_status_tests`
     extended (all combinations).
     Real-hardware readback 🔬.
+277. ✅ A failed automatic-update
+    toggle is no longer answered
+    as success on either daemon.
+    POST /api/update/auto
+    discarded its save result on
+    both sides -- Windows wrote or
+    removed the auto-update marker
+    (present = on at the next
+    start) unchecked, Linux wrote
+    update-auto.txt without a
+    close/readback check -- and
+    answered {"ok":true} with the
+    in-memory state following the
+    request, so the toggle could
+    silently reverse at the next
+    start: automatic updates
+    staying on after being turned
+    off, or never turning on. The
+    shared
+    `lsm/daemon_toggle_answers.hpp`
+    update_auto_toggle_persisted
+    now judges the persisted state
+    read back after the write (the
+    value the next start reads);
+    Updater::set_automatic returns
+    it on both OSes and the
+    in-memory state follows the
+    persisted state, and only a
+    verified toggle earns
+    {"ok":true} -- an unpersisted
+    one is a 500 naming the
+    setting, like idle-shutdown
+    (item 246). Success behaviour
+    and bytes are unchanged.
+    Both-OS
+    `lsm_daemon_toggle_answers_tests`
+    extended. Real-hardware
+    readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
