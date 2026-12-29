@@ -487,6 +487,50 @@ int main() {
            "on this PC; it may stay missing while "
            "creating it is retried.");
 
+    // Parity item 290: a connected host-clipboard
+    // send failure is named per copy; success and
+    // disconnected (documented no-op) are silent,
+    // and no clipboard text is echoed.
+    assert(host_clipboard_send_warning(true, true).empty());
+    assert(host_clipboard_send_warning(true, false).empty());
+    assert(host_clipboard_send_warning(false, false).empty());
+    assert(host_clipboard_send_warning(false, true) ==
+           "Couldn't copy this PC's clipboard "
+           "into the macOS runtime; pasting "
+           "there will use the previous "
+           "clipboard.");
+
+    // Parity item 290: a connected key/button send
+    // failure is named once per episode; success,
+    // disconnected and already-warned are silent.
+    assert(bridge_input_send_warning(true, true, false).empty());
+    assert(bridge_input_send_warning(true, false, false).empty());
+    assert(bridge_input_send_warning(false, false, false).empty());
+    assert(bridge_input_send_warning(false, true, true).empty());
+    assert(bridge_input_send_warning(false, true, false) ==
+           "Couldn't send keyboard or mouse "
+           "input to the macOS runtime; some "
+           "input may have been lost.");
+
+    // Parity item 290: a swapchain wiring failure
+    // is named once per window; success and
+    // already-warned are silent, no title echoed.
+    assert(lsm::compositor::
+               compositor_swapchain_warning(true, false)
+               .empty());
+    assert(lsm::compositor::
+               compositor_swapchain_warning(true, true)
+               .empty());
+    assert(lsm::compositor::
+               compositor_swapchain_warning(false, true)
+               .empty());
+    assert(lsm::compositor::
+               compositor_swapchain_warning(false, false) ==
+           "Couldn't prepare a macOS runtime "
+           "window for display on this PC; it may "
+           "stay blank while preparing it is "
+           "retried.");
+
     std::cout << "lsm_app_install_status_tests: ok\n";
     return 0;
 }

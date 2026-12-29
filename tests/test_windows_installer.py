@@ -11477,6 +11477,55 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 289", self.docs)
 
+    def test_clipboard_input_swapchain_send_named(self):
+        # Parity item 290: the Linux host-to-guest
+        # clipboard send, both-OS bridge key/button
+        # sends and the Windows ensure_swapchain
+        # wiring discarded their results, so a copy,
+        # a key/button or a whole window's display
+        # could vanish silently while connected /
+        # created.
+        hdr = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_install_status.hpp")
+        self.assertIn("Parity item 290", hdr)
+        self.assertIn(
+            "host_clipboard_send_warning(", hdr)
+        self.assertIn(
+            "bridge_input_send_warning(", hdr)
+        comp_h = read(
+            "src/lsm-compositor/include/lsm/"
+            "compositor.hpp")
+        self.assertIn("Parity item 290", comp_h)
+        self.assertIn(
+            "compositor_swapchain_warning(", comp_h)
+        comp = read(
+            "src/lsm-compositor/src/"
+            "compositor.cpp")
+        self.assertIn("Parity item 290", comp)
+        for token in ("swapchain_warned",
+                      "swapchain_failed(entry)"):
+            self.assertIn(token, comp)
+        linux = read(
+            "src/lsm-runtime/src/lsmd_linux.cpp")
+        self.assertIn("Parity item 290", linux)
+        self.assertIn(
+            "host_clipboard_send_warning(", linux)
+        self.assertIn(
+            "bridge_input_send_warning(", linux)
+        lsmd = read("src/lsm-runtime/src/lsmd.cpp")
+        self.assertIn("Parity item 290", lsmd)
+        self.assertIn(
+            "bridge_input_send_warning(", lsmd)
+        self.assertIn(
+            "Parity item 290",
+            read("tests/"
+                 "lsm_app_install_status_tests.cpp"))
+        self.assertIn(
+            "290. \u2705", self.parity)
+        self.assertIn(
+            "parity item 290", self.docs)
+
     def test_guest_scripts_resolve_from_dev_build(self):
         # Parity item 232: lsmd.exe
         # running from

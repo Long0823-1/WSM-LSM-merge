@@ -1252,9 +1252,32 @@ int main(int argc, char** argv) {
     }).detach();
 
     lsm::compositor::InputCallbacks input_cbs{};
+    // Parity item 290: name a connected bridge
+    // key/button send failure once per episode
+    // in window-stream.log instead of dropping
+    // the input silently; disconnected stays a
+    // silent no-op.
+    std::atomic<bool> input_send_warned{false};
+    auto send_bridge_input = [&](lsm::proto::MsgType type,
+                                 const void* ev, uint32_t size) {
+        const bool was_connected = guest_bridge.is_connected();
+        const bool sent = guest_bridge.send_frame(
+            lsm::proto::Channel::Window, type, ev, size);
+        if (sent) { input_send_warned.store(false); return; }
+        const std::string warning =
+            lsm::runtime::bridge_input_send_warning(
+                sent, was_connected,
+                input_send_warned.load());
+        if (!warning.empty()) {
+            input_send_warned.store(true);
+            std::ofstream(lsm_root + "\\logs\\window-stream.log",
+                          std::ios::app)
+                << warning << "\n";
+        }
+    };
     input_cbs.on_key = [&](const lsm::proto::InputKeyEvent& ev) {
         if (streamer.on_key(ev)) return;
-        guest_bridge.send_frame(lsm::proto::Channel::Window, lsm::proto::MsgType::InputKey, &ev, sizeof(ev));
+        send_bridge_input(lsm::proto::MsgType::InputKey, &ev, sizeof(ev));
     };
     input_cbs.on_mouse_move = [&](const lsm::proto::InputMouseMoveEvent& ev) {
         if (streamer.on_mouse_move(ev)) return;
@@ -1262,7 +1285,7 @@ int main(int argc, char** argv) {
     };
     input_cbs.on_mouse_button = [&](const lsm::proto::InputMouseButtonEvent& ev) {
         if (streamer.on_mouse_button(ev)) return;
-        guest_bridge.send_frame(lsm::proto::Channel::Window, lsm::proto::MsgType::InputMouseButton, &ev, sizeof(ev));
+        send_bridge_input(lsm::proto::MsgType::InputMouseButton, &ev, sizeof(ev));
     };
     input_cbs.on_scroll = [&](const lsm::proto::InputScrollEvent& ev) {
         if (streamer.on_scroll(ev)) return;

@@ -263,6 +263,7 @@ struct Daemon{
  lsm::runtime::GuestBridge bridge;std::unique_ptr<lsm::runtime::WebDavServer> webdav;
  Settings settings;InstallJob install;ImportJob import_job;std::thread import_thread;ExportJob export_job;std::thread export_thread;
  std::atomic<int> next_job{1};
+ std::atomic<bool> input_send_warned{false}; // item 290: name bridge input loss once per episode
  std::recursive_mutex mu;
  // HTTP handlers run on detached threads but share cfg/settings/
  // provisioner state. Serializing handle() (and the idle tick)
@@ -842,6 +843,18 @@ struct Daemon{
    // pkexec fall back to a textual agent on a nonexistent /dev/tty.
    lsm::runtime::recover_graphical_session_env();
  }
+ // Parity item 290: forward a key/button over
+ // the bridge, naming a connected failure once
+ // per episode instead of dropping it silently.
+ template<typename Ev>
+ void send_bridge_input(lsm::proto::MsgType type,const Ev& e){
+   bool was_connected=bridge.is_connected();
+   bool sent=bridge.send_frame(lsm::proto::Channel::Window,type,&e,sizeof(e));
+   if(sent){input_send_warned.store(false);return;}
+   std::string warning=lsm::runtime::bridge_input_send_warning(
+     sent,was_connected,input_send_warned.load());
+   if(!warning.empty()){input_send_warned.store(true);daemon_log(warning);}
+ }
  bool ensure_compositor(){
    if(settings.display_mode!="window"){
      // Desktop mode: rootless windows must not be shown, and the
@@ -879,9 +892,9 @@ struct Daemon{
      return false;
    }
    lsm::compositor::InputCallbacks cb;
-   cb.on_key=[this](const lsm::proto::InputKeyEvent& e){bridge.send_frame(lsm::proto::Channel::Window,lsm::proto::MsgType::InputKey,&e,sizeof(e));};
+   cb.on_key=[this](const lsm::proto::InputKeyEvent& e){send_bridge_input(lsm::proto::MsgType::InputKey,e);};
    cb.on_mouse_move=[this](const lsm::proto::InputMouseMoveEvent& e){bridge.send_frame(lsm::proto::Channel::Window,lsm::proto::MsgType::InputMouseMove,&e,sizeof(e));};
-   cb.on_mouse_button=[this](const lsm::proto::InputMouseButtonEvent& e){bridge.send_frame(lsm::proto::Channel::Window,lsm::proto::MsgType::InputMouseButton,&e,sizeof(e));};
+   cb.on_mouse_button=[this](const lsm::proto::InputMouseButtonEvent& e){send_bridge_input(lsm::proto::MsgType::InputMouseButton,e);};
    cb.on_scroll=[this](const lsm::proto::InputScrollEvent& e){bridge.send_frame(lsm::proto::Channel::Window,lsm::proto::MsgType::InputScroll,&e,sizeof(e));};
    cb.on_window_action=[this](const lsm::proto::WindowActionEvent& e){bridge.send_frame(lsm::proto::Channel::Window,lsm::proto::MsgType::WindowAction,&e,sizeof(e));};
    cb.on_focus_lost=[this](uint64_t){};
@@ -1026,7 +1039,15 @@ struct Daemon{
    compositor.set_windows_visible(settings.display_mode=="window");
    ensure_no_focus_steal();
    ensure_compositor();
-   clipboard.start([this](const std::string& text){bridge.send_frame(lsm::proto::Channel::Clipboard,lsm::proto::MsgType::ClipboardData,text.data(),static_cast<uint32_t>(text.size()));});
+   // Parity item 290: name a connected clipboard
+   // send failure (text never logged); copying
+   // while disconnected stays a silent no-op.
+   clipboard.start([this](const std::string& text){
+     bool was_connected=bridge.is_connected();
+     bool sent=bridge.send_frame(lsm::proto::Channel::Clipboard,lsm::proto::MsgType::ClipboardData,text.data(),static_cast<uint32_t>(text.size()));
+     std::string warning=lsm::runtime::host_clipboard_send_warning(sent,was_connected);
+     if(!warning.empty())daemon_log(warning);
+   });
    audio.initialize(48000,2);
    bridge.start("127.0.0.1",cfg.agent_port);
    webdav=std::make_unique<lsm::runtime::WebDavServer>(lsm::core::resolve_webdav_port(),webdav_token());

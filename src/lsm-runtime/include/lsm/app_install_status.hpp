@@ -733,6 +733,51 @@ inline std::string bridge_clipboard_warning(
            "pasting here may give older text.";
 }
 
+// Parity item 290: the Linux host-to-guest
+// clipboard push discarded its bridge
+// send_frame result, so a copy made while the
+// guest agent was connected but the send
+// failed never reached macOS and pasting
+// there silently kept the previous clipboard
+// (the Windows push names the same failure,
+// item 279). A copy made while disconnected
+// is the documented no-op (the runtime is not
+// running) and stays silent. The clipboard
+// text itself is never echoed. No retry: a
+// partly-sent frame must not be resent, and
+// copying again is the retry. Success
+// behaviour is unchanged.
+inline std::string host_clipboard_send_warning(
+    bool sent, bool was_connected) {
+    if (sent || !was_connected) return {};
+    return "Couldn't copy this PC's clipboard "
+           "into the macOS runtime; pasting "
+           "there will use the previous "
+           "clipboard.";
+}
+
+// Parity item 290: a key press or mouse
+// button forwarded over the guest bridge
+// discarded its send_frame result on both
+// OSes, so input that failed while the agent
+// was connected vanished silently (unlike
+// move/scroll, a key/button is not superseded
+// by the next event). The failure is named
+// once per failure episode (a later
+// successful send resets the naming); input
+// while disconnected is the documented no-op
+// and stays silent, and no key/button content
+// is echoed. Success behaviour is unchanged.
+inline std::string bridge_input_send_warning(
+    bool sent, bool was_connected,
+    bool already_warned) {
+    if (sent || !was_connected || already_warned)
+        return {};
+    return "Couldn't send keyboard or mouse "
+           "input to the macOS runtime; some "
+           "input may have been lost.";
+}
+
 // Parity item 288: the compositor's own control
 // posts to its pump thread were discarded.
 // set_windows_visible and set_ui_scale exchanged
