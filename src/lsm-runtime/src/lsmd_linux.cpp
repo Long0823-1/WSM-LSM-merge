@@ -77,6 +77,7 @@
 #include "lsm/usb_devices_answers.hpp"
 #include "lsm/usb_devices_linux.hpp"
 #include "lsm/version.hpp"
+#include "lsm/intel_igpu_preset.hpp"
 #include "lsm/vm_manager.hpp"
 #include "lsm/webdav_server.hpp"
 #include <algorithm>
@@ -3055,6 +3056,28 @@ struct Daemon{
      if(!valid_vm_name(name)){code=400;return err_json("invalid VM name");}
      fs::path dir=vm_dir_for(name);if(!fs::is_directory(dir)){code=404;return err_json("VM not found: "+name);}
      auto kv=parse_kv(body);
+     // Intel iGPU comfort preset (lsm/intel_igpu_preset.hpp),
+     // same expansion as the Windows daemon: preset=intel-igpu
+     // fills the tuned values for this host, explicit keys win,
+     // then the normal validation/apply below run unchanged.
+     if(kv.count("preset")){
+       if(!lsm::runtime::intel_igpu_preset_value_valid(kv["preset"])){
+         code=400;return err_json("preset must be intel-igpu");}
+       long long host_ram_mib=0;
+       {std::ifstream f("/proc/meminfo");std::string k,unit;long long kb=0;
+        while(f>>k>>kb>>unit)if(k=="MemTotal:"){host_ram_mib=kb/1024;break;}}
+       const auto preset=lsm::runtime::intel_igpu_preset(
+         static_cast<long>(std::thread::hardware_concurrency()),host_ram_mib);
+       auto fill=[&](const char* key,const std::string& value){
+         if(!kv.count(key))kv[key]=value;};
+       fill("cpus",std::to_string(preset.cpus));
+       fill("memory_mib",std::to_string(preset.memory_mib));
+       fill("guest_resolution",preset.guest_resolution);
+       fill("guest_refresh_rate",preset.guest_refresh_rate);
+       fill("guest_performance",preset.guest_performance);
+       fill("cpu_pinning",preset.cpu_pinning?"on":"off");
+       fill("rootless_scale",preset.rootless_scale);
+     }
      std::string show=vm_show(name);bool running=show_running(show);
      if(kv.count("display_mode")){
        if(kv["display_mode"]!="window"&&kv["display_mode"]!="desktop"){code=400;return err_json("display mode must be window or desktop");}

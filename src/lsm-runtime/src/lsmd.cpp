@@ -61,6 +61,7 @@
 #include "lsm/guest_performance.hpp"
 #include "lsm/dock_visibility.hpp"
 #include "lsm/cpu_pinning.hpp"
+#include "lsm/intel_igpu_preset.hpp"
 #include "lsm/guest_script_windows.hpp"
 #include "lsm/import_job_state.hpp"
 #include "lsm/display_backend.hpp"
@@ -2182,8 +2183,38 @@ int main(int argc, char** argv) {
             code = 404;
             return err_json("VM not found: " + name);
         }
-        const auto kv = parse_kv(body);
+        auto kv = parse_kv(body);
         const bool running = vm_running(name);
+        // Intel iGPU comfort preset (lsm/intel_igpu_preset.hpp):
+        // preset=intel-igpu expands to the tuned CPU/memory/
+        // resolution/refresh/effects/pinning/scale values for
+        // this host, then the normal validation and apply below
+        // run unchanged. Explicit keys in the same POST win.
+        if (kv.count("preset")) {
+            if (!lsm::runtime::intel_igpu_preset_value_valid(kv["preset"])) {
+                code = 400; return err_json("preset must be intel-igpu");
+            }
+            SYSTEM_INFO si{};
+            GetSystemInfo(&si);
+            MEMORYSTATUSEX ms{};
+            ms.dwLength = sizeof(ms);
+            const long long host_ram_mib =
+                GlobalMemoryStatusEx(&ms)
+                    ? static_cast<long long>(ms.ullTotalPhys / (1024ULL * 1024ULL))
+                    : 0;
+            const auto preset = lsm::runtime::intel_igpu_preset(
+                static_cast<long>(si.dwNumberOfProcessors), host_ram_mib);
+            auto fill = [&](const char* key, const std::string& value) {
+                if (!kv.count(key)) kv[key] = value;
+            };
+            fill("cpus", std::to_string(preset.cpus));
+            fill("memory_mib", std::to_string(preset.memory_mib));
+            fill("guest_resolution", preset.guest_resolution);
+            fill("guest_refresh_rate", preset.guest_refresh_rate);
+            fill("guest_performance", preset.guest_performance);
+            fill("cpu_pinning", preset.cpu_pinning ? "on" : "off");
+            fill("rootless_scale", preset.rootless_scale);
+        }
         auto has = [&](const char* key) { return kv.find(key) != kv.end(); };
         auto get = [&](const char* key) {
             auto it = kv.find(key);

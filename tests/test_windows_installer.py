@@ -10856,5 +10856,33 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 242", self.docs)
 
 
+    def test_intel_igpu_preset(self):
+        # Parity item 243: Intel iGPU comfort preset -- shared
+        # detection/tuning, both daemons expand preset=intel-igpu,
+        # Manager button, fresh install auto-applies.
+        header = read(
+            "src/lsm-runtime/include/lsm/intel_igpu_preset.hpp")
+        self.assertIn("intel_igpu_detected", header)
+        self.assertIn('"1600x900"', header)
+        self.assertIn('"performance"', header)
+        for daemon in ("src/lsm-runtime/src/lsmd.cpp",
+                       "src/lsm-runtime/src/lsmd_linux.cpp"):
+            src = read(daemon)
+            self.assertIn("intel_igpu_preset_value_valid", src)
+            self.assertIn('fill("guest_resolution"', src)
+            self.assertIn('fill("cpu_pinning"', src)
+        for prov in ("src/lsm-runtime/src/provisioner.cpp",
+                     "src/lsm-runtime/src/provisioner_linux.cpp"):
+            src = read(prov)
+            self.assertIn("Intel iGPU preset for fresh install", src)
+            self.assertIn("intel_igpu_detected", src)
+        self.assertIn('id="vm-intel-igpu-preset"',
+                      read("src/lsm-manager/index.html"))
+        self.assertIn("preset=intel-igpu",
+                      read("src/lsm-manager/app.js"))
+        self.assertIn("243. \u2705", self.parity)
+        self.assertIn("parity item 243", self.docs)
+
+
 if __name__ == "__main__":
     unittest.main()

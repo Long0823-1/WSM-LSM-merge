@@ -5,6 +5,7 @@
 #include "lsm/install_progress.hpp"
 #include "lsm/setup_progress_answers.hpp"
 #include "lsm/host_probe.hpp"
+#include "lsm/intel_igpu_preset.hpp"
 #include "lsm/guest_script_lookup.hpp"
 #include "lsm/recovery_screen_wake.hpp"
 #include "lsm/reims_create_args.hpp"
@@ -1016,6 +1017,26 @@ void Provisioner::run(){
  if(!disk_exists){
    set(ProvState::Downloading,5,"Downloading macOS from Apple","Offline installer; your account and locale settings are already saved");
    uint32_t cpus=6,ram=8192;core::compute_recommended_guest_resources(cpus,ram);
+   // Intel iGPU comfort preset, auto-applied from the first
+   // install (lsm/intel_igpu_preset.hpp), same as Windows: an
+   // Intel integrated GPU gets the preset CPU/memory at create
+   // and its resolution/refresh/visual-effects right after.
+   const bool intel_igpu=lsm::runtime::intel_igpu_detected(
+     host.primary_gpu.name,host.primary_gpu.vendor_id,
+     host.primary_gpu.is_discrete);
+   lsm::runtime::IntelIgpuPreset igpu_preset;
+   if(intel_igpu){
+     igpu_preset=lsm::runtime::intel_igpu_preset(
+       static_cast<long>(host.logical_cpus),
+       static_cast<long long>(host.total_ram_bytes/(1024ULL*1024ULL)));
+     cpus=static_cast<uint32_t>(igpu_preset.cpus);
+     ram=static_cast<uint32_t>(igpu_preset.memory_mib);
+     log("Intel iGPU preset for fresh install: gpu=\""+host.primary_gpu.name+
+         "\" cpus="+std::to_string(igpu_preset.cpus)+
+         " memory_mib="+std::to_string(igpu_preset.memory_mib)+
+         " resolution="+igpu_preset.guest_resolution+
+         " refresh="+igpu_preset.guest_refresh_rate);
+   }
    // Newer reims-ctl dropped --prev-lang; probe before passing it
    // (clean-Windows Stage 2/10 failure, 2026-12-28). Locale is
    // applied by offline provisioning either way.
@@ -1032,6 +1053,29 @@ void Provisioner::run(){
    int rc=reims_argv(create_args,&out);
    if(rc!=0){finish_fail("LSM runtime create failed (code "+std::to_string(rc)+"). See logs/provisioner.log.","needs-password");return;}
    std::string meta_err;vm_write_metadata(vm_dir_,"fresh-install",meta_err);
+   if(intel_igpu){
+     // Rest of the preset, best-effort like Windows: a failed
+     // tuning write must not fail the install.
+     std::string tune_out;
+     reims("set "+vm_+" --refresh-rate "+igpu_preset.guest_refresh_rate,&tune_out);
+     reims("set "+vm_+" --env LSM_AUTO_RESOLUTION=0",&tune_out);
+     fs::path toml_path=fs::path(vm_dir_)/"vm.toml";
+     std::ifstream toml_in(toml_path);
+     std::string toml((std::istreambuf_iterator<char>(toml_in)),
+                      std::istreambuf_iterator<char>());
+     if(!toml.empty()&&toml.find("resolution")==std::string::npos){
+       std::ofstream out(toml_path,std::ios::app);
+       out<<"\n[display]\nresolution = \""<<igpu_preset.guest_resolution<<"\"\n";
+     }
+     fs::path settings_path=fs::path(vm_dir_)/"lsm-settings.conf";
+     std::ifstream settings_in(settings_path);
+     std::string settings_text((std::istreambuf_iterator<char>(settings_in)),
+                               std::istreambuf_iterator<char>());
+     if(settings_text.find("guest_performance=")==std::string::npos){
+       std::ofstream out(settings_path,std::ios::app);
+       out<<"guest_performance="<<igpu_preset.guest_performance<<"\n";
+     }
+   }
  }
  // OpenCore csr/boot-args options chosen in the Manager. Applied only to
  // this fresh VM's OpenCore (never an existing VM), before the installer
