@@ -4044,11 +4044,11 @@ struct Daemon{
      // body is the app id literally, as before.
      {std::lock_guard<std::recursive_mutex> lk(mu);reg.load();found=reg.find(lsm::runtime::apps_body_app_id(body),info);}
      if(!found){code=404;return lsm::runtime::apps_shortcut_not_registered_json(name);}
-     std::string icon=info.icon_path;
-     if(icon.empty()||!fs::exists(icon)){
-       fs::path cached=fs::path(reg.icon_cache_dir())/(info.id+".png");
-       icon=fs::exists(cached)?cached.string():"";
-     }
+     // Parity item 275: an empty icon_path/cache is not
+     // an icon; fall through to a usable cache or none.
+     std::string icon=lsm::runtime::app_shortcut_icon_path(
+       info.icon_path,
+       (fs::path(reg.icon_cache_dir())/(info.id+".png")).string());
      std::string out;
      if(!lsm::runtime::create_app_desktop_shortcut(info.name,info.id,icon,out,name)){
        code=500;return lsm::runtime::apps_shortcut_create_failed_json();}

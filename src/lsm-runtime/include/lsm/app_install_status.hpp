@@ -295,4 +295,22 @@ inline std::string app_install_final_stage(
     return stage;
 }
 
+// Parity item 275: preparing the guest installer
+// workspace is named when it fails. The Windows install
+// job discarded the guest mkdir (inbox + icons) result,
+// so a guest where those folders could not be created
+// failed later under a copy error that blamed the file
+// being copied -- or, for a builtin app, finished with
+// only the item 271 icon-fetch warning over an icons
+// folder that never existed. The job now fails at the
+// mkdir with this error; no guest path or guest error
+// text is echoed. The Linux install job copies nothing
+// into the guest, so there is no Linux mkdir site to
+// align; the wording lives here so both OSes pin it.
+// Success stage and bytes are unchanged.
+inline const char* app_install_guest_workspace_error() {
+    return "The installer workspace couldn't be prepared "
+           "in the macOS runtime.";
+}
+
 }  // namespace lsm::runtime

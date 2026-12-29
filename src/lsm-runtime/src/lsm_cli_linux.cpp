@@ -433,10 +433,11 @@ int main(int argc,char** argv){
    std::string vm=cli_vm_name(root);
    auto reg=cli_apps(root);reg.load();lsm::runtime::AppBundleInfo info;
    if(!reg.find(argv[2],info)){std::cerr<<"Error: app is not registered yet; run 'lsm apps-sync' first.\n";return 1;}
-   std::string icon=info.icon_path;
-   if(icon.empty()||!fs::exists(icon)){
-     fs::path cached=fs::path(reg.icon_cache_dir())/(info.id+".png");
-     icon=fs::exists(cached)?cached.string():"";}
+   // Parity item 275: as the daemon route -- an empty
+   // icon_path/cache is not an icon.
+   std::string icon=lsm::runtime::app_shortcut_icon_path(
+     info.icon_path,
+     (fs::path(reg.icon_cache_dir())/(info.id+".png")).string());
    std::string out;
    if(!lsm::runtime::create_app_desktop_shortcut(info.name,info.id,icon,out,vm)){
      std::cerr<<"Error: could not create desktop shortcut.\n";return 1;}

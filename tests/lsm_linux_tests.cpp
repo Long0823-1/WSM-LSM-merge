@@ -95,7 +95,25 @@ int main(){
       "Verify App","com.example.Verify","",dpath));
   CHECK(fs::exists(dpath));
   CHECK(dpath.find("explicit-desktop")!=std::string::npos);
-  CHECK((fs::status(dpath).permissions()&fs::perms::owner_exec)!=fs::perms::none);}
+  CHECK((fs::status(dpath).permissions()&fs::perms::owner_exec)!=fs::perms::none);
+  // Parity item 275: an empty icon file is not named as
+  // Icon= (exists() alone did); a usable icon still is.
+  auto empty_icon=root/"empty-icon.png";
+  {std::ofstream f(empty_icon,std::ios::binary|std::ios::trunc);}
+  std::string epath;
+  CHECK(lsm::runtime::create_app_desktop_shortcut(
+      "Empty Icon App","com.example.EmptyIcon",empty_icon.string(),epath));
+  {std::ifstream f(epath);std::string body((std::istreambuf_iterator<char>(f)),
+                                        std::istreambuf_iterator<char>());
+   CHECK(body.find("Icon=")==std::string::npos);}
+  auto real_icon=root/"real-icon.png";
+  {std::ofstream f(real_icon,std::ios::binary|std::ios::trunc);f<<"png";}
+  std::string rpath;
+  CHECK(lsm::runtime::create_app_desktop_shortcut(
+      "Real Icon App","com.example.RealIcon",real_icon.string(),rpath));
+  {std::ifstream f(rpath);std::string body((std::istreambuf_iterator<char>(f)),
+                                        std::istreambuf_iterator<char>());
+   CHECK(body.find("Icon="+real_icon.string())!=std::string::npos);}}
  { // Manager desktop shortcut: real desktop via user-dirs even when the
    // isolated XDG_DESKTOP_DIR points inside the LSM root; isolated env is
    // embedded; idempotent; a foreign same-name file is never overwritten.

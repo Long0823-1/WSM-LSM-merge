@@ -248,7 +248,12 @@ void AppInstaller::run(uint64_t, std::string path, bool open_after, bool builtin
     if (!up) { fail("The macOS runtime didn't respond. Try again in a minute."); return; }
 
     const std::string inbox = "Library/Caches/LSM/inbox";
-    streamer_.guest_exec("mkdir -p ~/" + inbox + " ~/Library/Caches/LSM/icons", nullptr, 20000);
+    // Parity item 275: a failed guest mkdir is named
+    // here instead of surfacing later as a copy failure
+    // (or, for a builtin, only an icon-fetch warning).
+    if (streamer_.guest_exec("mkdir -p ~/" + inbox + " ~/Library/Caches/LSM/icons", nullptr, 20000) != 0) {
+        fail(app_install_guest_workspace_error()); return;
+    }
     if (!streamer_.copy_to_guest(find_guest_agent_script_windows(root_, "lsm-install.sh"),
                                  "Library/Caches/LSM/lsm-install.sh")) {
         fail("The installer couldn't be copied into the macOS runtime."); return;

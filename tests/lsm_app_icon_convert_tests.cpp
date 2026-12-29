@@ -319,6 +319,27 @@ int main() {
     assert(!app_icon_cache_usable((dir / "gone.png").string()));
     assert(!app_icon_cache_usable(dir.string()));
 
+    // Parity item 275: the Linux shortcut icon selection
+    // falls through an empty/missing registered icon to a
+    // usable cached PNG, and to no icon when neither is
+    // usable; a usable registered icon still wins.
+    assert(app_shortcut_icon_path(png_cache.string(),
+                                  empty_png.string()) ==
+           png_cache.string());
+    assert(app_shortcut_icon_path(empty_png.string(),
+                                  png_cache.string()) ==
+           png_cache.string());
+    assert(app_shortcut_icon_path(
+               (dir / "gone.png").string(),
+               png_cache.string()) == png_cache.string());
+    assert(app_shortcut_icon_path(empty_png.string(),
+                                  empty_png.string())
+               .empty());
+    assert(app_shortcut_icon_path("", "").empty());
+    assert(app_shortcut_icon_path(dir.string(),
+                                  png_cache.string()) ==
+           png_cache.string());
+
     fs::remove_all(dir, ec);
 
     std::cout << "lsm_app_icon_convert_tests ok\n";
