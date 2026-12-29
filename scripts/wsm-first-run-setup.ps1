@@ -895,7 +895,10 @@ function Test-RuntimePlaced {
     # Probes run with a timeout and directly, never through
     # cmd /c (parity item 237): a wedged QEMU must not hang setup.
     $accel = (Invoke-WithTimeout $qemuExe "-accel help" 30000).Output
-    if ($accel -notmatch "(?m)^whpx$") { return "placed QEMU has no whpx accelerator" }
+    # CRLF-tolerant anchor: QEMU prints CRLF and .NET $ anchors
+    # before \n only, so ^whpx$ never matches "whpx\r" and a
+    # placed runtime read as missing forever (parity item 251).
+    if ($accel -notmatch "(?m)^whpx\r?$") { return "placed QEMU has no whpx accelerator" }
     $devices = (Invoke-WithTimeout $qemuExe "-device help" 30000).Output
     if ($devices -notmatch "reims-graphics-pci") {
         return "placed QEMU has no reims-graphics-pci device (stock QEMU?)"

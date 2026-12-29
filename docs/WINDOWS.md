@@ -252,7 +252,12 @@ each piece first and skipping what is already present:
    `Write-Output`, so the per-drive capacity report cannot join
    `Get-CapacityProblem`'s return and refuse a build that has
    space to spare, parity item 245). Placement is verified:
-   the QEMU must list both `whpx` and `reims-graphics-pci`. If a
+   the QEMU must list both `whpx` and `reims-graphics-pci`; the
+   `whpx` line match tolerates QEMU's CRLF output (`(?m)^whpx\r?$`
+   in both `build-wsm-runtime.ps1` and setup's
+   `Test-RuntimePlaced` -- .NET `$` anchors before `\n` only, so
+   the bare `^whpx$` never matched `whpx\r` and a placed runtime
+   read as missing on every run, parity item 251). If a
    verified runtime is already placed, this step is skipped, which
    also makes the post-reboot resume cheap.
 6. **Desktop shortcut** `WSM` to the Manager, created when absent

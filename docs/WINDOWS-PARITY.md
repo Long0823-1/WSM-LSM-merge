@@ -9335,6 +9335,46 @@ Linux packaging scripts only.
     Both-OS
     `lsm_linux_settings_answers_tests`.
     Real-hardware readback 🔬.
+251. ✅ The placed-QEMU whpx
+    probe accepts QEMU's CRLF
+    output: both
+    `build-wsm-runtime.ps1`
+    (post-build verification)
+    and `Test-RuntimePlaced`
+    in `wsm-first-run-setup.ps1`
+    matched `(?m)^whpx$`
+    against captured
+    `-accel help` output, but
+    QEMU prints CRLF on
+    Windows and .NET regex `$`
+    anchors before `\n` only,
+    so `whpx\r` never matched
+    -- a fully built, placed
+    runtime threw "placed QEMU
+    has no whpx accelerator"
+    (G83 setup re-run,
+    2026-12-29, main `0bbacc7`)
+    and setup judged the
+    placed runtime missing on
+    every run, rebuilding and
+    failing verification in a
+    loop. Both anchors are now
+    `(?m)^whpx\r?$`. Audit of
+    `scripts/*.ps1`: these were
+    the only `(?m)` patterns
+    and the only `$` anchors
+    applied to captured
+    multi-line output; the
+    remaining `$` anchors run
+    on single values (names,
+    thumbprint parameter,
+    PE import names) or
+    `ReadAllLines` lines with
+    `\s*$`, which already
+    absorbs `\r`. Regression
+    test in
+    `tests/test_windows_installer.py`.
+    Real-hardware re-run 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

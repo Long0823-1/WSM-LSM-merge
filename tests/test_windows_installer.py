@@ -11384,5 +11384,46 @@ class WindowsNativeParityContract(unittest.TestCase):
             "parity item 250", self.docs)
 
 
+    def test_whpx_probe_tolerates_crlf_output(self):
+        # Parity item 251: QEMU prints CRLF on Windows and .NET
+        # regex $ anchors before \n only, so (?m)^whpx$ never
+        # matched "whpx\r" in captured -accel help output. A
+        # fully built, placed runtime threw "placed QEMU has no
+        # whpx accelerator" in build-wsm-runtime.ps1 (G83 setup
+        # re-run, 2026-12-29) and Test-RuntimePlaced judged the
+        # placed runtime missing on every setup run, rebuilding
+        # and failing verification in a loop. Both anchors must
+        # tolerate the \r. Python re has the same $ semantics
+        # (before \n, not before \r), so the extracted pattern
+        # can be exercised directly.
+        build_runtime = read("scripts/build-wsm-runtime.ps1")
+        for body in (build_runtime, self.setup):
+            self.assertIn('"(?m)^whpx\\r?$"', body)
+            self.assertNotIn('"(?m)^whpx$"', body)
+        pattern = re.compile(r"(?m)^whpx\r?$")
+        crlf = ("Accelerators supported in QEMU binary:\r\n"
+                "tcg\r\nwhpx\r\n")
+        self.assertRegex(crlf, pattern)
+        self.assertRegex(crlf.replace("\r\n", "\n"), pattern)
+        self.assertNotRegex("tcg\r\nwhpx2\r\n", pattern)
+        self.assertNotRegex("tcg\r\nxwhpx\r\n", pattern)
+        # Audit pin: no (?m) pattern in scripts/*.ps1 may end in
+        # a bare $ anchor again -- captured Windows output is
+        # CRLF, so a multiline $ needs the \r? guard.
+        for script in sorted((ROOT / "scripts").glob("*.ps1")):
+            text = script.read_text(encoding="utf-8-sig")
+            for literal in re.findall(r'"(\(\?m\)[^"]*)"', text):
+                if literal.endswith("$"):
+                    self.assertTrue(
+                        literal.endswith("\\r?$"),
+                        "%s: multiline anchor %r is not "
+                        "CRLF-tolerant" % (script.name, literal))
+        self.assertIn(
+            "251. \u2705 The placed-QEMU whpx",
+            self.parity)
+        self.assertIn(
+            "parity item 251", self.docs)
+
+
 if __name__ == "__main__":
     unittest.main()
