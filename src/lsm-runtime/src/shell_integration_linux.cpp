@@ -102,7 +102,10 @@ bool write_desktop(const fs::path& file,const std::string& name,const std::strin
   +"\nExec="+env_prefix(vm_name)+launcher+" "+exec_quote(id)
   +"\nTerminal=false\nCategories=Utility;\nStartupWMClass=lsm-"+slug(id)+"\nX-LSM-Bundle-ID="+desktop_escape(id)+"\n"
   +(vm_name.empty()?"":"X-LSM-VM-Name="+desktop_escape(vm_name)+"\n");
- if(!icon.empty()&&fs::exists(icon))content+="Icon="+icon+"\n";
+ // Parity item 275: exists() alone wrote Icon= naming an
+ // empty file; only a usable icon is named, else the
+ // shortcut stays iconless as with no icon at all.
+ if(app_icon_cache_usable(icon))content+="Icon="+icon+"\n";
  return write_desktop_preserving(file,content);
 }
 fs::path applications_dir(){return fs::path(core::linux_xdg_dir("XDG_DATA_HOME",".local/share"))/"applications";}

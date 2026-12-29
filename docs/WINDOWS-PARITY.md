@@ -10235,6 +10235,60 @@ Linux packaging scripts only.
     lsm_import_job_state_tests
     extended. Real-hardware
     readback 🔬.
+275. ✅ An empty icon file is no
+    longer chosen for a Linux
+    shortcut, and a failed guest
+    installer-workspace mkdir is
+    named. The Linux daemon
+    shortcut route and `lsm
+    app-shortcut` picked the
+    shortcut icon by exists()
+    alone, so a registered
+    icon_path that exists but is
+    empty was chosen over a usable
+    cached PNG, an empty cached
+    PNG was chosen when icon_path
+    was gone, and the .desktop
+    writer's own exists() check
+    wrote Icon= naming the empty
+    file -- the same empty cache
+    item 272 stopped counting as
+    an icon. The shared
+    `lsm/app_icon_convert.hpp`
+    app_shortcut_icon_path now
+    selects the registered icon
+    when usable (item 272's
+    app_icon_cache_usable), else
+    the cached PNG when usable,
+    else no icon, and the Linux
+    .desktop writer names Icon=
+    only for a usable file. The
+    Windows app installer also
+    discarded its guest mkdir
+    (inbox + icons) result, so a
+    guest where those folders
+    could not be created failed
+    later under a copy error that
+    blamed the file -- or, for a
+    builtin app, finished with
+    only the item 271 icon-fetch
+    warning; it now fails at the
+    mkdir with the shared
+    `lsm/app_install_status.hpp`
+    app_install_guest_workspace_error
+    (no guest path or guest error
+    text echoed). The Linux
+    install job copies nothing
+    into the guest, so there is
+    no Linux mkdir site to align.
+    Success behaviour, stage and
+    bytes are unchanged. Both-OS
+    `lsm_app_icon_convert_tests`
+    and `lsm_app_install_status_tests`
+    extended, Linux shortcut
+    Icon= pinned in
+    `lsm_linux_tests`.
+    Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

@@ -154,6 +154,12 @@ int main() {
            "Safari is ready, but it couldn't be opened");
     assert(app_install_final_stage("CotEditor", 3, false, true) ==
            "3 apps installed, but CotEditor couldn't be opened");
+    // Parity item 275: a failed guest mkdir (inbox/icons)
+    // fails the job under its own name, not a later copy
+    // error; no guest path is echoed.
+    assert(std::string(app_install_guest_workspace_error()) ==
+           "The installer workspace couldn't be prepared "
+           "in the macOS runtime.");
     // The named failure rides the status JSON error
     // field while ok stays true (the install itself
     // succeeded).

@@ -202,6 +202,26 @@ inline bool app_icon_cache_usable(const std::string& cache_path) {
            fs::file_size(cache_path, ec) > 0 && !ec;
 }
 
+// Parity item 275: the Linux shortcut routes picked the
+// shortcut icon by exists() alone. A registered icon_path
+// that exists but is empty (a truncated earlier copy) was
+// chosen over a usable cached PNG, and an empty cached PNG
+// was chosen when icon_path was gone, so the .desktop
+// entry named an empty file as its Icon= and showed no
+// icon -- the same empty cache item 272 stopped counting
+// as an icon. Both routes now ask this one selection: the
+// registered icon when usable, else the cached PNG when
+// usable, else no icon (the iconless shortcut both OSes
+// already create). A usable icon is picked exactly as
+// before, so success bytes are unchanged.
+inline std::string app_shortcut_icon_path(
+    const std::string& icon_path,
+    const std::string& cached_path) {
+    if (app_icon_cache_usable(icon_path)) return icon_path;
+    if (app_icon_cache_usable(cached_path)) return cached_path;
+    return {};
+}
+
 // The named refusal for the CLI (after "Error: ", with a
 // full stop) and the daemon shortcut route's error field;
 // no Linux wording exists to copy, as Linux has no

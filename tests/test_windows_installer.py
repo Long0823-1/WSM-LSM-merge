@@ -10288,12 +10288,14 @@ class WindowsNativeParityContract(unittest.TestCase):
                 "convert_icns_to_ico",
                 block)
         # Linux keeps naming
-        # icon_path directly.
+        # icon_path directly (via
+        # the item 275 usable-icon
+        # selection).
         linux = read(
             "src/lsm-runtime/src/"
             "lsm_cli_linux.cpp")
         self.assertIn(
-            "std::string icon=info.icon_path;",
+            "app_shortcut_icon_path(",
             linux)
         self.assertIn(
             "Parity item 233",
@@ -10751,6 +10753,85 @@ class WindowsNativeParityContract(unittest.TestCase):
             "274. \u2705", self.parity)
         self.assertIn(
             "parity item 274", self.docs)
+
+    def test_empty_shortcut_icon_and_guest_mkdir_named(self):
+        # Parity item 275: the Linux
+        # shortcut routes selected
+        # the icon by exists() alone
+        # (empty icon_path/cache
+        # chosen, Icon= naming an
+        # empty file), and the
+        # Windows app installer
+        # discarded its guest mkdir
+        # (inbox/icons) result.
+        convert = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_icon_convert.hpp")
+        self.assertIn("Parity item 275", convert)
+        self.assertIn(
+            "app_shortcut_icon_path(", convert)
+        self.assertIn(
+            "app_icon_cache_usable(icon_path)",
+            convert)
+        status = read(
+            "src/lsm-runtime/include/lsm/"
+            "app_install_status.hpp")
+        self.assertIn("Parity item 275", status)
+        self.assertIn(
+            "app_install_guest_workspace_error(",
+            status)
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        self.assertIn("Parity item 275", linux)
+        self.assertIn(
+            "app_shortcut_icon_path(", linux)
+        self.assertNotIn(
+            "icon=fs::exists(cached)", linux)
+        cli = read(
+            "src/lsm-runtime/src/"
+            "lsm_cli_linux.cpp")
+        self.assertIn("Parity item 275", cli)
+        self.assertIn(
+            "app_shortcut_icon_path(", cli)
+        self.assertNotIn(
+            "icon=fs::exists(cached)", cli)
+        shell = read(
+            "src/lsm-runtime/src/"
+            "shell_integration_linux.cpp")
+        self.assertIn("Parity item 275", shell)
+        self.assertIn(
+            "app_icon_cache_usable(icon)", shell)
+        self.assertNotIn(
+            "fs::exists(icon)", shell)
+        installer = read(
+            "src/lsm-runtime/src/"
+            "app_installer.cpp")
+        self.assertIn(
+            "Parity item 275", installer)
+        self.assertIn(
+            "fail(app_install_guest_"
+            "workspace_error())",
+            installer)
+        self.assertNotIn(
+            '\n    streamer_.guest_exec('
+            '"mkdir -p',
+            installer)
+        self.assertIn(
+            "Parity item 275",
+            read("tests/"
+                 "lsm_app_icon_convert_tests.cpp"))
+        self.assertIn(
+            "Parity item 275",
+            read("tests/"
+                 "lsm_app_install_status_tests.cpp"))
+        self.assertIn(
+            "Parity item 275",
+            read("tests/lsm_linux_tests.cpp"))
+        self.assertIn(
+            "275. \u2705", self.parity)
+        self.assertIn(
+            "parity item 275", self.docs)
 
     def test_guest_scripts_resolve_from_dev_build(self):
         # Parity item 232: lsmd.exe
