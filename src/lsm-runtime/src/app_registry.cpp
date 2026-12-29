@@ -3,6 +3,7 @@
 #include "lsm/internal_save_answers.hpp"
 #include "lsm/app_library_save_answers.hpp"
 #include "lsm/app_staging_answers.hpp"
+#include "lsm/app_extract_answers.hpp"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -483,20 +484,38 @@ bool AppRegistry::register_app(const std::string& raw_path, AppBundleInfo& out, 
             std::error_code ec;
             fs::remove_all(extract_dir, ec);
 
+            // A stage folder that is missing
+            // or unreadable counts as empty:
+            // the extraction produced nothing
+            // the search could use.
+            auto extract_dir_empty = [](const fs::path& dir) {
+                std::error_code dir_ec;
+                if (!fs::is_directory(dir, dir_ec)) return true;
+                dir_ec.clear();
+                const bool empty = fs::is_empty(dir, dir_ec);
+                return dir_ec || empty;
+            };
+
             // Stage 0: outer container (.dmg, .pkg, .zip, .tar.gz, etc.)
             // Note: 7-Zip returns code 2 if macOS symlinks inside APFS/HFS cannot be created without Developer Mode,
             // even though all regular files and Info.plist/Mach-O binaries extracted cleanly.
             int rc = run_7z(path, extract_dir);
-            if (rc == 99) {
-                err = "Archive extractor not found (install 7-Zip: 7z/7zz, or bsdtar)";
-                return false;
-            }
-            if (rc >= 2 && fs::is_empty(extract_dir, ec)) {
-                err = "Failed to extract archive with 7-Zip (code " + std::to_string(rc) + ")";
+            if (app_extract_failed(rc, extract_dir_empty(extract_dir))) {
+                err = app_extract_error(rc);
                 return false;
             }
 
             bool found_app = find_best_app_bundle(extract_dir, target_path);
+
+            // Parity item 265: the first
+            // nested extraction failure is
+            // remembered instead of discarded.
+            // It does not stop the search (a
+            // junk container must not veto a
+            // good one), but a search that
+            // finds no .app reports it by name
+            // instead of the no-app error.
+            std::string nested_extract_error;
 
             // Multi-stage recursive unpacking (handles UDIF DMG -> 4.apfs / HFS+ -> .app,
             // DMG -> .pkg -> Payload -> gzip -> cpio -> .app, and .tar.gz -> .tar -> .app)
@@ -515,7 +534,13 @@ bool AppRegistry::register_app(const std::string& raw_path, AppBundleInfo& out, 
                 for (size_t i = 0; i < next_containers.size() && !found_app; ++i) {
                     processed.push_back(next_containers[i]);
                     fs::path stage_dir = extract_dir / ("_stage_" + std::to_string(depth) + "_" + std::to_string(i));
-                    run_7z(next_containers[i].string(), stage_dir);
+                    const int stage_rc = run_7z(next_containers[i].string(), stage_dir);
+                    if (nested_extract_error.empty() &&
+                        app_extract_failed(stage_rc,
+                                           extract_dir_empty(stage_dir))) {
+                        nested_extract_error = app_extract_nested_error(
+                            next_containers[i].filename().string(), stage_rc);
+                    }
                     if (find_best_app_bundle(stage_dir, target_path)) {
                         found_app = true;
                         break;
@@ -524,7 +549,9 @@ bool AppRegistry::register_app(const std::string& raw_path, AppBundleInfo& out, 
             }
 
             if (!found_app) {
-                err = app_staging_no_app_error();
+                err = nested_extract_error.empty()
+                          ? app_staging_no_app_error()
+                          : nested_extract_error;
                 return false;
             }
         }
