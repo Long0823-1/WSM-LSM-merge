@@ -71,6 +71,37 @@ inline bool desktop_open_refuses_not_installed(
     return !disks_installed;
 }
 
+// Parity item 252: opening the desktop
+// persists display_mode=desktop (the global
+// file and the per-VM lsm-settings.conf the
+// next daemon start reads) but the press is
+// session-first on both daemons: the desktop
+// is shown now even when that save fails, and
+// the success answers above are unchanged.
+// What was missing is any trace of the
+// failure -- Windows discarded the per-VM
+// save result at all four desktop sites
+// (desktop/open and the current-VM vm/action
+// desktop, running and stopped) and Linux
+// discarded set_display_mode's combined
+// verdict, so a desktop that never persisted
+// silently reverted to window at the next
+// daemon start (the saved per-VM mode wins
+// there) with nothing in the log naming the
+// VM. The log line is shared so both daemons
+// name it the same way; empty when the save
+// persisted, so callers log only failures.
+inline std::string desktop_open_mode_persist_log(
+    const std::string& vm_name, bool persisted) {
+    if (persisted) return "";
+    return "could not persist display mode "
+           "desktop for " +
+           vm_name +
+           "; the desktop is shown for this "
+           "session only and the saved mode "
+           "returns at the next daemon start";
+}
+
 // {"ok":true,"display_mode":"desktop",
 //  "action":"<action>"} -- action is an
 // internal constant ("started"/"restarted"),

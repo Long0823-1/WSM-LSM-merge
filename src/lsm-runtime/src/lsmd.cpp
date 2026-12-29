@@ -1529,7 +1529,39 @@ int main(int argc, char** argv) {
         std::ofstream out(dir + "\\lsm-settings.conf", std::ios::trunc);
         if (!out) return false;
         for (const auto& line : lines) out << line << "\n";
-        return static_cast<bool>(out);
+        out.close();
+        // Parity item 252: persisted means read
+        // back, as with the display-mode file
+        // (item 248) -- the stream state before
+        // close cannot see a failed flush.
+        return static_cast<bool>(out) &&
+               vm_setting(name, key) == value;
+    };
+    // Parity item 252: the desktop press saves
+    // display_mode=desktop per-VM at four sites
+    // (desktop/open and the current-VM vm/action
+    // desktop, running and stopped) and every
+    // one discarded the result, so a save that
+    // never landed silently reverted to the
+    // saved mode at the next daemon start. The
+    // press stays session-first (the desktop is
+    // shown and answered as before); a failed
+    // save is logged naming the VM through the
+    // shared line. A VM folder that is not there
+    // is not created for the save, as the
+    // desktop/open sites already had it.
+    auto save_desktop_mode_for_current_vm = [&]() {
+        if (!std::filesystem::is_directory(
+                vm_dir_for(current_vm)))
+            return;
+        const std::string log =
+            lsm::runtime::desktop_open_mode_persist_log(
+                current_vm,
+                save_vm_setting(current_vm,
+                                "display_mode",
+                                "desktop"));
+        if (!log.empty())
+            std::cerr << "[lsmd] " << log << "\n";
     };
     auto toml_value_from_text = [&](const std::string& toml, const std::string& key) {
         std::istringstream in(toml);
@@ -5033,7 +5065,7 @@ int main(int argc, char** argv) {
                             lsm::runtime::kDesktopOpenNotInstalledError));
                     } else if (rt.pid) {
                         const bool raised = apply_display_mode("desktop", true);
-                        save_vm_setting(current_vm, "display_mode", "desktop");
+                        save_desktop_mode_for_current_vm();
                         // Parity item 165: started without
                         // a desktop window
                         // (REIMS_VGPU_WINDOW=0) is honest
@@ -5075,7 +5107,7 @@ int main(int argc, char** argv) {
                     } else {
                         ++foreground_requests;
                         apply_display_mode("desktop", true);
-                        save_vm_setting(current_vm, "display_mode", "desktop");
+                        save_desktop_mode_for_current_vm();
                         std::string err; uint64_t ms = 0;
                         if (runtime.ensure_running(err, &ms)) {
                             show_runtime_windows_once();
@@ -6714,8 +6746,7 @@ int main(int argc, char** argv) {
                     err_json(lsm::runtime::kDesktopOpenNotInstalledError));
             } else if (rt.pid) {
                 const bool raised = apply_display_mode("desktop", true);
-                if (std::filesystem::is_directory(vm_dir_for(current_vm)))
-                    save_vm_setting(current_vm, "display_mode", "desktop");
+                save_desktop_mode_for_current_vm();
                 // Parity item 165: the Manager's
                 // confirmed restart_if_headless resend
                 // restarts a windowless VM into the
@@ -6749,8 +6780,7 @@ int main(int argc, char** argv) {
             } else {
                 ++foreground_requests;
                 apply_display_mode("desktop", true);
-                if (std::filesystem::is_directory(vm_dir_for(current_vm)))
-                    save_vm_setting(current_vm, "display_mode", "desktop");
+                save_desktop_mode_for_current_vm();
                 std::string start_err;
                 uint64_t ms = 0;
                 if (runtime.ensure_running(start_err, &ms)) {

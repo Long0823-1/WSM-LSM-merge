@@ -9375,6 +9375,41 @@ Linux packaging scripts only.
     test in
     `tests/test_windows_installer.py`.
     Real-hardware re-run 🔬.
+252. ✅ Desktop-open display_mode
+    saves that do not persist are
+    logged naming the VM instead
+    of silently reverting. The
+    desktop press (Windows
+    `POST /api/desktop/open` and
+    the current-VM `vm/action`
+    desktop, running and stopped;
+    Linux `POST /api/desktop/open`)
+    stays session-first -- the
+    desktop is shown and answered
+    exactly as before -- but
+    Windows discarded the per-VM
+    `lsm-settings.conf`
+    `display_mode=desktop` save
+    result at all four sites and
+    Linux discarded
+    `set_display_mode`'s combined
+    verdict, so a save that never
+    landed reverted to the saved
+    window mode at the next
+    daemon start with nothing in
+    the log. The per-VM save now
+    closes and reads the value
+    back on both daemons (like
+    the item 248 file read-back),
+    the four Windows sites go
+    through one helper, and a
+    failed save logs the shared
+    `desktop_open_mode_persist_log`
+    line naming the VM and the
+    session-only desktop. Success
+    bytes unchanged. Both-OS
+    `lsm_desktop_open_answers_tests`.
+    Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
