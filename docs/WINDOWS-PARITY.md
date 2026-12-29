@@ -10156,6 +10156,51 @@ Linux packaging scripts only.
     and `lsm_app_icon_convert_tests`
     extended. Real-hardware
     readback 🔬.
+273. ✅ An empty app scan no longer
+    un-hides removed apps, and the
+    hidden-apps prune save is
+    verified. The Windows daemon's
+    app scan drops hidden-apps
+    entries whose app is no longer
+    in macOS, but the scan command
+    ends in "; true", so a guest
+    hiccup that produced no APP
+    lines still answered success,
+    the present set came back
+    empty, and every non-Apple
+    hidden entry was dropped --
+    apps the user took off the
+    library returned on the next
+    successful scan. The shared
+    `lsm/hidden_apps.hpp`
+    hidden_apps_pruned now prunes
+    nothing on an empty present
+    set (no evidence about any
+    app; the next round that sees
+    apps prunes then, Apple's
+    entries still stay). The
+    pruned list was also rewritten
+    unchecked with the in-memory
+    list swapped regardless, so a
+    failed or truncated write
+    silently lost hidden entries;
+    it now lands on a .tmp sibling,
+    renames over the file, and is
+    read back through
+    hidden_apps_prune_persisted
+    before the in-memory list
+    follows, with a save that did
+    not land named in the daemon
+    log (hidden_apps_prune_log, VM
+    name only) and the old list
+    kept in force. Linux has no
+    equivalent scan prune, so
+    there is no Linux site to
+    align. Success behaviour is
+    unchanged. Both-OS
+    `lsm_hidden_apps_tests`
+    extended. Real-hardware
+    readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

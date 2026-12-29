@@ -4206,17 +4206,59 @@ int main(int argc, char** argv) {
             {
                 // Hidden entries of apps no longer in macOS (removal finished) are dropped, so a
                 // later App Store download of the same app shows up again. Apple's stay hidden.
-                std::set<std::string> present, keep;
+                // Parity item 273: an empty scan prunes nothing (the
+                // scan command ends in "; true", so a guest hiccup
+                // with no APP lines still answered success and every
+                // non-Apple hidden entry was dropped), and the pruned
+                // list is written to a .tmp sibling, renamed over the
+                // file and read back before the in-memory list
+                // follows it; a save that did not land is named in
+                // the daemon log and the old list stays in force.
+                std::set<std::string> present;
                 std::istringstream ls(out);
                 for (std::string l; std::getline(ls, l);) {
                     size_t bar = l.rfind("APP|", 0) == 0 ? l.find('|', 4) : std::string::npos;
                     if (bar != std::string::npos) present.insert(l.substr(4, bar - 4));
                 }
-                for (auto& h : hidden) if (h.rfind("com.apple.", 0) == 0 || present.count(h)) keep.insert(h);
+                const std::set<std::string> keep =
+                    lsm::runtime::hidden_apps_pruned(hidden, present);
                 if (keep.size() != hidden.size()) {
-                    std::ofstream o(hidden_file, std::ios::trunc);
-                    for (auto& h : keep) o << h << "\n";
-                    hidden.swap(keep);
+                    const std::string tmp = hidden_file + ".tmp";
+                    bool written = false;
+                    {
+                        std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
+                        for (auto& h : keep) o << h << "\n";
+                        o.close();
+                        written = static_cast<bool>(o);
+                    }
+                    std::error_code rec;
+                    if (written)
+                        std::filesystem::rename(tmp, hidden_file, rec);
+                    std::set<std::string> read_back;
+                    bool read_ok = false;
+                    if (written && !rec) {
+                        std::ifstream back(hidden_file, std::ios::binary);
+                        read_ok = static_cast<bool>(back);
+                        for (std::string l; std::getline(back, l);) {
+                            while (!l.empty() &&
+                                   (l.back() == '\r' || l.back() == ' '))
+                                l.pop_back();
+                            if (!l.empty()) read_back.insert(l);
+                        }
+                    }
+                    const bool persisted =
+                        lsm::runtime::hidden_apps_prune_persisted(
+                            keep, read_back, read_ok);
+                    if (persisted) {
+                        hidden = keep;
+                    } else {
+                        std::error_code cec;
+                        std::filesystem::remove(tmp, cec);
+                        std::cerr << "[lsmd] "
+                                  << lsm::runtime::hidden_apps_prune_log(
+                                         current_vm, persisted)
+                                  << "\n";
+                    }
                 }
             }
             // Seed built-in apps, including the manager's System Apps folder. Respect removals;

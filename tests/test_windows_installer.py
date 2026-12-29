@@ -10628,6 +10628,69 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 272", self.docs)
 
+    def test_hidden_apps_prune_empty_scan_and_unverified_save(self):
+        # Parity item 273: the app
+        # scan pruned hidden-apps
+        # entries against the scan
+        # output unchecked -- the
+        # scan command ends in
+        # "; true", so a guest
+        # hiccup with no APP lines
+        # answered success and every
+        # non-Apple hidden entry was
+        # dropped, bringing removed
+        # apps back on the next
+        # scan; and the pruned list
+        # was rewritten unchecked
+        # with the in-memory list
+        # swapped regardless, so a
+        # failed/truncated write
+        # silently lost entries.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "hidden_apps.hpp")
+        self.assertIn("Parity item 273", header)
+        self.assertIn(
+            "hidden_apps_pruned(", header)
+        self.assertIn(
+            "hidden_apps_prune_persisted(",
+            header)
+        self.assertIn(
+            "hidden_apps_prune_log(", header)
+        lsmd = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        self.assertIn("Parity item 273", lsmd)
+        self.assertIn(
+            "lsm::runtime::hidden_apps_pruned("
+            "hidden, present)",
+            lsmd)
+        self.assertIn(
+            "hidden_file + \".tmp\"", lsmd)
+        self.assertIn(
+            "std::filesystem::rename(tmp, "
+            "hidden_file, rec);",
+            lsmd)
+        self.assertIn(
+            "hidden_apps_prune_persisted(",
+            lsmd)
+        self.assertIn(
+            "hidden_apps_prune_log(", lsmd)
+        # The unchecked rewrite and
+        # unconditional swap are gone.
+        self.assertNotIn(
+            "std::ofstream o(hidden_file, "
+            "std::ios::trunc);",
+            lsmd)
+        self.assertNotIn("hidden.swap(keep);", lsmd)
+        self.assertIn(
+            "Parity item 273",
+            read("tests/"
+                 "lsm_hidden_apps_tests.cpp"))
+        self.assertIn(
+            "273. \u2705", self.parity)
+        self.assertIn(
+            "parity item 273", self.docs)
+
     def test_guest_scripts_resolve_from_dev_build(self):
         # Parity item 232: lsmd.exe
         # running from
