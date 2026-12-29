@@ -438,7 +438,7 @@ std::string icon_png_cached(const std::string& root, const lsm::runtime::AppBund
     // Parity item 269: a failed refresh is logged by
     // name; the answer bytes/status are unchanged (the
     // stale .ico below, or the 404 when none remains).
-    if (lsm::runtime::app_icon_ico_refresh_needed(ico, info.icon_path)) {
+    if (lsm::runtime::app_icon_cache_refresh_needed(ico, info.icon_path)) {
         const bool converted =
             lsm::runtime::convert_icns_to_ico(info.icon_path, ico);
         const std::string warning =
@@ -446,7 +446,7 @@ std::string icon_png_cached(const std::string& root, const lsm::runtime::AppBund
                 info.name,
                 lsm::runtime::app_icon_cache_warm(
                     true, converted,
-                    lsm::runtime::app_icon_ico_usable(ico)));
+                    lsm::runtime::app_icon_cache_usable(ico)));
         if (!warning.empty())
             std::cerr << "[lsmd] " << warning << "\n";
     }
@@ -7873,14 +7873,14 @@ int main(int argc, char** argv) {
                     // iconless shortcut; no source icon
                     // keeps the Linux iconless shortcut.
                     const bool refresh =
-                        lsm::runtime::app_icon_ico_refresh_needed(ico, info.icon_path);
+                        lsm::runtime::app_icon_cache_refresh_needed(ico, info.icon_path);
                     const bool converted = !refresh ||
                         lsm::runtime::convert_icns_to_ico(info.icon_path, ico);
                     if (!std::filesystem::exists(ico)) ico.clear();
                     std::string lnk;
                     if (lsm::runtime::app_icon_shortcut_icon(
                             refresh, converted,
-                            lsm::runtime::app_icon_ico_usable(ico)) ==
+                            lsm::runtime::app_icon_cache_usable(ico)) ==
                         lsm::runtime::AppIconShortcutIcon::ConversionFailed) {
                         resp = http_response(500,
                             lsm::runtime::apps_shortcut_icon_failed_json());

@@ -125,12 +125,12 @@ int main() {
     // Refresh decision: rebuild only from a usable source,
     // when the .ico is missing, empty or stale; a current
     // .ico and a source-less fallback both stay.
-    assert(app_icon_ico_needs_refresh(false, 0, true, false));
-    assert(app_icon_ico_needs_refresh(true, 0, true, false));
-    assert(app_icon_ico_needs_refresh(true, 100, true, true));
-    assert(!app_icon_ico_needs_refresh(true, 100, true, false));
-    assert(!app_icon_ico_needs_refresh(false, 0, false, false));
-    assert(!app_icon_ico_needs_refresh(true, 100, false, true));
+    assert(app_icon_cache_needs_refresh(false, 0, true, false));
+    assert(app_icon_cache_needs_refresh(true, 0, true, false));
+    assert(app_icon_cache_needs_refresh(true, 100, true, true));
+    assert(!app_icon_cache_needs_refresh(true, 100, true, false));
+    assert(!app_icon_cache_needs_refresh(false, 0, false, false));
+    assert(!app_icon_cache_needs_refresh(true, 100, false, true));
 
     // Parity item 233: a needed conversion that fails with
     // no usable .ico left is a named failure, not an
@@ -153,8 +153,8 @@ int main() {
            Icon::Ready);
     assert(std::string(app_icon_conversion_failure_message()) ==
            "could not convert app icon");
-    assert(!app_icon_ico_usable(""));
-    assert(!app_icon_ico_usable(
+    assert(!app_icon_cache_usable(""));
+    assert(!app_icon_cache_usable(
         (fs::temp_directory_path() /
          "lsm-app-icon-convert-tests-missing.ico").string()));
 
@@ -206,14 +206,14 @@ int main() {
         f.write(reinterpret_cast<const char*>(png.data()),
                 static_cast<std::streamsize>(png.size()));
     }
-    assert(app_icon_ico_refresh_needed(ico.string(), src.string()));
-    assert(!app_icon_ico_usable(ico.string()));
+    assert(app_icon_cache_refresh_needed(ico.string(), src.string()));
+    assert(!app_icon_cache_usable(ico.string()));
     assert(app_icon_convert_file(src.string(), ico.string()));
-    assert(app_icon_ico_usable(ico.string()));
+    assert(app_icon_cache_usable(ico.string()));
     // An empty .ico is not a usable fallback (item 233).
     const fs::path empty_ico = dir / "empty.ico";
     { std::ofstream f(empty_ico, std::ios::binary); }
-    assert(!app_icon_ico_usable(empty_ico.string()));
+    assert(!app_icon_cache_usable(empty_ico.string()));
     {
         std::ifstream f(ico, std::ios::binary);
         const std::vector<uint8_t> bytes(
@@ -223,19 +223,58 @@ int main() {
     }
     // Current .ico: no refresh. Source touched newer (a
     // later apps-sync rewrote the cached PNG): refresh.
-    assert(!app_icon_ico_refresh_needed(ico.string(), src.string()));
+    assert(!app_icon_cache_refresh_needed(ico.string(), src.string()));
     const auto ico_time = fs::last_write_time(ico, ec);
     assert(!ec);
     fs::last_write_time(src, ico_time + std::chrono::seconds(5), ec);
     assert(!ec);
-    assert(app_icon_ico_refresh_needed(ico.string(), src.string()));
+    assert(app_icon_cache_refresh_needed(ico.string(), src.string()));
     // No source: the existing .ico stays the fallback, and
     // a missing source converts nothing.
-    assert(!app_icon_ico_refresh_needed(ico.string(), ""));
-    assert(!app_icon_ico_refresh_needed(
+    assert(!app_icon_cache_refresh_needed(ico.string(), ""));
+    assert(!app_icon_cache_refresh_needed(
         ico.string(), (dir / "gone.png").string()));
     assert(!app_icon_convert_file((dir / "gone.png").string(),
                                   ico.string()));
+
+    // Parity item 270: the same freshness decision drives
+    // the Linux daemon icon route's cached PNG from an
+    // .icns source (it used to convert only when no cache
+    // existed, serving the first conversion forever). A
+    // missing, empty or stale cache rebuilds; a current
+    // cache stays; no source keeps the cache fallback.
+    const fs::path icns_src = dir / "com.example.Other.icns";
+    const fs::path png_cache = dir / "com.example.Other.png";
+    {
+        std::ofstream f(icns_src, std::ios::binary);
+        f.write(reinterpret_cast<const char*>(icns.data()),
+                static_cast<std::streamsize>(icns.size()));
+    }
+    assert(app_icon_cache_refresh_needed(png_cache.string(),
+                                         icns_src.string()));
+    assert(app_icon_convert_file(icns_src.string(),
+                                 png_cache.string()));
+    assert(app_icon_cache_usable(png_cache.string()));
+    assert(!app_icon_cache_refresh_needed(png_cache.string(),
+                                          icns_src.string()));
+    // An empty cache file is rebuilt, not served.
+    { std::ofstream f(png_cache, std::ios::binary | std::ios::trunc); }
+    assert(app_icon_cache_refresh_needed(png_cache.string(),
+                                         icns_src.string()));
+    assert(app_icon_convert_file(icns_src.string(),
+                                 png_cache.string()));
+    // A refreshed .icns (newer than the cache) rebuilds.
+    const auto cache_time = fs::last_write_time(png_cache, ec);
+    assert(!ec);
+    fs::last_write_time(icns_src,
+                        cache_time + std::chrono::seconds(5), ec);
+    assert(!ec);
+    assert(app_icon_cache_refresh_needed(png_cache.string(),
+                                         icns_src.string()));
+    // No source: the existing cache stays the fallback.
+    assert(!app_icon_cache_refresh_needed(png_cache.string(), ""));
+    assert(!app_icon_cache_refresh_needed(
+        png_cache.string(), (dir / "gone.icns").string()));
     fs::remove_all(dir, ec);
 
     std::cout << "lsm_app_icon_convert_tests ok\n";

@@ -2432,13 +2432,13 @@ int main(int argc, char** argv) {
             // upgrade does not drop the launcher) instead of
             // "linked" over an iconless shortcut.
             const bool refresh =
-                lsm::runtime::app_icon_ico_refresh_needed(ico, a.icon_path);
+                lsm::runtime::app_icon_cache_refresh_needed(ico, a.icon_path);
             const bool converted = !refresh ||
                 lsm::runtime::convert_icns_to_ico(a.icon_path, ico);
             const bool icon_failed =
                 lsm::runtime::app_icon_shortcut_icon(
                     refresh, converted,
-                    lsm::runtime::app_icon_ico_usable(ico)) ==
+                    lsm::runtime::app_icon_cache_usable(ico)) ==
                 lsm::runtime::AppIconShortcutIcon::ConversionFailed;
             std::string lnk;
             bool ok = lsm::runtime::create_app_start_menu_shortcut(a.name, a.id, ico, lnk, vm) &&
@@ -2669,12 +2669,12 @@ int main(int argc, char** argv) {
         // iconless shortcut reported as success; no source
         // icon keeps the Linux iconless shortcut.
         const bool refresh =
-            lsm::runtime::app_icon_ico_refresh_needed(ico, info.icon_path);
+            lsm::runtime::app_icon_cache_refresh_needed(ico, info.icon_path);
         const bool converted = !refresh ||
             lsm::runtime::convert_icns_to_ico(info.icon_path, ico);
         if (lsm::runtime::app_icon_shortcut_icon(
                 refresh, converted,
-                lsm::runtime::app_icon_ico_usable(ico)) ==
+                lsm::runtime::app_icon_cache_usable(ico)) ==
             lsm::runtime::AppIconShortcutIcon::ConversionFailed) {
             std::cerr << "Error: "
                       << lsm::runtime::app_icon_conversion_failure_message()
@@ -2719,7 +2719,7 @@ int main(int argc, char** argv) {
                     info.name,
                     lsm::runtime::app_icon_cache_warm(
                         true, converted,
-                        lsm::runtime::app_icon_ico_usable(ico_out)));
+                        lsm::runtime::app_icon_cache_usable(ico_out)));
             if (!warning.empty())
                 std::cerr << "Warning: " << warning << ".\n";
         }

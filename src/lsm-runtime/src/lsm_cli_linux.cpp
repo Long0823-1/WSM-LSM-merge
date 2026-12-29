@@ -423,7 +423,7 @@ int main(int argc,char** argv){
      bool converted=lsm::runtime::convert_icns_to_ico(info.icon_path,icon);
      std::string warning=lsm::runtime::app_icon_cache_warning(info.name,
        lsm::runtime::app_icon_cache_warm(true,converted,
-         lsm::runtime::app_icon_ico_usable(icon)));
+         lsm::runtime::app_icon_cache_usable(icon)));
      if(!warning.empty())std::cerr<<"Warning: "<<warning<<".\n";
    }
    std::cout<<lsm::runtime::app_import_success_message(info.name,info.id,lsm::runtime::arch_to_string(info.arch));return 0;

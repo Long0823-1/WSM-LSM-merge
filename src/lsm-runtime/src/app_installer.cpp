@@ -3,6 +3,7 @@
 #include "lsm/guest_app_path.hpp"
 #include "lsm/guest_script_windows.hpp"
 #include "lsm/app_icon_cache.hpp"
+#include "lsm/app_icon_convert.hpp"
 #include "lsm/app_library_save_answers.hpp"
 
 #include <windows.h>
@@ -11,6 +12,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <sstream>
 
 namespace lsm::runtime {
@@ -334,7 +336,25 @@ void AppInstaller::run(uint64_t, std::string path, bool open_after, bool builtin
         std::string png = app_icon_cache_path(root_, a.id, ".png");
         std::string ico = app_icon_cache_path(root_, a.id, ".ico");
         fs::create_directories(app_icon_cache_dir(root_), ec);
-        if (streamer_.copy_from_guest(a.png, png)) png_to_ico(png, ico);
+        // Parity item 270: a failed png_to_ico after the
+        // icon PNG was copied from the guest is logged by
+        // name (the shared item 269 decision the Linux
+        // install job uses), not discarded. The install
+        // itself still succeeds -- registration is its
+        // product and the shortcut/icon routes retry the
+        // conversion -- so stage and success bytes are
+        // unchanged.
+        if (streamer_.copy_from_guest(a.png, png)) {
+            const bool converted = png_to_ico(png, ico);
+            const std::string warning =
+                app_icon_cache_warning(
+                    a.name,
+                    app_icon_cache_warm(
+                        true, converted,
+                        app_icon_cache_usable(ico)));
+            if (!warning.empty())
+                std::cerr << "[lsmd] " << warning << "\n";
+        }
 
         AppBundleInfo info;
         info.id = a.id;
