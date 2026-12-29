@@ -221,6 +221,15 @@ int main() {
            "Couldn't unmount the Windows folders share in "
            "the macOS runtime; it may still be visible "
            "there.");
+    // Parity item 281: a failed first-connect trim run
+    // is named, success is silent; no guest path or
+    // guest error text is echoed.
+    assert(guest_trim_warning(true).empty());
+    assert(guest_trim_warning(false) ==
+           "Couldn't apply the runtime trim in the "
+           "macOS runtime; background services and "
+           "visual effects may stay on, and post-setup "
+           "cleanup was skipped for this connection.");
     // The named failure rides the status JSON error
     // field while ok stays true (the install itself
     // succeeded).

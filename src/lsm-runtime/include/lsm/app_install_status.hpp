@@ -351,6 +351,29 @@ inline std::string guest_first_connect_warning(
     return "";
 }
 
+// Parity item 281: the first-connect runtime trim run
+// (lsm-trim.sh over guest_exec) discarded its result
+// except for gating post-setup cleanup: a nonzero exit
+// (guest unreachable mid-run, timeout, script not
+// runnable -- the script itself always exits 0) was
+// silent, prewarm and share mount carried on, cleanup
+// was skipped, and trim_report_ stored the output with
+// no reader anywhere, so a trim that never applied
+// looked exactly like a healthy first connect. The
+// streamer now logs this shared warning (empty when
+// the run landed) to window-stream.log; the flow is
+// unchanged. No guest path or guest error text is
+// echoed. Linux has no WindowStreamer trim site to
+// align; the wording lives here so both OSes pin it.
+// Success behaviour and bytes are unchanged.
+inline std::string guest_trim_warning(bool ok) {
+    if (ok) return "";
+    return "Couldn't apply the runtime trim in the "
+           "macOS runtime; background services and "
+           "visual effects may stay on, and post-setup "
+           "cleanup was skipped for this connection.";
+}
+
 // Parity item 278: files dropped onto a Mac app window
 // (WindowStreamer::open_dropped_files) discarded every
 // step's result -- the guest Downloads folder mkdir, the
