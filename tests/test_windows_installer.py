@@ -12152,6 +12152,68 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn(
             "parity item 304", self.docs)
 
+    def test_caption_crop_offset_and_resize_band(self):
+        # Parity item 305: the retained
+        # frame is the crop clipped to the
+        # guest screen, so item 304's
+        # frame/bounds scaling compressed
+        # the caption sampling and inflated
+        # the detected traffic-light
+        # centres for a window hanging off
+        # the right/bottom edge (and never
+        # accounted for a left/top clip);
+        # the WM_NCHITTEST resize band also
+        # excluded the title bar with a
+        # bare 52 host pixels instead of
+        # 52 guest points x UI scale.
+        hdr = read(
+            "src/lsm-compositor/include/lsm/"
+            "compositor.hpp")
+        self.assertIn("Parity item 305", hdr)
+        self.assertIn("CaptionCrop", hdr)
+        self.assertIn(
+            "caption_frame_point_cropped", hdr)
+        self.assertIn(
+            "caption_guest_point_cropped", hdr)
+        self.assertIn(
+            "caption_sample_step_density", hdr)
+        self.assertIn(
+            "resize_band_below_caption", hdr)
+        self.assertIn("resize_band_host_px", hdr)
+        streamer = read(
+            "src/lsm-runtime/src/"
+            "window_streamer.cpp")
+        self.assertIn("Parity item 305", streamer)
+        self.assertIn(
+            "compositor::caption_crop_offset",
+            streamer)
+        self.assertIn(
+            "compositor::"
+            "caption_frame_point_cropped",
+            streamer)
+        self.assertIn(
+            "compositor::"
+            "caption_guest_point_cropped",
+            streamer)
+        self.assertIn(
+            "crop_offset_x", streamer)
+        comp = read(
+            "src/lsm-compositor/src/"
+            "compositor.cpp")
+        self.assertIn("Parity item 305", comp)
+        self.assertIn(
+            "resize_band_below_caption", comp)
+        self.assertIn("resize_band_host_px", comp)
+        self.assertNotIn("pt.y > 52", comp)
+        self.assertIn(
+            "Parity item 305",
+            read("tests/"
+                 "lsm_app_install_status_tests.cpp"))
+        self.assertIn(
+            "305. \u2705", self.parity)
+        self.assertIn(
+            "parity item 305", self.docs)
+
     def test_guest_scripts_resolve_from_dev_build(self):
         # Parity item 232: lsmd.exe
         # running from

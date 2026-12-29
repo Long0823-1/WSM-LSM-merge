@@ -11353,6 +11353,76 @@ Linux packaging scripts only.
     `lsm_app_install_status_tests` extended
     (conversion / scan / step / size-kind
     combinations). Real-hardware readback 🔬.
+305. ✅ The caption hit-test converts by the
+    crop's density and offset, and the
+    WM_NCHITTEST resize band stays below the
+    caption band at any UI scale, on Windows.
+    Item 304's conversions assumed the
+    retained frame covers the whole guest
+    window (frame = bounds x density), but
+    the streamer's crop is clipped to the
+    guest screen: a window hanging off the
+    right/bottom edge keeps a narrower/
+    shorter frame, so scaling by frame/bounds
+    compressed the smoothness/title sampling
+    toward the top-left, shrank the sample
+    step, and inflated the detected
+    yellow/green centres (a half-off-right
+    window put the yellow centre at twice
+    its guest x, outside the hit radius, so
+    minimize / host-fullscreen clicks fell
+    through to the app), and a window off
+    the left/top edge starts part-way into
+    the window, which the title-band and
+    traffic-light checks never accounted
+    for. The crop now records the guest
+    points clipped from the left/top and
+    the density it was cut at (shared
+    `lsm/compositor.hpp` CaptionCrop /
+    caption_crop_offset /
+    caption_frame_point_cropped /
+    caption_guest_point_cropped /
+    caption_sample_step_density); the
+    pointer's drawn-frame points convert to
+    frame pixels by the density alone,
+    detected centres convert back by density
+    plus offset (a centre landing outside
+    the 110x56 title-bar corner is content,
+    not a traffic light), and the
+    centre/title checks run on
+    window-relative points. An unclipped
+    crop is identical to item 304. The
+    resize band also excluded the title bar
+    with a bare `pt.y > 52` in host client
+    pixels while 52 is guest points, so at
+    UI scale 2 the side bands started
+    halfway down the title bar and stole
+    its edges, and at scale 0.5 they were
+    missing for the first 52 guest points
+    below it; the exclusion now scales like
+    the band width already did
+    (resize_band_below_caption /
+    resize_band_host_px; scale 1 unchanged).
+    Audited and left as a feature gap, not
+    best-effort: host-maximize resizing the
+    guest to the host aspect as Linux does
+    (apply_host_fs_state). On Windows that
+    needs fitted/centred drawing in the
+    maximized client (frame_view never
+    stretches outside fullscreen), sync
+    placement suppressed while maximized,
+    and a Maximize path for streamer
+    windows, whose window actions the
+    streamer consumes with no guest-agent
+    channel; item 304's no-Move/Resize
+    while maximized stands until that is
+    built and verified on hardware. Success
+    behaviour and bytes are otherwise
+    unchanged. Both-OS
+    `lsm_app_install_status_tests` extended
+    (crop offset / clipped conversion /
+    step / title-band combinations).
+    Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

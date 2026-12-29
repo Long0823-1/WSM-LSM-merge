@@ -1110,6 +1110,110 @@ int main() {
         assert(window_size_action_due(4));
     }
 
+    // Parity item 305: the retained frame
+    // is the crop clipped to the guest
+    // screen, so caption conversions use
+    // the crop density + offset, not
+    // frame/bounds; and the WM_NCHITTEST
+    // resize band's title exclusion scales
+    // with the UI scale (52 guest points in
+    // host client pixels).
+    {
+        using lsm::compositor::CaptionCrop;
+        using lsm::compositor::caption_crop_offset;
+        using lsm::compositor::caption_frame_point_cropped;
+        using lsm::compositor::caption_guest_point_cropped;
+        using lsm::compositor::caption_sample_step_density;
+        using lsm::compositor::caption_title_band_host_px;
+        using lsm::compositor::resize_band_below_caption;
+        using lsm::compositor::resize_band_host_px;
+        // Crop offset: only left/top clips.
+        auto o = caption_crop_offset(-30, -12);
+        assert(o.x == 30 && o.y == 12);
+        o = caption_crop_offset(100, 50);
+        assert(o.x == 0 && o.y == 0);
+        o = caption_crop_offset(0, -1);
+        assert(o.x == 0 && o.y == 1);
+        // Unclipped, density 1 and 2: the
+        // item 304 values.
+        CaptionCrop crop{0, 0, 1.0, 1.0};
+        auto p = caption_frame_point_cropped(
+            49, 26, crop, 800, 600);
+        assert(p.x == 49 && p.y == 26);
+        p = caption_guest_point_cropped(72, 26, crop);
+        assert(p.x == 72 && p.y == 26);
+        crop = {0, 0, 2.0, 2.0};
+        p = caption_frame_point_cropped(
+            49, 26, crop, 1600, 1200);
+        assert(p.x == 98 && p.y == 52);
+        p = caption_guest_point_cropped(98, 52, crop);
+        assert(p.x == 49 && p.y == 26);
+        // Half off the right/bottom edge:
+        // frame 400x300 of an 800x600 window
+        // at density 1. The yellow centre
+        // stays guest (49, 26) -- frame/
+        // bounds scaling put it at (98, 52)
+        // -- and sampling is uncompressed.
+        crop = {0, 0, 1.0, 1.0};
+        p = caption_guest_point_cropped(49, 26, crop);
+        assert(p.x == 49 && p.y == 26);
+        p = caption_frame_point_cropped(
+            300, 200, crop, 400, 300);
+        assert(p.x == 300 && p.y == 200);
+        // Clipped left/top by (30, 12) at
+        // density 2: the yellow centre is
+        // at frame ((49-30)*2, (26-12)*2)
+        // and converts back to (49, 26);
+        // a drawn point over it samples
+        // that frame pixel.
+        crop = {30, 12, 2.0, 2.0};
+        p = caption_guest_point_cropped(38, 28, crop);
+        assert(p.x == 49 && p.y == 26);
+        p = caption_frame_point_cropped(
+            19, 14, crop, 1540, 1176);
+        assert(p.x == 38 && p.y == 28);
+        // Clamp to the frame; degenerate
+        // density/dimensions yield -1.
+        p = caption_frame_point_cropped(
+            900, -5, crop, 1540, 1176);
+        assert(p.x == 1539 && p.y == 0);
+        p = caption_frame_point_cropped(
+            10, 10, {0, 0, 0.0, 1.0}, 800, 600);
+        assert(p.x == -1 && p.y == -1);
+        p = caption_frame_point_cropped(
+            10, 10, crop, 0, 600);
+        assert(p.x == -1 && p.y == 20);
+        p = caption_guest_point_cropped(
+            10, 10, {0, 0, 1.0, 0.0});
+        assert(p.x == -1 && p.y == -1);
+        // Sample step from density alone:
+        // a clipped frame keeps it.
+        assert(caption_sample_step_density(1.0) == 1);
+        assert(caption_sample_step_density(2.0) == 2);
+        assert(caption_sample_step_density(0.5) == 1);
+        assert(caption_sample_step_density(0.0) == 1);
+        // Title band in host pixels: 52 at
+        // scale 1 (the old constant), scaled
+        // otherwise; the resize band starts
+        // strictly below it.
+        assert(caption_title_band_host_px(1.0) == 52);
+        assert(caption_title_band_host_px(2.0) == 104);
+        assert(caption_title_band_host_px(0.5) == 26);
+        assert(caption_title_band_host_px(0.0) == 52);
+        assert(!resize_band_below_caption(52, 1.0));
+        assert(resize_band_below_caption(53, 1.0));
+        assert(!resize_band_below_caption(104, 2.0));
+        assert(resize_band_below_caption(105, 2.0));
+        assert(!resize_band_below_caption(26, 0.5));
+        assert(resize_band_below_caption(27, 0.5));
+        // Band width: the old max(5, 4*scale).
+        assert(resize_band_host_px(1.0) == 5);
+        assert(resize_band_host_px(2.0) == 8);
+        assert(resize_band_host_px(0.5) == 5);
+        assert(resize_band_host_px(3.0) == 12);
+        assert(resize_band_host_px(0.0) == 5);
+    }
+
     std::cout << "lsm_app_install_status_tests: ok\n";
     return 0;
 }

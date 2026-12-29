@@ -637,14 +637,27 @@ struct RootlessCompositor::Impl {
                         auto it = self->windows.find(wid);
                         if (it != self->windows.end() && !it->second->menu && !it->second->fullscreen) {
                             RECT client{}; GetClientRect(hwnd, &client);
-                            const int band = std::max(5, static_cast<int>(std::lround(4 * self->drawn_scale.load())));
+                            // Parity item 305: pt is in
+                            // host client pixels, so the
+                            // 52-point caption band the
+                            // resize band must stay below
+                            // scales with the UI scale
+                            // (as the band width already
+                            // did); a bare 52 stole the
+                            // title bar's edges at scale
+                            // 2 and left a dead strip
+                            // below it at scale 0.5.
+                            const float scale = self->drawn_scale.load();
+                            const int band = resize_band_host_px(scale);
+                            const bool below_caption =
+                                resize_band_below_caption(pt.y, scale);
                             const bool l = pt.x < band, r = pt.x >= client.right - band;
-                            const bool b = pt.y >= client.bottom - band && pt.y > 52;
+                            const bool b = pt.y >= client.bottom - band && below_caption;
                             if (b && l) return HTBOTTOMLEFT;
                             if (b && r) return HTBOTTOMRIGHT;
                             if (b) return HTBOTTOM;
-                            if (pt.y > 52 && l) return HTLEFT;
-                            if (pt.y > 52 && r) return HTRIGHT;
+                            if (below_caption && l) return HTLEFT;
+                            if (below_caption && r) return HTRIGHT;
                         }
                     }
                     if (!self->map_point(wid, pt.x, pt.y)) return HTCLIENT;
