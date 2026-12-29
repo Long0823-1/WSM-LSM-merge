@@ -816,6 +816,77 @@ inline std::string bridge_input_text_send_warning(
            "been lost.";
 }
 
+// Parity item 292: the guest state-sync sends
+// discarded their send_frame results. The
+// rootless-visibility send (both OSes) tells
+// the agent to start/stop rootless capture on
+// a display-mode change; on Windows nothing
+// re-sends it until the next mode apply, so a
+// connected failure left the guest capturing
+// behind the desktop (menus streamed only to
+// be hidden) or not capturing in Window mode
+// (stale windows) with nothing logged, behind
+// a success answer. Linux re-sends it every
+// idle tick, and likewise the guest-
+// performance mode and capture density, so
+// those heal on a later tick -- but a bridge
+// that reports connected while every send
+// fails stayed silent there too, and the
+// capture-density dedup record was stored
+// before the send, reading a failed density
+// as already applied. All three are now
+// named once per failure episode (a later
+// successful send resets the naming),
+// disconnected stays the documented silent
+// no-op, and the density is recorded only
+// when its send landed. Success behaviour
+// and bytes are unchanged.
+inline std::string rootless_visible_send_warning(
+    bool sent, bool was_connected,
+    bool already_warned, bool visible) {
+    if (sent || !was_connected || already_warned)
+        return {};
+    return visible
+        ? "Couldn't tell the macOS runtime to "
+          "show its app windows; they may stay "
+          "stale while this is retried."
+        : "Couldn't tell the macOS runtime to "
+          "stop showing its app windows; it "
+          "may keep streaming them behind the "
+          "desktop while this is retried.";
+}
+
+inline std::string guest_performance_send_warning(
+    bool sent, bool was_connected,
+    bool already_warned) {
+    if (sent || !was_connected || already_warned)
+        return {};
+    return "Couldn't send the visual-effects "
+           "setting to the macOS runtime; it "
+           "may keep the previous setting while "
+           "this is retried.";
+}
+
+inline std::string capture_density_send_warning(
+    bool sent, bool was_connected,
+    bool already_warned) {
+    if (sent || !was_connected || already_warned)
+        return {};
+    return "Couldn't send the capture scale "
+           "to the macOS runtime; its windows "
+           "may stay blurry or oversized while "
+           "this is retried.";
+}
+
+// The density dedup record may only advance
+// when the send landed; a failed send keeps
+// the previous record so the next apply
+// retries instead of reading as applied.
+inline double capture_density_recorded(
+    bool sent, double attempted, double previous) {
+    return sent ? attempted : previous;
+}
+
 // Parity item 288: the compositor's own control
 // posts to its pump thread were discarded.
 // set_windows_visible and set_ui_scale exchanged
