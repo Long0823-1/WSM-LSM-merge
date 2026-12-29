@@ -2,6 +2,7 @@
 #include "lsm/provisioner.hpp"
 #include "lsm/host_probe.hpp"
 #include "lsm/intel_igpu_preset.hpp"
+#include "lsm/installer_repair.hpp"
 #include "lsm/qmp_unix.hpp"
 #include "lsm/setup_assistant.hpp"
 #include "lsm/ssh_private_key.hpp"
@@ -1119,6 +1120,80 @@ bool Provisioner::step_create_runtime() {
             (toml.find("network") != std::string::npos ? "set" : "unset") +
             " audio=" +
             (toml.find("audio") != std::string::npos ? "set" : "unset"));
+        // Missing installer image repair (parity item 247,
+        // installer_repair.hpp): a never-installed VM whose
+        // configured installer image was removed from the shared
+        // installers folder can never boot -- reims-ctl refuses
+        // the start and Stage 4/10 failed on every retry (G83
+        // lsm-default, 2026-12-29). Fetch the image again and
+        // insert it into this VM, preserving its disk, OpenCore
+        // identity and settings. Only `create` downloads an
+        // installer, so the fetch is a throwaway VM whose create
+        // lands the image in the shared folder; it is deleted
+        // again right after the insert.
+        {
+            const std::string configured =
+                vm_toml_installer_path(toml);
+            std::error_code iec;
+            const bool installer_exists =
+                !configured.empty() &&
+                fs::exists(fs::u8path(configured), iec);
+            if (installer_repair_needed(
+                    disk_size, !configured.empty(), installer_exists,
+                    lsm::core::runtime_ready_for_vm(root_, vm_),
+                    fs::exists(vm_dir_ + "\\lsm-installing"))) {
+                log("installer image missing for never-installed VM "
+                    "(configured=" +
+                    (configured.empty() ? std::string("(none)")
+                                        : configured) +
+                    "); repairing before boot");
+                set(ProvState::Downloading, 2,
+                    "Downloading macOS from Apple",
+                    "The installer image this VM was created with "
+                    "is missing; downloading it again");
+                auto p = plan();
+                std::string image =
+                    p.reuse_installer ? p.installer_path : "";
+                std::string fetch_vm;
+                if (image.empty()) {
+                    for (int i = 0;; ++i) {
+                        fetch_vm = "lsm-installer-fetch" +
+                            (i ? "-" + std::to_string(i + 1) : "");
+                        std::error_code fec;
+                        if (!fs::exists(root_ +
+                                "\\runtime\\reims-ctl\\vms\\" +
+                                fetch_vm, fec))
+                            break;
+                    }
+                    std::string create_output;
+                    const int rc = reims(
+                        "create " + fetch_vm +
+                        " --macos tahoe --offline --network false "
+                        "--audio false", &create_output);
+                    if (rc != 0) {
+                        fail("macOS couldn't be downloaded to repair "
+                             "this VM's missing installer image. "
+                             "Save a diagnostic report to check what "
+                             "went wrong, then try again.");
+                        return false;
+                    }
+                    p = plan();
+                    image = p.reuse_installer ? p.installer_path : "";
+                }
+                const bool inserted =
+                    !image.empty() &&
+                    reims("insert " + vm_ + " \"" + image + "\"") == 0;
+                if (!fetch_vm.empty()) reims("delete " + fetch_vm);
+                if (!inserted) {
+                    fail("The downloaded macOS installer couldn't be "
+                         "attached to this VM. Save a diagnostic "
+                         "report to check what went wrong, then try "
+                         "again.");
+                    return false;
+                }
+                log("installer image repaired: " + image);
+            }
+        }
         if (!vm_running() &&
             !lsm::core::runtime_ready_for_vm(root_, vm_)) {
             if (have_ram > 0 && have_ram < want_ram)

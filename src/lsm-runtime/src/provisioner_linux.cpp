@@ -6,6 +6,7 @@
 #include "lsm/setup_progress_answers.hpp"
 #include "lsm/host_probe.hpp"
 #include "lsm/intel_igpu_preset.hpp"
+#include "lsm/installer_repair.hpp"
 #include "lsm/guest_script_lookup.hpp"
 #include "lsm/recovery_screen_wake.hpp"
 #include "lsm/reims_create_args.hpp"
@@ -1014,6 +1015,43 @@ void Provisioner::run(){
  if(!host.kvm.accessible){finish_fail("KVM is not accessible (/dev/kvm): "+host.kvm.error_detail,"needs-password");return;}
  bool disk_exists=fs::exists(fs::path(vm_dir_)/"disk.qcow2")&&fs::exists(fs::path(vm_dir_)/"opencore.qcow2");
  std::string out;
+ // Missing installer image repair (parity item 247,
+ // installer_repair.hpp), same as Windows: a never-installed VM
+ // whose configured installer image was removed from the shared
+ // installers folder can never boot, and nothing re-downloaded
+ // it. Fetch it again (a throwaway create lands it in the shared
+ // folder) and insert it into this VM, preserving its disk,
+ // OpenCore identity and settings.
+ if(disk_exists&&(resume_phase.empty()||resume_phase=="prepared"||resume_phase=="installing"||resume_phase=="failed"||resume_phase=="needs-password")){
+   std::ifstream toml_in(fs::path(vm_dir_)/"vm.toml");
+   std::string toml((std::istreambuf_iterator<char>(toml_in)),std::istreambuf_iterator<char>());
+   const std::string configured=vm_toml_installer_path(toml);
+   std::error_code iec;
+   const bool installer_exists=!configured.empty()&&fs::exists(fs::u8path(configured),iec);
+   if(installer_repair_needed(disk_bytes(),!configured.empty(),installer_exists,false,fs::exists(fs::path(vm_dir_)/"lsm-installing"))){
+     log("installer image missing for never-installed VM (configured="+(configured.empty()?std::string("(none)"):configured)+"); repairing before boot");
+     set(ProvState::Downloading,5,"Downloading macOS from Apple","The installer image this VM was created with is missing; downloading it again");
+     auto p=plan();
+     std::string image=p.reuse_installer?p.installer_path:"";
+     std::string fetch_vm;
+     if(image.empty()){
+       for(int i=0;;++i){
+         fetch_vm="lsm-installer-fetch"+(i?"-"+std::to_string(i+1):"");
+         std::error_code fec;
+         if(!fs::exists(fs::path(root_)/"runtime"/"reims-ctl"/"vms"/fetch_vm,fec))break;
+       }
+       std::string create_out;
+       if(reims_argv({"create",fetch_vm,"--macos","tahoe","--offline","--network","false","--audio","false"},&create_out)!=0){
+         finish_fail("macOS couldn't be downloaded to repair this VM's missing installer image. See logs/provisioner.log.","needs-password");return;
+       }
+       p=plan();image=p.reuse_installer?p.installer_path:"";
+     }
+     const bool inserted=!image.empty()&&reims_argv({"insert",vm_,image},&out)==0;
+     if(!fetch_vm.empty())reims_argv({"delete",fetch_vm},&out);
+     if(!inserted){finish_fail("The downloaded macOS installer couldn't be attached to this VM. See logs/provisioner.log.","needs-password");return;}
+     log("installer image repaired: "+image);
+   }
+ }
  if(!disk_exists){
    set(ProvState::Downloading,5,"Downloading macOS from Apple","Offline installer; your account and locale settings are already saved");
    uint32_t cpus=6,ram=8192;core::compute_recommended_guest_resources(cpus,ram);
