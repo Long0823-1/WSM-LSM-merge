@@ -28,6 +28,7 @@
 // error texts.
 #include <string>
 
+#include "lsm/compositor_verify_answers.hpp"
 #include "lsm/daemon_error_answers.hpp"
 
 namespace lsm::runtime {
@@ -57,6 +58,62 @@ inline std::string
 compositor_test_error_json(
     const std::string& error) {
     return daemon_error_json(error);
+}
+
+// Parity item 242: the Windows
+// daemon still guessed with a
+// fixed Sleep(120) that the
+// compositor pump thread had
+// created the test window
+// before presenting -- the
+// same fixed-sleep guess item
+// 231 removed from the CLI.
+// On Linux the create is
+// synchronous, so the window
+// exists before the present.
+// On Windows the create only
+// queues a message to the
+// pump thread, which inserts
+// the window entry (and can
+// still fail CreateWindowExW,
+// inserting nothing), so a
+// slow pump thread made a
+// healthy compositor answer
+// 409 "could not present test
+// frame", and a window that
+// never appeared was
+// misreported as that same
+// present failure. The daemon
+// now polls the actual window
+// list with the item 231 wait
+// budget and judges each stage
+// through
+// compositor_verify_outcome;
+// this maps the verdict to the
+// daemon's error text. The
+// create and present texts are
+// the pre-existing ones
+// verbatim, the success bytes
+// and the 409 are unchanged,
+// and only the never-appeared
+// stage is newly named.
+inline std::string
+compositor_test_error_text(
+    CompositorVerifyOutcome outcome) {
+    switch (outcome) {
+        case CompositorVerifyOutcome::CreateFailed:
+            return "could not create "
+                   "DirectComposition window";
+        case CompositorVerifyOutcome::
+            WindowNeverAppeared:
+            return "DirectComposition window "
+                   "did not appear";
+        case CompositorVerifyOutcome::PresentFailed:
+            return "could not present test frame";
+        case CompositorVerifyOutcome::Presented:
+            return "";
+    }
+    return "";
 }
 
 }  // namespace lsm::runtime

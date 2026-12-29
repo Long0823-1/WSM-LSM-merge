@@ -5660,7 +5660,7 @@ class WindowsNativeParityContract(unittest.TestCase):
                 "lsm::runtime::" + fn,
                 linux)
         self.assertIn(
-            "if (!compositor."
+            "compositor."
             "create_or_update_window(",
             win)
         self.assertNotIn(
@@ -10769,6 +10769,91 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertIn("REIMS_CTL_CONFIG_DIR", prov)
         self.assertIn("240. \u2705", self.parity)
         self.assertIn("parity item 240", self.docs)
+
+    def test_compositor_test_window_polls_for_window(self):
+        # Parity item 242: the Windows
+        # daemon POST
+        # /api/compositor/test-window
+        # guessed with a fixed
+        # Sleep(120) that the pump
+        # thread had created the test
+        # window before presenting --
+        # the fixed-sleep guess item
+        # 231 removed from the CLI.
+        # Linux creates synchronously,
+        # so the window exists before
+        # the present; on Windows a
+        # slow pump thread answered a
+        # healthy compositor with 409
+        # "could not present test
+        # frame" and a window that
+        # never appeared was
+        # misreported as that same
+        # present failure.
+        win = read(
+            "src/lsm-runtime/src/lsmd.cpp")
+        block = win.split(
+            'path == "/api/compositor/'
+            'test-window"')[1].split(
+            'path == "/api/compositor/'
+            'close-test"')[0]
+        # The fixed-sleep guess is
+        # gone; the create result is
+        # checked and the actual
+        # window list is polled with
+        # the item 231 wait budget.
+        self.assertNotIn("Sleep(120)", block)
+        self.assertIn(
+            "const bool create_queued =", block)
+        self.assertIn(
+            "compositor.list_windows()", block)
+        self.assertIn(
+            "kCompositorVerifyWindow"
+            "WaitAttempts",
+            block)
+        self.assertIn(
+            "compositor_verify_outcome(", block)
+        self.assertIn(
+            "compositor_test_error_text(", block)
+        # A create landing after the
+        # wait is destroyed so it does
+        # not outlive the verdict.
+        self.assertIn(
+            "compositor.destroy_window(9001)",
+            block)
+        # Success bytes and the 409
+        # are unchanged.
+        self.assertIn(
+            "compositor_test_success_json()",
+            block)
+        self.assertIn(
+            "kCompositorTestFailureHttpCode",
+            block)
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "compositor_test_answers.hpp")
+        self.assertIn("Parity item 242", header)
+        self.assertIn(
+            "compositor_test_error_text", header)
+        self.assertIn(
+            '"DirectComposition window "',
+            header)
+        self.assertIn(
+            '"did not appear"', header)
+        # The pre-existing create and
+        # present texts are verbatim.
+        self.assertIn(
+            "could not present test frame",
+            header)
+        tests = read(
+            "tests/"
+            "lsm_compositor_test_answers_"
+            "tests.cpp")
+        self.assertIn("item 242", tests)
+        self.assertIn(
+            "242. \u2705 Windows", self.parity)
+        self.assertIn(
+            "parity item 242", self.docs)
 
 
 if __name__ == "__main__":

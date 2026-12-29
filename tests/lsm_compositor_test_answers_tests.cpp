@@ -65,6 +65,48 @@ int main() {
            "{\"ok\":false,\"error\":"
            "\"a\\rb\tc\x01\\\"d\\\\e\\nf\"}");
 
+    // Parity item 242: the daemon
+    // judges create queue -> window
+    // appearance -> present through
+    // the item 231 outcome and maps
+    // it to the daemon error text.
+    // The create and present texts
+    // are the pre-existing ones
+    // verbatim; only the
+    // never-appeared stage is newly
+    // named, instead of being
+    // misreported as a present
+    // failure after a fixed
+    // Sleep(120) guess.
+    assert(compositor_test_error_text(
+               CompositorVerifyOutcome::CreateFailed) ==
+           "could not create "
+           "DirectComposition window");
+    assert(compositor_test_error_text(
+               CompositorVerifyOutcome::
+                   WindowNeverAppeared) ==
+           "DirectComposition window "
+           "did not appear");
+    assert(compositor_test_error_text(
+               CompositorVerifyOutcome::PresentFailed) ==
+           "could not present test frame");
+    assert(compositor_test_error_text(
+               CompositorVerifyOutcome::Presented) ==
+           "");
+    assert(compositor_test_error_json(
+               compositor_test_error_text(
+                   CompositorVerifyOutcome::
+                       WindowNeverAppeared)) ==
+           "{\"ok\":false,\"error\":"
+           "\"DirectComposition window "
+           "did not appear\"}");
+    // The daemon waits with the
+    // item 231 budget: poll every
+    // 10 ms for up to 5 s.
+    assert(kCompositorVerifyWindowWaitAttempts *
+               kCompositorVerifyWindowWaitIntervalMs ==
+           5000);
+
     std::cout << "compositor test answers ok\n";
     return 0;
 }
