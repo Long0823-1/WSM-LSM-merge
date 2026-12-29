@@ -10526,6 +10526,29 @@ Linux packaging scripts only.
     behaviour and bytes are unchanged. Both-OS
     `lsm_app_install_status_tests` extended (all
     combinations). Real-hardware readback 🔬.
+284. ✅ A failed windowless-app quit and a failed
+    covered-window raise are named. Closing an app's
+    last window quits it with a guest SIGTERM whose
+    result WindowStreamer discarded, so an app that
+    never got the signal stayed running windowless,
+    invisible, and was never retried; a click on a
+    completely covered window is consumed and the
+    app raised with a guest open whose result was
+    likewise discarded, so a raise that never landed
+    ate the click silently. The SIGTERM now re-checks
+    the pid guest-side (already exited is not a
+    failure), and the shared
+    `lsm/app_install_status.hpp`
+    windowless_app_quit_warning /
+    covered_window_raise_warning name either failure
+    in window-stream.log by app display name only
+    (no guest/host path, bundle id or guest error
+    text); clicking again retries the raise. Linux
+    has no WindowStreamer window-close/covered-click
+    site to align. Success behaviour and bytes are
+    unchanged. Both-OS
+    `lsm_app_install_status_tests` extended (all
+    combinations). Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

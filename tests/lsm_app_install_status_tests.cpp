@@ -324,6 +324,34 @@ int main() {
            "runtime; it may stay on screen and "
            "show again at the next login.");
 
+    // Parity item 284: a windowless-app quit or a
+    // covered-window raise that did not land is named
+    // by app display name (empty name falls back to
+    // "app"); success is silent and no path or guest
+    // error text is echoed.
+    assert(windowless_app_quit_warning("Safari", true)
+               .empty());
+    assert(windowless_app_quit_warning("", true).empty());
+    assert(windowless_app_quit_warning("Safari", false) ==
+           "Couldn't quit Safari in the macOS runtime "
+           "after its last window closed; it may still "
+           "be running there with no window.");
+    assert(windowless_app_quit_warning("", false) ==
+           "Couldn't quit app in the macOS runtime "
+           "after its last window closed; it may still "
+           "be running there with no window.");
+    assert(covered_window_raise_warning("Safari", true)
+               .empty());
+    assert(covered_window_raise_warning("", true).empty());
+    assert(covered_window_raise_warning("Safari", false) ==
+           "Couldn't bring Safari to the front in the "
+           "macOS runtime; the click that asked for it "
+           "was held back, so click its window again.");
+    assert(covered_window_raise_warning("", false) ==
+           "Couldn't bring app to the front in the "
+           "macOS runtime; the click that asked for it "
+           "was held back, so click its window again.");
+
     std::cout << "lsm_app_install_status_tests: ok\n";
     return 0;
 }

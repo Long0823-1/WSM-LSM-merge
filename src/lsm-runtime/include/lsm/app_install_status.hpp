@@ -574,4 +574,46 @@ inline std::string recent_apps_save_warning(bool persisted) {
            "be prewarmed at the next start.";
 }
 
+// Parity item 284: two WindowStreamer guest steps
+// discarded their quick() results. Closing an app's
+// last window quits it with a guest SIGTERM whose
+// result was dropped, so an app that never got the
+// signal stayed running windowless, invisible, and
+// was never retried (the empty-since record is erased
+// when the signal is sent). A click on a completely
+// covered window is consumed and the app is raised
+// with a guest open whose result was likewise
+// dropped, so a raise that never landed ate the
+// click silently. Both now name the failure in
+// window-stream.log (app display name only; no
+// guest/host path or guest error text). A SIGTERM
+// that fails only because the app already exited is
+// not a failure (the guest command re-checks the
+// pid), and an app that answers SIGTERM with a save
+// sheet still shows that sheet as before. Linux has
+// no WindowStreamer window-close/covered-click site
+// to align; the wording lives here so both OSes pin
+// it. Success behaviour and bytes are unchanged.
+inline std::string windowless_app_quit_warning(
+    const std::string& app_name, bool quit_sent) {
+    if (quit_sent) return {};
+    const std::string name =
+        app_name.empty() ? "app" : app_name;
+    return "Couldn't quit " + name +
+           " in the macOS runtime after its last "
+           "window closed; it may still be running "
+           "there with no window.";
+}
+
+inline std::string covered_window_raise_warning(
+    const std::string& app_name, bool raised) {
+    if (raised) return {};
+    const std::string name =
+        app_name.empty() ? "app" : app_name;
+    return "Couldn't bring " + name +
+           " to the front in the macOS runtime; "
+           "the click that asked for it was held "
+           "back, so click its window again.";
+}
+
 }  // namespace lsm::runtime

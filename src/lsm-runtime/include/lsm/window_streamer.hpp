@@ -204,7 +204,9 @@ private:
     std::map<uint32_t, std::pair<int, int>> pid_offset_;  // host = runtime + offset
     uint64_t resize_window_ = 0;                          // edge drag in progress (mu_)
     std::pair<int, int> resize_anchor_{0, 0};
-    std::map<uint32_t, int64_t> pid_empty_since_;         // app lost its last window at
+    // app lost its last window at (ms), with its display name
+    // so a quit that never lands can be named (item 284)
+    std::map<uint32_t, std::pair<int64_t, std::string>> pid_empty_since_;
     // When the user last asked an app to close a window (Windows close button, the red traffic
     // light, Command+W/Q). Only then does losing its last window quit the app: apps such as
     // Xcode close their welcome or progress window before the next one opens, and were killed
