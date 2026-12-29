@@ -1978,7 +1978,10 @@ class WindowsNativeParityContract(unittest.TestCase):
         # session note; /api/disk/import also lacked Linux's
         # imported_state_recorded.
         self.assertIn("load_vm_origin(", self.daemon)
-        self.assertIn("mark_imported_install(lsm_root, name", self.daemon)
+        self.assertIn(
+            "mark_imported_install(\n"
+            "                      lsm_root, name",
+            self.daemon)
         self.assertIn("mark_imported_install(\n                    lsm_root, current_vm",
                       self.daemon)
         # The field itself moved to the shared
@@ -11448,6 +11451,84 @@ class WindowsNativeParityContract(unittest.TestCase):
             self.parity)
         self.assertIn(
             "parity item 252", self.docs)
+
+    def test_internal_save_failures_logged(self):
+        # Parity item 253: the internal
+        # saves no handler answers for
+        # discarded their results on
+        # both daemons (selected-vm,
+        # import display_mode,
+        # display-mode rollback,
+        # imported-origin marker,
+        # import-job state), so a save
+        # that never landed silently
+        # reverted at the next daemon
+        # start. Answers unchanged; a
+        # failure logs the shared line
+        # naming the VM.
+        header = read(
+            "src/lsm-runtime/include/lsm/"
+            "internal_save_answers.hpp")
+        self.assertIn(
+            "Parity item 253", header)
+        for fn in ("selected_vm_persist_log",
+                   "selected_vm_clear_log",
+                   "imported_display_mode_"
+                   "persist_log",
+                   "display_mode_rollback_log",
+                   "imported_origin_mark_log",
+                   "import_job_persist_log"):
+            self.assertIn(fn, header)
+        # Windows: every internal
+        # selected-vm save goes through
+        # the logging wrapper (import
+        # finish, both install starts,
+        # both delete fixups); the only
+        # bare calls left are the
+        # wrapper and the checked
+        # vm/select.
+        self.assertEqual(
+            self.daemon.count(
+                "save_selected_vm_logged("), 5)
+        self.assertEqual(
+            self.daemon.count(
+                "save_selected_vm("), 2)
+        self.assertIn(
+            "saved == name", self.daemon)
+        self.assertEqual(
+            self.daemon.count(
+                "display_mode_rollback_log("), 2)
+        for fn in ("selected_vm_clear_log(",
+                   "imported_display_mode_"
+                   "persist_log(",
+                   "imported_origin_mark_log(",
+                   "import_job_persist_log("):
+            self.assertIn(fn, self.daemon)
+        linux = read(
+            "src/lsm-runtime/src/"
+            "lsmd_linux.cpp")
+        for fn in ("imported_display_mode_"
+                   "persist_log(",
+                   "import_job_persist_log("):
+            self.assertIn(fn, linux)
+        self.assertEqual(
+            linux.count(
+                "imported_origin_mark_log("), 2)
+        tests = read(
+            "tests/"
+            "lsm_internal_save_answers_"
+            "tests.cpp")
+        self.assertIn("item 253", tests)
+        cmake = read("tests/CMakeLists.txt")
+        self.assertEqual(
+            cmake.count(
+                "lsm_internal_save_"
+                "answers_tests"), 10)
+        self.assertIn(
+            "253. \u2705 Internal saves",
+            self.parity)
+        self.assertIn(
+            "parity item 253", self.docs)
 
 
     def test_whpx_probe_tolerates_crlf_output(self):
