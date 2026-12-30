@@ -636,18 +636,41 @@ struct RootlessCompositor::Impl {
                         ShowWindow(entry->hwnd, SW_HIDE);
                         continue;
                     }
-                    // Parity item 315: returning to
-                    // Window mode re-applies the
-                    // guest-minimize decision, so a
-                    // guest-minimized window comes
-                    // back as a taskbar icon instead
-                    // of staying hidden (its old
-                    // SW_HIDE) or popping up shown.
+                    // Parity item 316: returning to
+                    // Window mode restores the state
+                    // the user left each window in
+                    // (shared window_mode_return_action):
+                    // a host/guest-minimized window
+                    // comes back as a taskbar icon
+                    // (SW_SHOWMINNOACTIVE) instead of
+                    // being un-minimized by a SW_SHOWNA
+                    // fallback or staying hidden with
+                    // no icon, a normal or
+                    // restore-pending window shows
+                    // without activation, and a
+                    // transient invisible window stays
+                    // hidden.
                     const int32_t action =
-                        self->apply_guest_minimize(*entry);
-                    if (action == 0 && entry->visible &&
-                        !IsWindowVisible(entry->hwnd))
-                        ShowWindow(entry->hwnd, SW_SHOWNA);
+                        window_mode_return_action(
+                            entry->visible,
+                            entry->style_flags,
+                            IsIconic(entry->hwnd) != FALSE,
+                            entry->guest_min.restore_pending);
+                    if (guest_minimized_descriptor(
+                            entry->visible,
+                            entry->style_flags))
+                        entry->guest_min.guest_minimized =
+                            true;
+                    else
+                        entry->guest_min = {};
+                    if (!IsWindowVisible(entry->hwnd)) {
+                        if (action == 1)
+                            ShowWindow(entry->hwnd,
+                                       SW_SHOWNA);
+                        else if (action == 2)
+                            ShowWindow(entry->hwnd,
+                                       SW_SHOWMINNOACTIVE);
+                    }
                 }
                 return 0;
             } else if (msg == WM_LSM_QUIT) {

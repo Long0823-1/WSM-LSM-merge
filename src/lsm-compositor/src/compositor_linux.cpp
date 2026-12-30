@@ -38,7 +38,7 @@ struct XClientMessageEvent{int type;unsigned long serial;int send_event;Display*
 struct XFocusChangeEvent{int type;unsigned long serial;int send_event;Display* display;Window window;int mode,detail;};
 union XEvent{int type;XAnyEvent xany;XKeyEvent xkey;XButtonEvent xbutton;XMotionEvent xmotion;XConfigureEvent xconfigure;XClientMessageEvent xclient;XFocusChangeEvent xfocus;long pad[24];};
 constexpr long KeyPressMask=1L<<0,KeyReleaseMask=1L<<1,ButtonPressMask=1L<<2,ButtonReleaseMask=1L<<3,PointerMotionMask=1L<<6,ExposureMask=1L<<15,StructureNotifyMask=1L<<17,FocusChangeMask=1L<<21,PropertyChangeMask=1L<<22;
-constexpr int KeyPress=2,KeyRelease=3,ButtonPress=4,ButtonRelease=5,MotionNotify=6,FocusIn=9,FocusOut=10,Expose=12,MapNotify=19,ConfigureNotify=22,PropertyNotify=28,ClientMessage=33;
+constexpr int KeyPress=2,KeyRelease=3,ButtonPress=4,ButtonRelease=5,MotionNotify=6,FocusIn=9,FocusOut=10,Expose=12,UnmapNotify=18,MapNotify=19,ConfigureNotify=22,PropertyNotify=28,ClientMessage=33;
 constexpr int ZPixmap=2;
 struct XApi{
  void* lib=nullptr;
@@ -434,6 +434,12 @@ struct RootlessCompositor::Impl{
    // (see apply_host_fs_state, shared decision in lsm/compositor.hpp).
    HostFsGuestState fs_guest{};
    bool host_minimized=false,guest_minimized=false;
+   // Parity item 316: a host restore of a guest-minimized window
+   // is pending the guest re-announcing it visible (Windows
+   // GuestMinimizeState.restore_pending), and a programmatic
+   // map/recreate for re-minimizing must not read as that restore.
+   bool restore_pending=false;
+   std::chrono::steady_clock::time_point suppress_restore_until{};
    bool parented=false; // set_parent / WM_TRANSIENT_FOR applied
    std::string monitor;
    std::string identity; // guest bundle ID
@@ -1473,7 +1479,9 @@ struct RootlessCompositor::Impl{
    self->apply_host_fs_state(e,it->second,maximized||fullscreen,
      w>0?w:e.client_w,h>0?h:e.client_h);
    if(activated)self->note_host_restored_locked(e,it->second);
+   else e.suppress_restore_until={}; // minimize took effect
    if(activated&&!e.wl_activated&&self->cb.on_window_action&&
+      !self->restore_suppressed_locked(e)&&
       !(e.desc.style_flags&0x20)){
      proto::WindowActionEvent ae{};ae.window_id=it->second;
      ae.action=static_cast<uint32_t>(proto::WindowActionKind::Focus);
@@ -1853,8 +1861,13 @@ struct RootlessCompositor::Impl{
  // Sending Minimize to the guest instead made the window vanish
  // from the guest enumeration, the host destroyed the rootless
  // window, and the taskbar icon disappeared with it.
+ bool restore_suppressed_locked(Entry& e){
+   return std::chrono::steady_clock::now()<e.suppress_restore_until;
+ }
  void minimize_host_locked(Entry& e){
    e.host_minimized=true;
+   // Minimizing again re-arms the guest Restore retry (item 315).
+   e.restore_pending=false;
    if(use_wayland()){
      if(e.xdg_toplevel){
        wl.proxy_marshal_flags(e.xdg_toplevel,13,nullptr,wl_wm_version,0);
@@ -1876,7 +1889,13 @@ struct RootlessCompositor::Impl{
  }
  void note_host_restored_locked(Entry& e,uint64_t id){
    if(!e.host_minimized)return;
+   // Parity item 316: the MapNotify/FocusIn/activated configure
+   // from our own map/recreate-to-re-minimize is not the user
+   // restoring the window; it must neither clear host_minimized
+   // nor send Restore to the guest.
+   if(restore_suppressed_locked(e))return;
    e.host_minimized=false;
+   if(e.guest_minimized)e.restore_pending=true;
    if(e.guest_minimized&&cb.on_window_action){
      proto::WindowActionEvent ae{};ae.window_id=id;
      ae.action=static_cast<uint32_t>(proto::WindowActionKind::Restore);
@@ -2234,6 +2253,10 @@ struct RootlessCompositor::Impl{
            x_read_wm_state_locked(wi->second,id);
        } else if(ev.type==ClientMessage&&static_cast<Atom>(ev.xclient.data.l[0])==wm_delete&&cb.on_window_action){
          proto::WindowActionEvent ae{};ae.window_id=id;ae.action=static_cast<uint32_t>(proto::WindowActionKind::Close);cb.on_window_action(ae);
+       } else if(ev.type==UnmapNotify){
+         // Parity item 316: our map+re-iconify landed; a later
+         // MapNotify is a genuine user restore again.
+         auto wi=wins.find(id);if(wi!=wins.end())wi->second.suppress_restore_until={};
        } else if(ev.type==MapNotify){
          auto wi=wins.find(id);if(wi!=wins.end())note_host_restored_locked(wi->second,id);
        } else if(ev.type==FocusIn){
@@ -2242,7 +2265,7 @@ struct RootlessCompositor::Impl{
          auto wi=wins.find(id);
          if(wi!=wins.end()&&wi->second.xic&&x.set_ic_focus)x.set_ic_focus(wi->second.xic);
          auto fwi=wins.find(id);
-         if(cb.on_window_action&&fwi!=wins.end()&&!(fwi->second.desc.style_flags&0x20)){proto::WindowActionEvent ae{};ae.window_id=id;ae.action=static_cast<uint32_t>(proto::WindowActionKind::Focus);cb.on_window_action(ae);}
+         if(cb.on_window_action&&fwi!=wins.end()&&!restore_suppressed_locked(fwi->second)&&!(fwi->second.desc.style_flags&0x20)){proto::WindowActionEvent ae{};ae.window_id=id;ae.action=static_cast<uint32_t>(proto::WindowActionKind::Focus);cb.on_window_action(ae);}
        } else if(ev.type==FocusOut){
          ++phys.x11_focus_out;note_physical(PK_X11_FOCUS_OUT,id);
          auto wi=wins.find(id);
@@ -2510,9 +2533,26 @@ bool RootlessCompositor::set_windows_visible(bool visible){
    std::lock_guard<std::recursive_mutex> lk(impl_->mu);
    for(auto&kv:impl_->wins){
      auto&e=kv.second;
-     if(e.win&&e.desc.visible){
-       // refresh_windows() may have taken the unchanged-heartbeat
-       // early return, which does not map; map explicitly here.
+     if(!e.win)continue;
+     // Parity item 316: refresh_windows() may have taken the
+     // unchanged-heartbeat early return, which does not map; map
+     // explicitly here, but by the shared return decision: a
+     // host/guest-minimized window maps and re-iconifies so its
+     // taskbar icon returns without un-minimizing it (the old
+     // unconditional map bypassed the heartbeat's do-not-
+     // un-iconify rule, and a guest-minimized window, descriptor
+     // invisible, never got its icon back), a normal or
+     // restore-pending window maps and draws, and a transient
+     // invisible window stays unmapped.
+     const int32_t action=window_mode_return_action(
+         e.desc.visible!=0,e.desc.style_flags,
+         e.host_minimized,e.restore_pending);
+     if(action==2){
+       e.suppress_restore_until=
+           std::chrono::steady_clock::now()+std::chrono::seconds(2);
+       impl_->x.map_window(impl_->dpy,e.win);
+       impl_->minimize_host_locked(e);
+     }else if(action==1){
        impl_->x.map_window(impl_->dpy,e.win);
        impl_->draw_locked(e);
      }
@@ -2563,10 +2603,15 @@ bool RootlessCompositor::create_or_update_window(const proto::WindowDescriptor& 
    // (Parity item 315: shared descriptor test, behaviour unchanged.)
    // taskbar icon, minimized; do not destroy or unmap it.
    e.guest_minimized=true;
-   if(impl_->windows_visible.load()&&(e.win||e.xdg_toplevel))
+   // Parity item 316: a pending Restore is not re-minimized by
+   // the heartbeat while the guest re-announces it visible.
+   if(impl_->windows_visible.load()&&(e.win||e.xdg_toplevel)&&
+      !e.restore_pending)
      impl_->minimize_host_locked(e);
  }else if(desc.visible){
-   e.guest_minimized=false;
+   e.guest_minimized=false;e.restore_pending=false;
+ }else{
+   e.guest_minimized=false;e.restore_pending=false;
  }
  if(size_changed&&!is_new){
    // Geometry and frame must apply atomically: drop the old frame so
@@ -2590,6 +2635,18 @@ bool RootlessCompositor::create_or_update_window(const proto::WindowDescriptor& 
      // at creation; retry now that this window exists.
      for(auto&kv:impl_->wins)
        if(kv.first!=desc.window_id)impl_->wl_parent_locked(kv.first,kv.second);
+     // Parity item 316: a surface recreated after Desktop mode
+     // (or created guest-minimized) re-minimizes a host/guest-
+     // minimized window by the shared return decision instead
+     // of popping up shown; the guest-minimize check above ran
+     // before the toplevel existed, so it could not minimize.
+     if(window_mode_return_action(desc.visible!=0,desc.style_flags,
+                                  e.host_minimized,
+                                  e.restore_pending)==2){
+       e.suppress_restore_until=
+           std::chrono::steady_clock::now()+std::chrono::seconds(2);
+       impl_->minimize_host_locked(e);
+     }
    }else{
      impl_->wl_parent_locked(desc.window_id,e);
      std::string name=title.empty()?"LSM":title;
@@ -2678,10 +2735,25 @@ bool RootlessCompositor::create_or_update_window(const proto::WindowDescriptor& 
    impl_->x_parent_locked(desc.window_id,e);
    for(auto&kv:impl_->wins)
      if(kv.first!=desc.window_id)impl_->x_parent_locked(kv.first,kv.second);
-   if(desc.visible&&!e.host_minimized)impl_->x.map_window(impl_->dpy,e.win);
+   // Parity item 316: created host/guest-minimized (e.g. first
+   // announced while minimized, or recreated on return from
+   // Desktop mode) maps and re-iconifies so the taskbar icon
+   // exists, by the shared return decision; a transient
+   // invisible window stays unmapped.
+   const int32_t return_action=window_mode_return_action(
+       desc.visible!=0,desc.style_flags,
+       e.host_minimized,e.restore_pending);
+   if(return_action==2){
+     e.suppress_restore_until=
+         std::chrono::steady_clock::now()+std::chrono::seconds(2);
+     impl_->x.map_window(impl_->dpy,e.win);
+     impl_->minimize_host_locked(e);
+   }else if(return_action==1){
+     impl_->x.map_window(impl_->dpy,e.win);
+   }
    // A newly opened app/folder window must come to the front, not open
    // behind the window it was launched from.
-   if((desc.focused||(desc.style_flags&0x20))&&impl_->x.raise_window)
+   if(return_action==1&&(desc.focused||(desc.style_flags&0x20))&&impl_->x.raise_window)
      impl_->x.raise_window(impl_->dpy,e.win);
    impl_->x_read_wm_state_locked(e,desc.window_id);
    if(impl_->xim&&!e.xic){

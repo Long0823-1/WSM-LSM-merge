@@ -1871,6 +1871,49 @@ int main() {
                    tr, true, 0x7, true, false, false) == 3);
     }
 
+    // Parity item 316: Desktop -> Window
+    // return restores the state the user
+    // left each window in (shared
+    // window_mode_return_action): minimized
+    // windows come back as taskbar icons,
+    // not un-minimized or icon-less.
+    {
+        using lsm::compositor::window_mode_return_action;
+        // Normal visible window: show.
+        assert(window_mode_return_action(
+                   true, 0x7, false, false) == 1);
+        // Host-only minimized (guest visible):
+        // show minimized, do not un-minimize.
+        assert(window_mode_return_action(
+                   true, 0x7, true, false) == 2);
+        // Guest-minimized, host iconic or not:
+        // show minimized so the icon returns.
+        assert(window_mode_return_action(
+                   false, 0x7, true, false) == 2);
+        assert(window_mode_return_action(
+                   false, 0x7, false, false) == 2);
+        // Restore pending (user restored, guest
+        // re-announce outstanding): show, do
+        // not re-minimize.
+        assert(window_mode_return_action(
+                   false, 0x7, false, true) == 1);
+        assert(window_mode_return_action(
+                   false, 0x7, true, true) == 1);
+        // Transient invisible: stay hidden,
+        // minimized flags do not resurrect it.
+        assert(window_mode_return_action(
+                   false, 0x27, false, false) == 0);
+        assert(window_mode_return_action(
+                   false, 0x27, true, false) == 0);
+        assert(window_mode_return_action(
+                   false, 0x20, false, true) == 0);
+        // Visible transient (menu): show.
+        assert(window_mode_return_action(
+                   true, 0x27, false, false) == 1);
+        assert(window_mode_return_action(
+                   true, 0x27, true, false) == 2);
+    }
+
     std::cout << "lsm_app_install_status_tests: ok\n";
     return 0;
 }

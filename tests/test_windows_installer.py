@@ -509,6 +509,17 @@ class WindowsNativeParityContract(unittest.TestCase):
         # hide, guest-minimized minimizes keeping the icon).
         self.assertIn("apply_guest_minimize(entry)", comp)
         self.assertIn("guest_minimize_sync_action", comp)
+        # Parity item 316: Desktop -> Window return uses the
+        # shared return decision on both OSes, so a minimized
+        # window comes back as a taskbar icon instead of being
+        # un-minimized (Windows SW_SHOWNA fallback / Linux X11
+        # unconditional re-map) or staying icon-less.
+        self.assertIn("window_mode_return_action", comp)
+        self.assertIn("SW_SHOWMINNOACTIVE", comp)
+        linux_comp = read(
+            "src/lsm-compositor/src/compositor_linux.cpp")
+        self.assertIn("window_mode_return_action", linux_comp)
+        self.assertIn("restore_pending", linux_comp)
         self.assertIn("MsgType::SetRootlessVisible", self.daemon)
         self.assertIn("needs_restart", self.daemon)
         # Fresh Tahoe finish syncs the app library (only six seeded
