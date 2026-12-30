@@ -170,6 +170,79 @@ inline float horizontal_wheel_delta_x(
            static_cast<float>(wheel_unit);
 }
 
+// Parity item 313: the mouse side buttons
+// (back/forward) never reached the guest as
+// themselves, although the protocol already
+// defines them (button 3 = x1, 4 = x2). The
+// Windows compositor handled no
+// WM_XBUTTON* message, so they fell to
+// DefWindowProc; the streamer dropped every
+// button above 2; Linux Wayland mapped an
+// unlisted evdev code (BTN_SIDE 0x113 /
+// BTN_EXTRA 0x114) to button 0, so pressing
+// back acted as a left click in the guest;
+// and X11 forwarded buttons 8/9 raw (click
+// count read as middle), which the streamer
+// dropped and the guest agent read as a
+// centre-button click. The host-code ->
+// protocol-button table now lives once here
+// (-1 = not a guest button: drop it instead
+// of guessing left/middle), Windows reports
+// WM_XBUTTONDOWN/UP/DBLCLK, and the streamer
+// queues the QMP side/extra buttons (held-
+// button release included). Buttons 0-2 keep
+// their exact values on every path. Still a
+// feature gap: bridge windows forward 3/4 to
+// the guest agent, which posts every button
+// above 1 as other/centre until the next
+// agent release teaches it button numbers
+// 3/4. Success behaviour and bytes are
+// otherwise unchanged.
+inline int32_t mouse_button_from_evdev_code(
+    uint32_t code) {
+    switch (code) {
+        case 0x110: return 0;  // BTN_LEFT
+        case 0x111: return 1;  // BTN_RIGHT
+        case 0x112: return 2;  // BTN_MIDDLE
+        case 0x113: return 3;  // BTN_SIDE (back)
+        case 0x114: return 4;  // BTN_EXTRA (forward)
+        default: return -1;
+    }
+}
+
+inline int32_t mouse_button_from_x11_button(
+    uint32_t button) {
+    switch (button) {
+        case 1: return 0;
+        case 3: return 1;
+        case 2: return 2;
+        case 8: return 3;  // back
+        case 9: return 4;  // forward
+        default: return -1;  // 4-7 are wheel
+    }
+}
+
+inline int32_t mouse_button_from_windows_xbutton(
+    uint32_t xbutton) {
+    switch (xbutton) {
+        case 1: return 3;  // XBUTTON1 (back)
+        case 2: return 4;  // XBUTTON2 (forward)
+        default: return -1;
+    }
+}
+
+inline const char* qmp_mouse_button_name(
+    int32_t button) {
+    switch (button) {
+        case 0: return "left";
+        case 1: return "right";
+        case 2: return "middle";
+        case 3: return "side";
+        case 4: return "extra";
+        default: return "";
+    }
+}
+
 // Parity item 303: a framed (non-popup) bridge
 // window on Windows was placed by its window
 // rectangle at tracked bounds x UI scale, so

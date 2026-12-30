@@ -2138,7 +2138,7 @@ bool WindowStreamer::on_mouse_button(const proto::InputMouseButtonEvent& ev) {
         // windows keep the bridge path.
         if ((ev.window_id & kIdBase) == 0) return false;
         if (ev.pressed) {
-            if (ev.button <= 2) {
+            if (ev.button <= 4) {  // item 313: side buttons warn too
                 const int64_t now = now_ms();
                 const bool already_warned =
                     now - last_vanished_pointer_warn_ms_.load() < 10000;
@@ -2152,7 +2152,7 @@ bool WindowStreamer::on_mouse_button(const proto::InputMouseButtonEvent& ev) {
                         << warning << "\n";
                 }
             }
-        } else if (ev.button <= 2) {
+        } else if (ev.button <= 4) {  // item 313: held side release
             const uint32_t bit = 1u << ev.button;
             bool was_held = false;
             {
@@ -2162,13 +2162,17 @@ bool WindowStreamer::on_mouse_button(const proto::InputMouseButtonEvent& ev) {
             }
             suppressed_buttons_.fetch_and(~bit);
             if (was_held) {
-                const char* b = ev.button == 1 ? "right" : ev.button == 2 ? "middle" : "left";
+                const char* b = compositor::qmp_mouse_button_name(ev.button);
                 queue_events(std::string("E{\"type\":\"btn\",\"data\":{\"down\":false,\"button\":\"") + b + "\"}}");
             }
         }
         return true;
     }
-    if (ev.button > 2) return true;
+    // Parity item 313: side buttons queue QMP
+    // side/extra instead of being dropped; an
+    // unlisted button still goes nowhere.
+    if (!*compositor::qmp_mouse_button_name(ev.button))
+        return true;
     const uint32_t bit = 1u << ev.button;
     if (g.wid == kMenuBarWid && ev.pressed) menubar_click_ms_.store(now_ms());
     release_held_input(false, {}, static_cast<int>(ev.button));
@@ -2192,7 +2196,7 @@ bool WindowStreamer::on_mouse_button(const proto::InputMouseButtonEvent& ev) {
         if (ev.pressed) held_buttons_ |= bit;
         else held_buttons_ &= ~bit;
     }
-    const char* b = ev.button == 1 ? "right" : ev.button == 2 ? "middle" : "left";
+    const char* b = compositor::qmp_mouse_button_name(ev.button);
     queue_events(std::string("E{\"type\":\"btn\",\"data\":{\"down\":") + (ev.pressed ? "true" : "false") +
                  ",\"button\":\"" + b + "\"}}");
     return true;
@@ -2278,9 +2282,11 @@ void WindowStreamer::release_held_input(bool all, const std::string& except_key,
         }
         // GetAsyncKeyState reads the physical buttons; Windows' button swap maps them.
         const bool swap = GetSystemMetrics(SM_SWAPBUTTON) != 0;
-        const int vks[3] = {swap ? VK_RBUTTON : VK_LBUTTON, swap ? VK_LBUTTON : VK_RBUTTON, VK_MBUTTON};
-        const char* names[3] = {"left", "right", "middle"};
-        for (int b = 0; b < 3; ++b) {
+        // Item 313: held side buttons release too.
+        const int vks[5] = {swap ? VK_RBUTTON : VK_LBUTTON, swap ? VK_LBUTTON : VK_RBUTTON,
+                            VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2};
+        const char* names[5] = {"left", "right", "middle", "side", "extra"};
+        for (int b = 0; b < 5; ++b) {
             if (!(held_buttons_ & (1u << b)) || b == except_button || (!all && down(vks[b]))) continue;
             held_buttons_ &= ~(1u << b);
             buttons.push_back(names[b]);

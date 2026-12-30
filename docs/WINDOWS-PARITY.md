@@ -11769,6 +11769,53 @@ Linux packaging scripts only.
     corner-only / restore plans, blocked
     targets, skip warnings).
     Real-hardware readback 🔬.
+313. ✅ Mouse side buttons (back/forward)
+    reach the guest as themselves. The
+    protocol already defined them (button
+    3 = x1, 4 = x2), but no host path
+    produced them: the Windows compositor
+    handled no WM_XBUTTON* message, so
+    they fell to DefWindowProc, and the
+    streamer dropped every button above
+    2; Linux Wayland mapped an unlisted
+    evdev code (BTN_SIDE 0x113 /
+    BTN_EXTRA 0x114) to button 0, so
+    pressing back acted as a left click
+    in the guest; X11 forwarded buttons
+    8/9 raw with the click count read as
+    middle, which the streamer dropped
+    and the guest agent read as a
+    centre-button click. The host-code ->
+    protocol-button table now lives once
+    in the shared `lsm/compositor.hpp`
+    (mouse_button_from_evdev_code /
+    _x11_button / _windows_xbutton, -1 =
+    not a guest button: dropped instead
+    of guessed as left/middle; X11 wheel
+    buttons 4-7 stay scroll, item 302);
+    Windows reports WM_XBUTTONDOWN/UP/
+    DBLCLK (capture held across side
+    buttons, TRUE returned as the message
+    asks), and the streamer queues QMP
+    side/extra (qmp_mouse_button_name),
+    held-button and blanket release
+    included, with a vanished-window side
+    press named like a click (items
+    297/299). Buttons 0-2 keep their
+    exact values on every path. Still a
+    feature gap: bridge windows forward
+    3/4 to the guest agent, which posts
+    every button above 1 as other/centre
+    until the next agent release teaches
+    it button numbers 3/4; the Windows
+    JIS VK real-device check (item 307)
+    also remains. Success behaviour and
+    bytes are otherwise unchanged.
+    Both-OS `lsm_app_install_status_tests`
+    extended (already-mapped buttons
+    pinned, side buttons per host path,
+    unlisted/wheel codes dropped, QMP
+    names). Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

@@ -1340,7 +1340,7 @@ int main(int argc, char** argv) {
         if (streamer.on_mouse_button(ev)) return;
         const auto point = bridge_point(ev.window_id, ev.x, ev.y);
         if (!point.deliver && ev.pressed) {
-            if (ev.button <= 2)
+            if (ev.button <= 4)  // item 313: side buttons warn too
                 warn_bridge_vanished(
                     lsm::runtime::CoveredWindowInput::Click);
             return;

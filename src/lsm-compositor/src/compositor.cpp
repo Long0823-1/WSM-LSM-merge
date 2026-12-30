@@ -1033,11 +1033,20 @@ struct RootlessCompositor::Impl {
             case WM_LBUTTONDOWN: case WM_LBUTTONUP:
             case WM_RBUTTONDOWN: case WM_RBUTTONUP:
             case WM_MBUTTONDOWN: case WM_MBUTTONUP:
-            case WM_LBUTTONDBLCLK: case WM_RBUTTONDBLCLK: case WM_MBUTTONDBLCLK: {
-                const bool pressed = msg != WM_LBUTTONUP && msg != WM_RBUTTONUP && msg != WM_MBUTTONUP;
+            case WM_LBUTTONDBLCLK: case WM_RBUTTONDBLCLK: case WM_MBUTTONDBLCLK:
+            // Parity item 313: side buttons
+            // (back/forward) were not handled
+            // at all and fell to DefWindowProc.
+            case WM_XBUTTONDOWN: case WM_XBUTTONUP:
+            case WM_XBUTTONDBLCLK: {
+                const bool xbutton = msg == WM_XBUTTONDOWN ||
+                    msg == WM_XBUTTONUP || msg == WM_XBUTTONDBLCLK;
+                const bool pressed = msg != WM_LBUTTONUP && msg != WM_RBUTTONUP &&
+                    msg != WM_MBUTTONUP && msg != WM_XBUTTONUP;
                 // Keep receiving moves while a button is held (drags that leave the window).
                 if (pressed) SetCapture(hwnd);
-                else if (!(wParam & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON))) {
+                else if (!(wParam & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON |
+                                     MK_XBUTTON1 | MK_XBUTTON2))) {
                     // Item 300: this release is ours,
                     // not a capture steal. The flag is
                     // consumed by the WM_CAPTURECHANGED
@@ -1052,15 +1061,26 @@ struct RootlessCompositor::Impl {
                     ev.window_id = wid;
                     ev.x = GET_X_LPARAM(lParam);
                     ev.y = GET_Y_LPARAM(lParam);
-                    if (!self->map_point(wid, ev.x, ev.y) && pressed) return 0;
-                    ev.button = (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP || msg == WM_LBUTTONDBLCLK) ? 0
-                              : (msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP || msg == WM_RBUTTONDBLCLK) ? 1 : 2;
+                    if (!self->map_point(wid, ev.x, ev.y) && pressed)
+                        return xbutton ? TRUE : 0;
+                    if (xbutton) {
+                        const int32_t button =
+                            mouse_button_from_windows_xbutton(
+                                GET_XBUTTON_WPARAM(wParam));
+                        if (button < 0) return TRUE;
+                        ev.button = static_cast<uint8_t>(button);
+                    } else {
+                        ev.button = (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP || msg == WM_LBUTTONDBLCLK) ? 0
+                                  : (msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP || msg == WM_RBUTTONDBLCLK) ? 1 : 2;
+                    }
                     ev.pressed = pressed ? 1 : 0;
-                    ev.clicks = (msg == WM_LBUTTONDBLCLK || msg == WM_RBUTTONDBLCLK || msg == WM_MBUTTONDBLCLK) ? 2 : 1;
+                    ev.clicks = (msg == WM_LBUTTONDBLCLK || msg == WM_RBUTTONDBLCLK ||
+                                 msg == WM_MBUTTONDBLCLK || msg == WM_XBUTTONDBLCLK) ? 2 : 1;
                     ev.modifiers = current_modifiers();
                     self->callbacks.on_mouse_button(ev);
                 }
-                return 0;
+                // WM_XBUTTON* asks for TRUE when handled.
+                return xbutton ? TRUE : 0;
             }
             case WM_MOUSEWHEEL:
             case WM_MOUSEHWHEEL:

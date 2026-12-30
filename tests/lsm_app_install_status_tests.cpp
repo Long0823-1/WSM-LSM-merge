@@ -1733,6 +1733,55 @@ int main() {
                "fullscreen/maximize again.");
     }
 
+    // Parity item 313: mouse side buttons
+    // (back/forward) reach the guest as
+    // protocol buttons 3/4 on every host
+    // path, instead of Windows dropping
+    // WM_XBUTTON*, Wayland reading an
+    // unlisted code as a left click, X11
+    // forwarding raw 8/9, and the streamer
+    // dropping buttons above 2.
+    {
+        using lsm::compositor::mouse_button_from_evdev_code;
+        using lsm::compositor::mouse_button_from_windows_xbutton;
+        using lsm::compositor::mouse_button_from_x11_button;
+        using lsm::compositor::qmp_mouse_button_name;
+        // Already-mapped buttons keep their
+        // exact protocol values.
+        assert(mouse_button_from_evdev_code(0x110) == 0);
+        assert(mouse_button_from_evdev_code(0x111) == 1);
+        assert(mouse_button_from_evdev_code(0x112) == 2);
+        assert(mouse_button_from_x11_button(1) == 0);
+        assert(mouse_button_from_x11_button(3) == 1);
+        assert(mouse_button_from_x11_button(2) == 2);
+        // Side buttons on each host path.
+        assert(mouse_button_from_evdev_code(0x113) == 3);
+        assert(mouse_button_from_evdev_code(0x114) == 4);
+        assert(mouse_button_from_x11_button(8) == 3);
+        assert(mouse_button_from_x11_button(9) == 4);
+        assert(mouse_button_from_windows_xbutton(1) == 3);
+        assert(mouse_button_from_windows_xbutton(2) == 4);
+        // Unlisted codes are dropped, never
+        // guessed as left/middle; X11 wheel
+        // buttons stay scroll (item 302).
+        assert(mouse_button_from_evdev_code(0x115) == -1);
+        assert(mouse_button_from_evdev_code(0) == -1);
+        assert(mouse_button_from_x11_button(4) == -1);
+        assert(mouse_button_from_x11_button(7) == -1);
+        assert(mouse_button_from_x11_button(10) == -1);
+        assert(mouse_button_from_x11_button(0) == -1);
+        assert(mouse_button_from_windows_xbutton(0) == -1);
+        assert(mouse_button_from_windows_xbutton(3) == -1);
+        // QMP names the streamer queues.
+        assert(std::string(qmp_mouse_button_name(0)) == "left");
+        assert(std::string(qmp_mouse_button_name(1)) == "right");
+        assert(std::string(qmp_mouse_button_name(2)) == "middle");
+        assert(std::string(qmp_mouse_button_name(3)) == "side");
+        assert(std::string(qmp_mouse_button_name(4)) == "extra");
+        assert(std::string(qmp_mouse_button_name(5)).empty());
+        assert(std::string(qmp_mouse_button_name(-1)).empty());
+    }
+
     std::cout << "lsm_app_install_status_tests: ok\n";
     return 0;
 }
