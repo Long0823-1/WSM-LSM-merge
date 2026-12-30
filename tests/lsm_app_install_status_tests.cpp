@@ -1782,6 +1782,95 @@ int main() {
         assert(std::string(qmp_mouse_button_name(-1)).empty());
     }
 
+    // Parity item 315: guest-minimized
+    // bridge windows minimize the host
+    // window (taskbar icon stays) and a
+    // host restore sends Restore, like
+    // Linux, instead of SW_HIDE with no
+    // way back from the taskbar.
+    {
+        using lsm::compositor::GuestMinimizeState;
+        using lsm::compositor::guest_minimize_host_minimized;
+        using lsm::compositor::guest_minimize_host_restored;
+        using lsm::compositor::guest_minimize_summary_minimized;
+        using lsm::compositor::guest_minimize_sync_action;
+        using lsm::compositor::guest_minimized_descriptor;
+        // Descriptor test: agent guest-
+        // minimized is visible=0 style 0x7;
+        // transient 0x20 and visible are not.
+        assert(guest_minimized_descriptor(false, 0x7));
+        assert(!guest_minimized_descriptor(false, 0x27));
+        assert(!guest_minimized_descriptor(true, 0x7));
+        GuestMinimizeState st{};
+        // Shown window, guest minimizes:
+        // minimize host, heartbeat dedupes
+        // once iconic.
+        assert(guest_minimize_sync_action(
+                   st, false, 0x7, true, false, true) == 1);
+        assert(st.guest_minimized);
+        assert(guest_minimize_sync_action(
+                   st, false, 0x7, true, true, true) == 0);
+        assert(guest_minimize_summary_minimized(st, true));
+        assert(guest_minimize_summary_minimized(st, false));
+        // Taskbar restore sends Restore once;
+        // the heartbeat must not re-minimize
+        // while the guest re-announces.
+        assert(guest_minimize_host_restored(st));
+        assert(!guest_minimize_host_restored(st));
+        assert(guest_minimize_sync_action(
+                   st, false, 0x7, true, false, true) == 0);
+        // Minimizing again by hand re-arms
+        // the restore retry.
+        guest_minimize_host_minimized(st);
+        assert(guest_minimize_host_restored(st));
+        // Guest re-announces visible: state
+        // clears, shown window left alone.
+        assert(guest_minimize_sync_action(
+                   st, true, 0x7, true, false, true) == 0);
+        assert(!st.guest_minimized && !st.restore_pending);
+        assert(!guest_minimize_summary_minimized(st, false));
+        assert(guest_minimize_summary_minimized(st, true));
+        // Host-only minimize: restore sends
+        // nothing, sync leaves it iconic.
+        assert(!guest_minimize_host_restored(st));
+        assert(guest_minimize_sync_action(
+                   st, true, 0x7, true, true, true) == 0);
+        // Guest un-minimizes itself while
+        // host-minimized: host stays as left.
+        GuestMinimizeState self{};
+        assert(guest_minimize_sync_action(
+                   self, false, 0x7, true, false, true) == 1);
+        assert(guest_minimize_sync_action(
+                   self, true, 0x7, true, true, true) == 0);
+        assert(!self.guest_minimized);
+        // Created guest-minimized / hidden:
+        // minimize action (icon appears).
+        GuestMinimizeState created{};
+        assert(guest_minimize_sync_action(
+                   created, false, 0x7, true,
+                   false, false) == 1);
+        // Desktop mode hides even guest-
+        // minimized; returning re-applies
+        // minimize instead of hide/show.
+        GuestMinimizeState desk{};
+        assert(guest_minimize_sync_action(
+                   desk, false, 0x7, false, false, true) == 2);
+        assert(desk.guest_minimized);
+        assert(guest_minimize_sync_action(
+                   desk, false, 0x7, true, false, false) == 1);
+        // Transient invisible and Desktop
+        // mode still hide; a hidden visible
+        // window shows without activating.
+        GuestMinimizeState tr{};
+        assert(guest_minimize_sync_action(
+                   tr, false, 0x27, true, false, true) == 2);
+        assert(!tr.guest_minimized);
+        assert(guest_minimize_sync_action(
+                   tr, true, 0x7, false, false, true) == 2);
+        assert(guest_minimize_sync_action(
+                   tr, true, 0x7, true, false, false) == 3);
+    }
+
     std::cout << "lsm_app_install_status_tests: ok\n";
     return 0;
 }
