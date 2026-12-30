@@ -1957,7 +1957,7 @@ void WindowStreamer::capture_loop() {
                         if (q[2] > 220 && q[1] > 150 && q[1] < 215 && q[0] < 110) { yx += rx; yy += ry; ++yn; }
                         else if (q[1] > 160 && q[2] < 130 && q[0] < 130) { gx += rx; gy += ry; ++gn; }
                     }
-                std::lock_guard<std::mutex> lk2(mu_);
+                std::lock_guard<std::recursive_mutex> lk2(mu_);
                 auto w = wins_.find(o.wid);
                 if (w != wins_.end()) {
                     // The pixel-count threshold scales with the
