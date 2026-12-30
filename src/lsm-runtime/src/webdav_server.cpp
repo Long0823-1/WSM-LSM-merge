@@ -1,5 +1,6 @@
 #include "lsm/webdav_server.hpp"
 #include "lsm/webdav_mutation_answers.hpp"
+#include "lsm/webdav_range_answers.hpp"
 #include "lsm/shared_folders_linux.hpp"
 
 #include <winsock2.h>
@@ -589,21 +590,30 @@ void WebDavServer::serve(uintptr_t sock) {
                 out = response(200, "OK", t.share_mode ? "<html><body>WSM: shared folders for macOS.</body></html>"
                                                         : "<html><body>LSM: Windows drives for macOS.</body></html>", "text/html");
             } else {
-                uint64_t size = fs::file_size(t.path, ec);
-                uint64_t from = 0, to_ = size ? size - 1 : 0;
-                bool ranged = false;
-                std::string range = r.header("range");
-                if (range.rfind("bytes=", 0) == 0 && size) {
-                    std::string spec = range.substr(6);
-                    size_t dash = spec.find('-');
-                    if (dash != std::string::npos) {
-                        std::string a = spec.substr(0, dash), b = spec.substr(dash + 1);
-                        if (a.empty()) { uint64_t n = std::strtoull(b.c_str(), nullptr, 10); from = n >= size ? 0 : size - n; }
-                        else { from = std::strtoull(a.c_str(), nullptr, 10); if (!b.empty()) to_ = std::min<uint64_t>(std::strtoull(b.c_str(), nullptr, 10), size - 1); }
-                        ranged = from <= to_ && from < size;
-                    }
-                }
-                uint64_t len = size ? (to_ - from + 1) : 0;
+                std::error_code size_ec;
+                uint64_t size = fs::file_size(t.path, size_ec);
+                if (size_ec) {
+                    // No truthful length exists; a wrapped
+                    // file_size error value must not become
+                    // the Content-Length (item 314).
+                    out = response(403, "Forbidden");
+                } else {
+                // Item 314: valid range 206, valid but
+                // non-overlapping 416, anything else
+                // ignored (200 whole file, like Linux);
+                // the length can no longer wrap.
+                const WebDavRange range =
+                    parse_webdav_range(r.header("range"), size);
+                if (range.kind == WebDavRange::Kind::Unsatisfiable) {
+                    out = response(416, "Range Not Satisfiable", {}, {},
+                                   "Accept-Ranges: bytes\r\n"
+                                   "Content-Range: bytes */" +
+                                       std::to_string(size) + "\r\n");
+                } else {
+                const bool ranged =
+                    range.kind == WebDavRange::Kind::Partial;
+                const uint64_t from = range.from, to_ = range.to;
+                const uint64_t len = range.length;
                 std::ostringstream hd;
                 hd << "HTTP/1.1 " << (ranged ? "206 Partial Content" : "200 OK") << "\r\nServer: LSM\r\nAccept-Ranges: bytes\r\n"
                    << "Content-Type: " << mime_of(t.path) << "\r\nContent-Length: " << len << "\r\n"
@@ -628,6 +638,8 @@ void WebDavServer::serve(uintptr_t sock) {
                 }
                 if (close_after) break;
                 continue;
+                }
+                }
             }
         } else if (r.method == "PUT") {
             if (t.root || t.segs.size() < 2) {
