@@ -351,6 +351,43 @@ inline bool window_size_action_due(
     return size_kind != 1 && size_kind != 2;
 }
 
+// Parity item 308: item 304 stopped a
+// maximized host window sending its
+// work-area geometry to the guest, but the
+// descriptor sync still placed the host
+// window itself: every heartbeat compared
+// the maximized (work-area) rectangle with
+// the tracked guest bounds, found them
+// different, and SetWindowPos'd the window
+// back to the guest bounds -- maximizing a
+// framed bridge window was undone by the
+// next sync (~100 ms), and a UI-scale
+// rescale did the same. Linux keeps the
+// host client size while maximized/
+// fullscreen (host_sized: resetting it on
+// every descriptor update shrank the
+// window back below the monitor). Sync and
+// rescale placement are now suppressed
+// while maximized, like the in-move and
+// fullscreen cases; the tracked bounds and
+// drawing still update, and restoring
+// returns to the pre-maximize rectangle,
+// which the next sync then reconciles with
+// the tracked bounds. (Host-maximize
+// resizing the guest to the host aspect,
+// as Linux does, remains the feature gap
+// items 304-306 left; this is its sync-
+// placement prerequisite.) Minimized
+// placement is unchanged: placing an iconic
+// window updates its restored rectangle,
+// which is where a guest move made while
+// minimized should land.
+inline bool window_sync_placement_due(
+    bool in_move, bool fullscreen,
+    bool maximized) {
+    return !in_move && !fullscreen && !maximized;
+}
+
 // Parity item 305: item 304's conversions
 // assumed the retained frame covers the
 // whole guest window (frame = bounds x

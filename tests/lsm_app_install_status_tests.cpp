@@ -1346,6 +1346,36 @@ int main() {
         assert(vk_to_mac_keycode(0xFF) == 0xFF);
     }
 
+    // Parity item 308: descriptor-sync and
+    // rescale placement are suppressed while
+    // the host window is maximized (its
+    // work-area rectangle never matches the
+    // tracked guest bounds, so placing it
+    // there undid the maximize on the next
+    // heartbeat), as they already were
+    // in-move and in fullscreen.
+    {
+        using lsm::compositor::window_sync_placement_due;
+        // Ordinary window: placement due.
+        assert(window_sync_placement_due(
+            false, false, false));
+        // Each host-owned state suppresses
+        // it on its own.
+        assert(!window_sync_placement_due(
+            true, false, false));
+        assert(!window_sync_placement_due(
+            false, true, false));
+        assert(!window_sync_placement_due(
+            false, false, true));
+        // Combinations stay suppressed.
+        assert(!window_sync_placement_due(
+            true, true, true));
+        assert(!window_sync_placement_due(
+            false, true, true));
+        assert(!window_sync_placement_due(
+            true, false, true));
+    }
+
     std::cout << "lsm_app_install_status_tests: ok\n";
     return 0;
 }
