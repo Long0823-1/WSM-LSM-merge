@@ -1376,6 +1376,53 @@ int main() {
             true, false, true));
     }
 
+    // Parity item 309: a maximized host
+    // window aspect-fits and centres the
+    // frame in the work-area client (Linux
+    // host_fit_scale / host_offset_*)
+    // instead of drawing at the tracked
+    // bounds in the top-left; fullscreen
+    // keeps its own fitted path and menus
+    // never fit.
+    {
+        using lsm::compositor::host_maximized_fit_rect;
+        using lsm::compositor::maximized_fit_drawing;
+        assert(maximized_fit_drawing(false, true, false));
+        assert(!maximized_fit_drawing(false, false, false));
+        assert(!maximized_fit_drawing(true, true, false));
+        assert(!maximized_fit_drawing(false, true, true));
+        // Wide source: fills the width,
+        // letterboxed top/bottom.
+        auto fit = host_maximized_fit_rect(
+            1600, 1000, 1000, 500);
+        assert(fit.x == 0 && fit.y == 100 &&
+               fit.width == 1600 && fit.height == 800);
+        // Tall source: fills the height,
+        // letterboxed left/right.
+        fit = host_maximized_fit_rect(
+            1600, 1000, 500, 1000);
+        assert(fit.x == 550 && fit.y == 0 &&
+               fit.width == 500 && fit.height == 1000);
+        // Exact aspect fills the client.
+        fit = host_maximized_fit_rect(
+            1600, 1000, 800, 500);
+        assert(fit.x == 0 && fit.y == 0 &&
+               fit.width == 1600 && fit.height == 1000);
+        // A source larger than the client
+        // scales down, never cropped.
+        fit = host_maximized_fit_rect(
+            800, 600, 1600, 900);
+        assert(fit.x == 0 && fit.y == 75 &&
+               fit.width == 800 && fit.height == 450);
+        // Degenerate sizes fit nothing.
+        fit = host_maximized_fit_rect(0, 1000, 800, 500);
+        assert(fit.width == 0 && fit.height == 0);
+        fit = host_maximized_fit_rect(1600, 1000, 0, 500);
+        assert(fit.width == 0 && fit.height == 0);
+        fit = host_maximized_fit_rect(1600, -1, 800, 500);
+        assert(fit.width == 0 && fit.height == 0);
+    }
+
     std::cout << "lsm_app_install_status_tests: ok\n";
     return 0;
 }

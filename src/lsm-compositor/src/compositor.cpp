@@ -221,6 +221,20 @@ struct RootlessCompositor::Impl {
         const int sh = entry.surface_h ? static_cast<int>(entry.surface_h) : entry.bounds.height;
         if (entry.fullscreen || entry.bounds.width <= 0 || entry.bounds.height <= 0)
             return window_viewport(client_w, client_h, sw, sh, entry.fullscreen);
+        // Parity item 309: a maximized host
+        // window aspect-fits and centres the
+        // frame in the work-area client, as
+        // Linux host-scales it, instead of
+        // drawing at the tracked bounds in
+        // the top-left over dead space.
+        if (maximized_fit_drawing(
+                entry.fullscreen,
+                IsZoomed(entry.hwnd) != FALSE,
+                entry.menu)) {
+            const auto fit = host_maximized_fit_rect(
+                client_w, client_h, sw, sh);
+            return {fit.x, fit.y, fit.width, fit.height};
+        }
         const float k = drawn_scale.load();
         const float d = std::max(0.25f, frame_density.load());
         // The frame at its true size (pixels / density x UI scale), top-left aligned; parts of
@@ -240,7 +254,15 @@ struct RootlessCompositor::Impl {
         const auto view = frame_view(entry, client.right, client.bottom);
         D2D_MATRIX_3X2_F transform{view.width / entry.surface_w, 0, 0, view.height / entry.surface_h, view.x, view.y};
         entry.dcomp_visual->SetTransform(transform);
-        if (entry.fullscreen && !entry.background_visual) {
+        // Parity item 309: the black
+        // letterbox backs the maximized fit
+        // as well as fullscreen.
+        const bool fitted = entry.fullscreen ||
+            maximized_fit_drawing(
+                entry.fullscreen,
+                IsZoomed(entry.hwnd) != FALSE,
+                entry.menu);
+        if (fitted && !entry.background_visual) {
             if (SUCCEEDED(dcomp_device->CreateSurface(1, 1, DXGI_FORMAT_B8G8R8A8_UNORM,
                     DXGI_ALPHA_MODE_PREMULTIPLIED, &entry.background_surface))) {
                 ComPtr<ID3D11Texture2D> texture; POINT offset{};
@@ -260,7 +282,7 @@ struct RootlessCompositor::Impl {
         if (entry.background_visual) {
             D2D_MATRIX_3X2_F background{static_cast<float>(client.right), 0, 0, static_cast<float>(client.bottom), 0, 0};
             entry.background_visual->SetTransform(background);
-            entry.background_visual->SetContent(entry.fullscreen ? entry.background_surface.Get() : nullptr);
+            entry.background_visual->SetContent(fitted ? entry.background_surface.Get() : nullptr);
         }
         dcomp_device->Commit();
     }
@@ -278,7 +300,18 @@ struct RootlessCompositor::Impl {
         // over the clipped strip; the source extent is the drawn crop in
         // points in every state (unclipped / no surface: the old bounds).
         int src_w, src_h;
-        if (!entry.fullscreen) {
+        // Parity item 309: while maximized
+        // the view is the fitted rectangle,
+        // so the source extent is the drawn
+        // crop (as in fullscreen), not
+        // view / UI scale -- that would
+        // inflate guest points by the fit.
+        const bool fitted = entry.fullscreen ||
+            maximized_fit_drawing(
+                entry.fullscreen,
+                IsZoomed(entry.hwnd) != FALSE,
+                entry.menu);
+        if (!fitted) {
             const float k = drawn_scale.load();
             src_w = std::max(1, static_cast<int>(std::lround(view.width / k)));
             src_h = std::max(1, static_cast<int>(std::lround(view.height / k)));
@@ -622,7 +655,8 @@ struct RootlessCompositor::Impl {
                         // title bar: a press there in macOS moves the window).
                         std::lock_guard<std::recursive_mutex> lock(self->mutex);
                         auto it = self->windows.find(wid);
-                        if (it != self->windows.end() && !it->second->menu && !it->second->fullscreen) {
+                        if (it != self->windows.end() && !it->second->menu && !it->second->fullscreen &&
+                            !IsZoomed(hwnd)) {
                             RECT client{}; GetClientRect(hwnd, &client);
                             // Parity item 305: pt is in
                             // host client pixels, so the
