@@ -11816,6 +11816,50 @@ Linux packaging scripts only.
     pinned, side buttons per host path,
     unlisted/wheel codes dropped, QMP
     names). Real-hardware readback 🔬.
+314. ✅ A Windows WebDAV Range past the
+    end of the file answers 416, not a
+    wrapped Content-Length. GET/HEAD
+    computed the body length as
+    to - from + 1 in uint64_t with from
+    taken verbatim from the header, so
+    a range starting past EOF (or
+    ending before it starts) answered
+    200 with a near-2^64
+    Content-Length: a HEAD client
+    waited for a body that could never
+    arrive and the keep-alive
+    connection desynced, and a GET
+    broke the connection after the
+    headers. Non-numeric bounds also
+    read as 0 through strtoull, so
+    "bytes=abc-def" answered a 206 for
+    byte 0. Linux ignores Range
+    entirely (a plain 200), which HTTP
+    allows; Windows advertises
+    Accept-Ranges, so the decision now
+    lives in shared
+    `lsm/webdav_range_answers.hpp`: a
+    valid range is served 206 clamped
+    to the file (suffix ranges
+    included, overflow saturating), a
+    valid range with no overlap --
+    past EOF, a zero suffix, any range
+    of an empty file -- is 416 with
+    Content-Range: bytes */size, and
+    anything else (unknown unit,
+    non-numeric or reversed bounds,
+    multi-range) is ignored like on
+    Linux. A file_size failure in the
+    same branch is now 403 instead of
+    its wrapped error value becoming
+    the length. Valid ranges keep
+    their exact previous status and
+    bytes. Both-OS
+    `lsm_webdav_mutation_answers_tests`
+    extended (ignored / clamped /
+    suffix / overflow / unsatisfiable
+    combinations). Real-hardware
+    readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
