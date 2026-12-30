@@ -11521,6 +11521,52 @@ Linux packaging scripts only.
     F-key / right-modifier / private-VK /
     unmapped combinations).
     Real-hardware readback 🔬.
+308. ✅ A maximized host window stays
+    maximized across descriptor syncs and
+    UI-scale rescales, on Windows. Item 304
+    stopped a maximized window sending its
+    work-area geometry to the guest, but the
+    sync still placed the host window
+    itself: every heartbeat compared the
+    maximized work-area rectangle with the
+    tracked guest bounds, found them
+    different, and SetWindowPos'd the
+    window back to the guest bounds, so
+    maximizing a framed bridge window was
+    undone within one sync (~100 ms); a
+    rescale did the same. Linux keeps the
+    host client size while maximized/
+    fullscreen (host_sized: resetting it on
+    every descriptor update shrank the
+    window back below the monitor). Sync
+    and rescale placement are now
+    suppressed while maximized, like the
+    in-move and fullscreen cases (shared
+    `lsm/compositor.hpp`
+    window_sync_placement_due); tracked
+    bounds and drawing still update, layout
+    still redraws at a new scale, and
+    restoring returns to the pre-maximize
+    rectangle, which the next sync
+    reconciles with the tracked bounds.
+    Minimized placement is unchanged on
+    purpose: placing an iconic window
+    updates its restored rectangle, where
+    a guest move made while minimized
+    should land. Audited and left as the
+    feature gap items 304-306 named:
+    host-maximize resizing the guest to
+    the host aspect as Linux does
+    (apply_host_fs_state) still needs
+    fitted/centred drawing in the
+    maximized client and a Maximize path
+    for streamer windows; this item is its
+    sync-placement prerequisite. Success
+    behaviour and bytes are otherwise
+    unchanged. Both-OS
+    `lsm_app_install_status_tests` extended
+    (placement-due state combinations).
+    Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

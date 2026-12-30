@@ -505,7 +505,16 @@ struct RootlessCompositor::Impl {
                 self->drawn_scale.store(self->ui_scale.load());
                 for (auto& [id, entry] : self->windows) {
                     if (!entry->hwnd) continue;
-                    if (!entry->in_move && !entry->fullscreen) {
+                    // Parity item 308: a maximized
+                    // window keeps its work-area
+                    // rectangle; placing it at the
+                    // guest bounds undid the
+                    // maximize (layout below still
+                    // redraws at the new scale).
+                    if (window_sync_placement_due(
+                            entry->in_move,
+                            entry->fullscreen,
+                            IsZoomed(entry->hwnd) != FALSE)) {
                         self->refresh_frame_insets(*entry);
                         const auto display = self->display_rect(*entry);
                         SetWindowPos(entry->hwnd, nullptr, display.left, display.top, display.right - display.left,
@@ -1133,7 +1142,15 @@ struct RootlessCompositor::Impl {
             const auto display = display_rect(entry);
             bool same = cur.left == display.left && cur.top == display.top &&
                         cur.right == display.right && cur.bottom == display.bottom;
-            if (!same && !entry.in_move && !entry.fullscreen)
+            // Parity item 308: while maximized
+            // the host rectangle is the work
+            // area, not the tracked bounds, so
+            // `same` is false on every sync;
+            // placing it there undid the
+            // maximize within one heartbeat.
+            if (!same && window_sync_placement_due(
+                             entry.in_move, entry.fullscreen,
+                             IsZoomed(entry.hwnd) != FALSE))
                 SetWindowPos(entry.hwnd, nullptr, display.left, display.top,
                              display.right - display.left, display.bottom - display.top,
                              SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING);
