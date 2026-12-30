@@ -1526,6 +1526,79 @@ int main() {
             gate, true, false));
     }
 
+    // Parity item 311: host maximize/
+    // fullscreen resizes the guest window
+    // to the host aspect (Linux
+    // apply_host_fs_state): Maximize mode 1
+    // on entering or on a >0.5% aspect
+    // change, mode 2 on leaving both.
+    // Windows never sent Maximize, so a
+    // maximized bridge window letterboxed
+    // at the guest's old aspect (item 309
+    // fitted drawing).
+    {
+        using lsm::compositor::HostFsGuestState;
+        using lsm::compositor::host_fs_guest_mode;
+        HostFsGuestState state;
+        // Normal window: nothing to restore.
+        assert(host_fs_guest_mode(
+                   state, false, 800, 600) == 0);
+        assert(!state.applied);
+        // Maximize (work-area client): ensure.
+        assert(host_fs_guest_mode(
+                   state, true, 1920, 1040) == 1);
+        assert(state.applied);
+        assert(state.aspect_w == 1920);
+        assert(state.aspect_h == 1040);
+        // Heartbeat syncs at the same aspect
+        // and within 0.5% do not resend.
+        assert(host_fs_guest_mode(
+                   state, true, 1920, 1040) == 0);
+        assert(host_fs_guest_mode(
+                   state, true, 1924, 1040) == 0);
+        // Fullscreen aspect differs by more
+        // than 0.5%: ensure again, keeping
+        // the agent's original restore bounds.
+        assert(host_fs_guest_mode(
+                   state, true, 1920, 1080) == 1);
+        assert(state.aspect_h == 1080);
+        // Leaving fullscreen back to the
+        // maximized aspect ensures that too.
+        assert(host_fs_guest_mode(
+                   state, true, 1920, 1040) == 1);
+        // An active state with no usable
+        // client size sends nothing and keeps
+        // the applied state for the exact
+        // size that follows.
+        assert(host_fs_guest_mode(
+                   state, true, 0, 0) == 0);
+        assert(state.applied);
+        assert(host_fs_guest_mode(
+                   state, true, 1920, 1040) == 0);
+        // Restore: mode 2 exactly once.
+        assert(host_fs_guest_mode(
+                   state, false, 800, 600) == 2);
+        assert(!state.applied);
+        assert(state.aspect_w == 0);
+        assert(state.aspect_h == 0);
+        assert(host_fs_guest_mode(
+                   state, false, 800, 600) == 0);
+        // Maximizing again after a restore
+        // ensures again (the agent saves the
+        // then-current bounds).
+        assert(host_fs_guest_mode(
+                   state, true, 1280, 720) == 1);
+        assert(host_fs_guest_mode(
+                   state, false, 0, 0) == 2);
+        // A first ensure with a degenerate
+        // size does not latch the state.
+        assert(host_fs_guest_mode(
+                   state, true, -1, 720) == 0);
+        assert(!state.applied);
+        assert(host_fs_guest_mode(
+                   state, true, 1280, 720) == 1);
+    }
+
     std::cout << "lsm_app_install_status_tests: ok\n";
     return 0;
 }

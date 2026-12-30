@@ -431,8 +431,8 @@ struct RootlessCompositor::Impl{
    bool wl_maximized=false,wl_fullscreen=false,host_sized=false;
    bool x_maximized=false,x_fullscreen=false;
    // Guest window resized to the host aspect for fullscreen/maximized
-   // (see apply_host_fs_state); fs_aspect_* is the last aspect sent.
-   bool fs_guest_applied=false;int fs_aspect_w=0,fs_aspect_h=0;
+   // (see apply_host_fs_state, shared decision in lsm/compositor.hpp).
+   HostFsGuestState fs_guest{};
    bool host_minimized=false,guest_minimized=false;
    bool parented=false; // set_parent / WM_TRANSIENT_FOR applied
    std::string monitor;
@@ -701,17 +701,8 @@ struct RootlessCompositor::Impl{
  }
  void apply_host_fs_state(Entry& e,uint64_t id,bool active,int aw,int ah){
    if(e.desc.style_flags&0x20)return; // transient/menu surface
-   if(active&&aw>0&&ah>0){
-     double aspect=static_cast<double>(aw)/ah;
-     double sent=e.fs_aspect_h>0?static_cast<double>(e.fs_aspect_w)/e.fs_aspect_h:0;
-     if(!e.fs_guest_applied||sent<=0||std::abs(aspect-sent)>0.005*sent){
-       send_maximize_mode(e,id,1,aw,ah);
-       e.fs_guest_applied=true;e.fs_aspect_w=aw;e.fs_aspect_h=ah;
-     }
-   }else if(!active&&e.fs_guest_applied){
-     send_maximize_mode(e,id,2);
-     e.fs_guest_applied=false;e.fs_aspect_w=e.fs_aspect_h=0;
-   }
+   int mode=host_fs_guest_mode(e.fs_guest,active,aw,ah);
+   if(mode)send_maximize_mode(e,id,mode,aw,ah);
  }
  // Host monitor size for the green button, before the fullscreen
  // configure arrives with the exact client size.
@@ -2375,7 +2366,7 @@ void RootlessCompositor::stop(){
    e.needs_full_frame=true;e.host_placed=false;
    e.host_sized=false;e.wl_maximized=false;e.wl_fullscreen=false;
    e.x_maximized=false;e.x_fullscreen=false;
-   e.fs_guest_applied=false;e.fs_aspect_w=e.fs_aspect_h=0;
+   e.fs_guest={};
    for(auto&b:e.wl_bufs)if(b.buffer){b.pend_y=0;b.pend_h=e.ph;b.pend_valid=true;}
  }
  // Tracked guest windows survive stop(): clear_windows() is the explicit

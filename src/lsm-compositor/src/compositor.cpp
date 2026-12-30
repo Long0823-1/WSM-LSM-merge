@@ -88,6 +88,10 @@ struct WindowEntry {
     // Move/Size echo gate (see
     // lsm/compositor.hpp).
     WindowRestoreEchoGate restore_gate{};
+    // Parity item 311: guest resized to the
+    // host aspect while maximized/fullscreen
+    // (shared decision in lsm/compositor.hpp).
+    HostFsGuestState fs_guest{};
     RECT restored_rect{};
     LONG_PTR restored_style = 0;
     uint64_t frames_presented = 0;
@@ -390,7 +394,41 @@ struct RootlessCompositor::Impl {
         return {host.left, host.top, host.right, host.bottom};
     }
 
+    // Parity item 311: fill a Maximize
+    // window-action (mode 1 = resize the
+    // guest to the host aspect, mode 2 =
+    // restore its pre-maximize bounds) when
+    // the shared host-fs decision says one
+    // is due. Menu windows never resize the
+    // guest. The caller sends the event
+    // after releasing the mutex, like the
+    // Move/Resize path. Bridge windows
+    // forward it to the guest agent (which
+    // already implements both modes for
+    // Linux); streamer windows still swallow
+    // Maximize in the streamer, so their
+    // guest resize remains a gap.
+    bool host_fs_event(WindowEntry& entry, uint64_t wid,
+                       bool active, int client_w, int client_h,
+                       proto::WindowActionEvent& ev) {
+        if (entry.menu) return false;
+        const int32_t mode = host_fs_guest_mode(
+            entry.fs_guest, active, client_w, client_h);
+        if (!mode) return false;
+        ev = {};
+        ev.window_id = wid;
+        ev.action = static_cast<uint32_t>(
+            proto::WindowActionKind::Maximize);
+        ev.arg1 = client_w;
+        ev.arg2 = client_h;
+        ev.arg3 = mode;
+        return true;
+    }
+
     void toggle_fullscreen(uint64_t wid) {
+        proto::WindowActionEvent fs_ev{};
+        bool fs_due = false;
+        {
         std::lock_guard<std::recursive_mutex> lock(mutex);
         auto it = windows.find(wid); if (it == windows.end() || it->second->menu) return;
         auto& entry = *it->second;
@@ -404,12 +442,37 @@ struct RootlessCompositor::Impl {
             SetWindowPos(entry.hwnd, HWND_TOP, monitor.rcMonitor.left, monitor.rcMonitor.top,
                 monitor.rcMonitor.right - monitor.rcMonitor.left, monitor.rcMonitor.bottom - monitor.rcMonitor.top,
                 SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
+            // Parity item 311: entering fullscreen
+            // resizes the guest to the monitor
+            // aspect (Linux green button), so the
+            // fitted frame fills the monitor with
+            // no letterbox.
+            fs_due = host_fs_event(
+                entry, wid, true,
+                monitor.rcMonitor.right - monitor.rcMonitor.left,
+                monitor.rcMonitor.bottom - monitor.rcMonitor.top,
+                fs_ev);
         } else {
             entry.fullscreen = false;
             SetWindowLongPtrW(entry.hwnd, GWL_STYLE, entry.restored_style);
             const auto display = display_rect(entry);
             SetWindowPos(entry.hwnd, nullptr, entry.restored_rect.left, entry.restored_rect.top,
                 display.right - display.left, display.bottom - display.top, SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOOWNERZORDER);
+            // Parity item 311: leaving fullscreen
+            // restores the guest bounds, unless
+            // the window is still maximized, in
+            // which case the maximized client
+            // aspect applies instead (Linux
+            // re-applies it from the configure;
+            // the nested WM_SIZE or the next sync
+            // may already have sent it, and the
+            // shared decision dedupes).
+            RECT client{};
+            GetClientRect(entry.hwnd, &client);
+            fs_due = host_fs_event(
+                entry, wid, IsZoomed(entry.hwnd) != FALSE,
+                client.right - client.left,
+                client.bottom - client.top, fs_ev);
         }
         layout(entry);
         SetForegroundWindow(entry.hwnd);
@@ -419,6 +482,9 @@ struct RootlessCompositor::Impl {
                 SWP_NOZORDER | SWP_NOACTIVATE);
             layout(*child);
         }
+        }
+        if (fs_due && callbacks.on_window_action)
+            callbacks.on_window_action(fs_ev);
     }
 
     // Parity item 290: name a swapchain /
@@ -852,6 +918,8 @@ struct RootlessCompositor::Impl {
                 bool have_tracked = false;
                 bool fullscreen = false;
                 bool restore_echo = false;
+                proto::WindowActionEvent fs_ev{};
+                bool fs_due = false;
                 {
                     std::lock_guard<std::recursive_mutex> lock(self->mutex);
                     auto it = self->windows.find(wid);
@@ -880,8 +948,33 @@ struct RootlessCompositor::Impl {
                                     it->second->restore_gate,
                                     msg == WM_MOVE,
                                     IsZoomed(hwnd) != FALSE);
+                        // Parity item 311: host
+                        // maximize/restore drives the
+                        // guest aspect resize (Linux
+                        // apply_host_fs_state from
+                        // the configure), even though
+                        // the Move/Size itself is a
+                        // suppressed host-state echo
+                        // above. Minimized keeps the
+                        // applied state: un-minimizing
+                        // back to maximized must not
+                        // restore the guest first.
+                        // Fullscreen is owned by
+                        // toggle_fullscreen.
+                        if (!fullscreen && !IsIconic(hwnd)) {
+                            RECT client{};
+                            if (GetClientRect(hwnd, &client))
+                                fs_due = self->host_fs_event(
+                                    *it->second, wid,
+                                    IsZoomed(hwnd) != FALSE,
+                                    client.right - client.left,
+                                    client.bottom - client.top,
+                                    fs_ev);
+                        }
                     }
                 }
+                if (fs_due && self->callbacks.on_window_action)
+                    self->callbacks.on_window_action(fs_ev);
                 if (fullscreen) return 0;
                 if (restore_echo) break;
                 // Parity item 304: minimized is
@@ -1071,7 +1164,7 @@ struct RootlessCompositor::Impl {
     }
 
     void handle_create_or_update(const proto::WindowDescriptor& desc, const std::string& title) {
-        std::lock_guard<std::recursive_mutex> lock(mutex);
+        std::unique_lock<std::recursive_mutex> lock(mutex);
         auto it = windows.find(desc.window_id);
         if (it == windows.end()) {
             auto entry = std::make_unique<WindowEntry>();
@@ -1231,6 +1324,32 @@ struct RootlessCompositor::Impl {
             layout(entry);
             if (!entry.visible || !windows_visible.load()) ShowWindow(entry.hwnd, SW_HIDE);
             else if (!IsWindowVisible(entry.hwnd)) ShowWindow(entry.hwnd, SW_SHOWNOACTIVATE);
+            // Parity item 311: re-apply the host
+            // aspect on sync, like Linux
+            // re-applies it when the configure
+            // lands after the state change: a
+            // missed maximize/restore message or
+            // an aspect change with no WM_SIZE
+            // (work-area change, leaving
+            // fullscreen back to maximized) still
+            // reaches the guest, and the shared
+            // decision dedupes the heartbeat.
+            // Minimized keeps the applied state.
+            proto::WindowActionEvent fs_ev{};
+            bool fs_due = false;
+            if (entry.hwnd && !IsIconic(entry.hwnd)) {
+                RECT client{};
+                if (GetClientRect(entry.hwnd, &client))
+                    fs_due = host_fs_event(
+                        entry, desc.window_id,
+                        entry.fullscreen ||
+                            IsZoomed(entry.hwnd) != FALSE,
+                        client.right - client.left,
+                        client.bottom - client.top, fs_ev);
+            }
+            lock.unlock();
+            if (fs_due && callbacks.on_window_action)
+                callbacks.on_window_action(fs_ev);
         }
     }
 
