@@ -11706,18 +11706,68 @@ Linux packaging scripts only.
     send it. Bridge windows forward the
     action to the guest agent, which
     already implements both modes;
-    streamer windows still swallow
-    Maximize in the streamer, so their
-    guest resize (a QMP drag to the aspect
-    rectangle and back) remains a feature
-    gap, as does the Windows JIS VK
-    real-device check (item 307). Success
+    streamer windows still swallowed
+    Maximize in the streamer (closed by
+    item 312); the Windows JIS VK
+    real-device check (item 307) remains. Success
     behaviour and bytes are otherwise
     unchanged. Both-OS
     `lsm_app_install_status_tests`
     extended (ensure/dedupe/aspect-change/
     degenerate-size/restore-once/
     re-maximize sequences).
+    Real-hardware readback 🔬.
+312. ✅ Streamer windows resize the guest
+    to the host aspect on maximize/
+    fullscreen, closing item 311's gap.
+    The streamer swallowed Maximize, so
+    a fullscreen (green button) or
+    maximized streamer window letterboxed
+    at the guest's old aspect while bridge
+    windows resized through the guest
+    agent. It now drags the guest window
+    over QMP -- bottom-right corner to
+    the target corner, then title bar by
+    the origin delta, like its edge resize
+    drag -- to the same largest
+    host-aspect rectangle in the guest
+    visible frame the agent computes
+    (shared `lsm/compositor.hpp`
+    host_aspect_guest_rect /
+    guest_rect_drag_plan; the streamer
+    knows the screen and menu-bar height
+    but not the Dock, so a Dock-clamped
+    drag stops at the visible frame as a
+    user edge drag would). Mode 1 saves
+    the pre-maximize bounds on the first
+    ensure only, mode 2 drags back to
+    them and forgets them, a window
+    already at the target (2 pt, agent
+    parity) saves nothing, and gone
+    windows drop their saved bounds. A
+    completely covered window is raised
+    first and the drag skipped if it
+    cannot be (it would grab the covering
+    window); a held guest button, an edge
+    drag in progress, or a target corner
+    unreachable by drag skips with a
+    named `window-stream.log` line
+    instead of hijacking the pointer.
+    The streamer's mu_ is now recursive:
+    descriptor sync runs under it and
+    item 311's sync re-apply calls back
+    into on_window_action on that thread,
+    which locked mu_ again in lookup -- a
+    latent deadlock for streamer windows
+    when sync detected the aspect change
+    first. Success behaviour and bytes
+    are otherwise unchanged. Both-OS
+    `lsm_app_install_status_tests`
+    extended (aspect rectangle
+    wide/tall/menu/degenerate, at-target
+    tolerance, corner+title / move-only /
+    corner-only / restore plans, blocked
+    targets, skip warnings).
     Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not

@@ -405,9 +405,9 @@ struct RootlessCompositor::Impl {
     // Move/Resize path. Bridge windows
     // forward it to the guest agent (which
     // already implements both modes for
-    // Linux); streamer windows still swallow
-    // Maximize in the streamer, so their
-    // guest resize remains a gap.
+    // Linux); streamer windows drag the
+    // guest window to the aspect rectangle
+    // over QMP (item 312).
     bool host_fs_event(WindowEntry& entry, uint64_t wid,
                        bool active, int client_w, int client_h,
                        proto::WindowActionEvent& ev) {

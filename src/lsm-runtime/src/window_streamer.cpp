@@ -463,7 +463,7 @@ bool WindowStreamer::launch_app(const std::string& app, std::string& err) {
     }
     {
         // The user asked for it: its windows may show now (also when it was started hidden).
-        std::lock_guard<std::mutex> lk(mu_);
+        std::lock_guard<std::recursive_mutex> lk(mu_);
         if (hidden_bundle_ == app) hidden_bundle_.clear();
         bool visible = false;
         for (const auto& [wid, window] : wins_)
@@ -474,7 +474,7 @@ bool WindowStreamer::launch_app(const std::string& app, std::string& err) {
     std::string out;
     int rc = quick(cmd, &out, timeout_ms);
     if (rc != 0) {
-        { std::lock_guard<std::mutex> lock(mu_); pending_launches_.erase(app); }
+        { std::lock_guard<std::recursive_mutex> lock(mu_); pending_launches_.erase(app); }
         err = out.empty() ? ("exit " + std::to_string(rc)) : out; return false;
     }
     last_input_ms_.store(now_ms());
@@ -782,7 +782,7 @@ void WindowStreamer::stop() {
 }
 
 std::string WindowStreamer::debug_json() const {
-    std::lock_guard<std::mutex> lk(mu_);
+    std::lock_guard<std::recursive_mutex> lk(mu_);
     std::ostringstream o;
     o << "[";
     bool first = true;
@@ -812,7 +812,7 @@ bool WindowStreamer::debug_dump_frame(uint32_t wid, const std::string& path) {
 }
 
 size_t WindowStreamer::window_count() const {
-    std::lock_guard<std::mutex> lk(mu_);
+    std::lock_guard<std::recursive_mutex> lk(mu_);
     return wins_.size() - wins_.count(kMenuBarWid);   // LSM's menu bar strip is no app window
 }
 
@@ -902,7 +902,7 @@ void WindowStreamer::watch_loop() {
                 if (line.rfind("S ", 0) == 0) {
                     int w = 0, h = 0;
                     if (std::sscanf(line.c_str() + 2, "%d %d", &w, &h) == 2 && w > 0 && h > 0) {
-                        std::lock_guard<std::mutex> lk(mu_);
+                        std::lock_guard<std::recursive_mutex> lk(mu_);
                         screen_w_ = w; screen_h_ = h;
                     }
                     if (!watching_.exchange(true)) {
@@ -1258,7 +1258,7 @@ void WindowStreamer::apply_window_list(const std::string& list) {
         g.z = static_cast<int>(seen.size());   // list is back to front
         {
             // Started hidden by prewarm_apps and not opened yet: not on the Windows desktop.
-            std::lock_guard<std::mutex> lk(mu_);
+            std::lock_guard<std::recursive_mutex> lk(mu_);
             if (!hidden_bundle_.empty() && g.bundle == hidden_bundle_ && now_ms() < hidden_until_ms_) continue;
             for (auto pending = pending_launches_.begin(); pending != pending_launches_.end();) {
                 const auto& app = pending->first;
@@ -1271,7 +1271,7 @@ void WindowStreamer::apply_window_list(const std::string& list) {
     }
 
     std::vector<uint32_t> gone;
-    std::lock_guard<std::mutex> lk(mu_);
+    std::lock_guard<std::recursive_mutex> lk(mu_);
     {
         // Stacking (and bounds) signature: while it just changed, the screen may already show
         // the new order while this list doesn't yet (see capture_loop's clean frames).
@@ -1343,6 +1343,7 @@ void WindowStreamer::apply_window_list(const std::string& list) {
         if (it == wins_.end()) continue;
         if (compositor_.destroy_window(kIdBase | wid)) {
             wins_.erase(it);
+            maximize_restore_.erase(wid);
             continue;
         }
         // Parity item 285: a destroy that never landed
@@ -1483,7 +1484,7 @@ void WindowStreamer::sync_host_window(GuestWin& g) {
 
 bool WindowStreamer::lookup(uint64_t host_id, GuestWin& out) const {
     if ((host_id & kIdBase) == 0) return false;
-    std::lock_guard<std::mutex> lk(mu_);
+    std::lock_guard<std::recursive_mutex> lk(mu_);
     auto it = wins_.find(static_cast<uint32_t>(host_id & 0xFFFFFFFFu));
     if (it == wins_.end()) return false;
     out = it->second;
@@ -1495,7 +1496,7 @@ bool WindowStreamer::focus_guest_window(const GuestWin& g, bool pointer_click, i
     if (!app_layer(g.layer)) return true;
     std::vector<FocusBounds> windows; int sw = 0, sh = 0;
     {
-        std::lock_guard<std::mutex> lock(mu_);
+        std::lock_guard<std::recursive_mutex> lock(mu_);
         for (const auto& [wid, w] : wins_) if (wid != kMenuBarWid) windows.push_back({w.x,w.y,w.w,w.h,w.z});
         sw = screen_w_; sh = screen_h_;
     }
@@ -1723,7 +1724,7 @@ void WindowStreamer::capture_loop() {
     while (running_.load()) {
         std::vector<GuestWin> list;
         {
-            std::lock_guard<std::mutex> lk(mu_);
+            std::lock_guard<std::recursive_mutex> lk(mu_);
             for (auto& [wid, g] : wins_) list.push_back(g);
         }
         auto alive = [&](uint32_t wid) { for (auto& g : list) if (g.wid == wid) return true; return false; };
@@ -1785,7 +1786,7 @@ void WindowStreamer::capture_loop() {
         }
 
         int sw, sh;
-        { std::lock_guard<std::mutex> lk(mu_); sw = screen_w_; sh = screen_h_; }
+        { std::lock_guard<std::recursive_mutex> lk(mu_); sw = screen_w_; sh = screen_h_; }
         double sx = static_cast<double>(fw) / sw, sy = static_cast<double>(fh) / sh;
         compositor_.set_frame_density(static_cast<float>(sx));
         if (dy0 < static_cast<int>(48 * sy) && fw > 200 && fh > 100) {
@@ -1814,7 +1815,7 @@ void WindowStreamer::capture_loop() {
                     int x1 = runs[1].second;
                     for (size_t i = 2; i < runs.size() && runs[i].first - x1 < static_cast<int>(120 * sx); ++i) x1 = runs[i].second;
                     x1 += static_cast<int>(12 * sx);
-                    std::lock_guard<std::mutex> lk(mu_);
+                    std::lock_guard<std::recursive_mutex> lk(mu_);
                     menubar_x0_ = static_cast<int>(x0 / sx);
                     menubar_x1_ = static_cast<int>(x1 / sx);
                     menubar_h_ = static_cast<int>(bar_h / sy);
@@ -1865,7 +1866,7 @@ void WindowStreamer::capture_loop() {
                 if (ox0 < ox1 && oy0 < oy1) cover.push_back({ox0, oy0, ox1, oy1});
             }
             {
-                std::lock_guard<std::mutex> lk(mu_);
+                std::lock_guard<std::recursive_mutex> lk(mu_);
                 if (auto wi = wins_.find(g.wid); wi != wins_.end()) wi->second.covered_rects = static_cast<int>(cover.size());
             }
             Out o{g.wid, pw, ph, 0, ph - 1, true, {}};
@@ -2041,7 +2042,7 @@ void WindowStreamer::queue_events(const std::string& events_json, bool urgent) {
 
 void WindowStreamer::queue_abs(int gx, int gy, bool urgent) {
     int sw, sh;
-    { std::lock_guard<std::mutex> lk(mu_); sw = screen_w_; sh = screen_h_; }
+    { std::lock_guard<std::recursive_mutex> lk(mu_); sw = screen_w_; sh = screen_h_; }
     if (gx < 0) gx = 0;
     if (gy < 0) gy = 0;
     if (gx >= sw) gx = sw - 1;
@@ -2182,7 +2183,7 @@ bool WindowStreamer::on_mouse_button(const proto::InputMouseButtonEvent& ev) {
         suppressed_buttons_.fetch_or(bit); return true;
     }
     if (ev.pressed && ev.button == 0 && app_layer(g.layer) && window_point.x >= 0 && window_point.x < 90 && window_point.y >= 0 && window_point.y < 44) {
-        std::lock_guard<std::mutex> lk(mu_);   // the red close button area of the title bar
+        std::lock_guard<std::recursive_mutex> lk(mu_);   // the red close button area of the title bar
         user_close_ms_[g.pid] = now_ms();
     }
     queue_abs(guest_point.x, guest_point.y);
@@ -2343,7 +2344,7 @@ bool WindowStreamer::on_key(const proto::InputKeyEvent& ev) {
     if (q == "meta_l" || q == "meta_r") command_down_.store(ev.pressed != 0);
     if (ev.pressed && command_down_.load() && (q == "w" || q == "q")) {
         // Command+W / Command+Q: the frontmost app (top normal window) is being closed.
-        std::lock_guard<std::mutex> lk(mu_);
+        std::lock_guard<std::recursive_mutex> lk(mu_);
         const GuestWin* top = nullptr;
         for (const auto& [wid, w] : wins_) if (app_layer(w.layer) && (!top || w.z > top->z)) top = &w;
         if (top) user_close_ms_[top->pid] = now_ms();
@@ -2503,7 +2504,7 @@ void WindowStreamer::fit_offscreen_windows() {
     std::vector<FocusBounds> all;
     int sw = 0, sh = 0, top_limit = 0;
     {
-        std::lock_guard<std::mutex> lk(mu_);
+        std::lock_guard<std::recursive_mutex> lk(mu_);
         // Not while the user is busy in the runtime: the drag uses the same pointer.
         if (now_ms() - last_input_ms_.load() < 1500) return;
         {
@@ -2531,7 +2532,7 @@ void WindowStreamer::fit_offscreen_windows() {
         const int dy = std::max(top_limit, sh - f.h - 8) - f.y;   // up, fully on screen
         if (dy >= 0) continue;
         {
-            std::lock_guard<std::mutex> lk(mu_);
+            std::lock_guard<std::recursive_mutex> lk(mu_);
             pid_offset_[f.pid].second -= dy;   // the Windows window doesn't move
         }
         queue_abs(point->first, point->second);
@@ -2558,7 +2559,7 @@ void WindowStreamer::menubar_loop() {
         // calls back into this class (mu_). Asking it under mu_ deadlocked both (lsmd hung).
         int left = 0, top = 0, right = 0, bottom = 0;
         const bool have_rect = fid && compositor_.window_screen_rect(fid, left, top, right, bottom);
-        std::lock_guard<std::mutex> lk(mu_);
+        std::lock_guard<std::recursive_mutex> lk(mu_);
         const bool shown = menubar_pid_ != 0;
         auto hide = [&]() {
             if (!shown) return;
@@ -2659,7 +2660,7 @@ void WindowStreamer::on_resize_drag(uint64_t window_id, int phase, int edge, int
     }
     std::pair<int, int> off{0, 0};
     {
-        std::lock_guard<std::mutex> lk(mu_);
+        std::lock_guard<std::recursive_mutex> lk(mu_);
         if (auto it = pid_offset_.find(g.pid); it != pid_offset_.end()) off = it->second;
     }
     const bool left = edge == WMSZ_LEFT || edge == WMSZ_BOTTOMLEFT;
@@ -2687,7 +2688,7 @@ void WindowStreamer::on_resize_drag(uint64_t window_id, int phase, int edge, int
     if (phase == 0) {
         grab(g.x, g.y, g.w, g.h, px, py);
         {
-            std::lock_guard<std::mutex> lk(mu_);
+            std::lock_guard<std::recursive_mutex> lk(mu_);
             resize_anchor_ = {px, py};
             resize_window_ = window_id;
         }
@@ -2695,7 +2696,7 @@ void WindowStreamer::on_resize_drag(uint64_t window_id, int phase, int edge, int
         queue_events("E{\"type\":\"btn\",\"data\":{\"down\":true,\"button\":\"left\"}}");
         // The first Windows step usually already moved the edge.
     } else {
-        std::lock_guard<std::mutex> lk(mu_);
+        std::lock_guard<std::recursive_mutex> lk(mu_);
         if (resize_window_ != window_id) return;
     }
     // Target rectangle in runtime coordinates (the Windows window sits at runtime + offset).
@@ -2703,7 +2704,7 @@ void WindowStreamer::on_resize_drag(uint64_t window_id, int phase, int edge, int
     queue_abs(px, py);
     if (phase == 2) {
         queue_events("E{\"type\":\"btn\",\"data\":{\"down\":false,\"button\":\"left\"}}");
-        std::lock_guard<std::mutex> lk(mu_);
+        std::lock_guard<std::recursive_mutex> lk(mu_);
         resize_window_ = 0;
         last_press_ms_ = now_ms();   // fast frames while the app redraws at its new size
     }
@@ -2733,14 +2734,90 @@ bool WindowStreamer::on_window_action(const proto::WindowActionEvent& ev) {
         // Moved natively on Windows: the runtime window stays put; remember the new offset
         // so later geometry updates from the runtime keep the Windows position.
         if (app_layer(g.layer)) {
-            std::lock_guard<std::mutex> lk(mu_);
+            std::lock_guard<std::recursive_mutex> lk(mu_);
             pid_offset_[g.pid] = {ev.arg1 - g.x, ev.arg2 - g.y};
         }
         return true;
     }
+    if (ev.action == static_cast<uint32_t>(proto::WindowActionKind::Maximize) &&
+        app_layer(g.layer) && (ev.arg3 == 1 || ev.arg3 == 2)) {
+        // Parity item 312: the guest-side aspect
+        // resize item 311 added for bridge
+        // windows, for streamer windows: drag
+        // the guest window to the host-aspect
+        // rectangle (mode 1, saving the
+        // pre-maximize bounds on the first
+        // ensure only) and back to them on
+        // leaving maximized/fullscreen (mode 2),
+        // like the guest agent does by geometry
+        // for bridge windows. A completely
+        // covered window is raised first; if it
+        // cannot be raised the drag would grab
+        // the covering window, so it is skipped
+        // (the raise failure is already named).
+        const bool restore = ev.arg3 == 2;
+        compositor::GuestWindowRect target{};
+        {
+            std::lock_guard<std::recursive_mutex> lk(mu_);
+            if (restore) {
+                auto it = maximize_restore_.find(g.wid);
+                if (it == maximize_restore_.end()) return true;
+                target = it->second;
+            } else {
+                target = compositor::host_aspect_guest_rect(
+                    screen_w_, screen_h_, menubar_h_, ev.arg1, ev.arg2);
+                if (target.w <= 0) return true;
+            }
+        }
+        const compositor::GuestWindowRect cur{g.x, g.y, g.w, g.h};
+        if (compositor::guest_rect_at_target(cur, target)) {
+            // Already there: no drag, and mode 1
+            // saves no restore bounds (agent
+            // parity); mode 2 forgets them.
+            if (restore) {
+                std::lock_guard<std::recursive_mutex> lk(mu_);
+                maximize_restore_.erase(g.wid);
+            }
+            return true;
+        }
+        const auto plan = compositor::guest_rect_drag_plan(cur, target);
+        bool busy = plan.blocked;
+        {
+            std::lock_guard<std::mutex> hk(held_mu_);
+            busy = busy || held_buttons_ != 0;
+        }
+        {
+            std::lock_guard<std::recursive_mutex> lk(mu_);
+            busy = busy || resize_window_ != 0;
+        }
+        if (busy) {
+            std::ofstream(root_ + "\\logs\\window-stream.log", std::ios::app)
+                << compositor::streamer_maximize_skip_warning(g.owner, restore)
+                << "\n";
+            return true;
+        }
+        if (!focus_guest_window(g, false, 0, 0, CoveredWindowInput::Focus))
+            return true;
+        {
+            std::lock_guard<std::recursive_mutex> lk(mu_);
+            if (restore) maximize_restore_.erase(g.wid);
+            else maximize_restore_.emplace(g.wid, cur);
+        }
+        for (int32_t i = 0; i < plan.count; ++i) {
+            const auto& step = plan.steps[i];
+            queue_abs(step.from_x, step.from_y);
+            queue_events("E{\"type\":\"btn\",\"data\":{\"down\":true,\"button\":\"left\"}}");
+            queue_abs((step.from_x + step.to_x) / 2,
+                      (step.from_y + step.to_y) / 2);
+            queue_abs(step.to_x, step.to_y);
+            queue_events("E{\"type\":\"btn\",\"data\":{\"down\":false,\"button\":\"left\"}}");
+        }
+        last_press_ms_ = now_ms();   // fast frames while the app redraws
+        return true;
+    }
     if (ev.action == static_cast<uint32_t>(proto::WindowActionKind::Close)) {
         {
-            std::lock_guard<std::mutex> lk(mu_);
+            std::lock_guard<std::recursive_mutex> lk(mu_);
             user_close_ms_[g.pid] = now_ms();
         }
         // Focus the window in the runtime (click its title bar), then Command+W.

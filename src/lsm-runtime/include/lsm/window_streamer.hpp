@@ -76,7 +76,7 @@ public:
 
     bool watching() const noexcept { return watching_.load(); }
     bool desktop_ready() const noexcept { return watching_ && setup_detection_known_ && !setup_active_; }
-    bool launching() const { std::lock_guard<std::mutex> lock(mu_); return !pending_launches_.empty(); }
+    bool launching() const { std::lock_guard<std::recursive_mutex> lock(mu_); return !pending_launches_.empty(); }
     bool setup_active() const noexcept { return setup_active_.load(); }
     bool setup_needs_attention() const noexcept { return setup_needs_attention_.load(); }
     // Monotonic ms (steady_clock) of the last command, copy or input sent to the runtime.
@@ -204,11 +204,24 @@ public:
 private:
     mutable std::atomic<int64_t> last_activity_ms_{0};
 
-    mutable std::mutex mu_;
+    // Recursive: descriptor sync runs under mu_
+    // (apply_window_list) and the compositor's
+    // sync re-apply (item 311) calls back into
+    // on_window_action on that same thread,
+    // which locks mu_ again in lookup -- a
+    // plain mutex deadlocked there for
+    // streamer windows (item 312).
+    mutable std::recursive_mutex mu_;
     std::map<uint32_t, GuestWin> wins_;
     std::map<std::string, int64_t> pending_launches_;
     std::map<uint32_t, std::pair<int, int>> pid_offset_;  // host = runtime + offset
     uint64_t resize_window_ = 0;                          // edge drag in progress (mu_)
+    // Pre-maximize guest bounds per window (mu_):
+    // Maximize mode 1 saves them on the first
+    // ensure only, mode 2 drags back to them and
+    // forgets them, like the guest agent's
+    // restore bounds for bridge windows.
+    std::map<uint32_t, compositor::GuestWindowRect> maximize_restore_;
     std::pair<int, int> resize_anchor_{0, 0};
     // app lost its last window at (ms), with its display name
     // so a quit that never lands can be named (item 284)
