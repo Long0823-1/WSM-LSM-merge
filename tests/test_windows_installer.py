@@ -504,7 +504,11 @@ class WindowsNativeParityContract(unittest.TestCase):
         self.assertNotIn("--env REIMS_VGPU_WINDOW=0", host)
         self.assertNotIn("--env REIMS_VGPU_WINDOW=0", prov)
         self.assertIn("entry->visible && windows_visible.load()", comp)
-        self.assertIn("!entry.visible || !windows_visible.load()", comp)
+        # Parity item 315: the sync hide is the shared
+        # guest-minimize decision (Desktop mode / transient
+        # hide, guest-minimized minimizes keeping the icon).
+        self.assertIn("apply_guest_minimize(entry)", comp)
+        self.assertIn("guest_minimize_sync_action", comp)
         self.assertIn("MsgType::SetRootlessVisible", self.daemon)
         self.assertIn("needs_restart", self.daemon)
         # Fresh Tahoe finish syncs the app library (only six seeded
