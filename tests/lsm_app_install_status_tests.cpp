@@ -1599,6 +1599,140 @@ int main() {
                    state, true, 1280, 720) == 1);
     }
 
+    // Parity item 312: streamer windows
+    // drag the guest window to the
+    // host-aspect rectangle on Maximize
+    // mode 1 and back to the saved bounds
+    // on mode 2 (bridge windows use the
+    // guest agent, item 311).
+    {
+        using lsm::compositor::GuestWindowRect;
+        using lsm::compositor::guest_rect_at_target;
+        using lsm::compositor::guest_rect_drag_plan;
+        using lsm::compositor::host_aspect_guest_rect;
+        using lsm::compositor::streamer_maximize_skip_warning;
+        // 16:9 host on a 1848x1019 guest:
+        // height-bound, centred, below the
+        // menu bar.
+        const auto rect = host_aspect_guest_rect(
+            1848, 1019, 30, 1920, 1080);
+        assert(rect.x == 44 && rect.y == 30);
+        assert(rect.w == 1758 && rect.h == 989);
+        // Wider maximized client: still
+        // height-bound, less side margin.
+        const auto wide = host_aspect_guest_rect(
+            1848, 1019, 30, 1920, 1040);
+        assert(wide.x == 11 && wide.y == 30);
+        assert(wide.w == 1825 && wide.h == 989);
+        // Portrait host aspect: narrow,
+        // centred.
+        const auto tall = host_aspect_guest_rect(
+            1848, 1019, 30, 800, 1200);
+        assert(tall.x == 594 && tall.y == 30);
+        assert(tall.w == 659 && tall.h == 988);
+        // Unknown menu height falls back to
+        // 30 (the agent's); a known one is
+        // used as-is.
+        const auto fallback = host_aspect_guest_rect(
+            1848, 1019, 0, 1920, 1080);
+        assert(fallback.y == 30 && fallback.h == 989);
+        const auto menu25 = host_aspect_guest_rect(
+            1848, 1019, 25, 1920, 1080);
+        assert(menu25.x == 40 && menu25.y == 25);
+        assert(menu25.w == 1767 && menu25.h == 994);
+        // Degenerate inputs: no rectangle.
+        assert(host_aspect_guest_rect(
+                   0, 1019, 30, 1920, 1080).w == 0);
+        assert(host_aspect_guest_rect(
+                   1848, 1019, 30, 0, 1080).w == 0);
+        assert(host_aspect_guest_rect(
+                   1848, 1019, 30, 1920, 0).w == 0);
+        assert(host_aspect_guest_rect(
+                   1848, 30, 30, 1920, 1080).w == 0);
+        // At-target tolerance is the agent's
+        // 2 pt on every edge.
+        assert(guest_rect_at_target(
+            {46, 32, 1756, 987}, rect));
+        assert(!guest_rect_at_target(
+            {47, 30, 1758, 989}, rect));
+        assert(!guest_rect_at_target(
+            {44, 30, 1758, 986}, rect));
+        // Full plan: corner drag to the
+        // target corner, then title drag by
+        // the origin delta, grab clear of
+        // the traffic lights.
+        const auto plan = guest_rect_drag_plan(
+            {100, 100, 800, 600}, rect);
+        assert(!plan.blocked && plan.count == 2);
+        assert(plan.steps[0].from_x == 899);
+        assert(plan.steps[0].from_y == 699);
+        assert(plan.steps[0].to_x == 1801);
+        assert(plan.steps[0].to_y == 1018);
+        assert(plan.steps[1].from_x == 951);
+        assert(plan.steps[1].from_y == 108);
+        assert(plan.steps[1].to_x == 895);
+        assert(plan.steps[1].to_y == 38);
+        // Already there: no steps, not
+        // blocked (no restore bounds saved).
+        const auto done = guest_rect_drag_plan(
+            {45, 31, 1757, 988}, rect);
+        assert(!done.blocked && done.count == 0);
+        // Same corner, shifted origin: title
+        // drag only.
+        const auto move = guest_rect_drag_plan(
+            {100, 100, 800, 600},
+            {100, 200, 800, 500});
+        assert(!move.blocked && move.count == 1);
+        assert(move.steps[0].from_x == 500);
+        assert(move.steps[0].from_y == 108);
+        assert(move.steps[0].to_x == 500);
+        assert(move.steps[0].to_y == 208);
+        // Same origin, bigger: corner only.
+        const auto grow = guest_rect_drag_plan(
+            {100, 100, 800, 600},
+            {100, 100, 1000, 700});
+        assert(!grow.blocked && grow.count == 1);
+        assert(grow.steps[0].to_x == 1099);
+        assert(grow.steps[0].to_y == 799);
+        // Restore to a small saved rectangle
+        // from the maximized one.
+        const auto back = guest_rect_drag_plan(
+            rect, {100, 100, 800, 600});
+        assert(!back.blocked && back.count == 2);
+        assert(back.steps[0].to_x == 899);
+        assert(back.steps[0].to_y == 699);
+        assert(back.steps[1].to_x -
+                   back.steps[1].from_x == 56);
+        assert(back.steps[1].to_y -
+                   back.steps[1].from_y == 70);
+        // Target corner left of the window
+        // origin: unreachable by drag.
+        const auto blocked = guest_rect_drag_plan(
+            {1500, 100, 300, 600},
+            {44, 30, 800, 989});
+        assert(blocked.blocked && blocked.count == 0);
+        // Degenerate current/target.
+        assert(guest_rect_drag_plan(
+                   {0, 0, 2, 600}, rect).blocked);
+        assert(guest_rect_drag_plan(
+                   {100, 100, 800, 600},
+                   GuestWindowRect{}).blocked);
+        // Skip warnings name the app and the
+        // direction, never a title.
+        assert(streamer_maximize_skip_warning(
+                   "Finder", false) ==
+               "Couldn't resize Finder to the "
+               "host aspect in the macOS runtime "
+               "while input was held; toggle "
+               "fullscreen/maximize again.");
+        assert(streamer_maximize_skip_warning(
+                   "", true) ==
+               "Couldn't restore app from the "
+               "host aspect in the macOS runtime "
+               "while input was held; toggle "
+               "fullscreen/maximize again.");
+    }
+
     std::cout << "lsm_app_install_status_tests: ok\n";
     return 0;
 }

@@ -413,8 +413,8 @@ inline bool window_sync_placement_due(
 // caption hit-test read drawn-frame
 // points at the fitted scale. (Item 311
 // later added the guest-side aspect
-// resize for bridge windows; streamer
-// windows still need a Maximize path.)
+// resize for bridge windows, and item
+// 312 the streamer drag path.)
 // Restoring returns to the tracked
 // bounds drawing exactly. Audited and
 // already correct: anchor_right (left-
@@ -597,6 +597,155 @@ inline int32_t host_fs_guest_mode(
     if (!state.applied) return 0;
     state = {};
     return 2;
+}
+
+// Parity item 312: streamer windows
+// swallowed Maximize (item 311), so a
+// fullscreen/maximized streamer window
+// letterboxed at the guest's old aspect
+// while bridge windows resized through
+// the guest agent. The streamer has no
+// agent geometry call -- it drags the
+// guest window over QMP, like its edge
+// resize drag -- so it needs the same
+// target rectangle the agent computes
+// (largest host-aspect rectangle in the
+// guest visible frame, centred) and a
+// drag plan that reaches it: press the
+// bottom-right corner (1 pt inside, as
+// the edge drag does) and drag it to
+// the target corner, then drag the
+// title bar by the remaining origin
+// delta. Corner first, so the title
+// grab reads the post-resize width and
+// the move preserves the target size.
+// The streamer knows the guest screen
+// and menu-bar height but not the Dock,
+// so its visible frame is the screen
+// below the menu bar (30 pt fallback,
+// the agent's); a Dock-clamped drag
+// simply stops at the visible frame,
+// as a user edge drag would. A window
+// already at the target (within the
+// agent's 2 pt) needs no drag and saves
+// no restore bounds. A target corner
+// at/left of (or above) the window's
+// origin cannot be dragged to -- the
+// corner press would shrink past the
+// app minimum and the title move would
+// then misplace it -- so the plan is
+// empty and the caller names the skip.
+// Success behaviour is otherwise
+// unchanged.
+struct GuestWindowRect {
+    int32_t x = 0, y = 0, w = 0, h = 0;
+};
+
+inline GuestWindowRect host_aspect_guest_rect(
+    int32_t screen_w, int32_t screen_h,
+    int32_t menu_h, int32_t client_w,
+    int32_t client_h) {
+    if (screen_w <= 0 || screen_h <= 0 ||
+        client_w <= 0 || client_h <= 0)
+        return {};
+    const int32_t top = menu_h > 0 ? menu_h : 30;
+    const int32_t visible_h = screen_h - top;
+    if (visible_h <= 0) return {};
+    const double aspect =
+        static_cast<double>(client_w) / client_h;
+    const double tw = std::min(
+        static_cast<double>(screen_w),
+        visible_h * aspect);
+    const double th = tw / aspect;
+    GuestWindowRect rect;
+    rect.w = static_cast<int32_t>(std::floor(tw));
+    rect.h = static_cast<int32_t>(std::floor(th));
+    if (rect.w <= 0 || rect.h <= 0) return {};
+    rect.x = static_cast<int32_t>(std::floor(
+        (screen_w - tw) / 2.0));
+    rect.y = top + static_cast<int32_t>(std::floor(
+        (visible_h - th) / 2.0));
+    return rect;
+}
+
+inline bool guest_rect_at_target(
+    GuestWindowRect cur, GuestWindowRect target) {
+    return std::abs(cur.x - target.x) <= 2 &&
+           std::abs(cur.y - target.y) <= 2 &&
+           std::abs(cur.w - target.w) <= 2 &&
+           std::abs(cur.h - target.h) <= 2;
+}
+
+struct GuestDragStep {
+    int32_t from_x = 0, from_y = 0;
+    int32_t to_x = 0, to_y = 0;
+};
+
+struct GuestDragPlan {
+    GuestDragStep steps[2];
+    int32_t count = 0;
+    bool blocked = false;  // target unreachable by drag
+};
+
+inline GuestDragPlan guest_rect_drag_plan(
+    GuestWindowRect cur, GuestWindowRect target) {
+    GuestDragPlan plan;
+    if (cur.w <= 2 || cur.h <= 2 ||
+        target.w <= 0 || target.h <= 0) {
+        plan.blocked = true;
+        return plan;
+    }
+    if (guest_rect_at_target(cur, target))
+        return plan;
+    const int32_t corner_x = target.x + target.w - 1;
+    const int32_t corner_y = target.y + target.h - 1;
+    if (corner_x <= cur.x + 40 ||
+        corner_y <= cur.y + 40) {
+        plan.blocked = true;
+        return plan;
+    }
+    int32_t width = cur.w;
+    if (std::abs(corner_x - (cur.x + cur.w - 1)) > 2 ||
+        std::abs(corner_y - (cur.y + cur.h - 1)) > 2) {
+        plan.steps[plan.count++] = {
+            cur.x + cur.w - 1, cur.y + cur.h - 1,
+            corner_x, corner_y};
+        width = target.x + target.w - cur.x;
+    }
+    const int32_t dx = target.x - cur.x;
+    const int32_t dy = target.y - cur.y;
+    if (std::abs(dx) > 2 || std::abs(dy) > 2) {
+        // Title-bar grab clear of the traffic
+        // lights (zoom centre ~72 pt) when the
+        // post-resize width allows it.
+        int32_t grab_x = cur.x + width / 2;
+        if (width > 200)
+            grab_x = std::clamp(grab_x, cur.x + 90,
+                                cur.x + width - 10);
+        const int32_t grab_y = cur.y + 8;
+        plan.steps[plan.count++] = {
+            grab_x, grab_y, grab_x + dx, grab_y + dy};
+    }
+    return plan;
+}
+
+// A held guest button or an edge drag in
+// progress owns the pointer; a synthetic
+// maximize drag queued behind it would
+// hijack the user's drag, so it is
+// skipped and named instead (the fitted
+// letterbox stays, as before item 312).
+inline std::string streamer_maximize_skip_warning(
+    const std::string& app_name, bool restore) {
+    const std::string name =
+        app_name.empty() ? "app" : app_name;
+    return "Couldn't " +
+           std::string(restore ? "restore " : "resize ") +
+           name +
+           (restore ? " from" : " to") +
+           " the host aspect in the macOS "
+           "runtime while input was held; "
+           "toggle fullscreen/maximize again.";
 }
 
 // Parity item 305: item 304's conversions
