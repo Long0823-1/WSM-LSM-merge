@@ -1504,6 +1504,47 @@ struct InputCallbacks {
 // their right-side mac keycodes). Keys that
 // already mapped keep their exact mac
 // keycode; an unmapped VK still yields 0xFF.
+//
+// Parity item 320: guest-IME / JIS keys with
+// no Windows VK of their own travel as
+// private VKs above the byte range. They used
+// to be 0xF0-0xF3, but those are real Windows
+// VKs on a Japanese layout (VK_DBE_* /
+// VK_OEM_*): 0xF2 is the hiragana/katakana key
+// and 0xF3 is hankaku/zenkaku, so on Windows
+// those keys typed yen / ro in the guest,
+// while henkan (VK_CONVERT 0x1C), muhenkan
+// (VK_NONCONVERT 0x1D) and ro (VK_OEM_102
+// 0xE2, scancode 0x73) were dropped as 0xFF
+// and yen (VK_OEM_5 0xDC, scancode 0x7D) read
+// as backslash. The private values moved out
+// of the Windows byte range, the real JIS VKs
+// map like the Linux keysym path (henkan /
+// kanji / kana -> kana, muhenkan /
+// zenkaku-hankaku -> eisu), and the two keys
+// whose VK is shared with a US/ISO key (yen,
+// ro) are told apart by scancode, so a US
+// backslash (0x2B) and an ISO less key (0x56)
+// keep their old behaviour.
+inline constexpr uint32_t kPrivateVkEisu = 0x100;
+inline constexpr uint32_t kPrivateVkKana = 0x101;
+inline constexpr uint32_t kPrivateVkYen = 0x102;
+inline constexpr uint32_t kPrivateVkRo = 0x103;
+
+// Effective VK for a Windows key message:
+// the JIS yen / ro keys become the private
+// VKs above; every other key (including the
+// US backslash and ISO less keys sharing
+// their VKs) passes through unchanged.
+inline uint32_t windows_key_vk(
+    uint32_t vk, uint32_t scancode) noexcept {
+    if (vk == 0xDC && scancode == 0x7D)
+        return kPrivateVkYen;  // VK_OEM_5, JIS yen
+    if (vk == 0xE2 && scancode == 0x73)
+        return kPrivateVkRo;  // VK_OEM_102, JIS ro
+    return vk;
+}
+
 inline uint32_t vk_to_mac_keycode(
     uint32_t vk) noexcept {
     switch (vk) {
@@ -1576,10 +1617,27 @@ inline uint32_t vk_to_mac_keycode(
         case 0x76: return 0x62; case 0x77: return 0x64;
         case 0x78: return 0x65; case 0x79: return 0x6D;
         case 0x7A: return 0x67; case 0x7B: return 0x6F;
-        case 0xF0: return 0x66;  // eisu (guest IME, private VK)
-        case 0xF1: return 0x68;  // kana (guest IME, private VK)
-        case 0xF2: return 0x5D;  // JIS yen (private VK)
-        case 0xF3: return 0x5E;  // JIS underscore (private VK)
+        // Japanese IME keys (parity item 320),
+        // following the Linux keysym path:
+        // henkan / kanji / kana -> kana,
+        // muhenkan / zenkaku-hankaku -> eisu.
+        case 0x15: return 0x68;  // VK_KANA
+        case 0x16: return 0x68;  // VK_IME_ON
+        case 0x19: return 0x68;  // VK_KANJI
+        case 0x1A: return 0x66;  // VK_IME_OFF
+        case 0x1C: return 0x68;  // VK_CONVERT (henkan)
+        case 0x1D: return 0x66;  // VK_NONCONVERT (muhenkan)
+        case 0xF0: return 0x66;  // VK_DBE_ALPHANUMERIC (eisu position)
+        case 0xF1: return 0x68;  // VK_DBE_KATAKANA
+        case 0xF2: return 0x68;  // VK_DBE_HIRAGANA (hiragana/katakana key)
+        case 0xF3: return 0x66;  // VK_DBE_SBCSCHAR (hankaku/zenkaku key)
+        // Private VKs (Linux producers, and the
+        // Windows yen / ro keys via
+        // windows_key_vk above).
+        case kPrivateVkEisu: return 0x66;
+        case kPrivateVkKana: return 0x68;
+        case kPrivateVkYen: return 0x5D;
+        case kPrivateVkRo: return 0x5E;
         default:   return 0xFF;
     }
 }
