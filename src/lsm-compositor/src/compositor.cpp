@@ -881,19 +881,36 @@ struct RootlessCompositor::Impl {
                 break;
             case WM_NCRBUTTONDOWN: case WM_NCRBUTTONUP: case WM_NCRBUTTONDBLCLK:
             case WM_NCMBUTTONDOWN: case WM_NCMBUTTONUP: case WM_NCMBUTTONDBLCLK:
+            // Parity item 318: side buttons over
+            // the caption arrive as WM_NCXBUTTON*
+            // (the hit-test answers HTCAPTION),
+            // not the client WM_XBUTTON* of item
+            // 313, and fell to DefWindowProc.
+            case WM_NCXBUTTONDOWN: case WM_NCXBUTTONUP:
+            case WM_NCXBUTTONDBLCLK: {
+                const bool xbutton = msg == WM_NCXBUTTONDOWN ||
+                    msg == WM_NCXBUTTONUP || msg == WM_NCXBUTTONDBLCLK;
                 if (self->callbacks.on_mouse_button) {
+                    const auto nc = windows_nonclient_mouse_button(
+                        msg, GET_XBUTTON_WPARAM(wParam));
+                    // An undefined X id is dropped,
+                    // like the client path (item 313).
+                    if (nc.button < 0) return TRUE;
                     POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
                     ScreenToClient(hwnd, &pt);
-                    if (!self->map_point(wid, pt.x, pt.y)) return 0;
+                    if (!self->map_point(wid, pt.x, pt.y))
+                        return xbutton ? TRUE : 0;
                     proto::InputMouseButtonEvent ev{};
                     ev.window_id = wid; ev.x = pt.x; ev.y = pt.y;
-                    ev.button = (msg == WM_NCRBUTTONDOWN || msg == WM_NCRBUTTONUP || msg == WM_NCRBUTTONDBLCLK) ? 1 : 2;
-                    ev.pressed = msg != WM_NCRBUTTONUP && msg != WM_NCMBUTTONUP;
-                    ev.clicks = (msg == WM_NCRBUTTONDBLCLK || msg == WM_NCMBUTTONDBLCLK) ? 2 : 1;
+                    ev.button = static_cast<uint8_t>(nc.button);
+                    ev.pressed = nc.pressed ? 1 : 0;
+                    ev.clicks = static_cast<uint16_t>(nc.clicks);
                     ev.modifiers = current_modifiers();
                     self->callbacks.on_mouse_button(ev);
                 }
-                return 0;
+                // WM_NCXBUTTON* asks for TRUE when handled.
+                return xbutton ? TRUE : 0;
+            }
             case WM_NCLBUTTONUP:
                 if (wParam == HTMINBUTTON || wParam == HTMAXBUTTON || wParam == HTCLOSE) return 0;
                 break;

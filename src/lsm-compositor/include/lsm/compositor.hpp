@@ -272,6 +272,68 @@ inline int32_t guest_cg_mouse_button(
     }
 }
 
+// Parity item 318: side buttons pressed
+// over a bridge window's caption still
+// never reached the guest. The caption
+// hit-test (HTCAPTION) makes Windows post
+// WM_NCXBUTTONDOWN/UP/DBLCLK instead of
+// the client-area WM_XBUTTON* item 313
+// taught the compositor, and only the
+// non-client right/middle messages were
+// handled, so back/forward on the title
+// bar fell to DefWindowProc while the
+// same press a few pixels lower (client
+// area) reached the guest as button 3/4.
+// The non-client message -> protocol
+// button / pressed / clicks decision now
+// lives once here (message numbers are
+// the Win32 WM_NC*BUTTON* values; the X
+// button id is the high word of wParam,
+// GET_XBUTTON_WPARAM, read through the
+// item 313 table). Button -1 = not a
+// guest button (an undefined X id, or a
+// message that is not a non-client
+// button): drop it. Right/middle keep
+// their exact previous values.
+struct WindowsNonclientMouseButton {
+    int32_t button;
+    bool pressed;
+    int32_t clicks;
+};
+
+inline WindowsNonclientMouseButton
+windows_nonclient_mouse_button(
+    uint32_t message, uint32_t xbutton) {
+    switch (message) {
+        case 0x00A4:  // WM_NCRBUTTONDOWN
+            return {1, true, 1};
+        case 0x00A5:  // WM_NCRBUTTONUP
+            return {1, false, 1};
+        case 0x00A6:  // WM_NCRBUTTONDBLCLK
+            return {1, true, 2};
+        case 0x00A7:  // WM_NCMBUTTONDOWN
+            return {2, true, 1};
+        case 0x00A8:  // WM_NCMBUTTONUP
+            return {2, false, 1};
+        case 0x00A9:  // WM_NCMBUTTONDBLCLK
+            return {2, true, 2};
+        case 0x00AB:  // WM_NCXBUTTONDOWN
+            return {mouse_button_from_windows_xbutton(
+                        xbutton),
+                    true, 1};
+        case 0x00AC:  // WM_NCXBUTTONUP
+            return {mouse_button_from_windows_xbutton(
+                        xbutton),
+                    false, 1};
+        case 0x00AD:  // WM_NCXBUTTONDBLCLK
+            return {mouse_button_from_windows_xbutton(
+                        xbutton),
+                    true, 2};
+        default:
+            return {-1, false, 1};
+    }
+}
+
 // Parity item 303: a framed (non-popup) bridge
 // window on Windows was placed by its window
 // rectangle at tracked bounds x UI scale, so
