@@ -11958,6 +11958,42 @@ Linux packaging scripts only.
     restore-pending / transient
     combinations). Real-hardware readback
     🔬.
+317. ✅ Bridge-window side buttons post
+    as themselves inside macOS, not as a
+    centre click. Item 313 made every host
+    path produce protocol buttons 3/4 and
+    the streamer queue QMP side/extra, but
+    bridge windows forward 3/4 to the guest
+    agent, whose inject_mouse_button posted
+    every button above 1 as
+    kCGEventOtherMouseDown/Up with
+    kCGMouseButtonCenter -- back/forward in
+    a bridge window acted as a centre click
+    in the guest. CGMouseButton numbers
+    match the protocol for every defined
+    button (0 left, 1 right, 2 centre, 3/4
+    side), so the agent now posts 2/3/4
+    with their own button number and drops
+    an undefined button (>4) before the
+    raise instead of guessing centre, like
+    item 313's host tables; the decision
+    lives in shared `lsm/compositor.hpp`
+    (guest_cg_mouse_button, the tested copy
+    of the agent's table). Buttons 0-2 keep
+    their exact values and event types, and
+    success behaviour and bytes are
+    otherwise unchanged. Agent 0.3.36:
+    LSM_AGENT_VERSION, Info.plist,
+    install-in-guest-linux.sh, version.hpp
+    and CMakeLists bumped together, both
+    prebuilts rebuilt from the CI
+    guest-agent artifact (agent ISO and
+    fresh-install/repair payloads copy the
+    prebuilts at job time). Both-OS
+    `lsm_app_install_status_tests`
+    extended (CGMouseButton values 0-4,
+    undefined buttons dropped).
+    Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

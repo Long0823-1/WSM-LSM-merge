@@ -41,7 +41,7 @@
 
 #define LSM_MAGIC 0x57534D31u
 #define LSM_PROTO_VERSION 1u
-#define LSM_AGENT_VERSION "0.3.35"
+#define LSM_AGENT_VERSION "0.3.36"
 
 // Self-pipe waking the sync loop the moment an SCK complete frame
 // lands. The pacing select() only watched the host socket, so a
@@ -1028,6 +1028,7 @@ static void inject_key_event(const LsmInputKeyEvent *ev) {
 static void inject_mouse_button(const LsmInputMouseButtonEvent *ev) {
     NSLog(@"[lsm-guest-agent] mouse button=%u pressed=%u clicks=%u at %d,%d",
           ev->button, ev->pressed, ev->clicks, ev->x, ev->y);
+    if (ev->button > 4) return;  // undefined: drop, don't guess centre
     // A click posted in the same instant as the raise still hit-tests
     // against the old stacking order and lands on the covering
     // window (measured 2026-12-09: covered TextEdit click stayed on
@@ -1045,8 +1046,13 @@ static void inject_mouse_button(const LsmInputMouseButtonEvent *ev) {
         type = ev->pressed ? kCGEventRightMouseDown : kCGEventRightMouseUp;
         btn = kCGMouseButtonRight;
     } else {
+        // Parity item 317: CGMouseButton numbers match the
+        // protocol (2 centre, 3/4 side back/forward); posting
+        // 3/4 as centre made back/forward a centre click.
+        // Same table as guest_cg_mouse_button in the shared
+        // lsm/compositor.hpp (the tested copy).
         type = ev->pressed ? kCGEventOtherMouseDown : kCGEventOtherMouseUp;
-        btn = kCGMouseButtonCenter;
+        btn = (CGMouseButton)ev->button;
     }
     CGEventRef mEv = CGEventCreateMouseEvent(NULL, type, pt, btn);
     if (mEv) {

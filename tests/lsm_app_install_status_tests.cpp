@@ -1782,6 +1782,30 @@ int main() {
         assert(std::string(qmp_mouse_button_name(-1)).empty());
     }
 
+    // Parity item 317: bridge windows
+    // forward buttons 3/4 to the guest
+    // agent, which posted every button
+    // above 1 as other/centre. The
+    // CGMouseButton number now matches
+    // the protocol button; undefined
+    // buttons drop instead of guessing
+    // centre.
+    {
+        using lsm::compositor::guest_cg_mouse_button;
+        // Already-correct buttons keep
+        // their exact CGMouseButton value.
+        assert(guest_cg_mouse_button(0) == 0);
+        assert(guest_cg_mouse_button(1) == 1);
+        assert(guest_cg_mouse_button(2) == 2);
+        // Side buttons post as themselves.
+        assert(guest_cg_mouse_button(3) == 3);
+        assert(guest_cg_mouse_button(4) == 4);
+        // Undefined buttons are dropped.
+        assert(guest_cg_mouse_button(5) == -1);
+        assert(guest_cg_mouse_button(255) == -1);
+        assert(guest_cg_mouse_button(-1) == -1);
+    }
+
     // Parity item 315: guest-minimized
     // bridge windows minimize the host
     // window (taskbar icon stays) and a

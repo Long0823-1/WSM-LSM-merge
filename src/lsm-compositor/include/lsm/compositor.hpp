@@ -243,6 +243,35 @@ inline const char* qmp_mouse_button_name(
     }
 }
 
+// Parity item 317: bridge windows forward
+// protocol buttons 3/4 to the guest agent,
+// which posted every button above 1 as
+// other/centre, so back/forward acted as a
+// centre click inside macOS (item 313's
+// remaining gap). CGMouseButton numbers
+// match the protocol for every defined
+// button (0 left, 1 right, 2 centre, 3/4
+// the side buttons, posted as
+// kCGEventOtherMouseDown/Up with that
+// button number); an undefined button is
+// dropped instead of guessed as centre,
+// like the host tables above. The agent
+// (Objective-C, no shared C++ header)
+// carries the same table; this is the
+// tested copy. Buttons 0-2 keep their
+// exact values and event types.
+inline int32_t guest_cg_mouse_button(
+    int32_t button) {
+    switch (button) {
+        case 0: return 0;  // kCGMouseButtonLeft
+        case 1: return 1;  // kCGMouseButtonRight
+        case 2: return 2;  // kCGMouseButtonCenter
+        case 3: return 3;  // side (back)
+        case 4: return 4;  // side (forward)
+        default: return -1;
+    }
+}
+
 // Parity item 303: a framed (non-popup) bridge
 // window on Windows was placed by its window
 // rectangle at tracked bounds x UI scale, so

@@ -6,5 +6,5 @@
 // updater compares it with the newest GitHub release. Bump it here
 // and in CMakeLists.txt (and the guest-agent copies) together.
 namespace lsm {
-inline constexpr const char* kLsmVersion = "0.3.35";
+inline constexpr const char* kLsmVersion = "0.3.36";
 }
