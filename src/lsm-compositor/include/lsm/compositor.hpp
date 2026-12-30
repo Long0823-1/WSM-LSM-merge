@@ -649,8 +649,110 @@ struct InputCallbacks {
     std::function<void(uint64_t window_id, const std::string& utf8)> on_input_text;
 };
 
-// Translates a Windows VK code to a macOS Carbon/CGKeyCode virtual keycode
-uint32_t vk_to_mac_keycode(uint32_t vk_code) noexcept;
+// Parity item 307: translates a Windows VK
+// code to a macOS Carbon/CGKeyCode virtual
+// keycode. Each OS carried its own copy of
+// this table and the Windows copy had fallen
+// behind the Linux one: it mapped only
+// letters, digits, Return/Tab/Space/Backspace/
+// Escape, the left modifiers, arrows and
+// Delete, so on Windows every punctuation key
+// (VK_OEM_*: - = [ ] ; ' ` \ , . /), F1-F12,
+// the numpad, Home/End/PgUp/PgDn, Caps Lock,
+// Insert and the right Windows key produced
+// mac_keycode 0xFF, which the guest agent
+// drops silently -- typing a hyphen or a
+// period in a macOS app did nothing, while
+// the same keys worked from Linux. The table
+// now lives here, shared by both OSes (the
+// Linux punctuation / numpad / navigation /
+// F-key / caps / insert entries verbatim,
+// plus the right-side modifiers the Linux
+// X11/Wayland paths already produce --
+// VK_RSHIFT / VK_RCONTROL / VK_RMENU /
+// VK_RWIN, which also mapped to 0xFF -- at
+// their right-side mac keycodes). Keys that
+// already mapped keep their exact mac
+// keycode; an unmapped VK still yields 0xFF.
+inline uint32_t vk_to_mac_keycode(
+    uint32_t vk) noexcept {
+    switch (vk) {
+        case 'A': return 0x00; case 'S': return 0x01;
+        case 'D': return 0x02; case 'F': return 0x03;
+        case 'H': return 0x04; case 'G': return 0x05;
+        case 'Z': return 0x06; case 'X': return 0x07;
+        case 'C': return 0x08; case 'V': return 0x09;
+        case 'B': return 0x0B; case 'Q': return 0x0C;
+        case 'W': return 0x0D; case 'E': return 0x0E;
+        case 'R': return 0x0F; case 'Y': return 0x10;
+        case 'T': return 0x11; case '1': return 0x12;
+        case '2': return 0x13; case '3': return 0x14;
+        case '4': return 0x15; case '6': return 0x16;
+        case '5': return 0x17; case '9': return 0x19;
+        case '7': return 0x1A; case '8': return 0x1C;
+        case '0': return 0x1D; case 'O': return 0x1F;
+        case 'U': return 0x20; case 'I': return 0x22;
+        case 'P': return 0x23; case 'L': return 0x25;
+        case 'J': return 0x26; case 'K': return 0x28;
+        case 'N': return 0x2D; case 'M': return 0x2E;
+        case 0x0D: return 0x24;  // VK_RETURN
+        case 0x09: return 0x30;  // VK_TAB
+        case 0x20: return 0x31;  // VK_SPACE
+        case 0x08: return 0x33;  // VK_BACK
+        case 0x1B: return 0x35;  // VK_ESCAPE
+        case 0x5B: return 0x37;  // VK_LWIN (Command)
+        case 0x5C: return 0x36;  // VK_RWIN (right Command)
+        case 0x10: case 0xA0: return 0x38;  // VK_SHIFT / VK_LSHIFT
+        case 0xA1: return 0x3C;  // VK_RSHIFT
+        case 0x12: case 0xA4: return 0x3A;  // VK_MENU / VK_LMENU (Option)
+        case 0xA5: return 0x3D;  // VK_RMENU (right Option)
+        case 0x11: case 0xA2: return 0x3B;  // VK_CONTROL / VK_LCONTROL
+        case 0xA3: return 0x3E;  // VK_RCONTROL
+        case 0x25: return 0x7B;  // VK_LEFT
+        case 0x27: return 0x7C;  // VK_RIGHT
+        case 0x28: return 0x7D;  // VK_DOWN
+        case 0x26: return 0x7E;  // VK_UP
+        case 0x2E: return 0x75;  // VK_DELETE
+        // Punctuation row (VK_OEM_*): without
+        // these, - (=\u30fc in Japanese input), =,
+        // brackets, ; ' ` \ , . / produced
+        // mac_keycode 0xFF and were silently
+        // dropped by the guest.
+        case 0xBD: return 0x1B; case 0xBB: return 0x18;
+        case 0xDB: return 0x21; case 0xDD: return 0x1E;
+        case 0xBA: return 0x29; case 0xDE: return 0x27;
+        case 0xC0: return 0x32; case 0xDC: return 0x2A;
+        case 0xBC: return 0x2B; case 0xBE: return 0x2F;
+        case 0xBF: return 0x2C;
+        case 0x14: return 0x39;  // VK_CAPITAL (caps lock)
+        case 0x2D: return 0x72;  // VK_INSERT -> help
+        // Numpad (VK_NUMPAD0-9, VK_MULTIPLY..).
+        case 0x60: return 0x52; case 0x61: return 0x53;
+        case 0x62: return 0x54; case 0x63: return 0x55;
+        case 0x64: return 0x56; case 0x65: return 0x57;
+        case 0x66: return 0x58; case 0x67: return 0x59;
+        case 0x68: return 0x5B; case 0x69: return 0x5C;
+        case 0x6A: return 0x43; case 0x6B: return 0x45;
+        case 0x6D: return 0x4E; case 0x6E: return 0x41;
+        case 0x6F: return 0x4B;
+        case 0x24: return 0x73;  // VK_HOME
+        case 0x23: return 0x77;  // VK_END
+        case 0x21: return 0x74;  // VK_PRIOR (PgUp)
+        case 0x22: return 0x79;  // VK_NEXT (PgDn)
+        // F1-F12 (VK_F1..VK_F12).
+        case 0x70: return 0x7A; case 0x71: return 0x78;
+        case 0x72: return 0x63; case 0x73: return 0x76;
+        case 0x74: return 0x60; case 0x75: return 0x61;
+        case 0x76: return 0x62; case 0x77: return 0x64;
+        case 0x78: return 0x65; case 0x79: return 0x6D;
+        case 0x7A: return 0x67; case 0x7B: return 0x6F;
+        case 0xF0: return 0x66;  // eisu (guest IME, private VK)
+        case 0xF1: return 0x68;  // kana (guest IME, private VK)
+        case 0xF2: return 0x5D;  // JIS yen (private VK)
+        case 0xF3: return 0x5E;  // JIS underscore (private VK)
+        default:   return 0xFF;
+    }
+}
 
 class RootlessCompositor {
 public:
