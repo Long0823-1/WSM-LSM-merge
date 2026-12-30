@@ -1806,6 +1806,77 @@ int main() {
         assert(guest_cg_mouse_button(-1) == -1);
     }
 
+    // Parity item 318: side buttons over a
+    // bridge window's caption arrive as
+    // WM_NCXBUTTON* (HTCAPTION hit-test),
+    // not the client WM_XBUTTON* of item
+    // 313, and fell to DefWindowProc while
+    // non-client right/middle were
+    // forwarded. The non-client decision
+    // now covers all three.
+    {
+        using lsm::compositor::
+            windows_nonclient_mouse_button;
+        // Already-forwarded right/middle
+        // keep their exact values.
+        auto nc = windows_nonclient_mouse_button(
+            0x00A4, 0);  // WM_NCRBUTTONDOWN
+        assert(nc.button == 1 && nc.pressed &&
+               nc.clicks == 1);
+        nc = windows_nonclient_mouse_button(
+            0x00A5, 0);  // WM_NCRBUTTONUP
+        assert(nc.button == 1 && !nc.pressed &&
+               nc.clicks == 1);
+        nc = windows_nonclient_mouse_button(
+            0x00A6, 0);  // WM_NCRBUTTONDBLCLK
+        assert(nc.button == 1 && nc.pressed &&
+               nc.clicks == 2);
+        nc = windows_nonclient_mouse_button(
+            0x00A7, 0);  // WM_NCMBUTTONDOWN
+        assert(nc.button == 2 && nc.pressed &&
+               nc.clicks == 1);
+        nc = windows_nonclient_mouse_button(
+            0x00A8, 0);  // WM_NCMBUTTONUP
+        assert(nc.button == 2 && !nc.pressed &&
+               nc.clicks == 1);
+        nc = windows_nonclient_mouse_button(
+            0x00A9, 0);  // WM_NCMBUTTONDBLCLK
+        assert(nc.button == 2 && nc.pressed &&
+               nc.clicks == 2);
+        // Side buttons on the caption reach
+        // the guest as buttons 3/4.
+        nc = windows_nonclient_mouse_button(
+            0x00AB, 1);  // WM_NCXBUTTONDOWN, XBUTTON1
+        assert(nc.button == 3 && nc.pressed &&
+               nc.clicks == 1);
+        nc = windows_nonclient_mouse_button(
+            0x00AC, 1);  // WM_NCXBUTTONUP, XBUTTON1
+        assert(nc.button == 3 && !nc.pressed &&
+               nc.clicks == 1);
+        nc = windows_nonclient_mouse_button(
+            0x00AB, 2);  // WM_NCXBUTTONDOWN, XBUTTON2
+        assert(nc.button == 4 && nc.pressed &&
+               nc.clicks == 1);
+        nc = windows_nonclient_mouse_button(
+            0x00AD, 2);  // WM_NCXBUTTONDBLCLK, XBUTTON2
+        assert(nc.button == 4 && nc.pressed &&
+               nc.clicks == 2);
+        // An undefined X id, and messages
+        // that are not non-client buttons,
+        // are dropped.
+        nc = windows_nonclient_mouse_button(
+            0x00AB, 0);
+        assert(nc.button == -1);
+        nc = windows_nonclient_mouse_button(
+            0x00AB, 3);
+        assert(nc.button == -1);
+        nc = windows_nonclient_mouse_button(
+            0x00A1, 1);  // WM_NCLBUTTONDOWN
+        assert(nc.button == -1);
+        nc = windows_nonclient_mouse_button(0, 1);
+        assert(nc.button == -1);
+    }
+
     // Parity item 315: guest-minimized
     // bridge windows minimize the host
     // window (taskbar icon stays) and a

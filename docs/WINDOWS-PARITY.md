@@ -11994,6 +11994,39 @@ Linux packaging scripts only.
     extended (CGMouseButton values 0-4,
     undefined buttons dropped).
     Real-hardware readback 🔬.
+318. ✅ Side buttons pressed over a bridge
+    window's caption reach the guest.
+    Item 313 taught the Windows compositor
+    the client-area WM_XBUTTON* messages
+    and item 317 taught the guest agent
+    buttons 3/4, but the caption hit-test
+    answers HTCAPTION, so back/forward on
+    the title bar arrives as
+    WM_NCXBUTTONDOWN/UP/DBLCLK, which no
+    case handled: it fell to DefWindowProc
+    while non-client right/middle were
+    forwarded, so the same press reached
+    the guest in the client area and
+    vanished a few pixels higher. The
+    non-client message decision now lives
+    in shared `lsm/compositor.hpp`
+    (windows_nonclient_mouse_button: right
+    1, middle 2, XBUTTON1/2 through item
+    313's table as 3/4, pressed/clicks per
+    message, an undefined X id dropped),
+    and the compositor forwards
+    WM_NCXBUTTON* like the other
+    non-client buttons, returning TRUE as
+    the message asks. Right/middle keep
+    their exact previous values, and
+    success behaviour and bytes are
+    otherwise unchanged. Both-OS
+    `lsm_app_install_status_tests`
+    extended (non-client right/middle
+    pinned, caption side buttons down/up/
+    double-click, undefined X id and
+    non-button messages dropped).
+    Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
