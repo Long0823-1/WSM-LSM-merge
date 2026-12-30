@@ -11567,6 +11567,57 @@ Linux packaging scripts only.
     `lsm_app_install_status_tests` extended
     (placement-due state combinations).
     Real-hardware readback 🔬.
+309. ✅ A maximized host window draws
+    the frame aspect-fitted and centred
+    in the work-area client, on Windows.
+    Item 308 held the maximized placement
+    across syncs, but the frame still
+    drew at the tracked bounds x UI scale
+    in the top-left of the larger client
+    and the rest stayed empty; pointer
+    input outside that rectangle was
+    dropped (press/scroll) or clamped to
+    its edge (hover), so most of a
+    maximized bridge window was dead
+    space. Linux host-scales a maximized/
+    fullscreen window (host_fit_scale /
+    host_offset_*): the guest frame is
+    aspect-fitted and centred in the host
+    client and input uses the same fit.
+    Windows now fits the same way while
+    maximized (shared `lsm/compositor.hpp`
+    host_maximized_fit_rect /
+    maximized_fit_drawing), over the
+    black letterbox fullscreen already
+    used, and map_point maps onto the
+    drawn crop extent (item 306) in that
+    state too instead of view / UI scale,
+    which would have inflated guest
+    points by the fit factor; hover/
+    click/scroll and the caption hit-test
+    therefore read drawn-frame points at
+    the fitted scale, and the resize band
+    is not offered while maximized.
+    Restoring returns to the tracked-
+    bounds drawing exactly. Audited and
+    already correct: anchor_right
+    (left-edge drag) -- frame_view
+    offsets the view by client_w -
+    view.width and map_point subtracts
+    that offset, so drawn-frame points
+    and hit_caption already agree with
+    the crop. Still a feature gap: the
+    guest itself is not resized to the
+    host aspect as Linux does
+    (apply_host_fs_state needs a Maximize
+    path for streamer windows and
+    pre-maximize bounds bookkeeping).
+    Success behaviour and bytes are
+    otherwise unchanged. Both-OS
+    `lsm_app_install_status_tests`
+    extended (fit predicate, wide/tall/
+    exact/oversized sources, degenerate
+    sizes). Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

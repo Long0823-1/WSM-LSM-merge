@@ -1,6 +1,7 @@
 #pragma once
 #include "lsm/protocol.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -386,6 +387,68 @@ inline bool window_sync_placement_due(
     bool in_move, bool fullscreen,
     bool maximized) {
     return !in_move && !fullscreen && !maximized;
+}
+
+// Parity item 309: with placement held
+// while maximized (item 308), the frame
+// still drew at the tracked bounds x UI
+// scale in the top-left of the work-area
+// client and the rest of the maximized
+// client stayed empty; pointer input
+// outside that small rectangle was
+// dropped (press/scroll) or clamped to
+// its edge (hover), so a maximized
+// bridge window was mostly dead space.
+// Linux host-scales a maximized/
+// fullscreen window: the guest frame is
+// aspect-fitted and centred in the host
+// client (host_fit_scale / host_offset_*)
+// and input uses the same fit. Windows
+// now does the same while maximized --
+// the fitted rectangle below, over a
+// black letterbox like fullscreen --
+// and map_point maps onto the drawn
+// crop extent (item 306) in that state
+// too, so hover/click/scroll and the
+// caption hit-test read drawn-frame
+// points at the fitted scale. The guest
+// itself is still not resized to the
+// host aspect (the remaining Linux
+// apply_host_fs_state gap: it needs a
+// Maximize path for streamer windows
+// and pre-maximize bounds bookkeeping);
+// restoring returns to the tracked
+// bounds drawing exactly. Audited and
+// already correct: anchor_right (left-
+// edge drag) -- frame_view offsets the
+// view by client_w - view.width and
+// map_point subtracts that offset, so
+// drawn-frame points and hit_caption
+// already agree with the crop.
+// Success behaviour is otherwise
+// unchanged.
+struct HostFitRect {
+    float x = 0, y = 0, width = 0, height = 0;
+};
+
+inline HostFitRect host_maximized_fit_rect(
+    int32_t client_w, int32_t client_h,
+    int32_t source_w, int32_t source_h) {
+    if (client_w <= 0 || client_h <= 0 ||
+        source_w <= 0 || source_h <= 0)
+        return {};
+    const float scale = std::min(
+        static_cast<float>(client_w) / source_w,
+        static_cast<float>(client_h) / source_h);
+    const float w = source_w * scale;
+    const float h = source_h * scale;
+    return {(client_w - w) / 2, (client_h - h) / 2,
+            w, h};
+}
+
+inline bool maximized_fit_drawing(
+    bool fullscreen, bool maximized, bool menu) {
+    return maximized && !fullscreen && !menu;
 }
 
 // Parity item 305: item 304's conversions
