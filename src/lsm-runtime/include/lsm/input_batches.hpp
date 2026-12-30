@@ -18,7 +18,8 @@ inline std::string input_key_code(const std::string& events) {
 }
 inline std::string released_input_events(const std::set<std::string>& held_keys) {
     std::string out;
-    for (auto button : {"left","right","middle"}) {
+    // Item 313: side/extra release with the rest.
+    for (auto button : {"left","right","middle","side","extra"}) {
         if (!out.empty()) out += ',';
         out += "{\"type\":\"btn\",\"data\":{\"down\":false,\"button\":\"" + std::string(button) + "\"}}";
     }

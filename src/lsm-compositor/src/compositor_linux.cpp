@@ -1311,7 +1311,10 @@ struct RootlessCompositor::Impl{
    proto::InputMouseButtonEvent be{};be.window_id=id;
    be.x=e.desc.bounds.x+static_cast<int>(lx/self->entry_zoom_x(e));
    be.y=e.desc.bounds.y+static_cast<int>(ly/self->entry_zoom_y(e));
-   be.button=button==0x110?0:(button==0x111?1:(button==0x112?2:0));
+   /* Parity item 313: BTN_SIDE/BTN_EXTRA are buttons 3/4, and an
+      unlisted code is dropped instead of reading as a left click. */
+   {int32_t pb=mouse_button_from_evdev_code(button);
+    if(pb<0)return;be.button=static_cast<uint8_t>(pb);}
    be.pressed=state==1;be.modifiers=self->wl_mods;
    be.clicks=be.pressed?self->click_count_locked(e,be.button,lx,ly)
                        :self->release_click_count_locked(e,be.button);
@@ -2217,7 +2220,7 @@ struct RootlessCompositor::Impl{
                return false;
              wi->second.consumed_press_button=b;return true;}()){
            ++phys.x11_button_consumed_traffic_light;}
-         else if(cb.on_mouse_button){proto::InputMouseButtonEvent be{};be.window_id=id;{auto wi=wins.find(id);int ox=wi==wins.end()?0:wi->second.desc.bounds.x;int oy=wi==wins.end()?0:wi->second.desc.bounds.y;be.x=ox+static_cast<int>((ev.xbutton.x-(wi==wins.end()?0:host_offset_x(wi->second)))/(wi==wins.end()?1.0:entry_zoom_x(wi->second)));be.y=oy+static_cast<int>((ev.xbutton.y-(wi==wins.end()?0:host_offset_y(wi->second)))/(wi==wins.end()?1.0:entry_zoom_y(wi->second)));if(wi!=wins.end()){flush_move_locked(wi->second);be.clicks=ev.type==ButtonPress?click_count_locked(wi->second,b==1?0:(b==3?1:2),ev.xbutton.x,ev.xbutton.y):release_click_count_locked(wi->second,b==1?0:(b==3?1:2));}}be.button=b==1?0:(b==3?1:(b==2?2:static_cast<uint8_t>(b)));be.pressed=ev.type==ButtonPress;be.modifiers=mods(ev.xbutton.state);++phys.x11_button_forwarded;cb.on_mouse_button(be);}
+         else if(cb.on_mouse_button&&mouse_button_from_x11_button(b)>=0){/* Parity item 313: buttons 8/9 are side buttons 3/4 (click count included), not raw 8/9 counted as middle; an unlisted button is dropped. */ proto::InputMouseButtonEvent be{};be.window_id=id;be.button=static_cast<uint8_t>(mouse_button_from_x11_button(b));{auto wi=wins.find(id);int ox=wi==wins.end()?0:wi->second.desc.bounds.x;int oy=wi==wins.end()?0:wi->second.desc.bounds.y;be.x=ox+static_cast<int>((ev.xbutton.x-(wi==wins.end()?0:host_offset_x(wi->second)))/(wi==wins.end()?1.0:entry_zoom_x(wi->second)));be.y=oy+static_cast<int>((ev.xbutton.y-(wi==wins.end()?0:host_offset_y(wi->second)))/(wi==wins.end()?1.0:entry_zoom_y(wi->second)));if(wi!=wins.end()){flush_move_locked(wi->second);be.clicks=ev.type==ButtonPress?click_count_locked(wi->second,be.button,ev.xbutton.x,ev.xbutton.y):release_click_count_locked(wi->second,be.button);}}be.pressed=ev.type==ButtonPress;be.modifiers=mods(ev.xbutton.state);++phys.x11_button_forwarded;cb.on_mouse_button(be);}
        } else if(ev.type==PropertyNotify){
          // _NET_WM_STATE changes: host maximize/fullscreen (KWin
          // shortcut, taskbar, green button) drives the guest-aspect
