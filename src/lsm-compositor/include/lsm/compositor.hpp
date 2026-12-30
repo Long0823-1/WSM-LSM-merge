@@ -821,6 +821,109 @@ inline std::string streamer_maximize_skip_warning(
            "toggle fullscreen/maximize again.";
 }
 
+// Parity item 315: a guest-minimized bridge
+// window (Cmd+M / Dock minimize; the agent
+// re-announces it visible=0, style 0x7, so
+// the host keeps its taskbar icon) was
+// hidden outright on Windows -- every
+// descriptor sync ShowWindow(SW_HIDE)'d it,
+// the taskbar button vanished with it, and
+// no Restore action was ever sent, so the
+// only way back was un-minimizing inside
+// macOS. Linux minimizes the host window
+// instead (minimize_host_locked: icon
+// stays) and a host restore of a
+// guest-minimized window sends Restore to
+// the guest (note_host_restored_locked ->
+// agent ax_unminimize_window). A host-only
+// minimize (yellow button / taskbar) keeps
+// the guest window on screen and sends
+// nothing on restore, on both OSes. The
+// decision is shared here: the caller maps
+// the returned action onto its window
+// calls (Windows: Minimize = SW_MINIMIZE
+// when shown, SW_SHOWMINNOACTIVE when
+// hidden so the icon appears without
+// activation; Hide = SW_HIDE; Show =
+// SW_SHOWNOACTIVATE) and sends Restore
+// when guest_minimize_host_restored says
+// so. While a restore is pending the sync
+// must not re-minimize the window the user
+// just restored before the guest
+// re-announces it visible; minimizing it
+// again by hand clears the pending flag so
+// the next restore retries. A guest that
+// un-minimizes itself leaves the host
+// window exactly as the user left it
+// (Linux maps only when not host-
+// minimized). Transient (style 0x20)
+// invisible descriptors still hide, and
+// Desktop mode hides everything; returning
+// to Window mode re-applies this decision
+// so a guest-minimized window comes back
+// as a taskbar icon, not hidden or shown.
+// Success behaviour is otherwise unchanged.
+struct GuestMinimizeState {
+    bool guest_minimized = false;
+    bool restore_pending = false;
+};
+
+inline bool guest_minimized_descriptor(
+    bool visible, uint32_t style_flags) {
+    return !visible && !(style_flags & 0x20u);
+}
+
+// Descriptor-sync / mode-return decision:
+// 0 = leave the host window as it is,
+// 1 = minimize it (taskbar icon stays),
+// 2 = hide it, 3 = show it without
+// activating.
+inline int32_t guest_minimize_sync_action(
+    GuestMinimizeState& state, bool visible,
+    uint32_t style_flags, bool windows_visible,
+    bool host_iconic, bool host_shown) {
+    if (guest_minimized_descriptor(visible,
+                                   style_flags)) {
+        state.guest_minimized = true;
+        if (!windows_visible) return 2;
+        if (state.restore_pending || host_iconic)
+            return 0;
+        return 1;
+    }
+    state = {};
+    if (!windows_visible || !visible) return 2;
+    if (host_shown || host_iconic) return 0;
+    return 3;
+}
+
+// The user restored the host window (taskbar
+// click): true when a Restore action must
+// reach the guest. Host-only minimizes and
+// repeat restores send nothing.
+inline bool guest_minimize_host_restored(
+    GuestMinimizeState& state) {
+    if (!state.guest_minimized ||
+        state.restore_pending)
+        return false;
+    state.restore_pending = true;
+    return true;
+}
+
+// The host window minimized again: a later
+// restore retries the guest Restore.
+inline void guest_minimize_host_minimized(
+    GuestMinimizeState& state) {
+    state.restore_pending = false;
+}
+
+// Window-list summary (Linux: host and/or
+// guest minimized, taskbar keeps icon).
+inline bool guest_minimize_summary_minimized(
+    const GuestMinimizeState& state,
+    bool host_iconic) {
+    return state.guest_minimized || host_iconic;
+}
+
 // Parity item 305: item 304's conversions
 // assumed the retained frame covers the
 // whole guest window (frame = bounds x

@@ -11860,6 +11860,48 @@ Linux packaging scripts only.
     suffix / overflow / unsatisfiable
     combinations). Real-hardware
     readback 🔬.
+315. ✅ A guest-minimized bridge window
+    keeps its taskbar icon and restores
+    from it. Cmd+M / Dock minimize makes
+    the agent re-announce the window
+    visible=0 (style 0x7) so the host
+    keeps the icon, and Linux minimizes
+    the host window and sends Restore on
+    a host restore (agent un-minimize);
+    Windows ShowWindow(SW_HIDE)'d it on
+    every descriptor sync -- icon gone,
+    no Restore ever sent, the only way
+    back un-minimizing inside macOS --
+    and the window list reported
+    minimized:false always. The decision
+    now lives in shared
+    `lsm/compositor.hpp`
+    (GuestMinimizeState): guest-minimized
+    minimizes the host window
+    (SW_MINIMIZE shown,
+    SW_SHOWMINNOACTIVE hidden -- created
+    guest-minimized, or returning from
+    Desktop mode), a taskbar restore
+    (SIZE_RESTORED / SIZE_MAXIMIZED)
+    sends Restore once and the heartbeat
+    does not re-minimize while the guest
+    re-announces visible, minimizing
+    again by hand re-arms the retry, a
+    host-only minimize sends nothing, a
+    guest that un-minimizes itself
+    leaves the host window as left, and
+    transient invisible / Desktop mode
+    still hide. The summary reports
+    minimized (host and/or guest) like
+    Linux. Success behaviour, stage,
+    bytes and exit codes are otherwise
+    unchanged. Both-OS
+    `lsm_app_install_status_tests`
+    extended (descriptor test, minimize/
+    dedupe, restore once, re-arm,
+    self-unminimize, created-minimized,
+    Desktop round-trip, transient hide).
+    Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

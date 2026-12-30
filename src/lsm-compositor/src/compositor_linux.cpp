@@ -2558,8 +2558,9 @@ bool RootlessCompositor::create_or_update_window(const proto::WindowDescriptor& 
     ((w==e.requested_w&&h==e.requested_h)||impl_->host_scaled(e)))
    return true;
  e.desc=desc;e.title=title;
- if(!desc.visible&&!(desc.style_flags&0x20)){
+ if(guest_minimized_descriptor(desc.visible!=0,desc.style_flags)){
    // Guest-minimized (Cmd+M / Dock): keep the host window and its
+   // (Parity item 315: shared descriptor test, behaviour unchanged.)
    // taskbar icon, minimized; do not destroy or unmap it.
    e.guest_minimized=true;
    if(impl_->windows_visible.load()&&(e.win||e.xdg_toplevel))

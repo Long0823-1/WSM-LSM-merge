@@ -92,6 +92,13 @@ struct WindowEntry {
     // host aspect while maximized/fullscreen
     // (shared decision in lsm/compositor.hpp).
     HostFsGuestState fs_guest{};
+    // Parity item 315: guest-minimized state
+    // (shared decision in lsm/compositor.hpp)
+    // plus the last descriptor style, which
+    // the Window/Desktop mode return needs to
+    // re-apply that decision.
+    GuestMinimizeState guest_min{};
+    uint32_t style_flags = 0;
     RECT restored_rect{};
     LONG_PTR restored_style = 0;
     uint64_t frames_presented = 0;
@@ -425,6 +432,37 @@ struct RootlessCompositor::Impl {
         return true;
     }
 
+    // Parity item 315: apply the shared
+    // guest-minimize decision to the host
+    // window. Minimize keeps the taskbar
+    // icon (SW_MINIMIZE when shown,
+    // SW_SHOWMINNOACTIVE when hidden, e.g.
+    // created guest-minimized or returning
+    // from Desktop mode); the old code
+    // SW_HIDE'd a guest-minimized window
+    // and its icon vanished. Returns the
+    // action taken.
+    int32_t apply_guest_minimize(WindowEntry& entry) {
+        if (!entry.hwnd) return 0;
+        const int32_t action =
+            guest_minimize_sync_action(
+                entry.guest_min, entry.visible,
+                entry.style_flags,
+                windows_visible.load(),
+                IsIconic(entry.hwnd) != FALSE,
+                IsWindowVisible(entry.hwnd) != FALSE);
+        if (action == 1)
+            ShowWindow(entry.hwnd,
+                       IsWindowVisible(entry.hwnd)
+                           ? SW_MINIMIZE
+                           : SW_SHOWMINNOACTIVE);
+        else if (action == 2)
+            ShowWindow(entry.hwnd, SW_HIDE);
+        else if (action == 3)
+            ShowWindow(entry.hwnd, SW_SHOWNOACTIVATE);
+        return action;
+    }
+
     void toggle_fullscreen(uint64_t wid) {
         proto::WindowActionEvent fs_ev{};
         bool fs_due = false;
@@ -592,11 +630,25 @@ struct RootlessCompositor::Impl {
                 // (2026-12-26, G83).
                 const bool visible = wParam != 0;
                 std::lock_guard<std::recursive_mutex> lock(self->mutex);
-                for (auto& [id, entry] : self->windows)
-                    if (entry->hwnd)
-                        ShowWindow(entry->hwnd,
-                                   visible && entry->visible ? SW_SHOWNA
-                                                             : SW_HIDE);
+                for (auto& [id, entry] : self->windows) {
+                    if (!entry->hwnd) continue;
+                    if (!visible) {
+                        ShowWindow(entry->hwnd, SW_HIDE);
+                        continue;
+                    }
+                    // Parity item 315: returning to
+                    // Window mode re-applies the
+                    // guest-minimize decision, so a
+                    // guest-minimized window comes
+                    // back as a taskbar icon instead
+                    // of staying hidden (its old
+                    // SW_HIDE) or popping up shown.
+                    const int32_t action =
+                        self->apply_guest_minimize(*entry);
+                    if (action == 0 && entry->visible &&
+                        !IsWindowVisible(entry->hwnd))
+                        ShowWindow(entry->hwnd, SW_SHOWNA);
+                }
                 return 0;
             } else if (msg == WM_LSM_QUIT) {
                 PostQuitMessage(0);
@@ -918,6 +970,7 @@ struct RootlessCompositor::Impl {
                 bool have_tracked = false;
                 bool fullscreen = false;
                 bool restore_echo = false;
+                bool guest_restore_due = false;
                 proto::WindowActionEvent fs_ev{};
                 bool fs_due = false;
                 {
@@ -971,7 +1024,39 @@ struct RootlessCompositor::Impl {
                                     client.bottom - client.top,
                                     fs_ev);
                         }
+                        // Parity item 315: the user
+                        // restored the host window
+                        // (taskbar click; SIZE_RESTORED,
+                        // or SIZE_MAXIMIZED when it
+                        // comes back maximized) of a
+                        // guest-minimized window:
+                        // Restore reaches the guest
+                        // like Linux
+                        // note_host_restored_locked.
+                        // Minimizing again clears the
+                        // pending flag so the next
+                        // restore retries. A host-only
+                        // minimize sends nothing.
+                        if (msg == WM_SIZE &&
+                            wParam == SIZE_MINIMIZED)
+                            guest_minimize_host_minimized(
+                                it->second->guest_min);
+                        else if (msg == WM_SIZE &&
+                                 (wParam == SIZE_RESTORED ||
+                                  wParam == SIZE_MAXIMIZED) &&
+                                 !IsIconic(hwnd))
+                            guest_restore_due =
+                                guest_minimize_host_restored(
+                                    it->second->guest_min);
                     }
+                }
+                if (guest_restore_due &&
+                    self->callbacks.on_window_action) {
+                    proto::WindowActionEvent ev{};
+                    ev.window_id = wid;
+                    ev.action = static_cast<uint32_t>(
+                        proto::WindowActionKind::Restore);
+                    self->callbacks.on_window_action(ev);
                 }
                 if (fs_due && self->callbacks.on_window_action)
                     self->callbacks.on_window_action(fs_ev);
@@ -1193,6 +1278,7 @@ struct RootlessCompositor::Impl {
             entry->title = title;
             entry->bounds = desc.bounds;
             entry->visible = desc.visible != 0;
+            entry->style_flags = desc.style_flags;
 
             // Popup = the guest draws its own window chrome (macOS title bar, traffic lights);
             // Windows adds rounded corners and a shadow. Menu = transient, never takes focus.
@@ -1299,6 +1385,16 @@ struct RootlessCompositor::Impl {
             if (entry->visible && windows_visible.load()) {
                 ShowWindow(hwnd, menu ? SW_SHOWNOACTIVATE : SW_SHOW);
                 if (!menu) SetForegroundWindow(hwnd);
+            } else {
+                // Parity item 315: created while
+                // guest-minimized (agent
+                // re-announce after a daemon
+                // restart): show it minimized so
+                // the taskbar icon exists, like
+                // Linux, instead of not showing
+                // it at all. Desktop mode and
+                // transient windows stay hidden.
+                apply_guest_minimize(*entry);
             }
             windows[desc.window_id] = std::move(entry);
         } else {
@@ -1310,6 +1406,7 @@ struct RootlessCompositor::Impl {
                 SetWindowTextW(entry.hwnd, utf8_to_wide(title).c_str());
             }
             entry.visible = desc.visible != 0;
+            entry.style_flags = desc.style_flags;
             RECT cur{};
             GetWindowRect(entry.hwnd, &cur);
             entry.bounds = desc.bounds;
@@ -1342,8 +1439,12 @@ struct RootlessCompositor::Impl {
                              SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING);
             if (!entry.in_move) entry.anchor_right = false;   // an edge drag has settled
             layout(entry);
-            if (!entry.visible || !windows_visible.load()) ShowWindow(entry.hwnd, SW_HIDE);
-            else if (!IsWindowVisible(entry.hwnd)) ShowWindow(entry.hwnd, SW_SHOWNOACTIVATE);
+            // Parity item 315: guest-minimized
+            // minimizes the host window (icon
+            // stays) instead of SW_HIDE; a
+            // pending restore is not
+            // re-minimized by the heartbeat.
+            apply_guest_minimize(entry);
             // Parity item 311: re-apply the host
             // aspect on sync, like Linux
             // re-applies it when the configure
@@ -1855,6 +1956,12 @@ std::vector<WindowSummary> RootlessCompositor::list_windows() const {
         s.width = e->bounds.width;
         s.height = e->bounds.height;
         s.visible = e->visible;
+        // Parity item 315: host and/or guest
+        // minimized, like Linux; this was
+        // always false on Windows.
+        s.minimized = guest_minimize_summary_minimized(
+            e->guest_min,
+            e->hwnd && IsIconic(e->hwnd) != FALSE);
         s.focused = e->focused;
         s.frames_presented = e->frames_presented;
         out.push_back(std::move(s));
