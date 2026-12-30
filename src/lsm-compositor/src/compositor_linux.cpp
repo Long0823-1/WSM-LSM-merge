@@ -140,8 +140,8 @@ uint32_t keysym_to_vk(KeySym ks){
   case 0xffc1:return 0x73;case 0xffc2:return 0x74;case 0xffc3:return 0x75;
   case 0xffc4:return 0x76;case 0xffc5:return 0x77;case 0xffc6:return 0x78;
   case 0xffc7:return 0x79;case 0xffc8:return 0x7a;case 0xffc9:return 0x7b;
-  case 0xff2a:case 0xff22:case 0xff30:return 0xf0; // zenkaku-hankaku/muhenkan/eisu
-  case 0xff21:case 0xff23:case 0xff27:case 0xff31:return 0xf1; // kanji/henkan/hiragana-katakana/kana
+  case 0xff2a:case 0xff22:case 0xff30:return lsm::compositor::kPrivateVkEisu; // zenkaku-hankaku/muhenkan/eisu
+  case 0xff21:case 0xff23:case 0xff27:case 0xff31:return lsm::compositor::kPrivateVkKana; // kanji/henkan/hiragana-katakana/kana
   default:return 0;
  }
 }
@@ -345,8 +345,8 @@ uint32_t evdev_to_vk(uint32_t code){
   case 51:return 0xbc;case 52:return 0xbe;case 53:return 0xbf;
   // Japanese keyboard: hankaku/zenkaku, henkan, muhenkan, katakana,
   // hiragana -> guest IME toggle keys (eisu/kana) via private VKs.
-  case 85:case 92:case 90:case 91:case 93:return 0xf1;case 94:return 0xf0;
-  case 124:return 0xf2;case 89:return 0xf3; // yen / ro(underscore)
+  case 92:case 90:case 91:case 93:return lsm::compositor::kPrivateVkKana;case 85:case 94:return lsm::compositor::kPrivateVkEisu;
+  case 124:return lsm::compositor::kPrivateVkYen;case 89:return lsm::compositor::kPrivateVkRo; // yen / ro(underscore)
   case 58:return 0x14; // caps lock
   case 110:return 0x2d; // insert
   // Numpad: without these, numpad digits/operators returned 0 and

@@ -1294,7 +1294,13 @@ struct RootlessCompositor::Impl {
                 if (self->callbacks.on_key) {
                     proto::InputKeyEvent ev{};
                     ev.window_id = wid;
-                    ev.vk_code = static_cast<uint32_t>(wParam);
+                    // Parity item 320: the JIS yen / ro keys share
+                    // their VK with the US backslash / ISO less
+                    // keys; the scancode (lParam bits 16-23) tells
+                    // them apart.
+                    ev.vk_code = windows_key_vk(
+                        static_cast<uint32_t>(wParam),
+                        static_cast<uint32_t>((lParam >> 16) & 0xFF));
                     ev.mac_keycode = vk_to_mac_keycode(ev.vk_code);
                     ev.modifiers = current_modifiers();
                     ev.pressed = (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) ? 1 : 0;

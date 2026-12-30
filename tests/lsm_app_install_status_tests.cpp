@@ -1335,11 +1335,47 @@ int main() {
         assert(vk_to_mac_keycode(0xA1) == 0x3C);
         assert(vk_to_mac_keycode(0xA5) == 0x3D);
         assert(vk_to_mac_keycode(0xA3) == 0x3E);
-        // Guest-IME private VKs (Linux).
-        assert(vk_to_mac_keycode(0xF0) == 0x66);
-        assert(vk_to_mac_keycode(0xF1) == 0x68);
-        assert(vk_to_mac_keycode(0xF2) == 0x5D);
-        assert(vk_to_mac_keycode(0xF3) == 0x5E);
+        // Parity item 320: Japanese IME keys.
+        // The real Windows JIS VKs map like the
+        // Linux keysym path, and the private
+        // VKs moved above the byte range --
+        // 0xF2/0xF3 are the hiragana/katakana
+        // and hankaku/zenkaku keys on Windows,
+        // not yen / ro.
+        assert(vk_to_mac_keycode(0x15) == 0x68);  // VK_KANA
+        assert(vk_to_mac_keycode(0x16) == 0x68);  // VK_IME_ON
+        assert(vk_to_mac_keycode(0x19) == 0x68);  // VK_KANJI
+        assert(vk_to_mac_keycode(0x1A) == 0x66);  // VK_IME_OFF
+        assert(vk_to_mac_keycode(0x1C) == 0x68);  // VK_CONVERT (henkan)
+        assert(vk_to_mac_keycode(0x1D) == 0x66);  // VK_NONCONVERT (muhenkan)
+        assert(vk_to_mac_keycode(0xF0) == 0x66);  // eisu position
+        assert(vk_to_mac_keycode(0xF1) == 0x68);  // VK_DBE_KATAKANA
+        assert(vk_to_mac_keycode(0xF2) == 0x68);  // hiragana/katakana key
+        assert(vk_to_mac_keycode(0xF3) == 0x66);  // hankaku/zenkaku key
+        using lsm::compositor::kPrivateVkEisu;
+        using lsm::compositor::kPrivateVkKana;
+        using lsm::compositor::kPrivateVkRo;
+        using lsm::compositor::kPrivateVkYen;
+        using lsm::compositor::windows_key_vk;
+        assert(kPrivateVkEisu > 0xFF && kPrivateVkKana > 0xFF &&
+               kPrivateVkYen > 0xFF && kPrivateVkRo > 0xFF);
+        assert(vk_to_mac_keycode(kPrivateVkEisu) == 0x66);
+        assert(vk_to_mac_keycode(kPrivateVkKana) == 0x68);
+        assert(vk_to_mac_keycode(kPrivateVkYen) == 0x5D);
+        assert(vk_to_mac_keycode(kPrivateVkRo) == 0x5E);
+        // Yen / ro are told from the US
+        // backslash / ISO less keys sharing
+        // their VK by scancode; the shared
+        // keys keep their old VK (and mac
+        // keycode / drop).
+        assert(windows_key_vk(0xDC, 0x7D) == kPrivateVkYen);
+        assert(windows_key_vk(0xDC, 0x2B) == 0xDC);
+        assert(vk_to_mac_keycode(windows_key_vk(0xDC, 0x2B)) == 0x2A);
+        assert(windows_key_vk(0xE2, 0x73) == kPrivateVkRo);
+        assert(windows_key_vk(0xE2, 0x56) == 0xE2);
+        assert(vk_to_mac_keycode(windows_key_vk(0xE2, 0x56)) == 0xFF);
+        assert(windows_key_vk('A', 0x1E) == 'A');
+        assert(windows_key_vk(0x1C, 0x79) == 0x1C);
         // Unmapped stays 0xFF (guest drops).
         assert(vk_to_mac_keycode(0) == 0xFF);
         assert(vk_to_mac_keycode(0x07) == 0xFF);

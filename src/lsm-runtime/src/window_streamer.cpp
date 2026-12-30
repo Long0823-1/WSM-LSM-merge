@@ -198,6 +198,23 @@ std::string vk_to_qcode(uint32_t vk) {
         case VK_MULTIPLY: return "kp_multiply"; case VK_ADD: return "kp_add";
         case VK_SUBTRACT: return "kp_subtract"; case VK_DECIMAL: return "kp_decimal";
         case VK_DIVIDE: return "kp_divide";
+        // Parity item 320: Japanese IME keys. QEMU has qcodes for
+        // henkan / muhenkan / katakana-hiragana / yen / ro; the
+        // hankaku/zenkaku key (VK 0xF3) has none and stays dropped
+        // on this path (bridge windows map it to eisu). The eisu
+        // position (VK 0xF0) is the PS/2 caps-lock position. Yen /
+        // ro arrive as the private VKs (scancode-split in the
+        // compositor), so the US backslash and ISO less keys above
+        // keep their qcodes.
+        case VK_CONVERT: return "henkan";
+        case VK_NONCONVERT: return "muhenkan";
+        case VK_KANA: case VK_KANJI: case 0xF1: case 0xF2:
+            return "katakanahiragana";
+        case 0xF0: return "caps_lock";
+        case lsm::compositor::kPrivateVkEisu: return "caps_lock";
+        case lsm::compositor::kPrivateVkKana: return "katakanahiragana";
+        case lsm::compositor::kPrivateVkYen: return "yen";
+        case lsm::compositor::kPrivateVkRo: return "ro";
         default: return {};
     }
 }

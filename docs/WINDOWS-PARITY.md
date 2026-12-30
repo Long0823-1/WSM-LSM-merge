@@ -12100,6 +12100,55 @@ Linux packaging scripts only.
     clamped centring, legacy restore,
     warnings, AX-settable decision).
     Real-hardware readback 🔬.
+320. ✅ Japanese IME keys reach the guest
+    as themselves, on Windows (item 307
+    residual). The guest-IME private VKs
+    were 0xF0-0xF3, but those are real
+    Windows VKs on a Japanese layout
+    (VK_DBE_* / VK_OEM_*): 0xF2 is the
+    hiragana/katakana key and 0xF3 is
+    hankaku/zenkaku, so those keys typed
+    yen / ro in the guest, while henkan
+    (VK_CONVERT 0x1C), muhenkan
+    (VK_NONCONVERT 0x1D) and ro
+    (VK_OEM_102, scancode 0x73) were
+    dropped as mac_keycode 0xFF and yen
+    (VK_OEM_5, scancode 0x7D) read as
+    backslash. The private VKs
+    (eisu/kana/yen/ro, shared
+    `lsm/compositor.hpp` constants) moved
+    above the byte range -- the Linux
+    keysym/evdev producers use them, and
+    evdev zenkaku/hankaku now joins
+    muhenkan on eisu like the X11 keysym
+    path -- the real JIS VKs map like
+    Linux (henkan / kanji / kana /
+    hiragana-katakana -> kana, muhenkan /
+    hankaku-zenkaku / eisu position ->
+    eisu, VK_IME_ON/OFF likewise), and
+    yen / ro are told from the US
+    backslash / ISO less keys sharing
+    their VK by scancode
+    (windows_key_vk), so those keys keep
+    their old behaviour. Streamer windows
+    send the QEMU qcodes henkan /
+    muhenkan / katakanahiragana / yen /
+    ro (eisu position as caps_lock; QEMU
+    has no hankaku/zenkaku qcode, so that
+    key stays dropped on the streamer
+    path, bridge windows map it to eisu).
+    Audited and left as-is: VK_ACCEPT /
+    VK_MODECHANGE and VK_DBE_* beyond the
+    physical keys above stay unmapped.
+    Success behaviour and bytes are
+    otherwise unchanged. Both-OS
+    `lsm_app_install_status_tests` and
+    Linux tests extended (JIS VK table,
+    private-VK range, scancode split,
+    shared-key preservation).
+    Real-hardware readback 🔬 (G83 was
+    reachable for a connectivity check
+    only; no key press was read back).
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

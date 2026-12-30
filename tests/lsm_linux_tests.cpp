@@ -503,8 +503,16 @@ int main(){
    comp.clear_windows();
    // Host IME toggle keys (private VKs from evdev/keysym mapping) must
    // reach the guest as eisu/kana, not the invalid 0xFF keycode.
-   CHECK(lsm::compositor::vk_to_mac_keycode(0xf0)==0x66); // eisu
-   CHECK(lsm::compositor::vk_to_mac_keycode(0xf1)==0x68); // kana
+   CHECK(lsm::compositor::vk_to_mac_keycode(lsm::compositor::kPrivateVkEisu)==0x66); // eisu
+   CHECK(lsm::compositor::vk_to_mac_keycode(lsm::compositor::kPrivateVkKana)==0x68); // kana
+   CHECK(lsm::compositor::vk_to_mac_keycode(lsm::compositor::kPrivateVkYen)==0x5d); // yen
+   CHECK(lsm::compositor::vk_to_mac_keycode(lsm::compositor::kPrivateVkRo)==0x5e); // ro
+   // Parity item 320: 0xf2/0xf3 are real Windows JIS VKs
+   // (hiragana/katakana, hankaku/zenkaku), not private yen/ro.
+   CHECK(lsm::compositor::vk_to_mac_keycode(0xf2)==0x68);
+   CHECK(lsm::compositor::vk_to_mac_keycode(0xf3)==0x66);
+   CHECK(lsm::compositor::vk_to_mac_keycode(0x1c)==0x68); // henkan
+   CHECK(lsm::compositor::vk_to_mac_keycode(0x1d)==0x66); // muhenkan
    CHECK(lsm::compositor::vk_to_mac_keycode(0)==0xFF);    // unmapped sentinel
    // Numpad VKs (evdev KP keys) map to macOS numpad keycodes instead
    // of being dropped as unmapped physical keys.
