@@ -924,6 +924,51 @@ inline bool guest_minimize_summary_minimized(
     return state.guest_minimized || host_iconic;
 }
 
+// Parity item 316: returning from Desktop
+// to Window mode must restore each window
+// in the state the user left it, not undo
+// a minimize or lose the taskbar icon.
+// Item 315's Windows return path fell back
+// to SW_SHOWNA whenever the sync decision
+// was "leave it" and the guest window was
+// visible, so a host-minimized window
+// (iconic and hidden by Desktop mode) was
+// un-minimized by the mode switch; a
+// guest-minimized iconic+hidden window
+// got no fallback (its descriptor is
+// invisible) and stayed hidden with no
+// taskbar icon. Linux X11's explicit
+// re-map in set_windows_visible likewise
+// ignored host_minimized, bypassing the
+// heartbeat's "do not un-iconify" rule,
+// and a Wayland surface destroyed in
+// Desktop mode was recreated without
+// re-minimizing a host/guest-minimized
+// window. The shared return decision:
+// 0 = leave hidden (transient invisible),
+// 1 = show it (Windows SW_SHOWNA, Linux
+// map + draw / present on configure),
+// 2 = show it minimized so the taskbar
+// icon returns without activation
+// (Windows SW_SHOWMINNOACTIVE, Linux X11
+// map + re-iconify, Wayland set_minimized
+// on the recreated surface). A pending
+// guest Restore (the user already
+// restored the host window and the guest
+// has not re-announced it visible yet)
+// shows the window instead of
+// re-minimizing it. Success behaviour is
+// otherwise unchanged.
+inline int32_t window_mode_return_action(
+    bool visible, uint32_t style_flags,
+    bool host_minimized, bool restore_pending) {
+    if (guest_minimized_descriptor(visible,
+                                   style_flags))
+        return restore_pending ? 1 : 2;
+    if (!visible) return 0;
+    return host_minimized ? 2 : 1;
+}
+
 // Parity item 305: item 304's conversions
 // assumed the retained frame covers the
 // whole guest window (frame = bounds x

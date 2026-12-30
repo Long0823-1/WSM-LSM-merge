@@ -11902,6 +11902,62 @@ Linux packaging scripts only.
     self-unminimize, created-minimized,
     Desktop round-trip, transient hide).
     Real-hardware readback 🔬.
+316. ✅ Returning from Desktop to Window
+    mode restores each window in the state
+    the user left it. Item 315's Windows
+    return path fell back to SW_SHOWNA
+    whenever the sync decision was "leave
+    it" and the guest window was visible,
+    so a host-minimized window (iconic and
+    hidden by Desktop mode) was
+    un-minimized by the mode switch, while
+    a guest-minimized iconic+hidden window
+    got no fallback (its descriptor is
+    invisible) and stayed hidden with no
+    taskbar icon. Linux X11's explicit
+    re-map in set_windows_visible likewise
+    ignored host_minimized, bypassing the
+    heartbeat's do-not-un-iconify rule, a
+    guest-minimized X11 window never got
+    its icon back, and a Wayland surface
+    destroyed in Desktop mode was recreated
+    without re-minimizing a host/guest-
+    minimized window. The decision now
+    lives in shared `lsm/compositor.hpp`
+    (window_mode_return_action): a
+    host/guest-minimized window shows
+    minimized without activation (Windows
+    SW_SHOWMINNOACTIVE, Linux X11 map +
+    re-iconify, Wayland set_minimized on
+    the recreated surface, likewise a
+    window created minimized on Linux), a
+    normal window shows (SW_SHOWNA / map +
+    draw), a restore-pending window (user
+    restored it, guest re-announce
+    outstanding; Linux now tracks
+    restore_pending like Windows) shows
+    instead of re-minimizing, and a
+    transient invisible window stays
+    hidden. The MapNotify/FocusIn/activated
+    configure from the programmatic
+    map/recreate-to-re-minimize is
+    suppressed so it neither clears
+    host_minimized nor sends Restore.
+    Best-effort on purpose: a Wayland
+    transient invisible surface is still
+    recreated as before, and a genuine user
+    restore inside the short suppression
+    window before the unmap/non-activated
+    configure lands reads as the
+    programmatic one. Success behaviour,
+    stage, bytes and exit codes are
+    otherwise unchanged. Both-OS
+    `lsm_app_install_status_tests`
+    extended (return decision: normal /
+    host-minimized / guest-minimized /
+    restore-pending / transient
+    combinations). Real-hardware readback
+    🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.
