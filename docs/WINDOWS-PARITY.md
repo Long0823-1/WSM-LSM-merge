@@ -11618,6 +11618,56 @@ Linux packaging scripts only.
     extended (fit predicate, wide/tall/
     exact/oversized sources, degenerate
     sizes). Real-hardware readback 🔬.
+310. ✅ Restoring a maximized host window
+    no longer rolls the guest back to the
+    pre-maximize geometry, on Windows.
+    The restore reports the rectangle
+    Windows remembered before maximizing,
+    and item 301's echo tolerance only
+    dropped it while it still matched the
+    tracked bounds; but while maximized
+    the tracked bounds keep updating
+    (item 308 holds only placement) and a
+    UI-scale rescale still advances the
+    drawn scale, so a guest move/resize
+    or a scale change made while
+    maximized made the restore rectangle
+    differ from the tracked bounds and
+    the restore sent Move/Resize rolling
+    the guest back (at a raised scale the
+    old-pixel rectangle even read as a
+    shrunken/moved guest window). Linux
+    never sends the unmaximize configure
+    geometry to the guest: leaving
+    maximized/fullscreen only sends the
+    guest-side restore
+    (apply_host_fs_state mode 2) and the
+    host window is reconciled with the
+    tracked bounds. Windows now suppresses
+    the first Move and the first Size
+    after leaving maximized (shared
+    `lsm/compositor.hpp`
+    WindowRestoreEchoGate, which also
+    covers the maximized work-area
+    Move/Size item 304 suppressed); the
+    next descriptor sync places the host
+    window at the current tracked bounds
+    x current scale, and sync/rescale
+    expire a leftover echo when a restore
+    reported only one of Move/Size, so a
+    later genuine drag is not eaten.
+    Still a feature gap: the guest itself
+    is not resized to the host aspect as
+    Linux does (items 304/308/309).
+    Success behaviour and bytes are
+    otherwise unchanged. Both-OS
+    `lsm_app_install_status_tests`
+    extended (restore-echo sequences in
+    both orders, leftover expiry,
+    sync-observed maximize,
+    maximize/minimize/restore, the
+    scale-change rollback arithmetic).
+    Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

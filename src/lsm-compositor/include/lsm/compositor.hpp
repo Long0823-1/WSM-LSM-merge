@@ -451,6 +451,100 @@ inline bool maximized_fit_drawing(
     return maximized && !fullscreen && !menu;
 }
 
+// Parity item 310: restoring a maximized
+// host window reports the pre-maximize
+// rectangle Windows remembered (WM_MOVE /
+// WM_SIZE SIZE_RESTORED), and item 301's
+// echo suppression only drops it while it
+// still matches the tracked bounds. While
+// maximized, though, the tracked bounds
+// keep updating (item 308 holds only the
+// placement) and a UI-scale rescale still
+// advances the drawn scale, so a guest
+// move/resize or a scale change made
+// while maximized made the restore
+// rectangle differ from the tracked
+// bounds by more than the tolerance --
+// and the restore then sent Move/Resize
+// rolling the guest back to the
+// pre-maximize geometry (at the new
+// scale, an old-pixel rectangle even
+// reads as a shrunken/moved guest
+// window). Linux never sends the
+// unmaximize configure geometry to the
+// guest: leaving maximized/fullscreen
+// only sends the guest-side restore
+// (apply_host_fs_state mode 2) and the
+// host window is then reconciled with
+// the tracked bounds. The first Move and
+// the first Size after leaving maximized
+// are that restore echo and are not
+// sent; the next descriptor sync places
+// the host window at the current tracked
+// bounds x current scale. A restore that
+// reports only one of Move/Size leaves
+// the other echo armed, so sync/rescale
+// expire leftovers (the echo itself is
+// sent synchronously during the restore,
+// before the next sync can run) instead
+// of eating a later genuine drag. While
+// maximized the gate also suppresses the
+// work-area Move/Size, as item 304 did.
+// Success behaviour is otherwise
+// unchanged.
+struct WindowRestoreEchoGate {
+    bool maximized = false;
+    bool move_echo = false;
+    bool size_echo = false;
+};
+
+// True when this Move (is_move) or Size
+// is a maximized/restore host-state echo
+// that must not reach the guest.
+inline bool window_restore_echo_suppress(
+    WindowRestoreEchoGate& gate, bool is_move,
+    bool zoomed) {
+    if (zoomed) {
+        gate.maximized = true;
+        gate.move_echo = false;
+        gate.size_echo = false;
+        return true;
+    }
+    if (gate.maximized) {
+        gate.maximized = false;
+        gate.move_echo = true;
+        gate.size_echo = true;
+    }
+    if (is_move && gate.move_echo) {
+        gate.move_echo = false;
+        return true;
+    }
+    if (!is_move && gate.size_echo) {
+        gate.size_echo = false;
+        return true;
+    }
+    return false;
+}
+
+// Called from descriptor sync / rescale
+// before placement: a maximized window
+// observed there arms the gate even if
+// its WM_SIZE was missed, and leftover
+// restore echoes expire so they cannot
+// suppress a later genuine Move/Size.
+inline void window_restore_echo_expire(
+    WindowRestoreEchoGate& gate, bool zoomed) {
+    if (zoomed) {
+        gate.maximized = true;
+        gate.move_echo = false;
+        gate.size_echo = false;
+        return;
+    }
+    gate.maximized = false;
+    gate.move_echo = false;
+    gate.size_echo = false;
+}
+
 // Parity item 305: item 304's conversions
 // assumed the retained frame covers the
 // whole guest window (frame = bounds x

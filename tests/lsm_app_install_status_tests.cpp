@@ -1423,6 +1423,109 @@ int main() {
         assert(fit.width == 0 && fit.height == 0);
     }
 
+    // Parity item 310: restoring a maximized
+    // host window must not send the
+    // pre-maximize rectangle to the guest:
+    // bounds/scale changes made while
+    // maximized (placement held, item 308)
+    // made that rectangle differ from the
+    // tracked bounds, so item 301's echo
+    // tolerance no longer dropped it and
+    // the guest was rolled back. The first
+    // Move and Size after leaving maximized
+    // are suppressed; genuine drags after
+    // that still send.
+    {
+        using lsm::compositor::WindowRestoreEchoGate;
+        using lsm::compositor::window_geometry_action_due;
+        using lsm::compositor::window_geometry_points;
+        using lsm::compositor::window_restore_echo_expire;
+        using lsm::compositor::window_restore_echo_suppress;
+        // The rollback that used to send: an
+        // 800-point window at scale 1, scale
+        // raised to 2 while maximized, the
+        // restore rectangle is still 800 px,
+        // which reads as 400 points -- far
+        // past the echo tolerance.
+        assert(window_geometry_points(800, 2.0) == 400);
+        assert(window_geometry_action_due(
+            800, 600, 400, 300));
+        // Ordinary Move/Size are not echoes.
+        WindowRestoreEchoGate gate;
+        assert(!window_restore_echo_suppress(
+            gate, true, false));
+        assert(!window_restore_echo_suppress(
+            gate, false, false));
+        // Maximize: work-area Move/Size are
+        // suppressed (item 304), in either
+        // order, and repeated maximized
+        // messages stay suppressed.
+        assert(window_restore_echo_suppress(
+            gate, false, true));
+        assert(window_restore_echo_suppress(
+            gate, true, true));
+        assert(window_restore_echo_suppress(
+            gate, false, true));
+        // Restore, Move first: both echoes
+        // suppressed, then genuine drags
+        // send again.
+        assert(window_restore_echo_suppress(
+            gate, true, false));
+        assert(window_restore_echo_suppress(
+            gate, false, false));
+        assert(!window_restore_echo_suppress(
+            gate, true, false));
+        assert(!window_restore_echo_suppress(
+            gate, false, false));
+        // Restore, Size first: same.
+        assert(window_restore_echo_suppress(
+            gate, false, true));
+        assert(window_restore_echo_suppress(
+            gate, false, false));
+        assert(window_restore_echo_suppress(
+            gate, true, false));
+        assert(!window_restore_echo_suppress(
+            gate, false, false));
+        // A restore reporting only Size
+        // leaves the Move echo armed; the
+        // next sync expires it instead of
+        // eating a genuine drag.
+        assert(window_restore_echo_suppress(
+            gate, true, true));
+        assert(window_restore_echo_suppress(
+            gate, false, false));
+        window_restore_echo_expire(gate, false);
+        assert(!window_restore_echo_suppress(
+            gate, true, false));
+        // A maximized window observed by sync
+        // arms the gate even without its
+        // WM_SIZE; its restore is suppressed.
+        window_restore_echo_expire(gate, true);
+        assert(window_restore_echo_suppress(
+            gate, true, false));
+        assert(window_restore_echo_suppress(
+            gate, false, false));
+        // Maximized -> minimized -> back to
+        // maximized -> restored: the
+        // minimized Size consumes one echo,
+        // returning to maximized re-arms,
+        // and the final restore is still
+        // fully suppressed.
+        assert(window_restore_echo_suppress(
+            gate, false, true));
+        assert(window_restore_echo_suppress(
+            gate, false, false));  // minimized
+        window_restore_echo_expire(gate, false);
+        assert(window_restore_echo_suppress(
+            gate, false, true));  // maximized again
+        assert(window_restore_echo_suppress(
+            gate, true, false));
+        assert(window_restore_echo_suppress(
+            gate, false, false));
+        assert(!window_restore_echo_suppress(
+            gate, true, false));
+    }
+
     std::cout << "lsm_app_install_status_tests: ok\n";
     return 0;
 }

@@ -84,6 +84,10 @@ struct WindowEntry {
     // client area is bounds x scale and no
     // strip of the frame is clipped.
     WindowFrameInsets frame_insets{};
+    // Parity item 310: maximized/restore
+    // Move/Size echo gate (see
+    // lsm/compositor.hpp).
+    WindowRestoreEchoGate restore_gate{};
     RECT restored_rect{};
     LONG_PTR restored_style = 0;
     uint64_t frames_presented = 0;
@@ -538,6 +542,16 @@ struct RootlessCompositor::Impl {
                 self->drawn_scale.store(self->ui_scale.load());
                 for (auto& [id, entry] : self->windows) {
                     if (!entry->hwnd) continue;
+                    // Parity item 310: expire
+                    // leftover restore echoes
+                    // (and arm the gate for a
+                    // maximized window) before
+                    // placement, whose nested
+                    // Move/Size then reads as a
+                    // sync echo, not a restore.
+                    window_restore_echo_expire(
+                        entry->restore_gate,
+                        IsZoomed(entry->hwnd) != FALSE);
                     // Parity item 308: a maximized
                     // window keeps its work-area
                     // rectangle; placing it at the
@@ -837,6 +851,7 @@ struct RootlessCompositor::Impl {
                 proto::WindowRect tracked{};
                 bool have_tracked = false;
                 bool fullscreen = false;
+                bool restore_echo = false;
                 {
                     std::lock_guard<std::recursive_mutex> lock(self->mutex);
                     auto it = self->windows.find(wid);
@@ -845,21 +860,38 @@ struct RootlessCompositor::Impl {
                         have_tracked = true;
                         fullscreen = it->second->fullscreen;
                         if (msg == WM_SIZE) self->layout(*it->second);
+                        // Parity item 310: the
+                        // maximized work-area
+                        // Move/Size (item 304) and
+                        // the first Move/Size of
+                        // the restore that follows
+                        // it are host-state echoes:
+                        // the restore rectangle is
+                        // the pre-maximize one, so
+                        // sending it would roll the
+                        // guest back over bounds /
+                        // scale changes made while
+                        // maximized. The next sync
+                        // places the window at the
+                        // tracked bounds instead.
+                        if (!fullscreen)
+                            restore_echo =
+                                window_restore_echo_suppress(
+                                    it->second->restore_gate,
+                                    msg == WM_MOVE,
+                                    IsZoomed(hwnd) != FALSE);
                     }
                 }
                 if (fullscreen) return 0;
-                // Parity item 304: maximized is a
-                // host state like fullscreen /
-                // minimized (item 301): its
-                // work-area size/origin is not
-                // guest geometry, and no
-                // pre-maximize bounds are
-                // remembered to restore from.
+                if (restore_echo) break;
+                // Parity item 304: minimized is
+                // a host state like fullscreen
+                // (item 301): its size is not
+                // guest geometry.
                 if (msg == WM_SIZE &&
                     !window_size_action_due(
                         static_cast<int32_t>(wParam)))
                     break;
-                if (IsZoomed(hwnd)) break;
                 if (!self->callbacks.on_window_action) break;
                 RECT client{};
                 if (!GetClientRect(hwnd, &client)) break;
@@ -1176,6 +1208,13 @@ struct RootlessCompositor::Impl {
             const auto display = display_rect(entry);
             bool same = cur.left == display.left && cur.top == display.top &&
                         cur.right == display.right && cur.bottom == display.bottom;
+            // Parity item 310: expire leftover
+            // restore echoes before placement
+            // (see the rescale handler); a
+            // maximized window arms the gate.
+            window_restore_echo_expire(
+                entry.restore_gate,
+                IsZoomed(entry.hwnd) != FALSE);
             // Parity item 308: while maximized
             // the host rectangle is the work
             // area, not the tracked bounds, so
