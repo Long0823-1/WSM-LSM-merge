@@ -11668,6 +11668,57 @@ Linux packaging scripts only.
     maximize/minimize/restore, the
     scale-change rollback arithmetic).
     Real-hardware readback 🔬.
+311. ✅ A maximized/fullscreen host window
+    resizes the guest window to the host
+    aspect, on Windows. Item 309 fitted
+    the frame into the maximized client,
+    but the guest window kept its old
+    aspect, so the fit always letterboxed;
+    Linux resizes the guest itself to the
+    largest rectangle of host aspect
+    fitting the guest visible frame
+    (apply_host_fs_state: Maximize mode 1
+    with the host client size on entering
+    maximized/fullscreen or a >0.5% aspect
+    change, mode 2 restoring the
+    pre-maximize bounds the agent saved on
+    the first ensure, on leaving both).
+    Windows never sent Maximize at all.
+    The decision is now shared
+    (`lsm/compositor.hpp`
+    host_fs_guest_mode, used by the Linux
+    compositor too, behaviour unchanged
+    there); the Windows compositor sends
+    it from the maximize/restore
+    WM_MOVE/WM_SIZE (even though that
+    Move/Size stays a suppressed echo,
+    items 304/310), from the fullscreen
+    toggle (monitor aspect in, maximized
+    aspect or guest restore out), and
+    re-applies it on descriptor sync like
+    Linux re-applies on the configure, so
+    a missed message or an aspect change
+    with no WM_SIZE still lands; the
+    heartbeat dedupes. Minimized keeps
+    the applied state, so un-minimizing
+    back to maximized does not restore
+    the guest first; menu windows never
+    send it. Bridge windows forward the
+    action to the guest agent, which
+    already implements both modes;
+    streamer windows still swallow
+    Maximize in the streamer, so their
+    guest resize (a QMP drag to the aspect
+    rectangle and back) remains a feature
+    gap, as does the Windows JIS VK
+    real-device check (item 307). Success
+    behaviour and bytes are otherwise
+    unchanged. Both-OS
+    `lsm_app_install_status_tests`
+    extended (ensure/dedupe/aspect-change/
+    degenerate-size/restore-once/
+    re-maximize sequences).
+    Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

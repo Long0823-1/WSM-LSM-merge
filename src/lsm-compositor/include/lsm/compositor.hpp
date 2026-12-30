@@ -411,13 +411,11 @@ inline bool window_sync_placement_due(
 // crop extent (item 306) in that state
 // too, so hover/click/scroll and the
 // caption hit-test read drawn-frame
-// points at the fitted scale. The guest
-// itself is still not resized to the
-// host aspect (the remaining Linux
-// apply_host_fs_state gap: it needs a
-// Maximize path for streamer windows
-// and pre-maximize bounds bookkeeping);
-// restoring returns to the tracked
+// points at the fitted scale. (Item 311
+// later added the guest-side aspect
+// resize for bridge windows; streamer
+// windows still need a Maximize path.)
+// Restoring returns to the tracked
 // bounds drawing exactly. Audited and
 // already correct: anchor_right (left-
 // edge drag) -- frame_view offsets the
@@ -543,6 +541,62 @@ inline void window_restore_echo_expire(
     gate.maximized = false;
     gate.move_echo = false;
     gate.size_echo = false;
+}
+
+// Parity item 311: a maximized/fullscreen
+// host window aspect-fits the guest frame
+// (item 309), but the guest window itself
+// kept its old aspect, so the fit always
+// letterboxed. Linux resizes the guest
+// window to the largest rectangle of host
+// aspect fitting the guest visible frame
+// (apply_host_fs_state): Maximize mode 1
+// (arg1/arg2 = host client size) on
+// entering maximized/fullscreen or when
+// the host aspect changes by more than
+// 0.5%, mode 2 (restore the pre-maximize
+// bounds the agent saved on the first
+// ensure) on leaving both. Windows never
+// sent Maximize at all. The decision is
+// shared here so both compositors send
+// the same modes; the caller sends the
+// returned mode (0 = send nothing) and
+// owns excluding menu/transient windows.
+// An active state with no usable client
+// size sends nothing and keeps the state,
+// so the exact size can still apply when
+// it arrives. Success behaviour is
+// otherwise unchanged.
+struct HostFsGuestState {
+    bool applied = false;
+    int32_t aspect_w = 0;
+    int32_t aspect_h = 0;
+};
+
+inline int32_t host_fs_guest_mode(
+    HostFsGuestState& state, bool active,
+    int32_t client_w, int32_t client_h) {
+    if (active) {
+        if (client_w <= 0 || client_h <= 0)
+            return 0;
+        const double aspect =
+            static_cast<double>(client_w) / client_h;
+        const double sent = state.aspect_h > 0
+            ? static_cast<double>(state.aspect_w) /
+                  state.aspect_h
+            : 0;
+        if (!state.applied || sent <= 0 ||
+            std::abs(aspect - sent) > 0.005 * sent) {
+            state.applied = true;
+            state.aspect_w = client_w;
+            state.aspect_h = client_h;
+            return 1;
+        }
+        return 0;
+    }
+    if (!state.applied) return 0;
+    state = {};
+    return 2;
 }
 
 // Parity item 305: item 304's conversions
