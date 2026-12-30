@@ -1733,6 +1733,122 @@ int main() {
                "fullscreen/maximize again.");
     }
 
+    // Parity item 319: a non-resizable
+    // guest window is not title-moved to
+    // the maximize target at its old
+    // size. The streamer verifies the
+    // corner drag against the window list
+    // (it cannot know resizability
+    // beforehand); the agent asks kAXSize
+    // settable directly.
+    {
+        using lsm::compositor::GuestWindowRect;
+        using lsm::compositor::guest_ax_size_set_allows;
+        using lsm::compositor::guest_resize_drag_outcome;
+        using lsm::compositor::guest_title_move_plan;
+        using lsm::compositor::
+            streamer_maximize_not_resized_warning;
+        const GuestWindowRect before{100, 100, 800, 600};
+        const GuestWindowRect target{44, 30, 1758, 989};
+        // Reached the target size: title
+        // move due at once.
+        assert(guest_resize_drag_outcome(
+                   before, {100, 100, 1758, 989},
+                   target, 50) == 1);
+        assert(guest_resize_drag_outcome(
+                   before, {100, 100, 1756, 987},
+                   target, 50) == 1);
+        // Partial (clamped) resize: due,
+        // the move centres the actual size.
+        assert(guest_resize_drag_outcome(
+                   before, {100, 100, 1200, 800},
+                   target, 50) == 1);
+        assert(guest_resize_drag_outcome(
+                   before, {100, 100, 803, 600},
+                   target, 50) == 1);
+        // Unchanged size: wait, then skip
+        // once the verify wait expires.
+        assert(guest_resize_drag_outcome(
+                   before, before, target, 0) == 0);
+        assert(guest_resize_drag_outcome(
+                   before, {100, 100, 802, 598},
+                   target, 1199) == 0);
+        assert(guest_resize_drag_outcome(
+                   before, before, target, 1200) == 2);
+        assert(guest_resize_drag_outcome(
+                   before, before, target, 5000) == 2);
+        // Restore whose target size already
+        // equals the current size (bounds
+        // saved by an older build for a
+        // window that only moved): due at
+        // once so it still moves back.
+        assert(guest_resize_drag_outcome(
+                   {44, 30, 800, 600},
+                   {44, 30, 800, 600},
+                   before, 0) == 1);
+        // Title move at the target size
+        // lands on the target origin, grab
+        // clear of the traffic lights.
+        const auto full = guest_title_move_plan(
+            {100, 100, 1758, 989}, target);
+        assert(!full.blocked && full.count == 1);
+        assert(full.steps[0].to_x -
+                   full.steps[0].from_x == -56);
+        assert(full.steps[0].to_y -
+                   full.steps[0].from_y == -70);
+        assert(full.steps[0].from_y == 108);
+        // A clamped size is centred in the
+        // target rectangle.
+        const auto clamped = guest_title_move_plan(
+            {100, 100, 1200, 800}, target);
+        assert(clamped.count == 1);
+        assert(clamped.steps[0].to_x -
+                   clamped.steps[0].from_x ==
+               44 + (1758 - 1200) / 2 - 100);
+        assert(clamped.steps[0].to_y -
+                   clamped.steps[0].from_y ==
+               30 + (989 - 800) / 2 - 100);
+        // Already centred / degenerate.
+        assert(guest_title_move_plan(
+                   target, target).count == 0);
+        assert(guest_title_move_plan(
+                   {100, 100, 0, 600}, target)
+                   .blocked);
+        assert(guest_title_move_plan(
+                   before, GuestWindowRect{})
+                   .blocked);
+        // Warnings name the app and the
+        // direction, never a title.
+        assert(streamer_maximize_not_resized_warning(
+                   "Finder", false) ==
+               "Couldn't resize Finder to the "
+               "host aspect in the macOS "
+               "runtime; its window did not "
+               "resize, so it was left where "
+               "it was.");
+        assert(streamer_maximize_not_resized_warning(
+                   "", true) ==
+               "Couldn't restore app from the "
+               "host aspect in the macOS "
+               "runtime; its window did not "
+               "resize, so it was left where "
+               "it was.");
+        // Agent kAXSize-settable decision:
+        // known non-settable + a size change
+        // refuses; unknown, settable, or an
+        // equal target size allows.
+        assert(!guest_ax_size_set_allows(
+            true, false, 800, 600, 1758, 989));
+        assert(!guest_ax_size_set_allows(
+            true, false, 800, 600, 800, 989));
+        assert(guest_ax_size_set_allows(
+            true, false, 800, 600, 802, 598));
+        assert(guest_ax_size_set_allows(
+            true, true, 800, 600, 1758, 989));
+        assert(guest_ax_size_set_allows(
+            false, false, 800, 600, 1758, 989));
+    }
+
     // Parity item 313: mouse side buttons
     // (back/forward) reach the guest as
     // protocol buttons 3/4 on every host
