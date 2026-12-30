@@ -41,7 +41,7 @@
 
 #define LSM_MAGIC 0x57534D31u
 #define LSM_PROTO_VERSION 1u
-#define LSM_AGENT_VERSION "0.3.36"
+#define LSM_AGENT_VERSION "0.3.37"
 
 // Self-pipe waking the sync loop the moment an SCK complete frame
 // lands. The pacing select() only watched the host socket, so a
@@ -1248,18 +1248,37 @@ static BOOL ax_exit_fullscreen(uint64_t wid, NSRect r) {
 // Set a window's position/size through Accessibility: title-bar drags
 // fail when the window is mostly off-screen (drag start outside the
 // display) and snap back under WindowServer constraints.
-static BOOL ax_set_window_geometry(uint64_t wid, NSRect r, CGPoint pos, CGSize size, BOOL setSize) {
+// Returns 1 when set, 0 on failure, -1 when the window is known
+// non-resizable (kAXSize not settable) and the target size differs:
+// parity item 319 -- the position half used to land alone, moving a
+// non-resizable window to the maximize target origin at its old
+// size (and the resize corner-drag / Option-zoom fallbacks then
+// pressed its content). Callers treat -1 as "leave it where it
+// is", with no fallback. An unknown settable answer, or a target
+// size equal to the current one (a restore that only moves back),
+// keeps the previous behaviour.
+static int ax_set_window_geometry(uint64_t wid, NSRect r, CGPoint pos, CGSize size, BOOL setSize) {
     NSNumber *pidNum = g_window_pids[@(wid)];
-    if (!pidNum) return NO;
+    if (!pidNum) return 0;
     AXUIElementRef app = AXUIElementCreateApplication((pid_t)pidNum.intValue);
-    if (!app) return NO;
+    if (!app) return 0;
     CFTypeRef winsRef = NULL;
-    BOOL done = NO;
+    int done = 0;
     if (AXUIElementCopyAttributeValue(app, kAXWindowsAttribute, &winsRef) == kAXErrorSuccess && winsRef) {
         NSArray *wins = (__bridge NSArray *)winsRef;
         for (id wObj in wins) {
             AXUIElementRef win = (__bridge AXUIElementRef)wObj;
             if (!ax_window_matches(win, wid, r)) continue;
+            if (setSize) {
+                Boolean sizeSettable = false;
+                if (AXUIElementIsAttributeSettable(win, kAXSizeAttribute, &sizeSettable) == kAXErrorSuccess &&
+                    !sizeSettable &&
+                    (fabs(size.width - r.size.width) > 2 ||
+                     fabs(size.height - r.size.height) > 2)) {
+                    done = -1;
+                    break;
+                }
+            }
             // Position, size, position again: either single order
             // gets clamped by the visible frame in one direction.
             // Restoring a small window from fullscreen, position
@@ -1438,6 +1457,7 @@ static void inject_window_action(const LsmWindowActionEvent *ev) {
                            fabs(r.size.width - target.size.width) <= 2 &&
                            fabs(r.size.height - target.size.height) <= 2;
             BOOL ok = YES;
+            BOOL notResizable = NO;
             if (!already) {
                 BOOL savedHere = NO;
                 if (!g_zoom_restore_bounds[@(ev->window_id)]) {
@@ -1445,26 +1465,34 @@ static void inject_window_action(const LsmWindowActionEvent *ev) {
                         [NSValue valueWithRect:r];
                     savedHere = YES;
                 }
-                ok = ax_set_window_geometry(ev->window_id, r,
+                int setResult = ax_set_window_geometry(ev->window_id, r,
                                             target.origin, target.size, YES);
+                ok = setResult == 1;
+                notResizable = setResult < 0;
                 if (!ok && savedHere)
                     [g_zoom_restore_bounds removeObjectForKey:@(ev->window_id)];
             }
-            NSLog(@"[lsm-guest-agent] maximize-aspect wid=%llu host=%dx%d target=%.0fx%.0f at=%.0f,%.0f already=%d ok=%d",
+            NSLog(@"[lsm-guest-agent] maximize-aspect wid=%llu host=%dx%d target=%.0fx%.0f at=%.0f,%.0f already=%d ok=%d notResizable=%d",
                   ev->window_id, ev->arg1, ev->arg2, target.size.width,
                   target.size.height, target.origin.x, target.origin.y,
-                  already, ok);
+                  already, ok, notResizable);
         } else if (ev->arg3 == 2) {
             NSValue *restore = g_zoom_restore_bounds[@(ev->window_id)];
             BOOL ok = NO;
+            BOOL notResizable = NO;
             if (restore) {
                 NSRect t = restore.rectValue;
-                ok = ax_set_window_geometry(ev->window_id, r,
+                int setResult = ax_set_window_geometry(ev->window_id, r,
                                             t.origin, t.size, YES);
-                if (ok) [g_zoom_restore_bounds removeObjectForKey:@(ev->window_id)];
+                ok = setResult == 1;
+                notResizable = setResult < 0;
+                // A non-resizable window was never resized by
+                // maximize, so there is nothing to restore;
+                // forget the bounds instead of retrying.
+                if (ok || notResizable) [g_zoom_restore_bounds removeObjectForKey:@(ev->window_id)];
             }
-            NSLog(@"[lsm-guest-agent] maximize-restore wid=%llu had=%d ok=%d",
-                  ev->window_id, restore != nil, ok);
+            NSLog(@"[lsm-guest-agent] maximize-restore wid=%llu had=%d ok=%d notResizable=%d",
+                  ev->window_id, restore != nil, ok, notResizable);
         } else {
         CGRect disp = CGDisplayBounds(CGMainDisplayID());
         BOOL atMax = fabs(r.origin.x - disp.origin.x) <= 2 &&
@@ -1473,6 +1501,7 @@ static void inject_window_action(const LsmWindowActionEvent *ev) {
                      fabs(r.size.height - disp.size.height) <= 2;
         NSValue *restore = g_zoom_restore_bounds[@(ev->window_id)];
         BOOL ok = NO;
+        BOOL notResizable = NO;
         // Toggle on the saved restore bounds, not atMax: macOS clamps
         // the maximized height to the visible frame (menu bar + Dock),
         // so the window never equals the full display bounds and an
@@ -1480,16 +1509,20 @@ static void inject_window_action(const LsmWindowActionEvent *ev) {
         // y=30 on a 1848x1019 display).
         if (restore) {
             NSRect t = restore.rectValue;
-            ok = ax_set_window_geometry(ev->window_id, r, t.origin, t.size, YES);
-            if (ok) [g_zoom_restore_bounds removeObjectForKey:@(ev->window_id)];
+            int setResult = ax_set_window_geometry(ev->window_id, r, t.origin, t.size, YES);
+            ok = setResult == 1;
+            notResizable = setResult < 0;
+            if (ok || notResizable) [g_zoom_restore_bounds removeObjectForKey:@(ev->window_id)];
         } else {
             g_zoom_restore_bounds[@(ev->window_id)] = [NSValue valueWithRect:r];
-            ok = ax_set_window_geometry(ev->window_id, r, disp.origin, disp.size, YES);
+            int setResult = ax_set_window_geometry(ev->window_id, r, disp.origin, disp.size, YES);
+            ok = setResult == 1;
+            notResizable = setResult < 0;
             if (!ok) [g_zoom_restore_bounds removeObjectForKey:@(ev->window_id)];
         }
-        NSLog(@"[lsm-guest-agent] maximize wid=%llu atMax=%d ok=%d",
-              ev->window_id, atMax, ok);
-        if (!ok && !atMax) {
+        NSLog(@"[lsm-guest-agent] maximize wid=%llu atMax=%d ok=%d notResizable=%d",
+              ev->window_id, atMax, ok, notResizable);
+        if (!ok && !notResizable && !atMax) {
             // Last resort: Option-click zoom (maximize, not fullscreen).
             CGPoint pt = CGPointMake(r.origin.x + 56, r.origin.y + 16);
             CGEventRef down = CGEventCreateMouseEvent(NULL, kCGEventLeftMouseDown, pt, kCGMouseButtonLeft);
@@ -1515,7 +1548,7 @@ static void inject_window_action(const LsmWindowActionEvent *ev) {
             mx = (int32_t)disp.origin.x - (int32_t)r.size.width + 100;
         if (my < (int32_t)disp.origin.y + 25) my = (int32_t)disp.origin.y + 25;
         BOOL axOk = ax_set_window_geometry(ev->window_id, r,
-                                   CGPointMake(mx, my), r.size, NO);
+                                   CGPointMake(mx, my), r.size, NO) == 1;
         NSLog(@"[lsm-guest-agent] ax move wid=%llu -> %d,%d ok=%d",
               ev->window_id, ev->arg1, ev->arg2, axOk);
         if (axOk) return;
@@ -1532,8 +1565,11 @@ static void inject_window_action(const LsmWindowActionEvent *ev) {
         }
         post_mouse(kCGEventLeftMouseUp, to, kCGMouseButtonLeft);
     } else if (ev->action == 2 && ev->arg1 >= 120 && ev->arg2 >= 80) { // resize
-        if (ax_set_window_geometry(ev->window_id, r, r.origin,
-                                   CGSizeMake(ev->arg1, ev->arg2), YES)) return;
+        int setResult = ax_set_window_geometry(ev->window_id, r, r.origin,
+                                   CGSizeMake(ev->arg1, ev->arg2), YES);
+        // Non-resizable: leave it; the corner drag below
+        // would only press the window's content.
+        if (setResult != 0) return;
         CGPoint from = CGPointMake(NSMaxX(r) - 2, NSMaxY(r) - 2);
         CGPoint to = CGPointMake(r.origin.x + ev->arg1 - 2, r.origin.y + ev->arg2 - 2);
         post_mouse(kCGEventLeftMouseDown, from, kCGMouseButtonLeft);

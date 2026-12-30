@@ -12027,6 +12027,79 @@ Linux packaging scripts only.
     double-click, undefined X id and
     non-button messages dropped).
     Real-hardware readback 🔬.
+319. ✅ A non-resizable guest window is
+    not moved to the maximize target at
+    its old size. Detection audit: the
+    streamer cannot know a window is
+    non-resizable before dragging it --
+    the CGWindowList report carries no
+    such flag and its descriptors
+    hardcode popup, and the protocol's
+    resizable style bit is never
+    populated truthfully (the agent
+    hardcodes 0x7) -- so item 312's
+    corner drag pressed the window's
+    bottom-right content, changed no
+    size, and the title drag then moved
+    the unresized window to the target
+    origin anyway, saving restore bounds
+    for a resize that never happened so
+    leaving maximized dragged it back.
+    The corner step is now verified
+    against the window list before the
+    title step is queued (shared
+    `lsm/compositor.hpp`
+    guest_resize_drag_outcome /
+    guest_title_move_plan): the title
+    move is due once the size reaches
+    the target (2 pt) or changes at all
+    (a Dock/minimum-clamped resize still
+    counts, and the move centres the
+    actual size in the target
+    rectangle), restore bounds are
+    saved/forgotten only on a verified
+    resize, and an unchanged size after
+    the 1200 ms verify wait skips the
+    title move with a named
+    `window-stream.log` line, leaving
+    the window where it was (the fitted
+    letterbox stays). A restore whose
+    target size already equals the
+    current size (bounds saved by an
+    older build for a window that only
+    moved) is due at once, so it still
+    moves back; input held at title-move
+    time skips it with item 312's
+    warning. Bridge windows can ask the
+    guest directly, so agent 0.3.37
+    checks whether kAXSize is settable
+    before setting geometry
+    (guest_ax_size_set_allows is the
+    tested copy): a known non-settable
+    size that would have to change
+    refuses the whole set -- no position
+    move to the maximize origin, no
+    resize corner-drag fallback pressing
+    the content, no Option-zoom fallback
+    -- while an unknown answer or an
+    equal target size keeps the previous
+    behaviour, and restore bounds for a
+    non-resizable window are forgotten
+    instead of retried. Agent 0.3.37:
+    LSM_AGENT_VERSION, Info.plist,
+    install-in-guest-linux.sh,
+    version.hpp and CMakeLists bumped
+    together, both prebuilts rebuilt
+    from the CI guest-agent artifact
+    (agent ISO and fresh-install/repair
+    payloads copy the prebuilts at job
+    time). Success behaviour and bytes
+    are otherwise unchanged. Both-OS
+    `lsm_app_install_status_tests`
+    extended (outcome wait/due/skip,
+    clamped centring, legacy restore,
+    warnings, AX-settable decision).
+    Real-hardware readback 🔬.
 Each item lands as its own PR with CI green before merge; this file
 and `docs/WINDOWS.md` are updated in the same PR. Items are not
 claimed verified on real hardware until they are.

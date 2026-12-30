@@ -912,6 +912,127 @@ inline std::string streamer_maximize_skip_warning(
            "toggle fullscreen/maximize again.";
 }
 
+// Parity item 319: a non-resizable guest
+// window still took the maximize move.
+// The streamer cannot know a window is
+// non-resizable before dragging it -- the
+// CGWindowList report carries no such flag
+// and its descriptors hardcode popup -- so
+// item 312's corner drag pressed the
+// window's bottom-right content, changed
+// no size, and the title drag then moved
+// the unresized window to the target
+// origin anyway (and saved restore bounds
+// for a resize that never happened, so
+// leaving maximized dragged it back).
+// The corner step is now verified against
+// the window list before the title step
+// is queued: the title move is due once
+// the size reaches the target (2 pt, the
+// agent's tolerance) or changes at all
+// (a Dock/minimum-clamped resize still
+// counts, and the move then centres the
+// actual size in the target rectangle);
+// if the size is unchanged once the wait
+// expires, the window did not resize --
+// non-resizable, or slower than the wait
+// -- so the title move is skipped, no
+// restore bounds are saved/forgotten, and
+// the skip is named. A restore whose
+// target size already equals the current
+// size (bounds saved by an older build
+// for a window that only moved) is due
+// at once, so it still moves back. The
+// bridge path can ask the guest directly:
+// the agent checks whether kAXSize is
+// settable before setting geometry, and
+// a known non-settable size that would
+// have to change refuses the whole set
+// (no position move, no corner-drag or
+// Option-zoom fallback); an unknown
+// answer keeps the previous behaviour,
+// and a target size equal to the current
+// one still moves. Success behaviour is
+// otherwise unchanged.
+inline constexpr int64_t
+    kGuestResizeDragVerifyMs = 1200;
+
+inline int32_t guest_resize_drag_outcome(
+    GuestWindowRect before,
+    GuestWindowRect current,
+    GuestWindowRect target,
+    int64_t elapsed_ms) {
+    if (std::abs(current.w - target.w) <= 2 &&
+        std::abs(current.h - target.h) <= 2)
+        return 1;
+    if (std::abs(current.w - before.w) > 2 ||
+        std::abs(current.h - before.h) > 2)
+        return 1;
+    if (elapsed_ms >= kGuestResizeDragVerifyMs)
+        return 2;
+    return 0;
+}
+
+// The title step for a verified resize:
+// centre the window's actual size in the
+// target rectangle (the target origin
+// exactly when it reached the target
+// size), grab clear of the traffic
+// lights like guest_rect_drag_plan.
+// count is 0 when already centred.
+inline GuestDragPlan guest_title_move_plan(
+    GuestWindowRect current,
+    GuestWindowRect target) {
+    GuestDragPlan plan;
+    if (current.w <= 0 || current.h <= 0 ||
+        target.w <= 0 || target.h <= 0) {
+        plan.blocked = true;
+        return plan;
+    }
+    const int32_t want_x =
+        target.x + (target.w - current.w) / 2;
+    const int32_t want_y =
+        target.y + (target.h - current.h) / 2;
+    const int32_t dx = want_x - current.x;
+    const int32_t dy = want_y - current.y;
+    if (std::abs(dx) <= 2 && std::abs(dy) <= 2)
+        return plan;
+    int32_t grab_x = current.x + current.w / 2;
+    if (current.w > 200)
+        grab_x = std::clamp(grab_x, current.x + 90,
+                            current.x + current.w - 10);
+    const int32_t grab_y = current.y + 8;
+    plan.steps[plan.count++] = {
+        grab_x, grab_y, grab_x + dx, grab_y + dy};
+    return plan;
+}
+
+inline std::string
+streamer_maximize_not_resized_warning(
+    const std::string& app_name, bool restore) {
+    const std::string name =
+        app_name.empty() ? "app" : app_name;
+    return "Couldn't " +
+           std::string(restore ? "restore " : "resize ") +
+           name +
+           (restore ? " from" : " to") +
+           " the host aspect in the macOS "
+           "runtime; its window did not "
+           "resize, so it was left where it "
+           "was.";
+}
+
+// The tested copy of the guest agent's
+// kAXSize-settable decision (item 319).
+inline bool guest_ax_size_set_allows(
+    bool settable_known, bool settable,
+    int32_t current_w, int32_t current_h,
+    int32_t target_w, int32_t target_h) {
+    if (!settable_known || settable) return true;
+    return std::abs(target_w - current_w) <= 2 &&
+           std::abs(target_h - current_h) <= 2;
+}
+
 // Parity item 315: a guest-minimized bridge
 // window (Cmd+M / Dock minimize; the agent
 // re-announces it visible=0, style 0x7, so

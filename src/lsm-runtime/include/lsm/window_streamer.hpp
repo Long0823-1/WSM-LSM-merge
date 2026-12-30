@@ -222,6 +222,25 @@ private:
     // forgets them, like the guest agent's
     // restore bounds for bridge windows.
     std::map<uint32_t, compositor::GuestWindowRect> maximize_restore_;
+    // Parity item 319: a maximize/restore
+    // corner drag awaiting verification
+    // against the window list before its
+    // title move is queued (mu_). Restore
+    // bounds are saved/forgotten only once
+    // the resize is verified.
+    struct PendingMaximizeDrag {
+        compositor::GuestWindowRect before{};
+        compositor::GuestWindowRect target{};
+        bool restore = false;
+        std::string owner;
+        int64_t started_ms = 0;
+    };
+    std::map<uint32_t, PendingMaximizeDrag>
+        pending_maximize_drags_;
+    // Caller holds mu_.
+    void check_pending_maximize_drags();
+    void queue_guest_drag_step(
+        const compositor::GuestDragStep& step);
     std::pair<int, int> resize_anchor_{0, 0};
     // app lost its last window at (ms), with its display name
     // so a quit that never lands can be named (item 284)

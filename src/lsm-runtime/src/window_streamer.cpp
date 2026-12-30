@@ -1399,6 +1399,89 @@ void WindowStreamer::apply_window_list(const std::string& list) {
             }
         }
     }
+    check_pending_maximize_drags();
+}
+
+// Caller holds mu_. Parity item 319:
+// verify a queued maximize/restore corner
+// drag against the newest window list
+// (apply_window_list runs on every list
+// and every keepalive, ~50 ms) before
+// queueing its title move.
+void WindowStreamer::check_pending_maximize_drags() {
+    if (pending_maximize_drags_.empty()) return;
+    const int64_t t = now_ms();
+    for (auto it = pending_maximize_drags_.begin();
+         it != pending_maximize_drags_.end();) {
+        const uint32_t wid = it->first;
+        const PendingMaximizeDrag pending = it->second;
+        const auto wit = wins_.find(wid);
+        if (wit == wins_.end()) {
+            it = pending_maximize_drags_.erase(it);
+            continue;
+        }
+        const compositor::GuestWindowRect current{
+            wit->second.x, wit->second.y,
+            wit->second.w, wit->second.h};
+        const int32_t outcome =
+            compositor::guest_resize_drag_outcome(
+                pending.before, current,
+                pending.target,
+                t - pending.started_ms);
+        if (outcome == 0) {
+            ++it;
+            continue;
+        }
+        it = pending_maximize_drags_.erase(it);
+        if (outcome == 2) {
+            std::ofstream(root_ + "\\logs\\window-stream.log",
+                          std::ios::app)
+                << compositor::
+                       streamer_maximize_not_resized_warning(
+                           pending.owner, pending.restore)
+                << "\n";
+            continue;
+        }
+        if (pending.restore)
+            maximize_restore_.erase(wid);
+        else
+            maximize_restore_.emplace(wid,
+                                      pending.before);
+        bool busy = resize_window_ != 0;
+        {
+            std::lock_guard<std::mutex> hk(held_mu_);
+            busy = busy || held_buttons_ != 0;
+        }
+        const auto title =
+            compositor::guest_title_move_plan(
+                current, pending.target);
+        if (busy) {
+            if (title.count > 0)
+                std::ofstream(
+                    root_ + "\\logs\\window-stream.log",
+                    std::ios::app)
+                    << compositor::
+                           streamer_maximize_skip_warning(
+                               pending.owner,
+                               pending.restore)
+                    << "\n";
+            continue;
+        }
+        for (int32_t i = 0; i < title.count; ++i)
+            queue_guest_drag_step(title.steps[i]);
+        if (title.count > 0)
+            last_press_ms_ = t;
+    }
+}
+
+void WindowStreamer::queue_guest_drag_step(
+    const compositor::GuestDragStep& step) {
+    queue_abs(step.from_x, step.from_y);
+    queue_events("E{\"type\":\"btn\",\"data\":{\"down\":true,\"button\":\"left\"}}");
+    queue_abs((step.from_x + step.to_x) / 2,
+              (step.from_y + step.to_y) / 2);
+    queue_abs(step.to_x, step.to_y);
+    queue_events("E{\"type\":\"btn\",\"data\":{\"down\":false,\"button\":\"left\"}}");
 }
 
 // Caller holds mu_.
@@ -2804,19 +2887,41 @@ bool WindowStreamer::on_window_action(const proto::WindowActionEvent& ev) {
         }
         if (!focus_guest_window(g, false, 0, 0, CoveredWindowInput::Focus))
             return true;
-        {
-            std::lock_guard<std::recursive_mutex> lk(mu_);
-            if (restore) maximize_restore_.erase(g.wid);
-            else maximize_restore_.emplace(g.wid, cur);
-        }
-        for (int32_t i = 0; i < plan.count; ++i) {
-            const auto& step = plan.steps[i];
-            queue_abs(step.from_x, step.from_y);
-            queue_events("E{\"type\":\"btn\",\"data\":{\"down\":true,\"button\":\"left\"}}");
-            queue_abs((step.from_x + step.to_x) / 2,
-                      (step.from_y + step.to_y) / 2);
-            queue_abs(step.to_x, step.to_y);
-            queue_events("E{\"type\":\"btn\",\"data\":{\"down\":false,\"button\":\"left\"}}");
+        // Parity item 319: a plan with a
+        // corner step is verified against
+        // the window list before its title
+        // step is queued, so a window that
+        // does not resize (non-resizable;
+        // the CGWindowList report cannot say
+        // so beforehand) is not title-moved
+        // to the target origin at its old
+        // size, and no restore bounds are
+        // saved/forgotten for a resize that
+        // never happened. A title-only plan
+        // (corner already at the target)
+        // keeps the previous behaviour.
+        const bool corner_step = plan.count > 0 &&
+            (std::abs(target.x + target.w - 1 -
+                      (cur.x + cur.w - 1)) > 2 ||
+             std::abs(target.y + target.h - 1 -
+                      (cur.y + cur.h - 1)) > 2);
+        if (corner_step) {
+            {
+                std::lock_guard<std::recursive_mutex> lk(mu_);
+                pending_maximize_drags_[g.wid] =
+                    PendingMaximizeDrag{cur, target,
+                                        restore, g.owner,
+                                        now_ms()};
+            }
+            queue_guest_drag_step(plan.steps[0]);
+        } else {
+            {
+                std::lock_guard<std::recursive_mutex> lk(mu_);
+                if (restore) maximize_restore_.erase(g.wid);
+                else maximize_restore_.emplace(g.wid, cur);
+            }
+            for (int32_t i = 0; i < plan.count; ++i)
+                queue_guest_drag_step(plan.steps[i]);
         }
         last_press_ms_ = now_ms();   // fast frames while the app redraws
         return true;
